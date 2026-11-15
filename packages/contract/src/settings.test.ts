@@ -67,6 +67,7 @@ describe("settings.ts", () => {
       "packages/runner/src/scoping-tools.ts",
       "packages/runner/src/ops-tools.ts",
       "packages/runner/src/test-tools.ts",
+      "packages/runner/src/test-pr.ts",
       "packages/runner/src/pr-url.ts",
     ]);
     expect(StoredTeamSettings.parse(old).fullReviewPaths).toEqual(DEFAULT_TEAM_SETTINGS.fullReviewPaths);

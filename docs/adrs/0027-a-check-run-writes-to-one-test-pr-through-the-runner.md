@@ -121,19 +121,21 @@ merge a PR whose head branch is `watchtower/release-checks`, also with `auto_mer
 `release_check_writes` on or off, and in any repo. It stores a hold whose reason names the branch.
 The overseer reads the head branch of a PR before a merge, and does not merge a PR of the branch.
 
-Two files are hold paths of ADR 0021, in the default hold paths. A person who edits the
+Three files are hold paths of ADR 0021, in the default hold paths. A person who edits the
 `merge_hold_paths` of a team
 ([ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md)) keeps them in the list. A save of
 the `WT` settings with `auto_merge: rules` that drops one gets 400. A person merges a change to them:
 
 - `packages/runner/src/test-tools.ts`: the test tools and their gate.
+- `packages/runner/src/test-pr.ts`: the find and the open of the test PR, and its issue and its
+  watch. It force-pushes the branch and writes to GitHub, Linear and the api with the tokens of the
+  runner process.
 - `packages/runner/src/pr-url.ts`: the PR number and the repo of a URL, and the test PR match. The
   gate of the test tools and the hold of the merge check use them.
 
-Five files wire the gate into the runner: `packages/runner/src/runner.ts`,
-`packages/runner/src/repos.ts`, `packages/runner/src/agent-turn.ts`,
-`packages/runner/src/test-pr.ts` (the find and the open of the test PR) and
-`packages/runner/src/tools.ts`. The first four are not hold paths, as with the publish check of
+Four files wire the gate into the runner: `packages/runner/src/runner.ts`,
+`packages/runner/src/repos.ts`, `packages/runner/src/agent-turn.ts` and
+`packages/runner/src/tools.ts`. The first three are not hold paths, as with the publish check of
 [ADR 0026](0026-the-runner-process-publishes-each-done-release-to-github-and-linear.md).
 `tools.ts` holds the tool lists of the runs, so it is a default hold path of
 [ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md).

@@ -78,6 +78,7 @@ const SEED: TeamSettings = {
     "packages/runner/src/scoping-tools.ts",
     "packages/runner/src/ops-tools.ts",
     "packages/runner/src/test-tools.ts",
+    "packages/runner/src/test-pr.ts",
     "packages/runner/src/pr-url.ts",
   ],
   testPaths: ["**/test/**", "**/tests/**", "**/__tests__/**", "**/spec/**", "**/*.test.*", "**/*.spec.*", "**/*_test.*", "**/test_*.*"],
@@ -91,6 +92,10 @@ const SEED: TeamSettings = {
 };
 
 const settings: TeamSettings = { ...DEFAULT_TEAM_SETTINGS, mergeHoldPaths: ["docs/adrs/**"] };
+
+// The seed with the default hold paths: the hold paths that a WT save with autoMerge rules keeps. The seed has no
+// packages/runner/src/test-pr.ts (ADR 0027): a later default hold path does not change version 1.
+const RULES_SEED: TeamSettings = { ...SEED, mergeHoldPaths: [...DEFAULT_TEAM_SETTINGS.mergeHoldPaths] };
 
 type Call = Awaited<ReturnType<typeof setup>>["call"];
 
@@ -281,7 +286,19 @@ describe("team settings", () => {
     const wider = [...SEED.mergeHoldPaths.filter((p) => !p.startsWith("packages/runner/src/")), "packages/runner/src/**"];
     expect((await write("WT", 1, { ...SEED, autoMerge: "rules", mergeHoldPaths: wider })).status).toBe(201);
     // The default list.
-    expect((await write("WT", 2, { ...SEED, autoMerge: "rules" })).status).toBe(201);
+    expect((await write("WT", 2, { ...RULES_SEED, autoMerge: "rules" })).status).toBe(201);
+  });
+
+  // The test PR file force-pushes and writes with the tokens of the runner, as the test tools do (ADR 0027).
+  it("the default hold paths hold the test PR file, and a WT write with autoMerge rules and the seed hold paths without it gets 400", async () => {
+    expect(DEFAULT_TEAM_SETTINGS.mergeHoldPaths).toContain("packages/runner/src/test-pr.ts");
+    expect(DEFAULT_TEAM_SETTINGS.fullReviewPaths).toContain("packages/runner/src/test-pr.ts");
+    expect(SEED.mergeHoldPaths).not.toContain("packages/runner/src/test-pr.ts");
+    const { call } = await setup();
+    const res = await writer(call)("WT", 1, { ...SEED, autoMerge: "rules" });
+    expect(res.status).toBe(400);
+    expect(issues(res.body)).toEqual([expect.stringMatching(/^settings\.mergeHoldPaths: .* Add: packages\/runner\/src\/test-pr\.ts\.$/)]);
+    expect((await call("GET", "/teams/WT/settings/versions")).body).toHaveLength(1);
   });
 
   it("a WT write with autoMerge never does not check the hold paths", async () => {
@@ -427,7 +444,7 @@ describe("team settings", () => {
       fetch: ((input: RequestInfo | URL, init?: RequestInit) =>
         Promise.resolve(app.request(input instanceof Request ? input : String(input), init))) as typeof fetch,
     });
-    const version = await writer.write("WT", { base: 1, note: "auto merge", settings: { ...SEED, autoMerge: "rules" } });
+    const version = await writer.write("WT", { base: 1, note: "auto merge", settings: { ...RULES_SEED, autoMerge: "rules" } });
     expect(version).toMatchObject({ team: "WT", number: 2, note: "auto merge" });
     expect(await client.teams.settings("WT")).toEqual(version);
     expect((await client.teams.settingsVersions("WT")).map((v) => v.number)).toEqual([2, 1]);

@@ -288,13 +288,13 @@ describe("the settings of the team", () => {
     expect(fixedSettings({ maxRuns: undefined, mergeMain: "never" }).current()).toEqual({ ...DEFAULT_TEAM_SETTINGS, mergeMain: "never" });
   });
 
-  // A change to the merge rule, the merge check, the publish check, the test tools, the search session, the push gate or
-  // the config of the runner goes to a person.
-  it("holds a PR that touches the merge rule, the merge check, the publish check, the test tools, the search session, the push gate or the config under the default hold paths", () => {
+  // A change to the merge rule, the merge check, the publish check, the test tools, the test PR file, the search
+  // session, the push gate or the config of the runner goes to a person.
+  it("holds a PR that touches the merge rule, the merge check, the publish check, the test tools, the test PR file, the search session, the push gate or the config under the default hold paths", () => {
     const head = "a".repeat(40);
     const id = "00000000-0000-4000-8000-000000000000";
     const round = { id, repo: "o/r", pr: 1, headSha: head, reviewerRunId: id, coversSha: head, findings: [], createdAt: "2026-10-31T00:00:00.000Z" };
-    for (const file of ["packages/contract/src/merge.ts", "packages/runner/src/gate.ts", "packages/runner/src/config.ts", "packages/runner/src/merge-check.ts", "packages/runner/src/publish-check.ts", "packages/runner/src/test-tools.ts", "packages/runner/src/pr-url.ts", "packages/runner/src/search.ts"]) {
+    for (const file of ["packages/contract/src/merge.ts", "packages/runner/src/gate.ts", "packages/runner/src/config.ts", "packages/runner/src/merge-check.ts", "packages/runner/src/publish-check.ts", "packages/runner/src/test-tools.ts", "packages/runner/src/test-pr.ts", "packages/runner/src/pr-url.ts", "packages/runner/src/search.ts"]) {
       const verdict = mergeVerdict({
         pr: { base: "main", defaultBranch: "main", draft: false, state: "OPEN", headSha: head, mergeable: true },
         checks: [{ name: "test", conclusion: "success" }],

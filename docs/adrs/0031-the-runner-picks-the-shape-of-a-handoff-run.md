@@ -107,7 +107,8 @@ the run fails, and the runner picks no shape, apart from the branch of the test 
    (`packages/runner/src/gate.ts`), the env of a run (`packages/runner/src/run-env.ts`), the
    MCP server build (`packages/runner/src/mcp-servers.ts`), the tool lists
    (`packages/runner/src/tools.ts` and the `*-tools.ts` files of the handoff, answer, issue,
-   scoping, ops and test runs) and the PR URL check (`packages/runner/src/pr-url.ts`).
+   scoping, ops and test runs), the find and the open of the test PR
+   (`packages/runner/src/test-pr.ts`) and the PR URL check (`packages/runner/src/pr-url.ts`).
    Rule 4 does not read the merge hold paths
    ([ADR 0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md)). A PR that touches
    only a merge hold path gets its review from rule 3 and the size rule, and the merge rule of
