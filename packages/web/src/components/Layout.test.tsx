@@ -195,7 +195,7 @@ describe("layout", () => {
     expect(within(v.getByRole("main")).getByRole("link", { name: "Go to Dashboard" })).toHaveAttribute("href", "/");
   });
 
-  it("shows the open sighting count on Routing and the open question count on Questions", async () => {
+  it("shows the open sighting count on Routing and the count of the questions that wait on Questions", async () => {
     const v = view(
       fakeClient({
         sightings: async () => [sighting(), sighting({ id: "si2", issue: "WT-31" }), sighting({ id: "si3", issue: "WT-32" })],
@@ -204,7 +204,7 @@ describe("layout", () => {
     );
     const side = v.getByRole("navigation", { name: "Main" });
     expect(await within(side).findByRole("link", { name: /^Routing\s*3\s*open$/ })).toBeInTheDocument();
-    expect(await within(side).findByRole("link", { name: /^Questions\s*2\s*open$/ })).toBeInTheDocument();
+    expect(await within(side).findByRole("link", { name: /^Questions\s*2\s*that wait$/ })).toBeInTheDocument();
     expect(within(side).getByRole("link", { name: "Ops" })).toBeInTheDocument();
   });
 
@@ -234,18 +234,18 @@ describe("layout", () => {
     });
     const v = view(client);
     const side = v.getByRole("navigation", { name: "Main" });
-    for (const [name, count] of [
-      ["Routing", 3],
-      ["Questions", 2],
-      ["Extractions", 2],
-      ["Asks", 4],
-      ["Scoping", 1],
-      ["Dev", 2],
-      ["Handoff", 1],
-      ["Chats", 2],
+    for (const [name, count, word] of [
+      ["Routing", 3, "open"],
+      ["Questions", 2, "that wait"],
+      ["Extractions", 2, "open"],
+      ["Asks", 4, "open"],
+      ["Scoping", 1, "open"],
+      ["Dev", 2, "open"],
+      ["Handoff", 1, "open"],
+      ["Chats", 2, "open"],
     ] as const) {
-      const link = await within(side).findByRole("link", { name: new RegExp(`^${name}\\s*${count}\\s*open$`) });
-      expect(link.querySelector(".count-plain")).toHaveTextContent(`${count} open`);
+      const link = await within(side).findByRole("link", { name: new RegExp(`^${name}\\s*${count}\\s*${word}$`) });
+      expect(link.querySelector(".count-plain")).toHaveTextContent(`${count} ${word}`);
       expect(link.querySelector(".count")).toBeNull();
     }
     expect(client.chats.list).toHaveBeenCalledWith({ closed: false });
@@ -312,7 +312,8 @@ describe("layout", () => {
     const v = view(fakeClient());
     const side = v.getByRole("navigation", { name: "Main" });
     const main = v.getByRole("main");
-    await waitFor(() => expect(within(main).getAllByText("0 open")).toHaveLength(4));
+    await waitFor(() => expect(within(main).getAllByText("0 open")).toHaveLength(3));
+    expect(within(main).getByText("0 that wait")).toBeInTheDocument();
     expect(within(side).getByRole("link", { name: "Questions" })).toBeInTheDocument();
     expect(within(side).getByRole("link", { name: "Extractions" })).toBeInTheDocument();
     expect(within(side).getByRole("link", { name: "Asks" })).toBeInTheDocument();
@@ -354,13 +355,13 @@ describe("layout", () => {
     const v = view(fakeClient({ sightings: () => sightings(), open: () => open() }));
     const side = v.getByRole("navigation", { name: "Main" });
     expect(await within(side).findByRole("link", { name: /^Routing\s*1\s*open$/ })).toBeInTheDocument();
-    expect(await within(side).findByRole("link", { name: /^Questions\s*1\s*open$/ })).toBeInTheDocument();
+    expect(await within(side).findByRole("link", { name: /^Questions\s*1\s*that waits$/ })).toBeInTheDocument();
 
     sightings = down;
     open = down;
     await reload();
     expect(within(side).getByRole("link", { name: /^Routing\s*1\s*open\s*could not load$/ })).toBeInTheDocument();
-    expect(within(side).getByRole("link", { name: /^Questions\s*1\s*open\s*could not load$/ })).toBeInTheDocument();
+    expect(within(side).getByRole("link", { name: /^Questions\s*1\s*that waits\s*could not load$/ })).toBeInTheDocument();
   });
 
   it("takes a decided sighting out of the Routing count at once", async ({ signal }) => {
@@ -391,7 +392,8 @@ describe("layout", () => {
       const user = setupUser(signal);
       const v = view(fakeClient());
       const side = v.getByRole("navigation", { name: "Main" });
-      await waitFor(() => expect(within(v.getByRole("main")).getAllByText("0 open")).toHaveLength(4));
+      await waitFor(() => expect(within(v.getByRole("main")).getAllByText("0 open")).toHaveLength(3));
+      expect(within(v.getByRole("main")).getByText("0 that wait")).toBeInTheDocument();
       expect(routing(side)).toBeNull();
       await user.click(menuButton(v));
       expect(within(popup(v)!).getByRole("link", { name: "Questions" })).toBeInTheDocument();
@@ -401,7 +403,8 @@ describe("layout", () => {
     it("is not in the nav before the first load is done", async () => {
       const v = view(fakeClient({ sightings: () => new Promise(() => {}) }));
       const side = v.getByRole("navigation", { name: "Main" });
-      await waitFor(() => expect(within(v.getByRole("main")).getAllByText("0 open")).toHaveLength(3));
+      await waitFor(() => expect(within(v.getByRole("main")).getAllByText("0 open")).toHaveLength(2));
+      expect(within(v.getByRole("main")).getByText("0 that wait")).toBeInTheDocument();
       expect(routing(side)).toBeNull();
     });
 
@@ -486,7 +489,8 @@ describe("layout", () => {
       const v = view(fakeClient());
       const side = v.getByRole("navigation", { name: "Main" });
       const main = v.getByRole("main");
-      await waitFor(() => expect(within(main).getAllByText("0 open")).toHaveLength(4));
+      await waitFor(() => expect(within(main).getAllByText("0 open")).toHaveLength(3));
+      expect(within(main).getByText("0 that wait")).toBeInTheDocument();
       expect(routing(side)).toBeNull();
       expect(within(main).getByRole("link", { name: "Routing" }).closest("li")).toHaveTextContent("Routing 0 open");
     });
@@ -505,11 +509,11 @@ describe("layout", () => {
       "/inbox/questions",
     );
     const side = v.getByRole("navigation", { name: "Main" });
-    expect(await within(side).findByRole("link", { name: /^Questions\s*1\s*open$/ })).toBeInTheDocument();
+    expect(await within(side).findByRole("link", { name: /^Questions\s*1\s*that waits$/ })).toBeInTheDocument();
     const card = await v.findByRole("article", { name: "Which store holds agent messages?" });
     await user.click(within(card).getByRole("radio", { name: "Linear agent sessions" }));
     await user.click(within(card).getByRole("button", { name: "Confirm answer" }));
-    expect(await v.findByText("No open questions.")).toBeInTheDocument();
+    expect(await v.findByText("No questions that wait.")).toBeInTheDocument();
     expect(within(side).getByRole("link", { name: "Questions" })).toBeInTheDocument();
   });
 

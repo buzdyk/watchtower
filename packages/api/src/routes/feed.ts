@@ -15,6 +15,7 @@ import {
 import type { Api, Reader } from "../db/index.ts";
 import { issues, runs, watches } from "../db/schema.ts";
 import { HttpError, validate } from "../http.ts";
+import { waitsRule } from "./question-waits.ts";
 
 // The events feed of the Events page (GET /feed). It has no table of its own: one query makes the events from the
 // rows of the source tables, so it has no retention limit. Agent messages and the tool calls of the activity table
@@ -108,10 +109,9 @@ FROM (
   FROM watches w WHERE w.done_at IS NOT NULL
 ) d
 UNION ALL
--- A question comes first while it waits: it is open, its run is not stopped and its watch is not done (doneBlocker). A
--- question of a chat is a record from before ADR 0038, and does not wait.
+-- A question comes first while it waits (waitsRule): it is open, its run is not stopped and its watch is not done.
 SELECT 'question:' || q.id || CASE WHEN q.answered_by = 'agent' THEN '-decided' ELSE '-asked' END,
-  CASE WHEN q.status = 'open' AND r.stopped_at IS NULL AND w.id IS NOT NULL AND w.done_at IS NULL THEN 0 ELSE 1 END,
+  CASE WHEN ${waitsRule("q", "r", "w")} THEN 0 ELSE 1 END,
   CASE WHEN q.answered_by = 'agent' THEN coalesce(q.answered_at, q.created_at) ELSE q.created_at END, 'agent', NULL,
   CASE WHEN q.answered_by = 'agent' THEN 'question-decided' ELSE 'question-asked' END, r.watch_id, r.chat_id, q.question,
   CASE WHEN q.answered_by = 'agent' THEN ${answer("q")} END, NULL, NULL

@@ -234,9 +234,10 @@ export function createTurns({
     }
   }
 
-  // Queues one handoff run for each PR of the watch. An active handoff run is for the PR, and an ended one when its
-  // statusAt is at or after prOpenedAt. A merged PR gets none. A failed queue logs one line, and the run stays done. turnPrUrl: the PR that
-  // open_pr gave in the turn, also when the write to the run failed. After a merge run, the PR is the PR of the watch.
+  // Queues one handoff run for each PR of the watch, and one more after each merge run that ends done. An active
+  // handoff run is for the PR, and a done one when its statusAt is at or after prOpenedAt. A merged PR gets none. A
+  // failed queue logs one line, and the run stays done. turnPrUrl: the PR that open_pr gave in the turn, also when the
+  // write to the run failed. After a merge run, the PR is the PR of the watch.
   // The watch can have runs that do not parse. The ended run r can be one of them: the api stored its done. Only dev
   // runs and handoff runs change the decision. Another run that does not parse, of the kind dev or handoff or with no
   // kind of type string, stops the queue: the runner does not know the state. A run of another kind does not stop it,
@@ -262,16 +263,22 @@ export function createTurns({
       }
       if (!prUrl || !watch.prUrl || !watch.prOpenedAt || watch.prMergedAt || !samePr(prUrl, watch.prUrl)) return;
       const opened = Date.parse(watch.prOpenedAt);
-      // An active handoff run counts. An ended one counts when it ended at or after the open of the PR: its statusAt, not
-      // its updatedAt, which a later write to the old run can move past the open of a newer PR (WT-896). After a dev
-      // run, a failed handoff run does not count. A handoff run that handed back counts only after a merge run, until a later dev run ends
-      // done (ADR 0039). The runs of the watch come in the order of their creation.
+      // A handoff run counts when it did not fail, and it is active or it ended at or after the open of the PR: its
+      // statusAt, not its updatedAt, which a later write to the old run can move past the open of a newer PR (WT-896). A
+      // handed-back run counts only after a merge run, until a later dev run ends done (ADR 0039). After a merge run, a
+      // done run counts only after the last merge run that ended done or is r: each merge run pushes an unreviewed head
+      // (ADR 0021). A turn can end on an older merge run. When r does not parse, its place is not known, and no done run
+      // counts. The runs come in the order of their creation.
       const devDoneAfter = (i: number) => watch.runs.some((d, j) => j > i && d.kind === "dev" && d.status === "done");
-      const counts = (x: Run, i: number) =>
-        x.kind === "handoff" &&
-        (!x.handedBack || (afterMerge && !devDoneAfter(i))) &&
-        (afterMerge || x.status !== "failed") &&
-        ((x.status !== "done" && x.status !== "failed") || Date.parse(x.statusAt) >= opened);
+      const mergeAt = watch.runs.some((x) => x.id === r.id)
+        ? watch.runs.findLastIndex((x) => x.kind === "merge" && (x.status === "done" || x.id === r.id))
+        : -1;
+      const counts = (x: Run, i: number) => {
+        if (x.kind !== "handoff" || x.status === "failed") return false;
+        if (x.status === "done" && Date.parse(x.statusAt) < opened) return false;
+        if (x.handedBack) return afterMerge && !devDoneAfter(i);
+        return !afterMerge || x.status !== "done" || (mergeAt >= 0 && i > mergeAt);
+      };
       if (watch.runs.some(counts)) return;
       // After a merge run, only when the last dev run ended done with the PR. The run data stores no hand back of a dev
       // run: the Scoping check below finds a dev run that handed back.
