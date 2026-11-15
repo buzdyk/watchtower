@@ -32,8 +32,10 @@ the via.
 
 The close of a watch that follows from another act is a close of Watch Tower: `doneBy` is `watchtower` and
 `doneVia` is null. These closes are the close after the Drop or the File of the last unfiled extraction, the close
-of a parent watch after the publish of its draft, and the close at the end of an ops run or a check run. The act of
-the user is the Drop or the File, and the feed gives one event of the user for it.
+of a parent watch after the publish of its draft, and the close at the end of an ops run or a check run. The act is
+the Drop or the File, and the feed gives one event for it, with the writer of that act. A close of this kind from
+before this ADR keeps its `doneBy` (the user, the overseer or null): the migration does not change it. The feed gives
+such a close with no ops run or check run the event Mark done of that actor, or of the user for a null `doneBy`.
 
 The end of a watch whose issue left its team (`endWatchesOf`,
 [ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md)) has the writer Watch Tower: `doneBy`
