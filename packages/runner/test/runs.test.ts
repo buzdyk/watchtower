@@ -5045,6 +5045,25 @@ describe("handoff runs", () => {
     expect(calls[0]!.prompt.indexOf("## The range of this review")).toBeLessThan(calls[0]!.prompt.indexOf("## 0. Merge the base"));
   });
 
+  it("tell the agent of a ranged run that a merge with conflicts of step 0 is in the range: the base can move after the pick, and a resume reuses the shape (WT-895)", async () => {
+    const covers = "c".repeat(40);
+    const fix = "d".repeat(40);
+    const { fake, runner, calls, github } = setup({ queue: [handoffRun({ id: "run9" })], found: inReview });
+    fake.watches.get.mockResolvedValue(
+      watchWithRuns({
+        prUrl,
+        runs: [run({ id: "run1", kind: "dev", status: "done" }), run({ id: "run3", kind: "merge", status: "done" }), handoffRun({ id: "run9", status: "running" })],
+      }),
+    );
+    fake.reviews.list.mockResolvedValue([{ ...review(), coversSha: covers }]);
+    github.head.mockResolvedValue(fix);
+    github.ownCommits.mockResolvedValue([fix]);
+    await runner.claim();
+    await runner.idle();
+    expect(calls[0]!.prompt).toContain("## The range of this review");
+    expect(calls[0]!.prompt).toContain("- When step 0 makes a merge with conflicts, its merge commit is also in the range.");
+  });
+
   it("read the whole branch and log one line when the base conflicts with the branch, a commit of the range merges more than the base, or a check fails (WT-895)", async () => {
     const covers = "c".repeat(40);
     const fix = "d".repeat(40);

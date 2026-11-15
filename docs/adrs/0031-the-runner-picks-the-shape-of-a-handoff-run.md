@@ -137,6 +137,9 @@ merge of the base has no changes of its own.
 
   A merge of the base with a resolution by hand keeps the range: its remerge diff shows the
   resolution.
+  The conflict check runs once, at the pick. When the base moves after the pick, or a run
+  reuses its stored shape, and step 0 still makes a merge with conflicts, its merge commit is in
+  the range.
 - With a range, the pick reads only the own changes of these commits: the diff of a commit
   against its parent, and of a merge commit against the merge of its parents that git makes
   again (`git show --remerge-diff`). Jev, rule 4 and the size rule get these paths and their
