@@ -157,9 +157,9 @@ export function createPoll({
   // ack skips them, and a poll that does not list them clears the entry. The end of the resume gets no skip.
   const givenUp = new Set<string>();
   // From the ID of a chat-reply wakeup whose change to running succeeded, to the run that its first such resume read
-  // before the change. A give-up of the wakeup puts the run back to that status and error (putBack): a throw after the
-  // change leaves the run running with no turn. A later resume does not replace the entry: it reads the run as
-  // running. A resume that starts the turn and does not throw clears the entry, and so does a poll that does not
+  // before the change. A throw after the change leaves the run running with no turn, so a give-up of the wakeup that
+  // reads the run as running puts it back to that status and error (putBack). A later resume does not replace the
+  // entry. A give-up, or a resume that starts the turn and does not throw, clears it, and so does a poll that does not
   // list it.
   const chatRunning = new Map<string, Run>();
   // IDs of the wakeups whose resume ended at the 409 that blocked them. The end of the resume reads and clears the
@@ -383,7 +383,10 @@ export function createPoll({
       // the later wakeups of the run go on (WT-707). The run keeps its status and its error, as for a closed issue.
       if (text === undefined) {
         const error = `No message ${wakeup.refId} in ${r.chatId !== null ? `chat ${r.chatId}` : `watch ${r.watchId}`}.`;
-        if (retried) await putBack(r);
+        // A run that an earlier resume set running, with no turn, gets its status and its error from before that resume.
+        const back = chatRunning.get(wakeup.id) ?? (retried ? r : undefined);
+        if (back && found.status === "running") await putBack(back);
+        chatRunning.delete(wakeup.id);
         readBefore.delete(wakeups[0]!.id);
         blocked.delete(wakeup.id);
         await client.wakeups.ack(wakeup.id, { delivered: false });
@@ -835,20 +838,19 @@ export function createPoll({
   }
 
   // Gives up a wakeup whose resume threw the same error long enough: puts the run back or fails it, acks the wakeup
-  // with delivered false, then posts the note. A change to running whose response was lost puts the run back too, when
-  // the run reads running. The error gets the mask. True when the ack succeeds. Else the wakeup keeps its series, and
-  // the next poll tries again.
+  // with delivered false, then posts the note. A chat-reply wakeup puts the run back only when the run reads running:
+  // the heartbeat check or a stop can end the running status first. The error gets the mask. True when the ack
+  // succeeds. Else the wakeup keeps its series, and the next poll tries again.
   async function giveUp(wakeup: Wakeup, stopped: () => boolean): Promise<boolean> {
     const series = throwSeries.get(wakeup.id)!;
     const error = masked(series.error, env);
     const reply = wakeup.reason === "chat-reply";
-    const prior = readBefore.get(wakeup.id);
+    const saved = reply ? (chatRunning.get(wakeup.id) ?? readBefore.get(wakeup.id)) : undefined;
     try {
-      let read = chatRunning.get(wakeup.id);
-      if (reply && !read && prior && (await client.runs.get(wakeup.runId)).status === "running") read = prior;
+      const back = saved && (await client.runs.get(wakeup.runId)).status === "running" ? saved : undefined;
       if (stopped()) return false;
       if (!reply) await client.runs.update(wakeup.runId, { status: "failed", error });
-      else if (read) await putBack(read);
+      else if (back) await putBack(back);
       if (stopped()) return false;
       await client.wakeups.ack(wakeup.id, { delivered: false });
     } catch (err) {
