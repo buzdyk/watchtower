@@ -53,7 +53,7 @@ function setup({
     if (own instanceof Error) throw own;
     return own;
   });
-  const deltaCounts = vi.fn(async (_worktree: string, _commits: string[]) => {
+  const deltaCounts = vi.fn(async (_worktree: string, _commits: string[], _base: string) => {
     if (delta instanceof Error) throw delta;
     return delta;
   });
@@ -108,7 +108,7 @@ describe("the scope of the pick of a handoff run (WT-895)", () => {
       mergeScope: { since: SINCE, commits: OLDEST_FIRST },
     });
     expect(ownCommits).toHaveBeenCalledWith({ worktree: "/wt", from: SINCE, base: "main" });
-    expect(deltaCounts).toHaveBeenCalledWith("/wt", OLDEST_FIRST);
+    expect(deltaCounts).toHaveBeenCalledWith("/wt", OLDEST_FIRST, "origin/main");
     // Jev gets the files of the delta, not of the branch.
     expect(port.handoff.mock.calls[0]![0].files).toEqual(DELTA);
     expect(lineCounts).not.toHaveBeenCalled();
@@ -166,7 +166,9 @@ describe("the scope of the pick of a handoff run (WT-895)", () => {
     const { pick, lines, lineCounts } = setup({ own: null });
     expect(await pick()).toMatchObject({ review: "full", reviewReason: "jev-unsure", mergeScope: null });
     expect(lineCounts).toHaveBeenCalled();
-    expect(lines).toEqual([`run run1: git cannot read the own commits since ${SINCE}. The handoff reviews the whole branch.`]);
+    expect(lines).toEqual([
+      `run run1: ${SINCE} is not on the first-parent chain of HEAD, or the worktree does not have it or origin/main. The handoff reviews the whole branch.`,
+    ]);
   });
 
   it("a failed read of the own commits: one log line, and the whole branch", async () => {
@@ -313,7 +315,7 @@ describe("the line counts of the delta on a real repo (WT-895)", () => {
     // The clean merge of main after the fix has no changes of its own.
     const own = await createGitHub({ env }).ownCommits({ cwd: dir, from: since, to: "HEAD", base: "main" });
     expect(own).toEqual([fix, merge]);
-    const delta = await deltaLineCounts(dir, own!.toReversed());
+    const delta = await deltaLineCounts(dir, own!.toReversed(), "origin/main");
     expect(delta).toEqual(showCounts(git, [[merge, ["--remerge-diff"]], [fix, []]]));
     // The conflict of a.ts has 5 lines: the 3 markers and the 2 sides. The resolution keeps one side as it is: the remerge
     // diff removes the other 4 lines and adds 1. The clean part of the merge, m.ts, is not in the delta, nor is n.ts of
@@ -331,15 +333,71 @@ describe("the line counts of the delta on a real repo (WT-895)", () => {
     git("add", ".");
     git("commit", "-q", "-m", "second fix");
     const own = await createGitHub({ env }).ownCommits({ cwd: dir, from: since, to: "HEAD", base: "main" });
-    expect(await deltaLineCounts(dir, own!.toReversed())).toEqual([
+    expect(await deltaLineCounts(dir, own!.toReversed(), "origin/main")).toEqual([
       { path: "a.ts", added: 1, removed: 4 },
       { path: "f.ts", added: 3, removed: 2 },
       { path: "logo.png", added: null, removed: null },
     ]);
   });
 
+  // The pick with the own commits of the runner (runner.ts) on the real repo.
+  const realPick = (dir: string) => {
+    const lines: string[] = [];
+    const github = createGitHub({ env });
+    const pick = createHandoffShape({
+      jev: undefined,
+      reviewPaths: () => [],
+      thresholds: () => ({ output: 0.8, light: 0.8, skimMaxLines: 50 }),
+      ownCommits: ({ worktree, from, base }) => github.ownCommits({ cwd: worktree, from, to: "HEAD", base }),
+      log: (m) => lines.push(m),
+    });
+    return { lines, pick: (since: string) => pick("run1", { ...input, worktree: dir, since }) };
+  };
+
+  it("since HEAD, as after a merge run that pushed nothing: no own commit, the merge shape and no log line", async () => {
+    const { dir, git } = repo();
+    const head = git("rev-parse", "HEAD").trim();
+    expect(await createGitHub({ env }).ownCommits({ cwd: dir, from: head, to: "HEAD", base: "main" })).toEqual([]);
+    const { pick, lines } = realPick(dir);
+    expect(await pick(head)).toMatchObject({ proofReason: "merge", review: "skim", reviewReason: "merge", mergeScope: { since: head, commits: [] } });
+    expect(lines).toEqual([]);
+  });
+
+  it("an own merge of a branch that is not on origin/main: one log line, and the whole branch", async () => {
+    const { dir, git } = repo();
+    const head = git("rev-parse", "HEAD").trim();
+    git("checkout", "-q", "-b", "side");
+    writeFileSync(join(dir, "side.ts"), "s1\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "side");
+    const side = git("rev-parse", "HEAD").trim();
+    git("checkout", "-q", "feature");
+    git("merge", "-q", "--no-ff", "side", "-m", "merge side");
+    const merge = git("rev-parse", "HEAD").trim();
+    const { pick, lines } = realPick(dir);
+    expect(await pick(head)).toMatchObject({ mergeScope: null });
+    expect(lines).toEqual([`run run1: the delta since ${head}: ${merge} merges ${side}, which is not on origin/main. The handoff reviews the whole branch.`]);
+  });
+
+  it("rejects an own merge of 3 parents", async () => {
+    const { dir, git } = repo();
+    const head = git("rev-parse", "HEAD").trim();
+    for (const name of ["x", "y"]) {
+      git("checkout", "-q", "-b", name, head);
+      writeFileSync(join(dir, `${name}.ts`), `${name}\n`);
+      git("add", ".");
+      git("commit", "-q", "-m", name);
+    }
+    git("checkout", "-q", "feature");
+    git("merge", "-q", "--no-ff", "x", "y", "-m", "octopus");
+    const octopus = git("rev-parse", "HEAD").trim();
+    const own = await createGitHub({ env }).ownCommits({ cwd: dir, from: head, to: "HEAD", base: "main" });
+    expect(own).toEqual([octopus]);
+    await expect(deltaLineCounts(dir, own!, "origin/main")).rejects.toThrow(`${octopus} is a merge of 3 parents`);
+  });
+
   it("throws on a commit that git does not have", async () => {
     const { dir } = repo();
-    await expect(deltaLineCounts(dir, ["0".repeat(40)])).rejects.toThrow();
+    await expect(deltaLineCounts(dir, ["0".repeat(40)], "origin/main")).rejects.toThrow();
   });
 });

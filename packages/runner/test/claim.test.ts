@@ -715,7 +715,7 @@ describe("createClaim", () => {
         const { claimed, out } = claimScoped({ pick });
         await start(out);
         expect(ownCommits).toHaveBeenCalledWith({ worktree: "/repo/.worktrees/wt-12", from: SINCE, base: "main" });
-        expect(deltaCounts).toHaveBeenCalledWith("/repo/.worktrees/wt-12", OWN);
+        expect(deltaCounts).toHaveBeenCalledWith("/repo/.worktrees/wt-12", OWN, "origin/main");
         expect(lineCounts).not.toHaveBeenCalled();
         const stored = out.client.runs.update.mock.calls.find(([, patch]) => "handoffShape" in patch)![1].handoffShape as HandoffShape;
         expect(stored).toMatchObject({ proof: "output", review: "light", mergeScope: { since: SINCE, commits: OWN } });

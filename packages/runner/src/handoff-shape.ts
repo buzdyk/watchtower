@@ -46,16 +46,19 @@ export async function branchLineCounts(worktree: string, at: string, exec: ExecF
   };
 }
 
-// The delta of a merge scope (WT-895): the line counts of the commits, summed for each path, sorted by path. A merge
-// commit counts from the tree of the clean merge of its two parents, as `git show --remerge-diff` shows it: the
-// conflict markers of the automatic merge, then the resolution. Each other commit counts from its parent. A binary file
-// has null counts. A merge of more than two parents, or a failed git read, throws.
-export async function deltaLineCounts(worktree: string, commits: string[], exec: ExecFn = execFileAsync): Promise<BranchFile[]> {
+// The delta of a merge scope: the line counts of the commits, summed for each path, sorted by path. A merge commit
+// counts from the tree of the clean merge of its two parents, as `git show --remerge-diff` shows it: the conflict
+// markers of the automatic merge, then the resolution. Each other commit counts from its parent. A binary file has null
+// counts. base: the ref of the base of the PR, for example origin/main. A merge whose second parent is not on base
+// throws: its delta would not have the changes of the merged branch. A merge of more than two parents, or a failed git
+// read, also throws.
+export async function deltaLineCounts(worktree: string, commits: string[], base: string, exec: ExecFn = execFileAsync): Promise<BranchFile[]> {
   const git = async (args: string[]) => (await exec("git", args, { cwd: worktree, env: process.env, timeout: 10_000 })).stdout;
   const sums = new Map<string, BranchFile>();
   for (const sha of commits) {
     const [, ...parents] = (await git(["rev-list", "--parents", "-n", "1", sha])).trim().split(/\s+/);
     if (parents.length > 2) throw new Error(`${sha} is a merge of ${parents.length} parents`);
+    if (parents.length === 2 && !(await onBase(parents[1]!))) throw new Error(`${sha} merges ${parents[1]}, which is not on ${base}`);
     const from = parents.length === 2 ? await cleanMerge(parents[0]!, parents[1]!) : (parents[0] ?? EMPTY_TREE);
     for (const file of parseNumstat(await git(["diff", "-z", "--numstat", "--no-renames", from, sha]))) {
       const sum = sums.get(file.path);
@@ -64,6 +67,17 @@ export async function deltaLineCounts(worktree: string, commits: string[], exec:
     }
   }
   return [...sums.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+
+  // True when the commit is an ancestor of base. Exit code 1 of git: no. Another failure throws.
+  async function onBase(commit: string): Promise<boolean> {
+    try {
+      await git(["merge-base", "--is-ancestor", commit, base]);
+      return true;
+    } catch (err) {
+      if ((err as { code?: unknown }).code === 1) return false;
+      throw err;
+    }
+  }
 
   // The tree of the merge of the two parents, also with conflicts: the first line of the output. git exits with 1 on a
   // conflict, and the tree then holds the conflict markers.
@@ -237,12 +251,12 @@ export function createHandoffShape({
   lineCounts?: (worktree: string, at: string) => Promise<BranchRead>;
   // The commits of the scope merge. Without it, no run gets a scope.
   ownCommits?: OwnCommits;
-  deltaCounts?: (worktree: string, commits: string[]) => Promise<BranchFile[]>;
+  deltaCounts?: (worktree: string, commits: string[], base: string) => Promise<BranchFile[]>;
   log: (message: string) => void;
 }) {
   // The scope merge of the run (WT-895), with the files of its delta, or null for the whole branch. A failed read of the
   // own commits or of the delta, or more own commits than a scope records, logs one line and gives null.
-  async function readScope(runId: string, { worktree, prBase, since }: HandoffShapeInput): Promise<{ scope: MergeScope; files: BranchFile[] } | null> {
+  async function readScope(runId: string, { worktree, base, prBase, since }: HandoffShapeInput): Promise<{ scope: MergeScope; files: BranchFile[] } | null> {
     if (since === null || !ownCommits) return null;
     const whole = "The handoff reviews the whole branch.";
     let own: string[] | null;
@@ -253,7 +267,7 @@ export function createHandoffShape({
       return null;
     }
     if (own === null) {
-      log(`run ${runId}: git cannot read the own commits since ${since}. ${whole}`);
+      log(`run ${runId}: ${since} is not on the first-parent chain of HEAD, or the worktree does not have it or origin/${prBase}. ${whole}`);
       return null;
     }
     if (own.length > MERGE_SCOPE_COMMITS_MAX) {
@@ -263,7 +277,7 @@ export function createHandoffShape({
     const commits = own.toReversed();
     if (commits.length === 0) return { scope: { since, commits }, files: [] };
     try {
-      return { scope: { since, commits }, files: await deltaCounts(worktree, commits) };
+      return { scope: { since, commits }, files: await deltaCounts(worktree, commits, base) };
     } catch (err) {
       log(`run ${runId}: the delta since ${since}: ${message(err)}. ${whole}`);
       return null;
@@ -321,7 +335,7 @@ export function teamHandoffShape({
   settings: () => TeamSettings;
   lineCounts?: (worktree: string, at: string) => Promise<BranchRead>;
   ownCommits?: OwnCommits;
-  deltaCounts?: (worktree: string, commits: string[]) => Promise<BranchFile[]>;
+  deltaCounts?: (worktree: string, commits: string[], base: string) => Promise<BranchFile[]>;
   log: (message: string) => void;
 }) {
   return createHandoffShape({
