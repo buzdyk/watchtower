@@ -12,7 +12,7 @@
 // Leaves out: the questions and the processes (segments 1 and 2): one runner, and a turn is a claim and an end. The
 // text, the team and the body of an extraction. Chats: a chat is no watch (ADR 0038). The handoff and merge runs, and
 // main that moves. A run whose start fails before it gets its worktree: the model gives a worktree, and an Agent SDK
-// session, to each implementation, handoff or merge run after its claim. The message that waits for a run with no
+// session, to each dev, handoff or merge run after its claim. The message that waits for a run with no
 // session. The window in which a turn has the lock of a Fix here wakeup and has no ack yet (withdrawFixMessage). The
 // retry of a link or a fix with the same issue or sha, and a second hint question. The window between the GitHub
 // read of fix_extraction and its api call: agentFixed is one step, so the model has no fix where GitHub says OPEN,
@@ -78,13 +78,13 @@ module extractions {
 
   def ext(e: int): Extraction = w.extractions.get(e)
 
-  // startRun in packages/runner/src/turns.ts stores the worktree of an implementation, handoff or merge run at its start. An
+  // startRun in packages/runner/src/turns.ts stores the worktree of a dev, handoff or merge run at its start. An
   // answer run also has a worktree, but it does not push (ADR 0025), so Fix here does not count it
   // (fixHereBlock in packages/api/src/routes/extractions.ts).
   pure def worktreeIn(x: World, r: int): bool =
     if (r == 0) false
     else and {
-      Set(Implementation, Handoff, Merge).contains(x.runs.get(r).kind),
+      Set(DevRun, Handoff, Merge).contains(x.runs.get(r).kind),
       not(Set(NoRun, Queued).contains(x.runs.get(r).status)),
     }
   def latest(watch: int): int = w.latestRun.get(watch)
@@ -208,7 +208,7 @@ module extractions {
       ...z, status: Filed, issue: e, error: false,
       startedWatch: if (start) ISSUE_WATCH.get(e) else 0, starts: if (start) z.starts + 1 else z.starts,
     })
-    if (start) queueLatest(y, ISSUE_RUN.get(e), if (x.fileThen == ThenScope) Scoping else Implementation) else y
+    if (start) queueLatest(y, ISSUE_RUN.get(e), if (x.fileThen == ThenScope) Scoping else DevRun) else y
   }
 
   // unfixIt: unfiled again, and a chat-reply wakeup of its message with no ack is withdrawn (withdrawFixMessage).
@@ -234,7 +234,7 @@ module extractions {
   action startDev(r: int): bool = all {
     S3::free(SOURCE, r),
     S3::quiet(SOURCE),
-    S3::w' = queueLatest(w, r, Implementation).tick(),
+    S3::w' = queueLatest(w, r, DevRun).tick(),
   }
 
   // The user starts an answer run on the open PR (S3::startAnswer). It is the latest run of the watch.
@@ -347,7 +347,7 @@ module extractions {
   action userStartsWatch(e: int): bool = all {
     ext(e).inLinear,
     canStartOn(e),
-    S3::w' = queueLatest(w, ISSUE_RUN.get(e), Implementation).tick(),
+    S3::w' = queueLatest(w, ISSUE_RUN.get(e), DevRun).tick(),
   }
 
   // --- The PR and the end of the watch -----------------------------------------------------------
@@ -482,7 +482,7 @@ module extractions {
       .then(ackFile(1))
       .expect(and {
         inv, ext(1).status == Filed, ext(1).issue == 1, ext(1).startedWatch == 3,
-        w.runs.get(3).status == Queued, w.runs.get(3).kind == Implementation, canMarkDone(2),
+        w.runs.get(3).status == Queued, w.runs.get(3).kind == DevRun, canMarkDone(2),
       })
 
   // A merge files the leftover extractions and ends the watch.
