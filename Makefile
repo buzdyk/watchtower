@@ -160,7 +160,7 @@ WATCHTOWER_UID := $(shell id -u)
 WATCHTOWER_GID := $(shell id -g)
 export WATCHTOWER_UID WATCHTOWER_GID
 
-.PHONY: up down runner supervisor logs status worktree install runner-package prune host-check skills bundle-export rebuild shell
+.PHONY: up down runner supervisor logs status worktree install runner-package prune host-check skills bundle-export rebuild shell test
 
 ## Start or restart the stack: stop the runner, prune the watchtower-* networks, make .data/pg,
 ## compose up (db, api, web, browser), seed the WT bundle when the store has none, then start the runner,
@@ -265,6 +265,12 @@ worktree:
 install:
 	scripts/install-deps
 	@$(RUNNER_PACKAGE) || echo "runner-package: warning, the pack failed: a project devcontainer cannot install the package of this contract."
+
+## Run the tests of the checkout: pnpm test, with the state of make removed from the env.
+## pnpm test runs test/make.sh, which calls make again: without UNSET_ENV, the inner calls get the MAKEFLAGS,
+## WORKTREE and command-line variables of this make. The WATCHTOWER_ names stay.
+test:
+	env $(UNSET_ENV) pnpm test
 
 ## Pack the runner package of the contract of this checkout into .data/runner-package/<contract>.<digest>.tgz (ADR
 ## 0033, Runner package). GET /runner-package of the api serves it to watchtower install of a project devcontainer.

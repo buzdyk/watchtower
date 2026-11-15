@@ -1118,4 +1118,27 @@ out=$(m COMPOSE=true SEED=true RUNNER_PACKAGE=false up 2>&1); rc=$?
 check "up goes on after a failed pack of the runner package, with a warning" '[ $rc -eq 0 ] && [[ $out == *"runner-package: warning, the pack failed"* ]]'
 m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)' >/dev/null
 
+# make test runs pnpm test. The stub pnpm on PATH writes its args and its env to $tmp/pnpm.log and exits
+# with PNPM_EXIT, so the checks do not run the real pnpm test, and this test does not run itself again.
+mkdir -p "$tmp/pnpm-bin"
+printf '%s\n' '{ echo "args $*"; env | sed "s/^/env /"; } > "$PNPM_LOG"' 'exit "${PNPM_EXIT:-0}"' > "$tmp/pnpm-bin/pnpm"
+chmod +x "$tmp/pnpm-bin/pnpm"
+t() { PATH="$tmp/pnpm-bin:$PATH" PNPM_LOG="$tmp/pnpm.log" make --no-print-directory "$@"; }
+: > "$tmp/pnpm.log"
+out=$(t test 2>&1); rc=$?
+check "test runs pnpm test in the root, which has a test/ directory" '[ $rc -eq 0 ] && grep -qx "args test" "$tmp/pnpm.log" && [[ $out != *"Nothing to be done"* ]]' 'echo "$out"'
+: > "$tmp/pnpm.log"
+out=$(PNPM_EXIT=3 t test 2>&1); rc=$?
+check "test exits not 0 when pnpm test fails" '[ $rc -ne 0 ] && grep -qx "args test" "$tmp/pnpm.log"' 'echo "rc $rc"'
+: > "$tmp/pnpm.log"
+WATCHTOWER_RUN=1 t -j1 test FOO=1 WATCHTOWER_TEAM=NS >/dev/null 2>&1
+check "test FOO=1 gives pnpm no state of make and no FOO, and the WATCHTOWER_ names stay" \
+  '! grep -E "^env (MAKEFLAGS|MFLAGS|MAKELEVEL|MAKEOVERRIDES|WORKTREE|FOO)=" "$tmp/pnpm.log" && grep -qx "env WATCHTOWER_RUN=1" "$tmp/pnpm.log" && grep -qx "env WATCHTOWER_TEAM=NS" "$tmp/pnpm.log"' \
+  'grep -E "^env (MAKE|MFLAGS|WORKTREE|FOO|WATCHTOWER_)" "$tmp/pnpm.log"'
+: > "$tmp/pnpm.log"
+WORKTREE=1 WORKTREE_RUNNER=1 t test >/dev/null 2>&1
+check "test in a worktree gives pnpm no WORKTREE" \
+  'grep -qx "args test" "$tmp/pnpm.log" && ! grep -E "^env (MAKEFLAGS|MAKELEVEL|MAKEOVERRIDES|WORKTREE|WORKTREE_RUNNER)=" "$tmp/pnpm.log"' \
+  'grep -E "^env (MAKE|WORKTREE)" "$tmp/pnpm.log"'
+
 [ $fails -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
