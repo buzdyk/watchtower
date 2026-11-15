@@ -1170,9 +1170,13 @@ export const SIGHTING_DEV_STATUSES: readonly string[] = ["Backlog", SCOPED_STATU
 // also by the current name of its repo on GitHub. Any other URL makes each handoff, merge and answer run fail.
 // The number <n> has no leading zero.
 // openedAt is the time that the PR opened on GitHub. With no openedAt, the API writes the time of the call.
+// expectedPrUrl is a precondition: the API writes only when the stored PR URL is exactly this URL, in the same
+// statement as the write. Else it writes nothing and gives the stored watch.
+export const GitHubPrUrl = z.string().regex(/^https:\/\/github\.com\/[^/\s?#]+\/[^/\s?#]+\/pull\/[1-9]\d*$/, "not a GitHub pull request URL");
 export const SetWatchPr = z.object({
-  prUrl: z.string().regex(/^https:\/\/github\.com\/[^/\s?#]+\/[^/\s?#]+\/pull\/[1-9]\d*$/, "not a GitHub pull request URL"),
+  prUrl: GitHubPrUrl,
   openedAt: Timestamp.optional(),
+  expectedPrUrl: GitHubPrUrl.optional(),
 });
 
 // The body of POST /watches/:id/full-handoff: sets or clears the fullHandoff flag of the watch.

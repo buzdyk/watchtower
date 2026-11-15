@@ -511,16 +511,19 @@ async function startRun(store: Store, id: string, input: { kind: StartKind; prom
 // the merge of the new PR can end the watch. A new URL of the same PR (samePr), for example after a rename of
 // the repo, keeps them. The same URL again writes nothing. A done watch takes it too: the PR is a record of the
 // watch, and starts no run. The time is openedAt when the caller gives it, else the time of the call.
-async function setPr(store: Store, id: string, prUrl: string, openedAt?: string): Promise<Watch> {
+// With expectedPrUrl, the update writes only when the stored PR URL is exactly expectedPrUrl, in its WHERE, so a PR
+// that another call sets after the read stays. Else it writes nothing and gives the stored watch as it is now.
+async function setPr(store: Store, id: string, prUrl: string, openedAt?: string, expectedPrUrl?: string): Promise<Watch> {
   const watch = await requireWatch(store, id);
+  if (expectedPrUrl !== undefined && watch.prUrl !== expectedPrUrl) return watch;
   if (watch.prUrl === prUrl) return watch;
   const merge = watch.prUrl && samePr(watch.prUrl, prUrl) ? {} : { prMergedAt: null, mergeDoneAt: null, mergeVerdict: null };
   const [row] = await store
     .update(watches)
     .set({ prUrl, prOpenedAt: openedAt ?? now(), ...merge })
-    .where(eq(watches.id, watch.id))
+    .where(and(eq(watches.id, watch.id), expectedPrUrl !== undefined ? eq(watches.prUrl, expectedPrUrl) : undefined))
     .returning(watchFields);
-  return row!;
+  return row ?? requireWatch(store, id);
 }
 
 // Sets or clears the fullHandoff flag of the watch (ADR 0031). A done watch takes it too: the flag starts no run.
@@ -660,8 +663,8 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
       return c.json(watch satisfies Watch);
     })
     .post("/:id/pr", async (c) => {
-      const { prUrl, openedAt } = await readBody(c, SetWatchPr);
-      const watch = await db.write((tx) => setPr(tx, c.req.param("id"), prUrl, openedAt));
+      const { prUrl, openedAt, expectedPrUrl } = await readBody(c, SetWatchPr);
+      const watch = await db.write((tx) => setPr(tx, c.req.param("id"), prUrl, openedAt, expectedPrUrl));
       return c.json(watch satisfies Watch);
     })
     .post("/:id/full-handoff", async (c) => {
