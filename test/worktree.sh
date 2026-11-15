@@ -1386,10 +1386,11 @@ check "the make of the worktree of the branch fails during the wait for its lock
 # names the path, and the marker stays. The next run removes the worktree.
 mw NAME=stuck >/dev/null 2>&1
 : >"$making/stuck"
-mkdir -p "$tmp/rmbin"
-printf '#!/bin/sh\nexit 1\n' >"$tmp/rmbin/rm"
-chmod +x "$tmp/rmbin/rm"
-out=$(PATH="$tmp/gitbin:$tmp/rmbin:$PATH" GIT_STUB_FAIL=remove mw NAME=stuck 2>&1); rc=$?
+# An rm on PATH fails on a path in .worktrees/, and removes the other paths, e.g. the marker.
+mkdir -p "$tmp/rmwtbin"
+printf '#!/bin/sh\nfor a; do case "$a" in *.worktrees/*) exit 1 ;; esac; done\nexec %s "$@"\n' "$(command -v rm)" >"$tmp/rmwtbin/rm"
+chmod +x "$tmp/rmwtbin/rm"
+out=$(PATH="$tmp/gitbin:$tmp/rmwtbin:$PATH" GIT_STUB_FAIL=remove mw NAME=stuck 2>&1); rc=$?
 check "the removal of a half-made worktree fails: exit 1, a message with the path, the worktree and the marker stay" \
   '[ $rc -ne 0 ] && [[ $out == *"scripts/worktree: the removal of the half-made worktree .worktrees/stuck failed."* ]] && [[ $out != *WORKTREE=* ]] && [ -d "$repo/.worktrees/stuck" ] && [ -f "$making/stuck" ]'
 out=$(mw NAME=stuck 2>&1); rc=$?
@@ -1397,10 +1398,7 @@ check "the removal of a half-made worktree fails: the next run removes it and ma
   '[ $rc -eq 0 ] && [[ $out == *"WARN: worktree: .worktrees/stuck is half-made (a make was cut); removing it and making it again."* ]] && [[ $out != *"no change"* ]] && [ ! -e "$making/stuck" ]'
 
 # The undo cannot remove the worktree: the worktree keeps its marker, so the next run removes it.
-# git worktree remove fails, and an rm on PATH fails on a path in .worktrees/.
-mkdir -p "$tmp/rmwtbin"
-printf '#!/bin/sh\nfor a; do case "$a" in *.worktrees/*) exit 1 ;; esac; done\nexec %s "$@"\n' "$(command -v rm)" >"$tmp/rmwtbin/rm"
-chmod +x "$tmp/rmwtbin/rm"
+# git worktree remove fails, and an rm on PATH fails on a path in .worktrees/ (rmwtbin).
 out=$(PATH="$tmp/gitbin:$tmp/rmwtbin:$tmp/failbin:$PATH" GIT_STUB_FAIL=remove WORKTREE_SKIP_INSTALL= mw NAME=keepmark 2>&1); rc=$?
 check "a failed install and an undo that cannot remove the worktree: the worktree and its marker stay" \
   '[ $rc -ne 0 ] && [[ $out == *"WARN: .worktrees/keepmark is not removed"* ]] && [ -d "$repo/.worktrees/keepmark" ] && [ -f "$making/keepmark" ]'
