@@ -3,6 +3,7 @@
 //   pnpm --filter @watchtower/runner eval:handoff run      asks Jev about cases.jsonl, writes out/results.jsonl
 //   pnpm --filter @watchtower/runner eval:handoff report   prints the report of out/results.jsonl again
 //
+// cases.jsonl is not in the repo: the cases come with WT-846. Until then, run stops: it has no case file.
 // run reads JEV_API_TOKEN. Both print, for each threshold of each axis, the count of cases that get the cheap
 // value, the misses and the waste, and the pick of each axis. outputProofThreshold and lightReviewThreshold in the
 // settings of a team are the pick from this report (ADR 0036). The report gives the values of DEFAULT_TEAM_SETTINGS.
@@ -17,6 +18,7 @@ import { type Case, heldCase, parseResults, readCases, report, reportTable, type
 const HERE = dirname(fileURLToPath(import.meta.url));
 const OUT = join(HERE, "out");
 const RESULTS = join(OUT, "results.jsonl");
+const CASES = join(HERE, "cases.jsonl");
 
 // One call for each case, one after the other, with the state that a run sends: the issue and the branch files, with
 // the test files of the default testPaths marked.
@@ -49,12 +51,13 @@ function print(results: Result[]) {
   console.log(`The default outputProofThreshold is ${outputProofThreshold}. The default lightReviewThreshold is ${lightReviewThreshold}.`);
 }
 
-async function main(command: string | undefined) {
+export async function main(command: string | undefined, cases = CASES) {
   if (command === "run") {
+    if (!existsSync(cases)) throw new Error("No case file: the cases come with WT-846.");
     const token = process.env.JEV_API_TOKEN;
     if (!token) throw new Error("JEV_API_TOKEN is not set.");
     const jev = createJev(token, { env: process.env, log: (m) => process.stderr.write(`${m}\n`) });
-    const results = await askCases(jev, readCases(join(HERE, "cases.jsonl")));
+    const results = await askCases(jev, readCases(cases));
     mkdirSync(OUT, { recursive: true });
     writeFileSync(RESULTS, results.map((r) => JSON.stringify(r)).join("\n") + "\n");
     print(results);

@@ -31,6 +31,9 @@ pnpm --filter @watchtower/runner eval:handoff run      # asks Jev about cases.js
 pnpm --filter @watchtower/runner eval:handoff report   # prints the report of out/results.jsonl again
 ```
 
+`cases.jsonl` is not in the repo: the cases come with WT-846. Until then, `run` stops with
+"No case file: the cases come with WT-846."
+
 `run` reads `JEV_API_TOKEN`. It sends each case to Jev with the request of a run: the title, the
 description and the files go through `JevPort.handoff` and the filter of ADR 0015. A failed call
 writes a line on stderr, and its case is not in the counts. `out/` is not in git.

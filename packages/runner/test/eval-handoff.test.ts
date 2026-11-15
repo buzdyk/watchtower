@@ -1,10 +1,11 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { HandoffProof } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
 import { type Case, heldCase, LabelReview, parseResults, readCases, report, reportTable, type Result, THRESHOLDS } from "../eval/handoff/cases.ts";
-import { askCases } from "../eval/handoff/run.ts";
+import { askCases, main } from "../eval/handoff/run.ts";
 import handoff from "../src/jev-handoff.json" with { type: "json" };
 
 // Two cases in the form of the case file. The case file of WT-916 and later comes with WT-846.
@@ -42,6 +43,12 @@ describe("the cases of the handoff question", () => {
     expect(Object.keys(handoff.questions.proof.criteria)).toEqual(HandoffProof.options);
     expect(Object.keys(handoff.questions.review.criteria)).toEqual(LabelReview.options);
     expect(handoff.safe).toEqual(["shots", "full"]);
+  });
+
+  it("names no case file that is not in the repo, and run stops with a clear message when it has no case file", async () => {
+    const named = (handoff as { cases?: string }).cases;
+    if (named !== undefined) expect(existsSync(join(dirname(fileURLToPath(import.meta.url)), "..", named))).toBe(true);
+    await expect(main("run", join(tmpdir(), "no-such-dir", "cases.jsonl"))).rejects.toThrow("No case file: the cases come with WT-846.");
   });
 
   const result = (id: string, proof: HandoffProof, review: LabelReview, pOutput: number | null, pLight: number | null, held = false): Result => ({

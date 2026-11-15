@@ -1,7 +1,6 @@
 {
   "decision": "handoff",
   "variant": "v2",
-  "cases": "eval/handoff/cases.jsonl",
   "context": "You read the pull requests of Watch Tower, an agent layer over a monorepo. A handoff run gets a pull request ready for a person to merge: agents review it, fix it and prove that it works. The process of the run has two parts. The proof shows that the change works: screenshots of the web app, or commands and their output. The review finds the defects: a light review is one reviewer, a full review is several reviewers over slices of the change, with a second pass over the fixes. Judge only the issue of the pull request and the list of the files that it changes, with the count of added and removed lines of each file. The totals give the lines of the code files and the lines of the test files apart, and the line of each test file starts with test. The size of a change is its code lines: the tests of a change do not make it large.",
   "questions": {
     "proof": {
