@@ -56,7 +56,8 @@ export function createWakeupActions({
   const sentReplies = new Map<string, Set<string>>();
   // The replies whose resolve went in a send, by wakeup, as sentReplies.
   const resolvedReplies = new Map<string, Set<string>>();
-  // Wakeup ID to the time of the first failed try to file its extraction.
+  // Wakeup ID to the start of the give-up window of its filing: the first failed try, or the first failed try
+  // after the clock stepped back.
   const fileFailures = new Map<string, number>();
 
   // Files the extraction to Linear: a new issue, with no model call. No run resumes. The issue is in
@@ -80,7 +81,7 @@ export function createWakeupActions({
     fileFailures.delete(wakeup.id);
   }
 
-  // The next poll tries again. When fileGiveUpMs has passed since the first failed try, or on a
+  // The next poll tries again. When fileGiveUpMs has passed since the start of the window, or on a
   // lasting error, the API gets the error and ends the filing: the user can then file the extraction
   // again or drop it. When the report fails, the next poll tries the filing and the report again.
   async function fileFailed(wakeup: Wakeup, err: unknown): Promise<void> {
