@@ -445,6 +445,30 @@ describe("the editor", () => {
     expect(within(bar).getByRole("button", { name: "Save" })).toBeInTheDocument();
   });
 
+  // The width of the screen: a wide screen matches the media query of the two columns of the editor, the same query
+  // as in styles.css.
+  const screen = (wide: boolean) => {
+    const real = window.matchMedia;
+    vi.spyOn(window, "matchMedia").mockImplementation((query) => ({ ...real(query), matches: wide && query === "(min-width: 900px)" }));
+  };
+
+  it.for([
+    ["a narrow screen", false, 1],
+    ["a wide screen", true, 0],
+  ] as const)("a pick of a file on %s scrolls the page to the open file only when the editor has one column", async ([, wide, count], { signal }) => {
+    const user = setupUser(signal);
+    screen(wide);
+    const scrolled = vi.spyOn(Element.prototype, "scrollIntoView");
+    const v = view(wt(), "/settings/bundles/wt/edit");
+    await editor(v);
+    await user.click(fileButton(v, "scripts/prose-lint"));
+    expect(scrolled).toHaveBeenCalledTimes(count);
+    if (count) {
+      expect(scrolled.mock.contexts[0]).toHaveClass("bundle-editor-main");
+      expect(scrolled.mock.contexts[0]).toContainElement(main(v).getByRole("textbox", { name: "Path" }));
+    }
+  });
+
   it("Add file puts the focus on the path of the new file, and Remove file puts it on Add file", async ({ signal }) => {
     const user = setupUser(signal);
     const v = view(wt(), "/settings/bundles/wt/edit");

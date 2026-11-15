@@ -47,6 +47,9 @@ type Draft = BundleFile & { key: number };
 
 const LEAVE = "Leave the page? Your edits are not saved.";
 
+// The media query of the two columns of the editor: the same as the rule of .bundle-editor in styles.css.
+const TWO_COLUMNS = "(min-width: 900px)";
+
 // What the user moved the base to after a 409: number, and the paths whose change in that version the edits replace.
 type Rebased = { number: number; kept: string[] };
 
@@ -64,6 +67,7 @@ function Editor({ name, start: first }: { name: string; start: Start }) {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const addRef = useRef<HTMLButtonElement>(null);
+  const mainRef = useRef<HTMLDivElement>(null);
   // The key of the file that Add file made, so that its path gets the focus.
   const added = useRef<number | null>(null);
   // The number of the version that is current after a save got 409 for its base.
@@ -88,6 +92,12 @@ function Editor({ name, start: first }: { name: string; start: Start }) {
   const select = (key: number | null) => {
     added.current = null;
     setSelected(key);
+  };
+  // A pick in the file list. In one column the open file is below the file list and the changes, out of the screen
+  // on a phone: the page scrolls to it. In two columns it is beside the file list.
+  const pick = (key: number) => {
+    select(key);
+    if (!window.matchMedia(TWO_COLUMNS).matches) mainRef.current?.scrollIntoView({ block: "start" });
   };
   const add = () => {
     const key = nextKey.current++;
@@ -159,7 +169,7 @@ function Editor({ name, start: first }: { name: string; start: Start }) {
             <ul className="stack" aria-label="Files">
               {files.map((f, i) => (
                 <li key={f.key} className="row bundle-file-row">
-                  <button type="button" className="link-button mono" aria-pressed={f.key === selected} onClick={() => select(f.key)}>
+                  <button type="button" className="link-button mono" aria-pressed={f.key === selected} onClick={() => pick(f.key)}>
                     {f.path || "(no path)"}
                   </button>
                   {f.executable && <span className="badge">executable</span>}
@@ -195,7 +205,7 @@ function Editor({ name, start: first }: { name: string; start: Start }) {
             )}
           </section>
         </div>
-        <div className="bundle-editor-main">
+        <div ref={mainRef} className="bundle-editor-main">
           {open ? (
             <FileFields
               key={open.key}
