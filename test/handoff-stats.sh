@@ -401,7 +401,7 @@ contract_bad() {
   ' "$tmp/shapes.json" 2>&1)
 }
 bad=$(contract_bad)
-check "each shape and outcome of the fixture is a StoredHandoffShape and a HandoffOutcome of the contract" '[ "$bad" = none ]'
+check "each shape of the fixture, with maxRounds 2 when it has no maxRounds key, parses as a shape of the contract, and each outcome as a StoredHandoffOutcome" '[ "$bad" = none ]'
 
 out=$(scripts/handoff-stats --since 2026-11-03 2>&1)
 rc=$?
