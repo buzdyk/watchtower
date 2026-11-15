@@ -415,7 +415,6 @@ describe("the editor", () => {
     await user.click(fileButton(v, "scripts/prose-lint"));
     const content = main(v).getByRole("textbox", { name: "Content" });
     expect(content).toHaveValue("#!/bin/sh\necho lint\n");
-    // The list and the fields are the two columns of the editor; the note and Save are in the bar under them.
     const columns = files.closest(".bundle-editor")!.children;
     expect(columns[0]).toContainElement(files);
     expect(columns[1]).toContainElement(content);

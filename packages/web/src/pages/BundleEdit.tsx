@@ -149,8 +149,7 @@ function Editor({ name, start: first }: { name: string; start: Start }) {
         <span>{start.base === null ? "No version yet" : `Based on v${start.base}`}</span>
         {start.note && <span>{start.note}</span>}
       </p>
-      {/* The files and the changes at the left, the fields of the open file at the right: a long file does not push the
-          list down. The note and Save are in a bar at the bottom of the screen, under the messages of a save. */}
+      {/* The open file is beside the list, so that a long file does not push the list down. */}
       <div className="bundle-editor">
         <div className="bundle-editor-side">
           <section aria-labelledby={`${id}-files`}>

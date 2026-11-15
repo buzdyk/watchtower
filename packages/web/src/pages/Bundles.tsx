@@ -51,7 +51,6 @@ export function BundlesPage() {
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
-// View goes to the current version, Edit to the editor, and Diff to the diff from the version before the current one.
 function BundleCard({ bundle }: { bundle: Bundle }) {
   const { name, current, files, teams } = bundle;
   const id = useId();
@@ -90,9 +89,8 @@ function BundleCard({ bundle }: { bundle: Bundle }) {
   );
 }
 
-// The bundle of each team, in one table: this is the one place to set it. Set sends PUT /teams/:team/bundle. The
-// teams are the teams of GET /runners (ADR 0033), then each other team that a bundle has, so that the page still
-// shows a team whose runner has no report.
+// The bundle of each team. Set sends PUT /teams/:team/bundle. The teams are the teams of GET /runners (ADR 0033), then
+// each other team that a bundle has, so that the page still shows a team whose runner has no report.
 function TeamBundles({ bundles, onMoved }: { bundles: Bundle[]; onMoved: (bundle: Bundle) => void }) {
   const runners = useTeams();
   const failed = useTeamsFailed();
