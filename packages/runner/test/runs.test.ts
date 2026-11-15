@@ -3820,14 +3820,20 @@ describe("handoff runs that the runner queues", () => {
     expect(ends[0]).toContain("the api stored the end, and the reply is not readable");
   });
 
-  it("queue a handoff run when the done of the merge run throws UnreadableRunError and a done handoff run comes later in the list: the place of the merge run is not known (WT-840)", async () => {
+  it("queue a handoff run when the done of the merge run throws UnreadableRunError and a done handoff run comes after a done merge run in the list: the place of the merge run is not known (WT-840)", async () => {
     const { fake, runner, runUpdates, github } = setup({ queue: [mergeRun()], found: issue({ status: "In Review" }) });
     // The merge run is in unreadable. The done handoff run has a later createdAt, but it ended before the merge run.
+    // run3 is an older done merge run before the handoff run: when the runner takes it as the last done merge run, the
+    // handoff run counts, and no handoff run is queued.
     const unreadable = () => unreadableRun(unparsable({ id: "run2", kind: "merge", prUrl: null, createdAt: later, updatedAt: later }));
     const lastly = new Date(Date.parse(later) + 60_000).toISOString();
     readWith(
       fake,
-      [run({ kind: "dev", status: "done", prUrl }), run({ id: "run4", kind: "handoff", status: "done", createdAt: lastly, updatedAt: lastly })],
+      [
+        run({ kind: "dev", status: "done", prUrl }),
+        mergeEnded({ id: "run3" }),
+        run({ id: "run4", kind: "handoff", status: "done", createdAt: lastly, updatedAt: lastly }),
+      ],
       [unreadable()],
     );
     github.prState.mockResolvedValue({ state: "OPEN", mergedAt: null, base: "main" });
