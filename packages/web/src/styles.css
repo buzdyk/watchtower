@@ -2406,6 +2406,10 @@ a.secondary {
   font-size: var(--text-sm);
 }
 
+.bundle-skill {
+  white-space: nowrap;
+}
+
 .bundle-teams {
   border-collapse: collapse;
   font-size: var(--text-sm);

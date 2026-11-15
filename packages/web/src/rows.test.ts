@@ -222,6 +222,10 @@ describe("the bundle pages", () => {
     expect(css).toMatch(/@media \(max-width: 767px\)\s*\{\s*\.bundle-editor-main\s*\{[^}]*scroll-margin-top:\s*4\.5rem/);
   });
 
+  it("a name of a skill on a bundle card does not wrap at its hyphen", () => {
+    expect(valueOf(".bundle-skill", "white-space")).toBe("nowrap");
+  });
+
   it("a link that is the primary action has the look of a primary button", () => {
     expect(css).toMatch(/button\.primary,\s*a\.primary\s*\{/);
   });

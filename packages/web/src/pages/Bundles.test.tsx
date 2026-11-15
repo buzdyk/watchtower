@@ -62,6 +62,9 @@ describe("bundles page", () => {
     expect(cards[0]).toHaveAccessibleName("light");
     expect(cards[0]).toHaveTextContent(/^lightNo version yetNo teamView/);
     expect(cards[1]).toHaveTextContent(/^wtv2.*3 filesTeams: NS, WTSkills: adr, grill-prShorter grill/);
+    // Each name of a skill is its own element, so that a line breaks only between two names.
+    const skills = cards[1]!.querySelector(".bundle-skills")!;
+    expect([...skills.querySelectorAll(".bundle-skill")].map((s) => s.textContent)).toEqual(["adr", "grill-pr"]);
     expect(within(cards[1]!).getByRole("time")).toHaveAttribute("dateTime", v2.createdAt);
   });
 

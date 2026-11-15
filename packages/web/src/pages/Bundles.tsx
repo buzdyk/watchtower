@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, Fragment, useEffect, useId, useRef, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router";
 import { ApiRequestError, type Bundle, BundleName, type Team } from "@watchtower/contract";
 import { bundlePath, diffPath, editPath, versionPath } from "../bundles.ts";
@@ -71,7 +71,25 @@ function BundleCard({ bundle }: { bundle: Bundle }) {
         )}
         <span>{teams.length > 0 ? `Teams: ${teams.join(", ")}` : "No team"}</span>
       </p>
-      {current && <p className="bundle-skills">{skills.length > 0 ? `Skills: ${skills.join(", ")}` : "No skill"}</p>}
+      {/* Each name of a skill is in a span that does not wrap, so a line breaks only between two names, not at a
+          hyphen in a name. */}
+      {current && (
+        <p className="bundle-skills">
+          {skills.length > 0 ? (
+            <>
+              Skills:{" "}
+              {skills.map((skill, i) => (
+                <Fragment key={skill}>
+                  {i > 0 && ", "}
+                  <span className="bundle-skill">{skill}</span>
+                </Fragment>
+              ))}
+            </>
+          ) : (
+            "No skill"
+          )}
+        </p>
+      )}
       {current?.note && <p className="bundle-note">{current.note}</p>}
       <p className="actions">
         <Link className="secondary" to={current ? versionPath(name, current.number) : bundlePath(name)}>
