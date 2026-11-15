@@ -8,6 +8,8 @@ import { TURN_REASONS } from "./feed.ts";
 import { runUsageSums, toUsage } from "./usage.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+// The earliest default from. The store does not take a time before the year 1.
+const EARLIEST = Date.parse("0001-01-01T00:00:00.000Z");
 
 // The end of a run: its statusAt when it is done or failed.
 const endOf = (status: string, statusAt: string) => (status === "done" || status === "failed" ? statusAt : null);
@@ -21,7 +23,7 @@ export function metricsRoutes(db: Api) {
   return new Hono().get("/prs", async (c) => {
     const query = validate(MetricsQuery, c.req.query());
     const to = query.to ?? new Date().toISOString();
-    const from = query.from ?? new Date(Date.parse(to) - METRICS_DEFAULT_DAYS * DAY_MS).toISOString();
+    const from = query.from ?? new Date(Math.max(EARLIEST, Date.parse(to) - METRICS_DEFAULT_DAYS * DAY_MS)).toISOString();
     const merged = await db
       .select({
         watchId: watches.id,

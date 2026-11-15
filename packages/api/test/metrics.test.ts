@@ -201,6 +201,13 @@ describe("GET /metrics/prs", () => {
     expect(pr!.runs.map((r) => r.id)).toEqual([run.id]);
   });
 
+  it("gives 200 for an early to with no from: the default from is not before the year 1", async () => {
+    const { call } = await setup();
+    const early = await call("GET", "/metrics/prs?team=WT&to=0001-01-05T00:00:00.000Z");
+    expect(early.status).toBe(200);
+    expect(early.body).toEqual([]);
+  });
+
   it("gives 400 for from after to, a date that is not valid, or no team", async () => {
     const { call } = await setup();
     const after = await call("GET", "/metrics/prs?team=WT&from=2026-11-15T00:00:00.000Z&to=2026-11-01T00:00:00.000Z");
