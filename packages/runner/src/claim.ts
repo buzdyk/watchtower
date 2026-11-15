@@ -18,7 +18,7 @@ import { contractReader } from "./contract-check.ts";
 import { brief, isStopped, message, unparsed } from "./errors.ts";
 import { failUnfailed as failUnreadable, unreadableSkipper } from "./unreadable.ts";
 import type { GitHubPort, OpenPr } from "./github.ts";
-import type { createHandoffShape } from "./handoff-shape.ts";
+import { type createHandoffShape, mergeScopeSince } from "./handoff-shape.ts";
 import type { RunnerIdentity } from "./identity.ts";
 import type { LinearPort } from "./linear.ts";
 import type { MakeTargets } from "./makefile.ts";
@@ -178,6 +178,20 @@ export function createClaim({
     }
   }
 
+  // The head that the closed round of the last done handoff run covers, when only merge runs ended done after it
+  // (WT-895). A failed read of the rounds logs one line and gives null: the run reviews the whole branch.
+  async function scopeSince(r: Run, watch: { runs: Run[]; prOpenedAt: string | null }, prUrl: string): Promise<string | null> {
+    const match = /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)$/.exec(prUrl);
+    if (!match) return null;
+    try {
+      const rounds = await client.reviews.list({ repo: match[1]!, pr: Number(match[2]) });
+      return mergeScopeSince(watch.runs, rounds, watch.prOpenedAt);
+    } catch (err) {
+      log(`run ${r.id}: the review rounds of ${prUrl}: ${message(err)}. The handoff reviews the whole branch.`);
+      return null;
+    }
+  }
+
   // signal: the stop of the run by the user. It ends the setup step that awaits: the Linear read, the worktree, the
   // fetch or the checkout update. No turn starts, and the work writes no status: the api failed the run.
   async function work(r: Run, stopBeats: () => void, signal: AbortSignal): Promise<void> {
@@ -221,14 +235,24 @@ export function createClaim({
         // The runner picks the shape once (ADR 0031). A run that has its shape keeps it, and Jev gets no second call.
         let shape = r.handoffShape;
         if (!shape) {
-          const input = { fullHandoff: watch.fullHandoff, worktree: cwd, base: `origin/${base}`, title: issue.title, description: issue.description };
+          const since = watch.fullHandoff ? null : await step(scopeSince(r, watch, prUrl));
+          const input = {
+            fullHandoff: watch.fullHandoff,
+            worktree: cwd,
+            base: `origin/${base}`,
+            prBase: base,
+            since,
+            title: issue.title,
+            description: issue.description,
+          };
           const picked = await step(handoffShape(r.id, input, signal));
           // The error names the failed write (ADR 0031). A stop stays as it is, so that the catch below sees it.
           await step(client.runs.update(r.id, { handoffShape: picked, runner })).catch((err: unknown) => {
             if (signal.aborted || isStopped(err)) throw err;
             throw new Error(`the write of the handoff shape failed: ${message(err)}`);
           });
-          log(`run ${r.id}: the handoff shape is ${picked.proof} (${picked.proofReason}) and ${picked.review} (${picked.reviewReason})`);
+          const scope = picked.mergeScope ? `, scope merge since ${picked.mergeScope.since.slice(0, 7)} with ${picked.mergeScope.commits.length} commits` : "";
+          log(`run ${r.id}: the handoff shape is ${picked.proof} (${picked.proofReason}) and ${picked.review} (${picked.reviewReason})${scope}`);
           shape = picked;
         }
         // The shape gives the steps of the first message, and the turn gives the skills and the lines of the shape. The

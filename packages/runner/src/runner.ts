@@ -390,7 +390,12 @@ export function createRunner({
     targets: worktrees.targets,
     watchPr: agentTurn.watchPr,
     mergeBaseError: agentTurn.mergeBaseError,
-    handoffShape: teamHandoffShape({ jev, settings: settings.current, log }),
+    handoffShape: teamHandoffShape({
+      jev,
+      settings: settings.current,
+      ownCommits: ({ worktree, from, base }) => github.ownCommits({ cwd: worktree, from, to: "HEAD", base }),
+      log,
+    }),
     beat: turns.beat,
     startRun: turns.startRun,
     now,

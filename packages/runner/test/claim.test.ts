@@ -1,7 +1,7 @@
 import type { TeamClient } from "../src/team.ts";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { ApiRequestError, type Client, DRAIN_MS, type RunnerDrain, type HandoffShape, RUN_IS_STOPPED, RUN_TURN_OF_OTHER_RUNNER, type Run, UnreadableBodyError, UnreadableRunError, type WatchWithRuns } from "@watchtower/contract";
+import { ApiRequestError, type Client, DRAIN_MS, type RunnerDrain, type HandoffShape, type Review, RUN_IS_STOPPED, RUN_TURN_OF_OTHER_RUNNER, type Run, UnreadableBodyError, UnreadableRunError, type WatchWithRuns } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { CONTRACT_STOP, createClaim } from "../src/claim.ts";
 import type { RunnerIdentity } from "../src/identity.ts";
@@ -12,7 +12,7 @@ import type { JevPort } from "../src/jev.ts";
 import type { LinearPort } from "../src/linear.ts";
 import type { createOrder } from "../src/order.ts";
 import { createSlots } from "../src/slots.ts";
-import { claimReport, fakeGitHub, fakeLinear, run, settled, STACK_TARGETS, wakeup, watchWithRuns } from "./fakes.ts";
+import { claimReport, fakeGitHub, fakeLinear, review, run, settled, STACK_TARGETS, wakeup, watchWithRuns } from "./fakes.ts";
 
 const T0 = Date.parse("2026-10-28T10:00:00.000Z");
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -22,9 +22,9 @@ function unreadableRun(runId: string | null): UnreadableRunError {
   return new UnreadableRunError(runId, { id: runId, kind: "scoping" }, parsed.error!);
 }
 
-const SHAPE: HandoffShape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.85, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] };
+const SHAPE: HandoffShape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.85, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [], mergeScope: null };
 // The shape of a watch with fullHandoff (ADR 0031 rule 1).
-const USER_SHAPE: HandoffShape = { proof: "shots", proofReason: "user", review: "full", reviewReason: "user", model: null, pOutput: null, pLight: null, outputThreshold: null, lightThreshold: null, skimMaxLines: null, reviewPaths: null };
+const USER_SHAPE: HandoffShape = { proof: "shots", proofReason: "user", review: "full", reviewReason: "user", model: null, pOutput: null, pLight: null, outputThreshold: null, lightThreshold: null, skimMaxLines: null, reviewPaths: null, mergeScope: null };
 
 type PickShape = ReturnType<typeof createHandoffShape>;
 
@@ -51,9 +51,16 @@ function claimOf({
   lease = { gone: false },
   identity = undefined as RunnerIdentity | undefined,
   github = fakeGitHub(),
+  rounds = [] as Review[] | Error,
 } = {}) {
   const client = {
     watches: { get: vi.fn(async () => watch) },
+    reviews: {
+      list: vi.fn(async (_params?: { repo?: string; pr?: number }): Promise<Review[]> => {
+        if (rounds instanceof Error) throw rounds;
+        return rounds;
+      }),
+    },
     health: vi.fn(async () => ({ contract: CONTRACT_VERSION })),
     runner: {
       report: vi.fn(async () => {}),
@@ -579,7 +586,15 @@ describe("createClaim", () => {
       const { client, startRun, handoffShape, lines } = await claimRun(claimed, watchWithRuns({ fullHandoff: true }), async () => USER_SHAPE);
       expect(handoffShape).toHaveBeenCalledWith(
         claimed.id,
-        { fullHandoff: true, worktree: "/repo/.worktrees/wt-12", base: "origin/main", title: "Store the runs", description: "Keep each run in SQLite." },
+        {
+          fullHandoff: true,
+          worktree: "/repo/.worktrees/wt-12",
+          base: "origin/main",
+          prBase: "main",
+          since: null,
+          title: "Store the runs",
+          description: "Keep each run in SQLite.",
+        },
         expect.any(AbortSignal),
       );
       expect(client.runs.update).toHaveBeenCalledWith(claimed.id, { handoffShape: USER_SHAPE, runner: RUNNER });
@@ -643,6 +658,74 @@ describe("createClaim", () => {
       expect(input.prompt).toContain(BLOCKS.skimReview.replaceAll("{{pr}}", "9"));
       expect(input.prompt).not.toContain(BLOCKS.lightReview.replaceAll("{{pr}}", "9"));
       expect(input.prompt).not.toContain(BLOCKS.fullReview.replaceAll("{{pr}}", "9"));
+    });
+
+    // The scope merge (WT-895): the claim finds since from the runs of the watch and the closed round of the PR.
+    describe("the merge scope", () => {
+      const SINCE = "a".repeat(40);
+      const OWN = ["b".repeat(40), "c".repeat(40)];
+      const closed = (reviewerRunId: string): Review => ({ ...review(), reviewerRunId, coversSha: SINCE, findings: [] });
+      const afterMerge = () =>
+        watchWithRuns({
+          runs: [
+            run({ id: "dev1", kind: "dev", status: "done" }),
+            run({ id: "h1", kind: "handoff", status: "done" }),
+            run({ id: "m1", kind: "merge", status: "done" }),
+          ],
+        });
+      const claimScoped = (over: { rounds?: Review[] | Error; watch?: WatchWithRuns; pick?: PickShape } = {}) => {
+        const claimed = run({ id: "h2", kind: "handoff", handoffShape: null });
+        const out = claimOf({ claims: [claimed], watch: over.watch ?? afterMerge(), rounds: over.rounds ?? [closed("h1")], ...(over.pick ? { pick: over.pick } : {}) });
+        return { claimed, out };
+      };
+      const start = async (out: ReturnType<typeof claimOf>) => {
+        await out.claim.claim();
+        await Promise.all(out.slots.claimTasks());
+        await settled();
+      };
+
+      it("passes the head of the closed round of the last done handoff run, after a done merge run, and the base branch", async () => {
+        const { claimed, out } = claimScoped();
+        await start(out);
+        expect(out.client.reviews.list).toHaveBeenCalledWith({ repo: "buzdyk/watchtower", pr: 9 });
+        expect(out.handoffShape).toHaveBeenCalledWith(claimed.id, expect.objectContaining({ since: SINCE, prBase: "main", base: "origin/main" }), expect.any(AbortSignal));
+      });
+
+      it("passes no since for a watch with fullHandoff, and reads no round", async () => {
+        const { claimed, out } = claimScoped({ watch: { ...afterMerge(), fullHandoff: true } });
+        await start(out);
+        expect(out.client.reviews.list).not.toHaveBeenCalled();
+        expect(out.handoffShape).toHaveBeenCalledWith(claimed.id, expect.objectContaining({ since: null }), expect.any(AbortSignal));
+      });
+
+      it("a failed read of the rounds: one log line, and no since", async () => {
+        const { claimed, out } = claimScoped({ rounds: new Error("HTTP 503") });
+        await start(out);
+        expect(out.handoffShape).toHaveBeenCalledWith(claimed.id, expect.objectContaining({ since: null }), expect.any(AbortSignal));
+        expect(out.lines).toContain(`run ${claimed.id}: the review rounds of https://github.com/buzdyk/watchtower/pull/9: HTTP 503. The handoff reviews the whole branch.`);
+        expect(out.startRun).toHaveBeenCalled();
+      });
+
+      it("starts the run with the scope blocks of the picked scope, and logs the scope", async () => {
+        const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.9 })) } satisfies JevPort;
+        const ownCommits = vi.fn(async () => OWN.toReversed());
+        const deltaCounts = vi.fn(async () => [{ path: "packages/runner/src/claim.ts", added: 60, removed: 1 }]);
+        const lineCounts = vi.fn(async () => ({ files: [], paths: [] }));
+        const pick = createHandoffShape({ jev, reviewPaths: () => [], thresholds: () => ({ output: 0.8, light: 0.8, skimMaxLines: 50 }), lineCounts, ownCommits, deltaCounts, log: () => {} });
+        const { claimed, out } = claimScoped({ pick });
+        await start(out);
+        expect(ownCommits).toHaveBeenCalledWith({ worktree: "/repo/.worktrees/wt-12", from: SINCE, base: "main" });
+        expect(deltaCounts).toHaveBeenCalledWith("/repo/.worktrees/wt-12", OWN);
+        expect(lineCounts).not.toHaveBeenCalled();
+        const stored = out.client.runs.update.mock.calls.find(([, patch]) => "handoffShape" in patch)![1].handoffShape as HandoffShape;
+        expect(stored).toMatchObject({ proof: "output", review: "light", mergeScope: { since: SINCE, commits: OWN } });
+        const [, input] = out.startRun.mock.calls[0]! as unknown as [Run, { prompt: string }];
+        expect(input.prompt).toContain(`proof output, review light, scope the merge since ${SINCE}`);
+        expect(input.prompt).toContain(`- ${OWN[0]}\n- ${OWN[1]}`);
+        expect(input.prompt).toContain("## Scope of steps 1 to 3: the merge");
+        expect(input.prompt).toContain("## Scope of step 5: the merge");
+        expect(out.lines).toContain(`run ${claimed.id}: the handoff shape is output (jev) and light (jev), scope merge since aaaaaaa with 2 commits`);
+      });
     });
 
     it("keeps the shape that a run stored: no second pick and no second write", async () => {

@@ -5,7 +5,8 @@
 // shape, for example the runs from before the shapes. A handoff run is in the window when the runner claimed it
 // and it was created at or after --since. Only a handoff run that ended (done or failed) and whose agent started (it
 // has an sdkSessionId) counts. A note under the table gives the count of the others. An answer run counts only when
-// its agent started. Columns:
+// its agent started. A run with a merge scope (WT-895) reviewed only the delta after merge runs: it gets its own row,
+// the shape with +merge, for example output/skim+merge, so that the rows of the shapes stay on whole branches. Columns:
 //
 //   handoffs   the count of handoff runs that ended and whose agent started.
 //   hours/h    the run hours for each handoff with activity: the time between the activities of the run,
@@ -28,7 +29,8 @@
 //
 // With --buckets, two more tables calibrate the thresholds of ADR 0031. Each counted handoff run goes in a bucket of
 // 0.05 by its pLight, and again by its pOutput: 0.80-0.85 holds 0.80 and up to but not 0.85, and 0.95-1.00 holds 1. A
-// run with a null probability (the reasons user and no-jev) or with no shape is in no bucket: a note gives the count.
+// run with a null probability (the reasons user, no-jev and merge) or with no shape is in no bucket: a note gives the
+// count. A run with a merge scope goes in a bucket of its own, for example 0.90-0.95+merge.
 // Columns of the pLight table:
 //
 //   full       the runs with a full review and an outcome. A run with no outcome counts only in no-outcome.
@@ -54,7 +56,8 @@
 //
 // With --buckets, two more tables show what gives the full review (WT-845). The review reasons table gives the count
 // of the counted handoff runs for each reviewReason of their shape, in name order: review-path is rule 4, which reads
-// the full review paths, and hold-path is rule 4 of a shape from before WT-845, which read the merge hold paths. The
+// the full review paths, and hold-path is rule 4 of a shape from before WT-845, which read the merge hold paths. A run
+// with a merge scope counts in a row of its own, for example jev+merge. The reason merge has a merge scope always. The
 // review paths table gives, for each path in the reviewPaths of a shape, the count of the runs that it matched, the
 // most first. A run can match more than one path.
 //
@@ -91,7 +94,7 @@
 //              a revert counts on the merged handoff only, not on an earlier handoff on the same PR.
 //
 // The size bands: ≤skim, at most the skimMaxLines of the shape (only a shape with a size limit), ≤200, ≤500 and >500
-// changed lines, and unknown: the run is not on a merged PR (a handoff of the watch on its last PR, before the merge),
+// changed lines, merge: a run with a merge scope, which reviewed only the delta, not the PR; and unknown: the run is not on a merged PR (a handoff of the watch on its last PR, before the merge),
 // the PR is not of the repo of origin, or its merge commit is not in git log origin/main. Each handoff on a merged PR
 // gets its band, not only the merged handoff. The names of the repo compare in lower case, as in GitHub. The script
 // does no fetch: run git fetch origin main first. A note gives the count of the runs on a merged PR with an unknown
@@ -218,8 +221,12 @@ function activeMs(activities) {
   return { ms, longGap };
 }
 
-// "none" for a run with no shape. An api from before the shapes gives no handoffShape field.
-const shapeOf = (run) => (run.handoffShape ? `${run.handoffShape.proof}/${run.handoffShape.review}` : "none");
+// A run with a merge scope (WT-895). An api from before WT-895 gives no mergeScope key.
+const scoped = (run) => Boolean(run.handoffShape?.mergeScope);
+// "none" for a run with no shape. An api from before the shapes gives no handoffShape field. A run with a merge scope
+// gets +merge.
+const shapeOf = (run) =>
+  run.handoffShape ? `${run.handoffShape.proof}/${run.handoffShape.review}${scoped(run) ? "+merge" : ""}` : "none";
 
 // The statuses of a run that ended. The other statuses can still change the counts and the shape.
 const ENDED = new Set(["done", "failed"]);
@@ -292,7 +299,8 @@ for (const [watchId, ofWatch] of byWatch) {
   if (watch.prMergedAt) {
     const mergedAt = time(watch.prMergedAt);
     for (const run of ofWatch) {
-      if (run.handoffShape && onLastPr(run) && time(run.createdAt) < mergedAt) prOf.set(run.id, watch.prUrl);
+      // A run with a merge scope has the band merge: it reads no merge commit.
+      if (run.handoffShape && !scoped(run) && onLastPr(run) && time(run.createdAt) < mergedAt) prOf.set(run.id, watch.prUrl);
     }
     const handoff = handoffBefore(mergedAt);
     if (handoff && counted.has(handoff.id) && onLastPr(handoff)) {
@@ -384,7 +392,7 @@ if (buckets) {
     for (const run of handoffs) {
       const p = run.handoffShape?.[key];
       if (p === null || p === undefined) continue;
-      const bucket = bucketOf(p);
+      const bucket = `${bucketOf(p)}${scoped(run) ? "+merge" : ""}`;
       if (!byBucket.has(bucket)) byBucket.set(bucket, columns.map(() => 0));
       const counts = byBucket.get(bucket);
       columns.forEach(([, test], i) => {
@@ -434,7 +442,15 @@ if (buckets) {
     return [header, ...[...counts.entries()].sort(order).map(([key, count]) => [key, String(count)])];
   };
   const byName = ([a], [b]) => (a < b ? -1 : a > b ? 1 : 0);
-  const reasons = countTable(["reviewReason", "handoffs"], (run) => (run.handoffShape ? [run.handoffShape.reviewReason] : []), byName);
+  const reasons = countTable(
+    ["reviewReason", "handoffs"],
+    (run) => {
+      const reason = run.handoffShape?.reviewReason;
+      if (!reason) return [];
+      return [reason !== "merge" && scoped(run) ? `${reason}+merge` : reason];
+    },
+    byName,
+  );
   const paths = countTable(["reviewPath", "handoffs"], (run) => run.handoffShape?.reviewPaths ?? [], (a, b) => b[1] - a[1] || byName(a, b));
   for (const [title, lines] of [
     ["Review reasons: what picked the review", reasons],
@@ -537,6 +553,7 @@ if (shapes) {
   // The size band of a run: its merged PR, by its changed lines. Each handoff on the PR gets the band, not only the
   // merged handoff. The skim band applies only to a shape with a size limit.
   const bandOf = (run) => {
+    if (scoped(run)) return "merge";
     const changed = changedLines(prNumber(prOf.get(run.id)));
     if (changed === null) return "unknown";
     const { lines, binary } = changed;
@@ -638,7 +655,7 @@ if (shapes) {
     noAnswer += (findingsOf.get(run.id) ?? []).filter((f) => triageOf(f) === null).length;
   }
   const byShape = shapeTable(shapeOf, (a, b) => (a === "none" ? -1 : b === "none" ? 1 : a < b ? -1 : a > b ? 1 : 0));
-  const BANDS = ["≤skim", "≤200", "≤500", ">500", "unknown"];
+  const BANDS = ["≤skim", "≤200", "≤500", ">500", "merge", "unknown"];
   const REVIEWS = ["full", "light", "skim"];
   const rank = (key) => {
     const [band, review] = key.split("/");

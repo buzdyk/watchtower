@@ -53,6 +53,7 @@ describe("handoff shape", () => {
     lightThreshold: null,
     skimMaxLines: null,
     reviewPaths: null,
+    mergeScope: null,
     ...overrides,
   });
   const handoff = (handoffShape: HandoffShape | null) => card(run({ kind: "handoff", issue: "WT-1", handoffShape }));
@@ -101,6 +102,15 @@ describe("handoff shape", () => {
       reason: "size",
       shape: shape({ ...jev, proof: "output", proofReason: "jev", review: "skim", reviewReason: "size" }),
       text: ["Proof output, Jev was sure, 91% that output proof is enough", "Review skim, small PR, at most 50 lines, 42% that light review is enough"],
+    },
+    {
+      reason: "merge",
+      shape: shape({ proof: "output", proofReason: "merge", review: "skim", reviewReason: "merge", mergeScope: { since: "a".repeat(40), commits: [] } }),
+      text: [
+        "Proof output, only clean merges of the base since the last handoff",
+        "Review skim, only clean merges of the base since the last handoff",
+        "Scope merge since aaaaaaa, no own commit",
+      ],
     },
   ];
 
@@ -187,6 +197,18 @@ describe("handoff shape", () => {
   it("limits a jev-unsure axis under a threshold of less than 1% to 0%, not less", () => {
     const row = handoff(shape({ ...jev, proofReason: "jev-unsure", pOutput: 0.002, outputThreshold: 0.004, reviewReason: "jev-unsure" }));
     expect(row).toHaveTextContent("Proof shots, Jev was not sure, 0% that output proof is enough");
+  });
+
+  it("shows the scope merge and its since with the shape, and no scope for a shape with none", () => {
+    const commits = ["b".repeat(40), "c".repeat(40)];
+    const row = handoff(shape({ ...jev, proof: "output", proofReason: "jev", reviewReason: "jev-unsure", mergeScope: { since: "a".repeat(40), commits } }));
+    expect(row).toHaveTextContent("Review full, Jev was not sure");
+    expect(within(row).getByText(/Scope merge since/)).toHaveTextContent("Scope merge since aaaaaaa, 2 own commits");
+    expect(within(row).getByText(/Scope merge since/)).toHaveAttribute("title", commits.join("\n"));
+    cleanup();
+    expect(handoff(shape({ mergeScope: { since: "a".repeat(40), commits: commits.slice(0, 1) } }))).toHaveTextContent("1 own commit");
+    cleanup();
+    expect(handoff(shape())).not.toHaveTextContent("Scope");
   });
 
   it("shows no shape for a run with handoffShape null", () => {

@@ -22,7 +22,7 @@ const FILES: BranchFile[] = [
   { path: "packages/runner/test/claim.test.ts", added: 40, removed: 0 },
 ];
 const ISSUE = { title: "Runner: the shape", description: "Pick the shape." };
-const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", ...ISSUE };
+const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", prBase: "main", since: null, ...ISSUE };
 
 function setup({
   answer,
@@ -72,6 +72,7 @@ describe("the pick of the shape of a handoff run (the first Contract table of WT
       lightThreshold: null,
       skimMaxLines: null,
       reviewPaths: null,
+      mergeScope: null,
     });
     expect(port.handoff).not.toHaveBeenCalled();
     expect(lineCounts).not.toHaveBeenCalled();
@@ -91,6 +92,7 @@ describe("the pick of the shape of a handoff run (the first Contract table of WT
       lightThreshold: null,
       skimMaxLines: null,
       reviewPaths: null,
+      mergeScope: null,
     });
     expect(lines).toEqual([]);
     expect(lineCounts).not.toHaveBeenCalled();
@@ -166,6 +168,7 @@ describe("the pick of the shape of a handoff run (the first Contract table of WT
       lightThreshold: 0.8,
       skimMaxLines: 50,
       reviewPaths: ["docs/adrs/0031-the-shape.md"],
+      mergeScope: null,
     });
     expect(port.handoff).toHaveBeenCalledOnce();
   });
@@ -186,11 +189,13 @@ describe("the pick of the shape of a handoff run (the first Contract table of WT
       review: "light",
       reviewReason: "jev",
       reviewPaths: [],
+      mergeScope: null,
     });
     expect(await setup({ files, answer: jevAnswer(0.95, 0.5), reviewPaths }).pick("run1", input)).toMatchObject({
       review: "full",
       reviewReason: "jev-unsure",
       reviewPaths: [],
+      mergeScope: null,
     });
     const tools = [...files, { path: "packages/runner/src/tools.ts", added: 1, removed: 0 }];
     expect(await setup({ files: tools, answer: jevAnswer(0.95, 0.99), reviewPaths }).pick("run1", input)).toMatchObject({
@@ -206,6 +211,7 @@ describe("the pick of the shape of a handoff run (the first Contract table of WT
       review: "light",
       reviewReason: "jev",
       reviewPaths: [],
+      mergeScope: null,
     });
   });
 
@@ -255,6 +261,7 @@ describe("the pick of the shape of a handoff run (the first Contract table of WT
       lightThreshold: 0.85,
       skimMaxLines: 50,
       reviewPaths: [],
+      mergeScope: null,
     });
   });
 
@@ -314,6 +321,7 @@ describe("the size rule of the pick of the shape", () => {
         lightThreshold: 0.8,
         skimMaxLines: 50,
         reviewPaths: [],
+        mergeScope: null,
       });
     }
   });
@@ -368,6 +376,7 @@ describe("the size rule of the pick of the shape", () => {
       lightThreshold: 0.9,
       skimMaxLines: 50,
       reviewPaths: [],
+      mergeScope: null,
     });
     expect(await setup({ files: sized(10), answer: jevAnswer(0.59, 0.3), thresholds }).pick("run1", input)).toMatchObject({
       proof: "shots",
@@ -388,6 +397,7 @@ describe("the size rule of the pick of the shape", () => {
       reviewReason: "jev-unsure",
       skimMaxLines: 20,
       reviewPaths: [],
+      mergeScope: null,
     });
     expect(await setup({ files: sized(20), answer: jevAnswer(0.9, 0.5), thresholds }).pick("run1", input)).toEqual({
       ...skim,
@@ -398,6 +408,7 @@ describe("the size rule of the pick of the shape", () => {
       lightThreshold: 0.8,
       skimMaxLines: 20,
       reviewPaths: [],
+      mergeScope: null,
     });
     // 120 is over the default 50: with the default, the same branch gives no skim.
     const wide = () => ({ ...THRESHOLDS, skimMaxLines: 120 });
@@ -472,7 +483,7 @@ describe("the Jev handoff call", () => {
     const jev = createJev("t", { env: { GH_TOKEN: "runner-gh-value" }, log: (m) => logs.push(m), fetch });
     const pick = createHandoffShape({ jev, reviewPaths: () => REVIEW_PATHS, thresholds: () => THRESHOLDS, log: (m) => logs.push(m) });
 
-    const shape = await pick("run1", { fullHandoff: false, worktree: repo(), base: "main", title: "Use runner-gh-value", description: "Spec." });
+    const shape = await pick("run1", { fullHandoff: false, worktree: repo(), base: "main", prBase: "main", since: null, title: "Use runner-gh-value", description: "Spec." });
 
     const body = JSON.parse(String(fetch.mock.calls[0]![1]?.body));
     expect(body.questions).toEqual(handoff.questions);
@@ -527,7 +538,7 @@ describe("the Jev handoff call", () => {
     expect(await branchLineCounts(dir, "stack")).toEqual({ files: [{ path: "feat.ts", added: 1, removed: 0 }], paths: ["feat.ts"] });
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async (_call: { files: BranchFile[] }, _signal?: AbortSignal) => jevAnswer(0.9, 0.9)) } satisfies JevPort;
     const pick = createHandoffShape({ jev, reviewPaths: () => REVIEW_PATHS, thresholds: () => THRESHOLDS, log: () => {} });
-    expect(await pick("run1", { fullHandoff: false, worktree: dir, base: "stack", ...ISSUE })).toMatchObject({ review: "skim", reviewReason: "size" });
+    expect(await pick("run1", { fullHandoff: false, worktree: dir, base: "stack", prBase: "main", since: null, ...ISSUE })).toMatchObject({ review: "skim", reviewReason: "size" });
   });
 
   // With no reflog of stack, git finds no fork point, and the files start at the merge base, the commit of main.
@@ -550,7 +561,7 @@ describe("the Jev handoff call", () => {
     const dir = stackedRepo({ reset: true });
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async (_call: { files: BranchFile[] }, _signal?: AbortSignal) => jevAnswer(0.9, 0.9)) } satisfies JevPort;
     const pick = createHandoffShape({ jev, reviewPaths: () => REVIEW_PATHS, thresholds: () => THRESHOLDS, log: () => {} });
-    expect(await pick("run1", { fullHandoff: false, worktree: dir, base: "stack", ...ISSUE })).toMatchObject({
+    expect(await pick("run1", { fullHandoff: false, worktree: dir, base: "stack", prBase: "main", since: null, ...ISSUE })).toMatchObject({
       review: "full",
       reviewReason: "review-path",
       reviewPaths: ["packages/api/migrations/0001_x.sql"],
@@ -572,7 +583,7 @@ describe("the Jev handoff call", () => {
   it("a non-ASCII path under a full review path gives the full review with the reason review-path", async () => {
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async (_call: { files: BranchFile[] }, _signal?: AbortSignal) => jevAnswer(0.9, 0.9)) } satisfies JevPort;
     const pick = createHandoffShape({ jev, reviewPaths: () => REVIEW_PATHS, thresholds: () => THRESHOLDS, log: () => {} });
-    const shape = await pick("run1", { fullHandoff: false, worktree: repo(), base: "main", ...ISSUE });
+    const shape = await pick("run1", { fullHandoff: false, worktree: repo(), base: "main", prBase: "main", since: null, ...ISSUE });
     expect(shape).toMatchObject({ proof: "output", proofReason: "jev", review: "full", reviewReason: "review-path", reviewPaths: ["docs/adrs/0032-café.md"] });
     expect(jev.handoff.mock.calls[0]![0].files.map((f) => f.path)).toContain("docs/adrs/0032-café.md");
   });
@@ -647,7 +658,7 @@ describe("the branch before the pick (WT-833)", () => {
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => jevAnswer(0.9, 0.5)) } satisfies JevPort;
     return createHandoffShape({ jev, reviewPaths: () => [], thresholds: () => ({ output: 0.8, light: 0.8, skimMaxLines: 50 }), log: () => {} });
   };
-  const pickInput = (worktree: string) => ({ fullHandoff: false, worktree, base: "origin/main", ...ISSUE });
+  const pickInput = (worktree: string) => ({ fullHandoff: false, worktree, base: "origin/main", prBase: "main", since: null, ...ISSUE });
 
   it("before the fast-forward, the counts miss the 300 lines and the pick gives skim", async () => {
     const worktree = behindWorktree();
