@@ -606,8 +606,8 @@ export function createClient(options: ClientOptions) {
     },
     runner: {
       // The runner reports the state of its claim when it starts and when the state changes. The API keeps
-      // only the last report of each team, and stamps the time. A report throws a 409 while another runner holds a
-      // lease that did not expire, and the last report stays.
+      // only the last report of each team, and stamps the time. A report that names its runner throws a 409 while
+      // another runner holds a lease that did not expire, and the last report stays.
       report: (input: s.ReportRunner, { team }: TeamOption) =>
         call("PUT", `/runner${query({ team })}`, s.RunnerState, input),
       get: ({ team, ...options }: RequestOptions & TeamOption) =>
