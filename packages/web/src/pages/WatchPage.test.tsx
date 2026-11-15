@@ -444,8 +444,8 @@ describe("watch messages", () => {
       error: null,
       reportedAt: new Date().toISOString(),
     });
-    // r1 and r3 have a report in the api. The api gives it on r1, and null on r3: a run of another watch on wt-13 is
-    // newer. r2 is on the worktree of r1, and the api gives its report too.
+    // r1 and r2 are on wt-12, and each has a report. The api never gives that, but the page has no check of its own:
+    // it shows both. r3 has no report.
     const r1 = run({ id: "r1", kind: "dev", status: "done", worktree: "wt-12", stack: report("wt-12") });
     const r2 = run({ id: "r2", kind: "review", status: "done", worktree: "wt-12", stack: report("wt-12") });
     const r3 = run({ ...started, id: "r3", kind: "answer", status: "done", worktree: "wt-13", stack: null });
