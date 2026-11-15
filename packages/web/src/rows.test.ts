@@ -112,8 +112,35 @@ describe("list rows", () => {
   });
 
   it("shows the working status of the agent in gray 11, with no dashed border", () => {
-    expect(valueOf(".message-working .message-text", "color")).toBe("var(--gray-11)");
+    // The status text is in the one line of the row, a .card-meta line.
+    expect(valueOf(".card-meta", "color")).toBe("var(--gray-11)");
+    expect(valueOf(".message-working .card-meta", "margin")).toBe("0");
     expect(valueOf(".message-working", "border-style")).toBeUndefined();
+  });
+
+  it("lets the inline Stop and Start now wrapper of the status row take no box of its own, so an error goes under the line", () => {
+    // Each className of the inline wrapper in RunCard. The value of a property for an element with these classes is
+    // the value of the rule that matches with the highest specificity, and of the last such rule on a tie.
+    const source = readFileSync(resolve(import.meta.dirname, "pages/RunCard.tsx"), "utf8");
+    const wrappers = [...source.matchAll(/"([^"]*\brun-stop-inline\b[^"]*)"/g)].map((m) => m[1]!.split(/\s+/));
+    expect(wrappers).toHaveLength(2);
+    const cascade = (classes: string[], property: string) =>
+      rules
+        .flatMap((r) => r.selectors.filter((s) => /^(\.[\w-]+)+$/.test(s)).map((s) => ({ s, body: r.body })))
+        .filter(({ s }) => s.slice(1).split(".").every((c) => classes.includes(c)))
+        .flatMap(({ s, body }) =>
+          [...body.matchAll(new RegExp(`(?:^|[^-])${property}:\\s*([^;]+?)\\s*(?:;|$)`, "g"))].map((m) => ({
+            weight: s.split(".").length,
+            value: m[1],
+          })),
+        )
+        .reduce<{ weight: number; value?: string } | undefined>((win, d) => (!win || d.weight >= win.weight ? d : win), undefined)
+        ?.value;
+    for (const classes of wrappers) {
+      expect(cascade(classes, "display"), classes.join(" ")).toBe("contents");
+      expect(cascade(classes, "margin-top"), classes.join(" ")).toBeUndefined();
+    }
+    expect(valueOf(".run-stop-inline > p", "flex-basis")).toBe("100%");
   });
 
   it("starts the head line and the expanded body of a box at the same left edge", () => {

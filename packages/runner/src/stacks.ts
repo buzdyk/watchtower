@@ -28,9 +28,12 @@ export type StackSweepPort = {
   slot: () => Promise<void> | undefined;
 };
 
-// The reads of the api that the sweep needs. runs.listReadable gives the runs newest first.
+// The calls of the api that the sweep needs. runs.listReadable gives the runs newest first.
 export type StackClient = {
-  runs: { listReadable: () => Promise<{ runs: Run[]; unreadable: { runId: string | null }[] }> };
+  runs: {
+    listReadable: () => Promise<{ runs: Run[]; unreadable: { runId: string | null }[] }>;
+    update: (id: string, input: { cwd: null }) => Promise<Run>;
+  };
   watches: { list: () => Promise<Watch[]> };
 };
 
@@ -44,6 +47,9 @@ const OUTPUT_TAIL = 500;
 
 // The statuses of a run that hold the stack of its worktree.
 const ACTIVE = new Set<Run["status"]>(["queued", "running"]);
+// The statuses of a run that ended. A stopped run is failed. A run of another status can resume, and its session
+// resumes by its cwd, at the same path.
+const ENDED = new Set<Run["status"]>(["done", "failed"]);
 // The kinds of a run that never has a worktree: it runs in the main checkout, or the runner does not start it.
 const NO_WORKTREE = new Set<Run["kind"]>(["scoping", "ops", "review"]);
 
@@ -234,6 +240,7 @@ export function createStackSweep({
     const projects = await listProjects();
     if (stopped.signal.aborted) return;
     await stopDone(kept, projects && new Set(projects.map((p) => p.name)));
+    if (!stopped.signal.aborted) await clearCwds();
     if (!stopped.signal.aborted && projects) await stopOrphans(kept, projects);
     logged.delete("sweep");
   }
@@ -413,6 +420,46 @@ export function createStackSweep({
       held.delete(dir);
     }
     return newest;
+  }
+
+  // Clears the cwd of each ended run whose cwd is a gone worktree of .worktrees/ (WT-700), so the run card shows no
+  // command whose cd fails. It runs after the removals and the prune. A first read outside the queue finds the runs. The
+  // writes run in a slot, on a fresh read, so a run that resumed in between keeps its cwd. A run that does not parse does
+  // not stop the pass. The pass stops at the first failed write and logs once. The next sweep tries again.
+  async function clearCwds(): Promise<void> {
+    const first = await readCwds();
+    if (!first || first.length === 0 || stopped.signal.aborted) return;
+    await inSlot(async () => {
+      const fresh = await readCwds();
+      for (const r of fresh ?? []) {
+        if (stopped.signal.aborted) return;
+        try {
+          await client.runs.update(r.id, { cwd: null });
+          logged.delete("cwd:write");
+        } catch (err) {
+          once("cwd:write", `the clear of the cwd ${r.cwd} of the run ${r.id} failed: ${message(err)}`);
+          return;
+        }
+      }
+    });
+  }
+
+  // The ended runs whose cwd is a worktree of .worktrees/ that is gone, or undefined when the read fails.
+  async function readCwds(): Promise<Run[] | undefined> {
+    let runs: Run[];
+    try {
+      ({ runs } = await client.runs.listReadable());
+      logged.delete("cwd");
+    } catch (err) {
+      once("cwd", `the read of the runs for the clear of cwd failed: ${message(err)}`);
+      return undefined;
+    }
+    return runs.filter((r) => {
+      if (!ENDED.has(r.status) || r.cwd === null) return false;
+      // repo can be a symlink: the cwd matches by the name of its worktree, as a run matches in dueRun.
+      const name = worktreeOf(repo, r.cwd);
+      return name !== undefined && !name.startsWith(".") && !existsSync(r.cwd);
+    });
   }
 
   // True when dir is a worktree of .worktrees/, or a dir in one: the compose file of a repo can be in a subdir, for

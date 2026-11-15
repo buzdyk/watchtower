@@ -63,7 +63,8 @@ A run has the kind `merge`. It merges `origin/main` into the branch of the PR of
   repo, the base of the retarget is the default branch of that repo, and the walk of
   the chain reads that repo (WT-662). Such a PR gets no merge run: the runner reads the
   open PR of the branch only in the target repo, and queues a merge run only on a PR whose base
-  is `WATCHTOWER_PR_BASE`.
+  is `WATCHTOWER_PR_BASE`. The runner matches the open PR to the PR of the watch by the current
+  name of the repo on GitHub and the number (WT-693).
 - A branch can have more than one PR: a new PR can open from it after its first PR merged.
   The merged PR that carries the code of a PR above it is the first PR of the branch that
   merged at or after that PR. A PR from a fork does not count.

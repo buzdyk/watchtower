@@ -60,6 +60,9 @@ export type GitHubPort = {
   // The current name of the repo (owner/repo), full_name in lower case, and its default branch. GitHub redirects the
   // name of a repo before a move or a rename, so a PR URL with an old name gives the current name (WT-691).
   repoInfo: (input: { cwd: string; repo: string }) => Promise<RepoInfo>;
+  // The current owner/repo of the repo (owner/repo), in lower case. GitHub redirects an old name. Null when GitHub
+  // gives 404: the repo is deleted, or the token cannot read it. Another failure of gh throws.
+  repoName: (input: { cwd: string; repo: string }) => Promise<string | null>;
   // Sets the base branch of the PR.
   retargetPr: (input: { cwd: string; url: string; base: string }) => Promise<void>;
   // The head commit of the PR on GitHub (headRefOid), and the state of the PR.
@@ -538,6 +541,14 @@ export function createGitHub({
     },
 
     repoInfo: ({ cwd, repo }) => repoInfo(repo, cwd),
+
+    async repoName({ cwd, repo }) {
+      // apiOrNull has the time limit of a fetch: a hung gh does not hold the caller.
+      const name = await apiOrNull(`repos/${repo}`, ".full_name", cwd);
+      if (name === null) return null;
+      if (!name) throw new Error(`gh api gave no name for ${repo}`);
+      return name.toLowerCase();
+    },
 
     async retargetPr({ cwd, url, base }) {
       await run("gh", ["pr", "edit", url, "--base", base], cwd);
