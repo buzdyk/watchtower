@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { envValue } from "../src/dotenv.ts";
 
-// The cases of the env_of block of test/make.sh: each gives the lines of a .env and the value of KEY.
+// The cases of the env_of block of test/make.sh: each gives the lines of a .env and the value of KEY. KEY=" x "
+// differs: envValue also trims the spaces in the quotes.
 const CASES: [string, string[], string | null][] = [
   ["KEY=x is x", ["KEY=x"], "x"],
   ["export KEY=x is x", ["export KEY=x"], "x"],
