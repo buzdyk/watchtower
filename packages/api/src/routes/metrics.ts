@@ -1,8 +1,16 @@
-import { and, asc, desc, eq, gte, inArray, isNotNull, lte, ne, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, isNotNull, lte, ne, sql } from "drizzle-orm";
 import { Hono } from "hono";
-import { METRICS_DEFAULT_DAYS, MetricsQuery, type MetricsPr, type MetricsRun, type RunKind } from "@watchtower/contract";
-import type { Api } from "../db/index.ts";
-import { bundleVersions, runs, watches } from "../db/schema.ts";
+import {
+  type HandoffOutcome,
+  METRICS_DEFAULT_DAYS,
+  MetricsQuery,
+  type MetricsPr,
+  type MetricsRework,
+  type MetricsRun,
+  type RunKind,
+} from "@watchtower/contract";
+import type { Api, Reader } from "../db/index.ts";
+import { bundleVersions, extractions, findings, questions, reviews, runs, watches } from "../db/schema.ts";
 import { validate } from "../http.ts";
 import { TURN_REASONS } from "./feed.ts";
 import { runUsageSums, toUsage } from "./usage.ts";
@@ -14,10 +22,112 @@ const endOf = (status: string, statusAt: string) => (status === "done" || status
 
 const gap = (from: string | null, to: string | null) => (from === null || to === null ? null : Date.parse(to) - Date.parse(from));
 
+// The repo (owner/name, in lower case) and the number of a GitHub PR URL. Null for another URL.
+function prKey(prUrl: string): string | null {
+  const match = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)$/.exec(prUrl);
+  return match ? `${match[1]!.toLowerCase()}#${Number(match[2])}` : null;
+}
+
+const noRework = (): MetricsRework => ({
+  rounds: 0,
+  blockingFindings: 0,
+  regrillBlocking: 0,
+  proofDefects: 0,
+  handoffRuns: 0,
+  mergeRuns: 0,
+  answerRuns: 0,
+  handBacks: 0,
+  extractions: { recorded: 0, filed: 0, dropped: 0, fixed: 0 },
+  questions: 0,
+  notTaken: { user: 0, overseer: 0 },
+});
+
+type ReworkRun = { watchId: string; kind: RunKind; handoffOutcome: HandoffOutcome | null; handedBack: boolean };
+
+// The rework of each watch (MetricsRework), by watch id. The runs are the runs of the watches, other than chat.
+async function reworkOf(db: Reader, watchList: { watchId: string; prUrl: string }[], runList: ReworkRun[]) {
+  const ids = watchList.map((w) => w.watchId);
+  const byWatch = new Map(ids.map((id) => [id, noRework()]));
+  const at = (id: string) => byWatch.get(id)!;
+  for (const r of runList) {
+    const rework = at(r.watchId);
+    if (r.kind === "merge") rework.mergeRuns++;
+    if (r.kind === "answer") rework.answerRuns++;
+    if (r.kind !== "handoff") continue;
+    rework.handoffRuns++;
+    if (r.handedBack) rework.handBacks++;
+    rework.regrillBlocking += r.handoffOutcome?.regrillBlocking ?? 0;
+    rework.proofDefects += r.handoffOutcome?.proofDefects ?? 0;
+  }
+
+  // The rounds match the repo and the number of the PR, with no regard to letter case in the repo, as in GET /reviews.
+  // So a round from before the current PR URL of the watch counts when it is on the same PR.
+  const watchesOfPr = new Map<string, string[]>();
+  for (const w of watchList) {
+    const key = prKey(w.prUrl);
+    if (key !== null) watchesOfPr.set(key, [...(watchesOfPr.get(key) ?? []), w.watchId]);
+  }
+  if (watchesOfPr.size > 0) {
+    const pairs = [...watchesOfPr.keys()].map((key) => {
+      const [repo, pr] = key.split("#");
+      return sql`(${repo}, ${Number(pr)})`;
+    });
+    const rounds = await db
+      .select({
+        repo: reviews.repo,
+        pr: reviews.pr,
+        blocking: sql<number>`count(${findings.id}) filter (where ${findings.severity} = 'blocking')`.mapWith(Number),
+      })
+      .from(reviews)
+      .leftJoin(findings, eq(findings.reviewId, reviews.id))
+      .where(sql`(lower(${reviews.repo}), ${reviews.pr}) in (${sql.join(pairs, sql`, `)})`)
+      .groupBy(reviews.id);
+    for (const round of rounds) {
+      for (const id of watchesOfPr.get(`${round.repo.toLowerCase()}#${round.pr}`) ?? []) {
+        at(id).rounds++;
+        at(id).blockingFindings += round.blocking;
+      }
+    }
+  }
+
+  const extractionRows = await db
+    .select({ watchId: extractions.watchId, status: extractions.status, n: count() })
+    .from(extractions)
+    .where(inArray(extractions.watchId, ids))
+    .groupBy(extractions.watchId, extractions.status);
+  for (const e of extractionRows) {
+    const counts = at(e.watchId!).extractions;
+    counts.recorded += e.n;
+    if (e.status === "filed" || e.status === "dropped" || e.status === "fixed") counts[e.status] += e.n;
+  }
+
+  // A row of record_decision is answered at its creation by the agent of the run: it is not a question.
+  const questionRows = await db
+    .select({
+      watchId: runs.watchId,
+      status: questions.status,
+      recommendation: questions.recommendation,
+      answerOptionKey: questions.answerOptionKey,
+      answeredBy: questions.answeredBy,
+    })
+    .from(questions)
+    .innerJoin(runs, eq(runs.id, questions.runId))
+    .where(and(inArray(runs.watchId, ids), sql`${questions.answeredBy} is distinct from 'agent'`));
+  for (const q of questionRows) {
+    const rework = at(q.watchId!);
+    rework.questions++;
+    if (q.status !== "answered" || q.answerOptionKey === q.recommendation) continue;
+    if (q.answeredBy === "overseer") rework.notTaken.overseer++;
+    else rework.notTaken.user++;
+  }
+  return byWatch;
+}
+
 export function metricsRoutes(db: Api) {
   // The watches of the team with a prMergedAt in the range, newest merge first, each with all its runs other than chat,
   // oldest first. A new PR clears prMergedAt, so a watch whose PR is not merged is not in the list. One query gives the
-  // watches, and one query gives their runs with the bundle version and the usage sums of each.
+  // watches, and one query gives their runs with the bundle version and the usage sums of each. Three more queries give
+  // the rework: the rounds, the extractions and the questions.
   return new Hono().get("/prs", async (c) => {
     const query = validate(MetricsQuery, c.req.query());
     const to = query.to ?? new Date().toISOString();
@@ -63,6 +173,8 @@ export function metricsRoutes(db: Api) {
         claimedAt: runs.claimedAt,
         statusAt: runs.statusAt,
         resumed,
+        handoffOutcome: runs.handoffOutcome,
+        handedBack: runs.handedBack,
         bundle: bundleVersions.bundle,
         number: bundleVersions.number,
         usage: {
@@ -111,6 +223,12 @@ export function metricsRoutes(db: Api) {
       byWatch.set(r.watchId!, list);
     }
     // The where of the watches keeps only the rows with a PR and a merge.
+    const prs = merged.map((w) => ({ watchId: w.watchId, prUrl: w.prUrl! }));
+    const rework = await reworkOf(
+      db,
+      prs,
+      rows.map((r) => ({ watchId: r.watchId!, kind: r.kind as RunKind, handoffOutcome: r.handoffOutcome, handedBack: r.handedBack })),
+    );
     const list = merged.map((w) => ({
       watchId: w.watchId,
       issue: w.issue,
@@ -119,6 +237,7 @@ export function metricsRoutes(db: Api) {
       prOpenedAt: w.prOpenedAt,
       mergedAt: w.mergedAt!,
       runs: byWatch.get(w.watchId) ?? [],
+      rework: rework.get(w.watchId)!,
     }));
     return c.json(list satisfies MetricsPr[]);
   });
