@@ -8,6 +8,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it, vi } from "vitest";
 import { ApiRequestError, ApiTimeoutError, type Client, DRAIN_MS, drainedError, Run, RUN_IS_NOT_RUNNING, RUN_IS_RUNNING, RUN_TURN_OF_OTHER_RUNNER, UnreadableRunError, WAKEUP_NOT_PENDING } from "@watchtower/contract";
 import { LinearLastingError } from "../src/linear.ts";
+import { SETUP_RUNNER_STOP } from "../src/claim.ts";
 import { DRAINED_NOTE_LOST, DRAINED_PROMPT, drainedPrompt, drainRequest, RESTART_PROMPT, USAGE_LIMIT_PROMPT } from "../src/prompts.ts";
 import { ACTIVITY_FLUSH_MS, createRunner, type RunnerDeps, STOP_ACK_TIMEOUT_MS } from "../src/runner.ts";
 import { POST_TIMEOUT_MS } from "../src/post.ts";
@@ -1168,7 +1169,7 @@ describe("wakeups", () => {
     await runner.idle();
     expect(worktrees.present).toHaveBeenCalledWith("/repo/.worktrees/wt-12");
     // make worktree gets the branch: scripts/worktree fast-forwards the local branch to origin/<branch>.
-    expect(worktrees.ensureWorktree).toHaveBeenCalledExactlyOnceWith({ key: "WT-12", branch, fetched: true });
+    expect(worktrees.ensureWorktree).toHaveBeenCalledExactlyOnceWith({ key: "WT-12", branch, fetched: true, signal: expect.any(AbortSignal) });
     // The same path: the run keeps its worktree.
     expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ worktree: expect.anything() }));
     expect(calls).toHaveLength(1);
@@ -1192,7 +1193,7 @@ describe("wakeups", () => {
     await runner.poll();
     await runner.idle();
     expect(worktrees.present).toHaveBeenCalledWith("/repo/.worktrees/wt-12");
-    expect(worktrees.ensureWorktree).toHaveBeenCalledExactlyOnceWith({ key: "WT-12", branch, fetched: true });
+    expect(worktrees.ensureWorktree).toHaveBeenCalledExactlyOnceWith({ key: "WT-12", branch, fetched: true, signal: expect.any(AbortSignal) });
     // make worktree runs after the run is running, so that the sweep does not remove the worktree again.
     const running = fake.runs.update.mock.calls.findIndex(([, set]) => (set as { status?: string }).status === "running");
     expect(fake.runs.update.mock.invocationCallOrder[running]).toBeLessThan(worktrees.ensureWorktree.mock.invocationCallOrder[0]!);
@@ -4716,9 +4717,9 @@ describe("restarts", () => {
       expect(fake.wakeups.ack.mock.calls).toEqual(acks);
     });
 
-    // The flag of stop() aborts only a resume turn. The first turn of a claimed run that stop() catches in the
-    // setup of work() runs, and stop() waits for it.
-    it("runs the first turn of a claimed run when stop comes during the setup of the work", async () => {
+    // stop() aborts the setup of each claimed run with SETUP_RUNNER_STOP (WT-709). No turn starts, and the run is not
+    // failed and not interrupted: the next runner handles it as a run that a restart cut.
+    it("starts no first turn of a claimed run when stop comes during the setup of the work, and writes no status", async () => {
       const { fake, client, run: current } = store(
         run({ kind: "scoping", status: "running", lastHeartbeatAt: null, claimedAt: new Date().toISOString() }),
         [],
@@ -4740,9 +4741,52 @@ describe("restarts", () => {
       const stopping = a.runner.stop();
       gate.resolve();
       await stopping;
-      expect(a.calls).toHaveLength(1);
+      expect(a.calls).toHaveLength(0);
       expect(fake.runs.interrupt).not.toHaveBeenCalled();
-      expect(current()).toMatchObject({ status: "done", error: null, sdkSessionId: "sdk-1" });
+      expect(fake.runs.update.mock.calls.filter(([, patch]) => "status" in (patch as object))).toEqual([]);
+      expect(current()).toMatchObject({ status: "running" });
+      expect(a.logs).toContain(
+        `run ${current().id}: the runner stopped during the setup of the run. The runner starts no turn, and the next runner handles the run.`,
+      );
+    });
+
+    // The pinning test of WT-709: make worktree gets the abort of the setup with SETUP_RUNNER_STOP, not
+    // STOPPED_BY_USER, and stop() and idle() wait for the exit of make, not only for the abort.
+    it("aborts make worktree of a claimed dev run at stop, and stop and idle wait for the exit of make", async () => {
+      const { fake, client, run: current } = store(
+        run({ kind: "dev", status: "running", lastHeartbeatAt: null, claimedAt: new Date().toISOString() }),
+        [],
+      );
+      fake.runs.claim.mockResolvedValueOnce(current());
+      const worktrees = fakeWorktrees();
+      const exited = deferred();
+      let signal: AbortSignal | undefined;
+      worktrees.ensureWorktree.mockImplementation(async (input) => {
+        signal = input.signal;
+        await exited.promise;
+        throw signal!.reason;
+      });
+      const a = runner(client, async function* () {
+        yield result();
+      }, { worktrees });
+      await a.runner.claim();
+      await vi.waitFor(() => expect(worktrees.ensureWorktree).toHaveBeenCalled());
+      expect(signal!.aborted).toBe(false);
+      let stopped = false;
+      const stopping = a.runner.stop().then(() => (stopped = true));
+      await settled();
+      expect(signal!.aborted).toBe(true);
+      expect(signal!.reason).toBe(SETUP_RUNNER_STOP);
+      expect(stopped).toBe(false);
+      let idle = false;
+      void a.runner.idle().then(() => (idle = true));
+      await settled();
+      expect(idle).toBe(false);
+      exited.resolve();
+      await stopping;
+      await vi.waitFor(() => expect(idle).toBe(true));
+      expect(a.calls).toHaveLength(0);
+      expect(fake.runs.update.mock.calls.filter(([, patch]) => "status" in (patch as object))).toEqual([]);
     });
   });
 });

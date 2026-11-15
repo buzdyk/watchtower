@@ -102,7 +102,8 @@ export function createPoll({
   notes: Notes;
   claiming: Pick<ReturnType<typeof createClaim>, "readPause" | "usagePaused" | "readDrain" | "drained" | "skipUnreadable" | "unfailed">;
   // The worktree of the run, made again when the sweep removed it.
-  liveWorktree: (r: Run, worktree: string) => Promise<string>;
+  // signal: the stop of the run. The call rejects after make worktree exits.
+  liveWorktree: (r: Run, worktree: string, signal?: AbortSignal) => Promise<string>;
   // Runs the task in the queue of the fetches and pushes of the runner.
   inFetchQueue: <T>(task: () => Promise<T>) => Promise<T>;
   // True when a disk has less free space than the limit.
@@ -451,8 +452,8 @@ export function createPoll({
         ({ prompt, afterTurn } = await step(actions.withChangedIssues(r.issue!, r.id, prompt)));
       }
       // The run is running now. liveWorktree waits for the slot of the sweep that runs, and makes the worktree again
-      // when the sweep removed it (WT-635).
-      const worktree = r.worktree ? await step(liveWorktree(r, r.worktree)) : null;
+      // when the sweep removed it (WT-635). It gets the signal, not step: a stop ends the resume after make exits.
+      const worktree = r.worktree ? await liveWorktree(r, r.worktree, signal) : null;
       const cwd = worktree ?? root;
       // The directory of the turn, for the command on the run card that resumes the session in a terminal. Only
       // the run card reads it, so a failed write does not stop the turn.

@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import type { Client, Run } from "@watchtower/contract";
+import { abortable } from "./abort.ts";
 import { message } from "./errors.ts";
 import { TargetRepoError } from "./makefile.ts";
 import { masked } from "./run-env.ts";
@@ -18,7 +19,7 @@ export function createRunWorktree({
   client: Client;
   worktrees: WorktreePort;
   stacks?: StackSweepPort;
-  fetchOrigin: (cwd: string) => Promise<void>;
+  fetchOrigin: (cwd: string, signal?: AbortSignal) => Promise<void>;
   env: NodeJS.ProcessEnv;
   log: (message: string) => void;
 }) {
@@ -29,19 +30,21 @@ export function createRunWorktree({
   // worktrees.
   // make worktree makes a worktree only in .worktrees/ of the repo of the runner. A gone worktree in another directory
   // is of another repo, for example before a change of WATCHTOWER_REPO: the call fails, and makes no worktree.
-  async function liveWorktree(r: Run, worktree: string): Promise<string> {
+  // signal: the stop of the run. It goes to the fetch and to make worktree, and the call rejects after they end.
+  async function liveWorktree(r: Run, worktree: string, signal?: AbortSignal): Promise<string> {
     // A slot of the sweep that starts later reads the run as running, or its watch as open, and runs no make down and
     // no removal in the worktree. A slot that runs now can have read the runs before that change: the call waits for
     // the end of that slot only, not for a make worktree of another worktree in the queue.
+    // A stop ends these waits at once: they own no process of this run.
     const slot = stacks?.slot();
-    if (slot) await slot;
-    if (!r.issue || !r.branch || (await worktrees.present(worktree))) return worktree;
+    if (slot) await abortable(slot, signal);
+    if (!r.issue || !r.branch || (await abortable(worktrees.present(worktree), signal))) return worktree;
     // The same rule as the key of present: a make worktree of a path in .worktrees/ makes the worktree of its name.
     const dir = join(worktrees.root, ".worktrees");
     if (!inWorktrees(worktrees.root, worktree)) {
       throw new Error(`The worktree ${worktree} of the run is gone, and it is not in ${dir}/: make worktree does not make it again.`);
     }
-    const made = await ensureWorktree({ key: r.issue, branch: r.branch, ...(r.base ? { base: `origin/${r.base}` } : {}) });
+    const made = await ensureWorktree({ key: r.issue, branch: r.branch, ...(r.base ? { base: `origin/${r.base}` } : {}), ...(signal ? { signal } : {}) });
     if (made !== worktree) await client.runs.update(r.id, { worktree: made });
     log(`run ${r.id}: ${worktree} was gone, make worktree made ${made}`);
     return made;
@@ -52,11 +55,15 @@ export function createRunWorktree({
   // logs as the WARN line of the script, and make runs on the refs that it has. When make then fails, its error
   // gets the masked error of the fetch, because the fetch is a possible cause. A TargetRepoError comes before make
   // worktree, so it does not get the error of the fetch.
-  async function ensureWorktree(input: { key: string; branch: string; base?: string }): Promise<string> {
+  // signal: the stop of the run. An abort during the fetch rejects with its reason, with no WARN line, and make does
+  // not run. An abort during make rejects after make exits.
+  async function ensureWorktree(input: { key: string; branch: string; base?: string; signal?: AbortSignal }): Promise<string> {
+    const { signal } = input;
     let fetchError: string | undefined;
     try {
-      await fetchOrigin(worktrees.root);
+      await fetchOrigin(worktrees.root, signal);
     } catch (err) {
+      if (signal?.aborted) throw signal.reason;
       fetchError = masked(message(err), env);
       log(`make worktree NAME=${input.key.toLowerCase()}: WARN: git fetch origin failed: ${fetchError}`);
     }
@@ -64,7 +71,7 @@ export function createRunWorktree({
       // make worktree waits for the slot of the sweep that runs. A later slot reads this claimed run.
       return await worktrees.ensureWorktree({ ...input, fetched: true });
     } catch (err) {
-      if (fetchError === undefined || err instanceof TargetRepoError) throw err;
+      if (fetchError === undefined || err instanceof TargetRepoError || signal?.aborted) throw err;
       throw new Error(`${message(err)} (before make worktree, git fetch origin failed: ${fetchError})`, { cause: err });
     }
   }

@@ -175,6 +175,7 @@ describe("claim", () => {
       key: "WT-12",
       branch: "greg/wt-12-store-the-runs",
       fetched: true,
+      signal: expect.any(AbortSignal),
     });
     expect(linear.setStatus).toHaveBeenCalledWith("WT-12", "In Progress");
     expect(fake.runs.heartbeat).toHaveBeenCalledWith("run1");
@@ -4174,7 +4175,7 @@ describe("handoff runs", () => {
     withPr(fake);
     await runner.claim();
     await runner.idle();
-    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true });
+    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true, signal: expect.any(AbortSignal) });
     expect(github.findOpenPr).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" });
     expect(calls[0]!.prompt).toBe(SAFE_PROMPT);
     expect(calls[0]!.options.cwd).toBe("/repo/.worktrees/wt-12");
@@ -4211,7 +4212,7 @@ describe("handoff runs", () => {
     await runner.claim();
     await runner.idle();
     // The first fetch is the one in the root, before make worktree.
-    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo/.worktrees/wt-12" }]]);
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo", signal: expect.any(AbortSignal) }], [{ cwd: "/repo/.worktrees/wt-12", signal: expect.any(AbortSignal) }]]);
     expect(github.fetch.mock.invocationCallOrder[1]).toBeGreaterThan(github.findOpenPr.mock.invocationCallOrder[0]!);
     expect(github.fetch.mock.invocationCallOrder[1]).toBeLessThan(fake.runs.update.mock.invocationCallOrder[0]!);
     expect(calls[0]!.prompt).toBe(SAFE_PROMPT);
@@ -4780,9 +4781,9 @@ describe("answer runs", () => {
     withPr(fake);
     await runner.claim();
     await runner.idle();
-    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true });
+    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true, signal: expect.any(AbortSignal) });
     expect(github.findOpenPr).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" });
-    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo/.worktrees/wt-12" }]]);
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo", signal: expect.any(AbortSignal) }], [{ cwd: "/repo/.worktrees/wt-12", signal: expect.any(AbortSignal) }]]);
     expect(github.fetch.mock.invocationCallOrder[1]).toBeLessThan(fake.runs.update.mock.invocationCallOrder[0]!);
     expect(calls[0]!.prompt).toBe("/wt:answer-pr 9");
     expect(calls[0]!.options.cwd).toBe("/repo/.worktrees/wt-12");
@@ -5128,9 +5129,9 @@ describe("merge runs", () => {
     fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
     await runner.claim();
     await runner.idle();
-    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true });
+    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true, signal: expect.any(AbortSignal) });
     // The first fetch is the one in the root, before make worktree.
-    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo/.worktrees/wt-12" }]]);
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo", signal: expect.any(AbortSignal) }], [{ cwd: "/repo/.worktrees/wt-12", signal: expect.any(AbortSignal) }]]);
     expect(github.fetch.mock.invocationCallOrder[1]).toBeLessThan(fake.runs.update.mock.invocationCallOrder[0]!);
     expect(calls[0]!.prompt).toContain("Merge origin/main into the branch of PR #9.");
     expect(calls[0]!.prompt).toContain("call push_branch");
@@ -5263,7 +5264,7 @@ describe("merge runs", () => {
     await runner.idle();
     expect(calls).toHaveLength(0);
     // Only the fetch in the root before make worktree.
-    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }]]);
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo", signal: expect.any(AbortSignal) }]]);
     expect(fake.watches.setPr).not.toHaveBeenCalled();
     expect(runUpdates()).toEqual([
       [
@@ -5284,7 +5285,7 @@ describe("merge runs", () => {
     await runner.idle();
     expect(calls).toHaveLength(0);
     // Only the fetch in the root before make worktree.
-    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }]]);
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo", signal: expect.any(AbortSignal) }]]);
     expect(runUpdates()).toEqual([["run1", { status: "failed", error: "greg/wt-12-store-the-runs has no open PR.", runner: RUNNER_ID }]]);
   });
 
@@ -5296,7 +5297,7 @@ describe("merge runs", () => {
     await runner.idle();
     expect(calls).toHaveLength(0);
     // Only the fetch in the root before make worktree.
-    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }]]);
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo", signal: expect.any(AbortSignal) }]]);
     expect(runUpdates()).toEqual([
       [
         "run1",
@@ -5939,7 +5940,7 @@ describe("merge runs that the runner queues", () => {
     pending.resolve();
     await check;
     await runner.idle();
-    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo" }], [{ cwd: "/repo/.worktrees/wt-12" }]]);
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo", signal: expect.any(AbortSignal) }], [{ cwd: "/repo/.worktrees/wt-12", signal: expect.any(AbortSignal) }]]);
     expect(calls).toHaveLength(1);
   });
 
@@ -7120,10 +7121,10 @@ describe("the primary checkout", () => {
     pending.resolve();
     await update;
     await runner.idle();
-    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }]]);
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo", signal: expect.any(AbortSignal) }]]);
     expect(checkout.update.mock.invocationCallOrder[0]).toBeLessThan(github.fetch.mock.invocationCallOrder[0]!);
     expect(github.fetch.mock.invocationCallOrder[0]).toBeLessThan(worktrees.ensureWorktree.mock.invocationCallOrder[0]!);
-    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true });
+    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true, signal: expect.any(AbortSignal) });
     expect(calls).toHaveLength(1);
   });
 
@@ -7134,7 +7135,7 @@ describe("the primary checkout", () => {
     await runner.claim();
     await runner.idle();
     expect(log).toHaveBeenCalledWith("make worktree NAME=wt-12: WARN: git fetch origin failed: git fetch failed: cannot lock ref [redacted]");
-    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true });
+    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true, signal: expect.any(AbortSignal) });
     expect(calls).toHaveLength(1);
     expect(runUpdates().filter(([, u]) => (u as { status?: string }).status === "failed")).toEqual([]);
   });
@@ -7799,7 +7800,7 @@ describe("the primary checkout", () => {
       await update;
       await s.runner.idle();
       expect(checkout.update).toHaveBeenCalledTimes(1);
-      expect(s.github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo/.worktrees/wt-12" }]]);
+      expect(s.github.fetch.mock.calls).toEqual([[{ cwd: "/repo", signal: expect.any(AbortSignal) }], [{ cwd: "/repo/.worktrees/wt-12", signal: expect.any(AbortSignal) }]]);
       expect(endedAtFetch).toEqual([true, true]);
       expect(log.mock.calls.filter(([m]) => m === failure)).toHaveLength(fail ? 1 : 0);
       expect(s.calls).toHaveLength(1);
@@ -7846,7 +7847,7 @@ describe("the primary checkout", () => {
         await expectNoFetch(s, 1);
         checkoutFetch.release();
         await vi.waitFor(() => expect(s.calls).toHaveLength(2));
-        expect(s.github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo/.worktrees/wt-12" }]]);
+        expect(s.github.fetch.mock.calls).toEqual([[{ cwd: "/repo", signal: expect.any(AbortSignal) }], [{ cwd: "/repo/.worktrees/wt-12", signal: expect.any(AbortSignal) }]]);
         expect(endedAtFetch).toEqual([true, true]);
         expect(log.mock.calls.filter(([m]) => m === failure)).toHaveLength(fail ? 1 : 0);
         expect(s.calls[1]!.options.cwd).toBe("/repo/.worktrees/wt-12");

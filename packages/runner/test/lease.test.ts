@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, ApiTimeoutError, type Client, type InProgressWatch, LEASE_TTL_MS, Run, RUN_TURN_OF_OTHER_RUNNER, UnreadableRunError } from "@watchtower/contract";
 import type { ChangeStream, StreamEvent } from "../src/events.ts";
+import { SETUP_RUNNER_STOP } from "../src/claim.ts";
 import { createRunner, LEASE_LAPSED, LEASE_RENEW_MS, serveUntilStop } from "../src/runner.ts";
 import { deferred, fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, init, issue, MAIN_SHA, release, result, run, settled, type Script, wakeup, memoryBundleFs } from "./fakes.ts";
 
@@ -23,7 +24,12 @@ function runnerOn(
   client: Client,
   lease: { runner: string; pid: number },
   script: Script = done,
-  { pollMs = 5, changes, publishCwd }: { pollMs?: number; changes?: ChangeStream; publishCwd?: string } = {},
+  {
+    pollMs = 5,
+    changes,
+    publishCwd,
+    worktrees = fakeWorktrees(),
+  }: { pollMs?: number; changes?: ChangeStream; publishCwd?: string; worktrees?: ReturnType<typeof fakeWorktrees> } = {},
 ) {
   const logs: string[] = [];
   const linear = fakeLinear();
@@ -36,7 +42,7 @@ function runnerOn(
     query: fq.query,
     linear,
     github,
-    worktrees: fakeWorktrees(),
+    worktrees,
     pollMs,
     changes,
     lease,
@@ -130,6 +136,38 @@ describe("a poll call that hangs at the stop", () => {
     await settled();
     expect(started(fake, a)).toBe(0);
     expect(a.linear.createIssue).not.toHaveBeenCalled();
+  });
+
+  // WT-709: the stop of the runner aborts the setup of a claimed run. make worktree gets SIGTERM at once, and the
+  // runner exits only after make exits.
+  it("does not resolve while a make worktree of a setup runs, and aborts it with the runner-stop reason", async () => {
+    const { fake, client } = fakeClient();
+    fake.runs.claim.mockResolvedValueOnce(run({ kind: "dev" }));
+    const worktrees = fakeWorktrees();
+    const exited = deferred();
+    let signal: AbortSignal | undefined;
+    worktrees.ensureWorktree.mockImplementationOnce(async (input) => {
+      signal = input.signal;
+      await exited.promise;
+      throw signal!.reason;
+    });
+    const a = runnerOn(client, A, done, { worktrees });
+    const stop = new AbortController();
+    let code: number | undefined;
+    const exit = serveUntilStop(a.runner, stop.signal).then((c) => (code = c));
+    await vi.waitFor(() => expect(worktrees.ensureWorktree).toHaveBeenCalled());
+    stop.abort();
+    await vi.waitFor(() => expect(signal!.aborted).toBe(true));
+    expect(signal!.reason).toBe(SETUP_RUNNER_STOP);
+    await settled();
+    expect(code).toBeUndefined();
+    expect(fake.runner.release).not.toHaveBeenCalled();
+    exited.resolve();
+    await exit;
+    expect(code).toBe(0);
+    expect(a.calls).toHaveLength(0);
+    // The run is not failed: the next runner handles it as a run that a restart cut.
+    expect(fake.runs.update.mock.calls.filter(([, patch]) => "status" in (patch as object))).toEqual([]);
   });
 
   it("interrupts no stale run when runs.listReadable answers after the stop", async () => {
