@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq, type SQL } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { TEST_WATCH_FIRST_RUN } from "@watchtower/contract";
+import { BRANCH_NAME_MESSAGE, TEST_WATCH_FIRST_RUN } from "@watchtower/contract";
 import { runs, watchFields, watches } from "../src/db/schema.ts";
 import { requireNoActiveRun } from "../src/routes/runs.ts";
 import {
@@ -98,6 +98,20 @@ describe("watches", () => {
     const bad = await call("POST", "/watches", { issue: "WT-3", kind: "handoff", stopFirstRun: true });
     expect(bad.status).toBe(400);
     expect(bad.body.issues).toEqual([{ path: "stopFirstRun", message: "only a watch with a branch stops its first run" }]);
+  });
+
+  // The runner gives the branch to git as an argument: a name that git does not take, or that reads as an option, gets
+  // 400, and no watch starts.
+  it("returns 400 for a branch that is not a git branch name, and starts no watch", async () => {
+    const { call, client } = await setup();
+    for (const branch of ["-x", "--upload-pack=x", "a b", "a..b", "a~1", "a:b", "x/", "/x", "a//b", "x.lock", "a/.b", "x.", "@", "a@{1}", "a\tb", "a\\b"]) {
+      const res = await call("POST", "/watches", { issue: "WT-3", kind: "handoff", branch, stopFirstRun: true });
+      expect(res.status, branch).toBe(400);
+      expect(res.body.issues, branch).toEqual([{ path: "branch", message: BRANCH_NAME_MESSAGE }]);
+    }
+    expect(await client.watches.list({ issue: "WT-3" })).toEqual([]);
+    const ok = await call("POST", "/watches", { issue: "WT-3", kind: "handoff", branch: "watchtower/release-checks", stopFirstRun: true, startedBy: "watchtower" });
+    expect(ok.status).toBe(201);
   });
 
   // Postgres does not store U+0000.

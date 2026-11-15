@@ -1178,6 +1178,17 @@ export const CreateRun = z
     path: ["baseSha"],
   });
 
+// The message of a branch that is not a git branch name.
+export const BRANCH_NAME_MESSAGE = "a git branch name: no leading - or /, no space, control character, .., @{, //, ~^:?*[\\, no part that starts with . or ends with .lock, and no . or / at the end";
+
+// True for a git branch name, a subset of the rules of git check-ref-format --branch. The runner passes the branch to
+// git as an argument, so a name that starts with "-" is not a name.
+export const isBranchName = (name: string) =>
+  name.length > 0 &&
+  name !== "@" &&
+  !/^[-/]|[/.]$|\.\.|@\{|\/\/|[\x00-\x20\x7f~^:?*[\\]/.test(name) &&
+  name.split("/").every((part) => !part.startsWith(".") && !part.endsWith(".lock"));
+
 // Starts a watch and its first run. Without kind, the first run is a scoping run. A watch needs an issue: a chat
 // starts at POST /chats (ADR 0038). The schema takes a null issue, so that its 400 names the chat.
 export const CreateWatch = z
@@ -1193,7 +1204,7 @@ export const CreateWatch = z
     // The branch of the first run. A handoff, a merge or an answer run of the watch then works on the open PR of this
     // branch, not of the branch of the issue. The runner sets it for the watch of the test PR of the release checks
     // (ADR 0027).
-    branch: z.string().trim().min(1).optional(),
+    branch: z.string().trim().min(1).refine(isBranchName, { message: BRANCH_NAME_MESSAGE }).optional(),
     // True: the API stops the first run in the same write, so that the watch is open with no active run. Only with
     // branch: the stopped run holds the branch of the watch.
     stopFirstRun: z.boolean().optional(),
