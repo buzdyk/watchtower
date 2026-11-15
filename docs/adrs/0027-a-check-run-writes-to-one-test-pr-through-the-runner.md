@@ -129,7 +129,7 @@ agent recorded it.
 
 A handoff or an answer run that `test_start_run` starts is a normal run of the test watch. It
 writes to the Linear issue of the test watch as each run does, for example the proof and its
-comments. The check run itself writes nothing to Linear.
+comments. The agent of the check run writes nothing to Linear.
 
 Rejected:
 
@@ -143,8 +143,9 @@ Rejected:
   closed PR leaves the setting on a dead PR with no sign of the cause.
 - A test PR that opens only at the first write of a test tool: the prompt and the tools could not
   name the PR, and the runner cannot tell which checks need a write.
-- A write to Linear by the check run: the issue of the test PR is not part of the check. The runs
-  that the check run starts still write to that issue.
+- A Linear write tool for the agent of the check run: the issue of the test PR is not part of the
+  check. The runner makes the issue only to set up the test PR. The runs that the check run starts
+  still write to that issue.
 
 ## Consequences
 
