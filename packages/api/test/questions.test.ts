@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { ApiRequestError, RUN_IS_RUNNING } from "@watchtower/contract";
@@ -520,6 +521,18 @@ describe("waits", () => {
     expect(await count(live.watchId!)).toBe(1);
     expect(await count(stoppedRun.watchId!)).toBe(0);
     expect(await count(answeredRun.watchId!)).toBe(0);
+  });
+
+  // reopenForRun keeps a done watch done while another watch of the issue is open: the new question does not wait.
+  it("POST /questions gives the waits value of GET when the watch of the run stays done", async () => {
+    const { call, client, db } = await setup();
+    const run = await agentRun(client, "WT-5");
+    await db.update(watches).set({ doneAt: new Date().toISOString() }).where(eq(watches.id, run.watchId!));
+    await db.insert(watches).values({ id: randomUUID(), issue: "WT-5", team: "WT", createdAt: new Date().toISOString() });
+    const { status, body } = await call("POST", "/questions", questionInput(run.id));
+    expect(status).toBe(201);
+    expect(body).toMatchObject({ status: "open", waits: false });
+    expect((await call("GET", `/questions/${body.id}`)).body).toEqual(body);
   });
 
   it("an answer to an open question that does not wait is stored", async () => {

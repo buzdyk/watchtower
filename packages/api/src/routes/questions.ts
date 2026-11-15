@@ -70,9 +70,8 @@ export function questionRoutes(db: Api) {
         const [inserted] = await tx
           .insert(questions)
           .values({ id: randomUUID(), ...input, issue, status: "open", createdAt: at })
-          .returning(fields(questions));
-        // The run is not stopped and reopenForRun opened its watch, so the new question waits.
-        return { row: { ...inserted!, watchId: run.watchId, chatId: null, waits: true }, repeat: false };
+          .returning({ id: questions.id });
+        return { row: await requireQuestion(tx, inserted!.id), repeat: false };
       });
       return c.json(toQuestion(row), repeat ? 200 : 201);
     })
