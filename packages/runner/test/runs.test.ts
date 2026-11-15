@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
-import { ApiRequestError, ApiTimeoutError, DRAIN_MS, drainedError, type HandoffAfterDev, type InProgressWatch, type MergeMain, type ReplyRound, type ReplyRoundStatus, Run, RUN_IS_STOPPED, UnreadableBodyError, UnreadableRunError, type WaitingChecks, type Wakeup } from "@watchtower/contract";
+import { ApiRequestError, ApiTimeoutError, DRAIN_MS, drainedError, type HandoffAfterDev, type InProgressWatch, type MergeMain, type ReplyRound, type ReplyRoundStatus, Run, RUN_IS_NOT_RUNNING, RUN_IS_STOPPED, UnreadableBodyError, UnreadableRunError, type WaitingChecks, type Wakeup } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { describe, expect, it, vi } from "vitest";
 import { createCheckout } from "../src/checkout.ts";
@@ -1553,6 +1553,88 @@ describe("claim", () => {
         await s.poll();
         expect(s.gaveUp()).toBe(true);
         expect(s.fake.runs.update).toHaveBeenCalledWith("run1", { status: "waiting", error: null, runner: RUNNER_ID });
+      });
+
+      // A chat-reply w1 on a waiting run whose change to running succeeds, and whose resume then throws: make worktree
+      // fails. The api: a change of status writes the run, and a change to waiting of a run that is not running gets 409.
+      function chatRunningThrows(options: { env?: NodeJS.ProcessEnv; log?: (message: string) => void } = {}) {
+        const s = throwing(2.5 * MIN, { first: { reason: "chat-reply", refId: "m1" }, ...options });
+        s.state.error = null;
+        s.fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Fix it." }), message({ id: "m2", text: "Go on." })]);
+        const api = { status: "waiting" as Run["status"], error: null as string | null };
+        s.fake.runs.update.mockImplementation(async (id, input) => {
+          const body = input as { status?: Run["status"]; error?: string | null };
+          if (id === "run1" && body.status === "waiting" && api.status !== "running" && api.status !== "waiting") {
+            throw new ApiRequestError(409, { error: RUN_IS_NOT_RUNNING });
+          }
+          if (id === "run1" && body.status) Object.assign(api, { status: body.status, error: body.error ?? null });
+          return run({ id });
+        });
+        s.fake.runs.get.mockImplementation(async (id) =>
+          s.stored({ id, kind: "dev", sdkSessionId: `sdk-${id}`, branch: "greg/wt-12", worktree: "/repo/.worktrees/wt-12", ...api }),
+        );
+        s.worktrees.present.mockResolvedValue(false);
+        s.worktrees.ensureWorktree.mockRejectedValue(new Error("make worktree failed"));
+        const waits = () => s.fake.runs.update.mock.calls.filter(([id, body]) => id === "run1" && (body as { status?: string }).status === "waiting");
+        return { ...s, api, waits };
+      }
+
+      it("acks with no put-back a chat-reply wakeup whose run another write set failed after its change to running", async () => {
+        const s = chatRunningThrows();
+        await s.throws(5);
+        expect(s.fake.runs.update).toHaveBeenCalledWith("run1", expect.objectContaining({ status: "running", wakeupId: "w1" }));
+        // The heartbeat check interrupts the run with no turn, and the give-up of its restart wakeup sets it failed.
+        Object.assign(s.api, { status: "failed", error: "boom" });
+        await expect(s.fake.runs.update("run1", { status: "waiting", error: null, runner: RUNNER_ID })).rejects.toThrow(RUN_IS_NOT_RUNNING);
+        s.fake.runs.update.mockClear();
+        await s.poll();
+        expect(s.fake.wakeups.ack).toHaveBeenCalledWith("w1", { delivered: false });
+        expect(s.waits()).toEqual([]);
+      });
+
+      it("sends no put-back and no ack when the poll stops during the read of the run in the give-up of a chat-reply wakeup", async () => {
+        const s = chatRunningThrows();
+        await s.throws(5);
+        const stop = new AbortController();
+        const get = s.fake.runs.get.getMockImplementation()!;
+        s.fake.runs.get.mockImplementationOnce(async (id) => {
+          stop.abort();
+          return get(id);
+        });
+        await s.runner.poll(stop.signal);
+        await s.runner.idle();
+        expect(s.waits()).toEqual([]);
+        expect(s.fake.wakeups.ack.mock.calls.filter(([id]) => id === "w1")).toEqual([]);
+        expect(s.notes()).toEqual([]);
+      });
+
+      it("puts the run back before the ack when the message of a chat-reply wakeup whose change to running succeeded is gone at the retry", async () => {
+        const s = chatRunningThrows();
+        await s.throwNext();
+        expect(s.api.status).toBe("running");
+        s.fake.watches.messages.mockResolvedValue([message({ id: "m2", text: "Go on." })]);
+        s.advance(1_000);
+        await s.poll();
+        await s.poll();
+        expect(s.notes()).toEqual(["Your message did not reach the agent: No message m1 in watch w1."]);
+        const backAt = s.fake.runs.update.mock.calls.findIndex(
+          ([id, body]) => id === "run1" && JSON.stringify(body) === JSON.stringify({ status: "waiting", error: null, runner: RUNNER_ID }),
+        );
+        const ackedAt = s.fake.wakeups.ack.mock.calls.findIndex(([id, body]) => id === "w1" && body?.delivered === false);
+        expect(backAt).toBeGreaterThanOrEqual(0);
+        expect(s.fake.runs.update.mock.invocationCallOrder[backAt]!).toBeLessThan(s.fake.wakeups.ack.mock.invocationCallOrder[ackedAt]!);
+        expect(s.api.status).toBe("waiting");
+      });
+
+      it("masks the secrets of the runner in the log of a give-up whose ack fails", async () => {
+        const lines: string[] = [];
+        const s = throwing(2.5 * MIN, { env: { GH_TOKEN: "gh-secret-123" }, log: (line) => lines.push(line) });
+        await s.throws(5);
+        s.fake.wakeups.ack.mockRejectedValueOnce(new Error("POST https://x-access-token:gh-secret-123@api.example/ack failed"));
+        await s.poll();
+        expect(s.gaveUp()).toBe(true);
+        expect(lines.some((line) => line.startsWith("give up ") && line.includes("[redacted]"))).toBe(true);
+        expect(lines.join("\n")).not.toContain("gh-secret-123");
       });
     });
 
