@@ -1,6 +1,6 @@
 import { execFile, spawn } from "node:child_process";
-import { readFileSync, readlinkSync } from "node:fs";
 import { EventEmitter } from "node:events";
+import { readFileSync, readlinkSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -457,7 +457,7 @@ describe("procCwd", () => {
 });
 
 describe("watchStartLine", () => {
-  it("supervise reads the cwd once when the start line comes in two chunks", () => {
+  it("watchStartLine reads the cwd once when the start line comes in two chunks", () => {
     const out = new EventEmitter();
     const readCwd = vi.fn((_pid: number) => "/tmp");
     const start = vi.fn();
