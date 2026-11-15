@@ -51,7 +51,7 @@ const between = (from: string, to: string) => Math.max(0, Date.parse(to) - Date.
 // A wait between two turns of a run, by the reason of the next turn.
 export type TurnWait = { reason: string; ms: number };
 
-// The time parts of a run (WT-953). With turns: slotWaitMs is the sum of the waits for a slot of the turns, spanMs the
+// The time parts of a run. With turns: slotWaitMs is the sum of the waits for a slot of the turns, spanMs the
 // sum of the work of the ended turns, and waits the waits between the turns. With turns null (a run from before the
 // turn log): the slot wait and the span of the run, and estimate when the span of a resumed run includes the waits
 // between its turns. Null: no claim, or no ended turn.
@@ -73,10 +73,11 @@ export function runTime(run: MetricsRun): RunTime {
 }
 
 // The time and the cost of a set of runs. timed: the runs with a span. logged: the runs with a turn log (turns not
-// null). betweenMs: the waits between the turns of the logged runs; with no logged run, the waits are not known. estimate: a resumed run with no turns and a span counts in spanMs, so spanMs includes the waits
-// between its turns. open: the runs that are not over (no endedAt). Such a run can get more time and usage, so spanMs,
-// tokens and costUsd are at least the values. queued: the open runs with no claim. Such a run has no slot wait, so
-// slotWaitMs is at least the value.
+// null). betweenMs: the waits between the turns of the logged runs; with no logged run, the waits are not known.
+// estimate: a resumed run from before the turn log (turns null) with a span counts in spanMs, so spanMs includes the
+// waits between its turns. open: the runs that are not over (no endedAt). Such a run can get more time and usage, so
+// spanMs, betweenMs, tokens and costUsd are at least the values. queued: the open runs with no claim. Such a run has
+// no slot wait, so slotWaitMs is at least the value.
 export type RunTotals = {
   runs: number;
   timed: number;
@@ -158,7 +159,7 @@ export function prStats(pr: MetricsPr): PrStats {
 }
 
 // The p50 and the p90 of the PRs that merged on one day (UTC). open: a PR of the day has a run that is not over, so the
-// span is at least the value and the other time is an estimate. queued: a PR of the day has a run with no claim that
+// span and the waits between turns are at least the values, and the other time is an estimate. queued: a PR of the day has a run with no claim that
 // is not over, so the slot wait is at least the value. between: only the PRs with a logged run, null with none.
 export type DayRow = {
   day: string;

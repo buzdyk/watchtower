@@ -2857,10 +2857,10 @@ export const MetricsQuery = z
 // The status that ends a turn of a run.
 export const TurnEndStatus = z.enum(["waiting", "interrupted", "done", "failed"]);
 
-// A turn of a run (WT-953): the claim or a change to running starts it, and the next change of status ends it. A chat
-// turn on the run is not a turn. queuedAt: when the turn could start. For turn 1, the createdAt of the run. For a
-// later turn, the createdAt of its wakeup, or the dueAt of the wakeup when it is later. startedAt - queuedAt is the
-// wait for a slot of the turn.
+// A turn of a run: the claim or a change to running starts it, and the next change of status ends it. A chat turn on
+// the run (a chat-reply wakeup, or chatBefore with no wakeup) is not a turn. startedAt - queuedAt is the slot wait.
+// queuedAt: when the turn could start, not before the end of the turn before it. Turn 1: the createdAt of the run. A
+// turn of wakeups: the createdAt of the latest wakeup, or its dueAt when later. Else the statusAt before the turn.
 export const MetricsTurn = z.object({
   n: z.number().int().min(1),
   queuedAt: Timestamp,

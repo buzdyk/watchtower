@@ -544,8 +544,8 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
           .where(and(eq(runs.id, oldest.id), eq(runs.status, "queued")))
           .returning(fields(runs));
         if (!row) return undefined;
-        // The turn waits from the createdAt of the run, or from the time that it went back to the queue: the statusAt
-        // before the claim.
+        // startClaimTurn reads the statusAt from before the claim: a later turn with no cut wakeup waits from the time the
+        // run went back to the queue.
         await startClaimTurn(tx, { ...row, statusAt: oldest.statusAt }, at);
         return withStack(tx, row);
       });

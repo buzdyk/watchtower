@@ -91,7 +91,7 @@ export function metricsRoutes(db: Api) {
       )
       .orderBy(asc(runs.createdAt), asc(runs.seq));
 
-    // The turn log (WT-953). A run with no claim has no turn. A claimed run with no turn is from before the log: null.
+    // The turn log. A run with no claim has no turn. A claimed run with no turn is from before the log: null.
     const turns = await turnsOf(
       db,
       rows.map((r) => r.id),

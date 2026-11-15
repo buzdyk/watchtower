@@ -592,9 +592,9 @@ export const runUsage = pgTable(
   (t) => [primaryKey({ columns: [t.runId, t.key, t.model] })],
 );
 
-// The turns of each run (WT-953): one row for each claim and each change to running of the run, other than a chat
-// turn. The next change of status ends the turn: endedAt and endStatus. The write of the change of status writes the
-// row in the same transaction. A run from before the table has no rows.
+// The turns of each run: one row for each claim and each change to running of the run that starts a turn (turns.ts),
+// not a chat turn. The next change of status ends the turn: endedAt and endStatus. The write of the change of status
+// writes the row in the same transaction. A run from before the table has no rows.
 export const runTurns = pgTable(
   "run_turns",
   {
@@ -604,8 +604,9 @@ export const runTurns = pgTable(
       .references(() => runs.id),
     // 1 for the first turn of the run.
     n: integer("n").notNull(),
-    // When the turn could start: the createdAt of the run for turn 1, else the createdAt of the wakeup of the turn, or
-    // its dueAt when later.
+    // When the turn could start, not before the end of the turn before it. Turn 1: the createdAt of the run. A turn of a
+    // wakeup, also the claim of a run that a cut sent back to the queue: the createdAt of the wakeup, or its dueAt when
+    // later; for a turn of answers, of the latest answer. Else: the statusAt of the run before the turn.
     queuedAt: timestamptz("queued_at").notNull(),
     startedAt: timestamptz("started_at").notNull(),
     endedAt: timestamptz("ended_at"),
