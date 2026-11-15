@@ -192,8 +192,8 @@ export function createPoll({
       answered = (await client.wakeups.pending()).filter(
         (w) => w.runId === wakeup.runId && w.reason === "question-answered" && !acks.has(w.id),
       );
-      // Each read below can answer after the abort deadline of the lease. Then the runner writes nothing: the wakeup
-      // stays pending, and another runner can hold the lease.
+      // Each read of the resume can answer after the abort deadline of the lease. Then the resume writes nothing: the
+      // wakeup stays pending, and another runner can hold the lease.
       if (leaseGone()) return "waiting";
     }
     if (wakeup.reason === "question-answered") wakeups = answered.some((w) => w.id === wakeup.id) ? answered : [wakeup];
