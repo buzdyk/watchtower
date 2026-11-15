@@ -3,7 +3,7 @@
 # code. A stub quint first on PATH fails the step that FAIL names with the exit code CODE, so no real quint runs.
 set -euo pipefail
 cd "$(dirname "$0")"
-# ONLY of the caller would select fewer specs than the test expects.
+# The test checks check.sh with no ONLY.
 unset ONLY
 
 stub=$(mktemp -d)
