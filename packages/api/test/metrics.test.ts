@@ -368,6 +368,7 @@ describe("GET /metrics/prs", () => {
         regrillBlocking,
         proofDefects,
         shotOnlyDefects: null,
+        rounds: 0,
       });
       await doneRun(db, watchId, "handoff", { handoffOutcome: outcome(2, 1), handedBack: true });
       // The second handoff run of the PR.
@@ -482,20 +483,20 @@ async function decided(
   return e;
 }
 
-const jev = { pOutput: 0.92, pLight: 0.85, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [], codeLines: 30, testLines: 10 };
+const jev = { pOutput: 0.92, pLight: 0.85, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [], codeLines: 30, testLines: 10, maxRounds: 2 };
 const shapes = {
-  noJev: { proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev", model: null, pOutput: null, pLight: null, outputThreshold: null, lightThreshold: null, skimMaxLines: null, reviewPaths: null, codeLines: null, testLines: null },
+  noJev: { proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev", model: null, pOutput: null, pLight: null, outputThreshold: null, lightThreshold: null, skimMaxLines: null, reviewPaths: null, codeLines: null, testLines: null, maxRounds: 2 },
   outputLight: { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: JEV, ...jev },
   outputSkim: { proof: "output", proofReason: "jev", review: "skim", reviewReason: "size", model: JEV, ...jev, pLight: 0.5 },
   pathFull: { proof: "output", proofReason: "jev", review: "full", reviewReason: "review-path", model: JEV, ...jev, reviewPaths: ["packages/api/src/db/schema.ts"] },
   shotsFull: { proof: "shots", proofReason: "jev-unsure", review: "full", reviewReason: "jev-unsure", model: JEV, ...jev, pOutput: 0.5, pLight: 0.5 },
 } satisfies Record<string, HandoffShape>;
 const outcomes = {
-  clean: { sliceBlocking: null, sliceNonBlocking: null, regrillBlocking: 0, proofDefects: 0, shotOnlyDefects: null },
-  regrill: { sliceBlocking: null, sliceNonBlocking: null, regrillBlocking: 1, proofDefects: 0, shotOnlyDefects: null },
-  defect: { sliceBlocking: null, sliceNonBlocking: null, regrillBlocking: 0, proofDefects: 2, shotOnlyDefects: null },
-  fullClean: { sliceBlocking: 0, sliceNonBlocking: 1, regrillBlocking: 0, proofDefects: 0, shotOnlyDefects: 0 },
-  sliceBlocker: { sliceBlocking: 3, sliceNonBlocking: 1, regrillBlocking: 0, proofDefects: 0, shotOnlyDefects: 0 },
+  clean: { sliceBlocking: null, sliceNonBlocking: null, regrillBlocking: 0, proofDefects: 0, shotOnlyDefects: null, rounds: 0 },
+  regrill: { sliceBlocking: null, sliceNonBlocking: null, regrillBlocking: 1, proofDefects: 0, shotOnlyDefects: null, rounds: 0 },
+  defect: { sliceBlocking: null, sliceNonBlocking: null, regrillBlocking: 0, proofDefects: 2, shotOnlyDefects: null, rounds: 0 },
+  fullClean: { sliceBlocking: 0, sliceNonBlocking: 1, regrillBlocking: 0, proofDefects: 0, shotOnlyDefects: 0, rounds: 0 },
+  sliceBlocker: { sliceBlocking: 3, sliceNonBlocking: 1, regrillBlocking: 0, proofDefects: 0, shotOnlyDefects: 0, rounds: 0 },
 } satisfies Record<string, HandoffOutcome>;
 
 // A handoff run on a new watch of the issue, created at createdAt, with the shape and the outcome.
