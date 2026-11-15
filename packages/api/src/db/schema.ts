@@ -974,6 +974,8 @@ export const runnerReport = pgTable("runner_report", {
   slotsMaxRuns: integer("slots_max_runs"),
   slotsActive: integer("slots_active"),
   slotsForced: integer("slots_forced"),
+  // The chat turns (WT-929). Null for a report from before them: it reads as 0.
+  slotsChats: integer("slots_chats"),
   // The host and the code version of the runner (ReportRunner.host, ReportRunner.code). Null when the runner did not
   // send them.
   host: text("host"),
