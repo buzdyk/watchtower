@@ -255,7 +255,7 @@ export const Severity = z.enum(["blocking", "non-blocking"]);
 export const Side = z.enum(["LEFT", "RIGHT"]);
 export const Triage = z.enum(["fix", "answer", "file"]);
 
-// The status of an extraction (see Extractions below). FindingAnswer reads it, so it is defined here.
+// The status of an extraction. See Extractions below.
 export const ExtractionStatus = z.enum(["unfiled", "filed", "dropped", "fixing", "fixed"]);
 
 export const FindingAnswer = z.object({
