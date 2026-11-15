@@ -316,7 +316,6 @@ describe("the lease check of the runner report (WT-893)", () => {
     const { lease } = await client.runner.lease(A, { team: "WT" });
     await client.runner.report({ ...stopped, runner: A.runner }, { team: "WT" });
     const before = await client.runner.get({ team: "WT" });
-    await new Promise((resolve) => setTimeout(resolve, 5));
     expect(await call("PUT", "/runner?team=WT", { ...paused, runner: B.runner })).toEqual({ status: 409, body: lease });
     await unchanged(client, before);
     await expect(client.runner.report({ ...paused, runner: B.runner }, { team: "WT" })).rejects.toMatchObject({ status: 409 });

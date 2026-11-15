@@ -499,7 +499,7 @@ describe("the runner report on GET /events (WT-893)", () => {
     const { app, db, client } = await setup();
     await client.runner.lease(A, { team: "WT" });
     expect(await topicsOf(app, db, () => client.runner.report({ ...report, runner: A.runner }, { team: "WT" }))).toContain("runner_report");
-    const rejected = () => client.runner.report({ ...report, runner: B }, { team: "WT" }).catch((err) => err);
+    const rejected = () => expect(client.runner.report({ ...report, runner: B }, { team: "WT" })).rejects.toMatchObject({ status: 409 });
     expect(await topicsOf(app, db, rejected)).toEqual(["issue_sync"]);
   });
 });
