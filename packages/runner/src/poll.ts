@@ -192,6 +192,9 @@ export function createPoll({
       answered = (await client.wakeups.pending()).filter(
         (w) => w.runId === wakeup.runId && w.reason === "question-answered" && !acks.has(w.id),
       );
+      // Each read below can answer after the abort deadline of the lease. Then the runner writes nothing: the wakeup
+      // stays pending, and another runner can hold the lease.
+      if (leaseGone()) return "waiting";
     }
     if (wakeup.reason === "question-answered") wakeups = answered.some((w) => w.id === wakeup.id) ? answered : [wakeup];
     let found: Run;
@@ -203,6 +206,7 @@ export function createPoll({
       claiming.skipUnreadable("resume", err, wakeup.runId);
       return "waiting";
     }
+    if (leaseGone()) return "waiting";
     // A retry of a change to running whose response was lost: the status, the error and chatBefore are
     // those before the change, which wrote them. Each check below and the turn then read them as a first try.
     const prior = readBefore.get(wakeups[0]!.id);
@@ -369,6 +373,8 @@ export function createPoll({
     } catch (err) {
       if (!(err instanceof ApiRequestError && err.status === 409)) throw err;
       readBefore.delete(wakeups[0]!.id);
+      // A 409 writes nothing, and it can answer after the abort deadline. Then the runner sends no ack and no note.
+      if (leaseGone()) return "waiting";
       // The user stopped the run: the api failed it and locked it. The wakeups of the batch end, and no turn starts. A
       // chat message goes back, so that it waits for the next run of the watch, as the api does at the stop.
       if (err.message === RUN_IS_STOPPED) {
@@ -398,6 +404,7 @@ export function createPoll({
       // only an answer that is older than that check gets here. A chat message also goes back when a later run of
       // the watch or the chat exists: that run reads it.
       const owner = await ownerState(client, r);
+      if (leaseGone()) return "waiting";
       const reply = wakeup.reason === "chat-reply";
       const later = reply && (owner.runs.at(-1)?.id ?? r.id) !== r.id;
       if (owner.ended || later) {
