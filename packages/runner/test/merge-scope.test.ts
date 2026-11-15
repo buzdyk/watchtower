@@ -30,12 +30,14 @@ const input = {
 function setup({
   own = NEWEST_FIRST,
   delta = DELTA,
+  conflicts = false as boolean | Error,
   jev = true,
   answer = { model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.5 },
   reviewPaths = [] as string[],
 }: {
   own?: string[] | null | Error;
   delta?: BranchFile[] | Error;
+  conflicts?: boolean | Error;
   jev?: boolean;
   answer?: HandoffAnswer | Error;
   reviewPaths?: string[];
@@ -57,6 +59,10 @@ function setup({
     if (delta instanceof Error) throw delta;
     return delta;
   });
+  const headConflicts = vi.fn(async (_input: { worktree: string; base: string }) => {
+    if (conflicts instanceof Error) throw conflicts;
+    return conflicts;
+  });
   const lineCounts = vi.fn(async () => ({ files: BRANCH, paths: BRANCH.map((f) => f.path) }));
   const lines: string[] = [];
   const pick = createHandoffShape({
@@ -66,11 +72,12 @@ function setup({
     lineCounts,
     ownCommits,
     deltaCounts,
+    headConflicts,
     log: (m) => lines.push(m),
   });
   // Each shape of the pick is a shape that the api takes.
   const checked = async (over: Partial<typeof input> = {}) => HandoffShape.parse(await pick("run1", { ...input, ...over }));
-  return { pick: checked, port, ownCommits, deltaCounts, lineCounts, lines };
+  return { pick: checked, port, ownCommits, deltaCounts, headConflicts, lineCounts, lines };
 }
 
 describe("the scope of the pick of a handoff run (WT-895)", () => {
@@ -159,6 +166,21 @@ describe("the scope of the pick of a handoff run (WT-895)", () => {
       expect(port.handoff).not.toHaveBeenCalled();
       expect(deltaCounts).not.toHaveBeenCalled();
       expect(lineCounts).not.toHaveBeenCalled();
+    }
+  });
+
+  it("no own commit and a conflict of HEAD against origin/<prBase>, or a failed check: one log line, and rules 2 to 4 on the whole branch", async () => {
+    for (const conflicts of [true, new Error("git merge-tree failed: boom")]) {
+      const { pick, port, headConflicts, lineCounts, lines } = setup({ own: [], conflicts });
+      expect(await pick()).toMatchObject({ proofReason: "jev", reviewReason: "jev-unsure", mergeScope: null });
+      expect(headConflicts).toHaveBeenCalledWith({ worktree: "/wt", base: "main" });
+      expect(lineCounts).toHaveBeenCalledWith("/wt", "origin/main");
+      expect(port.handoff).toHaveBeenCalledWith({ title: input.title, description: input.description, files: BRANCH }, undefined);
+      expect(lines).toEqual([
+        conflicts === true
+          ? `run run1: no own commit since ${SINCE}, but origin/main conflicts with HEAD. The handoff reviews the whole branch.`
+          : `run run1: the conflict check of HEAD against origin/main: git merge-tree failed: boom. The handoff reviews the whole branch.`,
+      ]);
     }
   });
 
@@ -352,6 +374,7 @@ describe("the line counts of the delta on a real repo (WT-895)", () => {
       reviewPaths: () => [],
       thresholds: () => ({ output: 0.8, light: 0.8, skimMaxLines: 50 }),
       ownCommits: ({ worktree, from, base }) => github.ownCommits({ cwd: worktree, from, to: "HEAD", base }),
+      headConflicts: ({ worktree, base }) => github.headConflicts({ cwd: worktree, base }),
       log: (m) => lines.push(m),
     });
     return { lines, pick: (since: string) => pick("run1", { ...input, worktree: dir, since }) };
@@ -363,6 +386,36 @@ describe("the line counts of the delta on a real repo (WT-895)", () => {
     expect(await createGitHub({ env }).ownCommits({ cwd: dir, from: head, to: "HEAD", base: "main" })).toEqual([]);
     const { pick, lines } = realPick(dir);
     expect(await pick(head)).toMatchObject({ proofReason: "merge", review: "skim", reviewReason: "merge", mergeScope: { since: head, commits: [] } });
+    expect(lines).toEqual([]);
+  });
+
+  it("since HEAD, and origin/main moved with a change that conflicts with HEAD: one log line, and the whole branch", async () => {
+    const { dir, git } = repo();
+    const head = git("rev-parse", "HEAD").trim();
+    git("checkout", "-q", "main");
+    writeFileSync(join(dir, "f.ts"), "f1\nmain\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "main changes f.ts");
+    git("update-ref", "refs/remotes/origin/main", "main");
+    git("checkout", "-q", "feature");
+    const { pick, lines } = realPick(dir);
+    const shape = await pick(head);
+    expect(shape).not.toMatchObject({ review: "skim", reviewReason: "merge" });
+    expect(shape).toMatchObject({ proofReason: "no-jev", reviewReason: "no-jev", mergeScope: null });
+    expect(lines).toEqual([`run run1: no own commit since ${head}, but origin/main conflicts with HEAD. The handoff reviews the whole branch.`]);
+  });
+
+  it("since HEAD, and origin/main moved with no conflict: the merge shape", async () => {
+    const { dir, git } = repo();
+    const head = git("rev-parse", "HEAD").trim();
+    git("checkout", "-q", "main");
+    writeFileSync(join(dir, "o.ts"), "o1\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "main adds o.ts");
+    git("update-ref", "refs/remotes/origin/main", "main");
+    git("checkout", "-q", "feature");
+    const { pick, lines } = realPick(dir);
+    expect(await pick(head)).toMatchObject({ review: "skim", reviewReason: "merge", mergeScope: { since: head, commits: [] } });
     expect(lines).toEqual([]);
   });
 

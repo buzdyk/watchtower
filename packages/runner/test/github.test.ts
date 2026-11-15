@@ -176,6 +176,17 @@ describe("createGitHub", () => {
     await expect(github.conflicts(input)).rejects.toThrow("git merge-tree failed: merge-tree: origin/gone - not something we can merge");
   });
 
+  it("reads a merge of origin/<base> into HEAD with git merge-tree: conflicts, none, or an error", async () => {
+    const input = { cwd: "/wt", base: "main" };
+    const { exec, github } = setup(new Error("none"));
+    expect(await github.headConflicts(input)).toBe(false);
+    expect(exec).toHaveBeenCalledWith("git", ["merge-tree", "--write-tree", "--quiet", "origin/main", "HEAD"], { cwd: "/wt", env });
+    exec.mockRejectedValueOnce(Object.assign(new Error("Command failed"), { code: 1, stderr: "" }));
+    expect(await github.headConflicts(input)).toBe(true);
+    exec.mockRejectedValueOnce(Object.assign(new Error("Command failed"), { code: 1, stderr: "merge-tree: origin/gone - not something we can merge\n" }));
+    await expect(github.headConflicts(input)).rejects.toThrow("git merge-tree failed: merge-tree: origin/gone - not something we can merge");
+  });
+
   it("finds the commits after the round with changes of their own in a real repo: a clean merge of the base has none", async () => {
     const repo = mkdtempSync(join(tmpdir(), "runner-own-commits-"));
     const gitEnv = {

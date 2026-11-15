@@ -230,6 +230,10 @@ export type HandoffShapeInput = {
 // branch, for example main. null when git cannot read them.
 export type OwnCommits = (input: { worktree: string; from: string; base: string }) => Promise<string[] | null>;
 
+// True when a merge of origin/<base> into HEAD of the worktree has conflicts (GitHubPort.headConflicts). base: the base
+// branch, for example main.
+export type HeadConflicts = (input: { worktree: string; base: string }) => Promise<boolean>;
+
 // The pick of the shape at the start of a handoff run (ADR 0031). jev: undefined when the runner has no
 // JEV_API_TOKEN, and then the runner reads no branch files. A failed read of the branch files or a failed
 // Jev call logs one line, and the run gets the safe shape: the runner cannot ask Jev without the files,
@@ -241,6 +245,7 @@ export function createHandoffShape({
   lineCounts = branchLineCounts,
   ownCommits,
   deltaCounts = deltaLineCounts,
+  headConflicts,
   log,
 }: {
   jev: JevPort | undefined;
@@ -252,10 +257,14 @@ export function createHandoffShape({
   // The commits of the scope merge. Without it, no run gets a scope.
   ownCommits?: OwnCommits;
   deltaCounts?: (worktree: string, commits: string[], base: string) => Promise<BranchFile[]>;
+  // The check of a scope with no own commit. Without it, no such scope gets the check.
+  headConflicts?: HeadConflicts;
   log: (message: string) => void;
 }) {
   // The scope merge of the run, with the files of its delta, or null for the whole branch. A failed read of the
-  // own commits or of the delta, or more own commits than a scope records, logs one line and gives null.
+  // own commits or of the delta, or more own commits than a scope records, logs one line and gives null. A scope with
+  // no own commit gets null and one log line when origin/<prBase> has a change that conflicts with HEAD, or when the
+  // check fails: step 0 of the run resolves that conflict, and the empty delta does not show the resolution.
   async function readScope(runId: string, { worktree, base, prBase, since }: HandoffShapeInput): Promise<{ scope: MergeScope; files: BranchFile[] } | null> {
     if (since === null || !ownCommits) return null;
     const whole = "The handoff reviews the whole branch.";
@@ -275,7 +284,20 @@ export function createHandoffShape({
       return null;
     }
     const commits = own.toReversed();
-    if (commits.length === 0) return { scope: { since, commits }, files: [] };
+    if (commits.length === 0) {
+      let conflicts: boolean;
+      try {
+        conflicts = (await headConflicts?.({ worktree, base: prBase })) ?? false;
+      } catch (err) {
+        log(`run ${runId}: the conflict check of HEAD against origin/${prBase}: ${message(err)}. ${whole}`);
+        return null;
+      }
+      if (conflicts) {
+        log(`run ${runId}: no own commit since ${since}, but origin/${prBase} conflicts with HEAD. ${whole}`);
+        return null;
+      }
+      return { scope: { since, commits }, files: [] };
+    }
     try {
       return { scope: { since, commits }, files: await deltaCounts(worktree, commits, base) };
     } catch (err) {
@@ -329,6 +351,7 @@ export function teamHandoffShape({
   lineCounts,
   ownCommits,
   deltaCounts,
+  headConflicts,
   log,
 }: {
   jev: JevPort | undefined;
@@ -336,6 +359,7 @@ export function teamHandoffShape({
   lineCounts?: (worktree: string, at: string) => Promise<BranchRead>;
   ownCommits?: OwnCommits;
   deltaCounts?: (worktree: string, commits: string[], base: string) => Promise<BranchFile[]>;
+  headConflicts?: HeadConflicts;
   log: (message: string) => void;
 }) {
   return createHandoffShape({
@@ -348,6 +372,7 @@ export function teamHandoffShape({
     lineCounts,
     ownCommits,
     deltaCounts,
+    headConflicts,
     log,
   });
 }

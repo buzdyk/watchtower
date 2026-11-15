@@ -4154,6 +4154,21 @@ describe("handoff runs that the runner queues", () => {
     expect(github.ownCommits).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", from: since, to: "HEAD", base: "main" });
     const stored = (runUpdates().find(([, patch]) => "handoffShape" in (patch as object))![1] as { handoffShape: unknown }).handoffShape;
     expect(stored).toMatchObject({ proofReason: "merge", reviewReason: "merge", mergeScope: { since, commits: [] } });
+    expect(github.headConflicts).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", base: "main" });
+  });
+
+  it("gives the whole branch to a handoff run after a merge run with no own commit, when origin/<base> conflicts with HEAD", async () => {
+    const since = "a".repeat(40);
+    const { fake, github, runUpdates, runner } = setup({ queue: [run({ id: "run9", kind: "handoff" })] });
+    afterDev(fake, [run({ id: "h1", kind: "handoff", status: "done", updatedAt: later }), mergeEnded({ id: "m1" })]);
+    fake.reviews.list.mockResolvedValue([{ ...review(), reviewerRunId: "h1", coversSha: since, findings: [] }]);
+    github.ownCommits.mockResolvedValue([]);
+    github.headConflicts.mockResolvedValue(true);
+    await runner.claim();
+    await runner.idle();
+    const stored = (runUpdates().find(([, patch]) => "handoffShape" in (patch as object))![1] as { handoffShape: unknown }).handoffShape;
+    expect(stored).toMatchObject({ mergeScope: null });
+    expect(stored).not.toMatchObject({ reviewReason: "merge" });
   });
 
   it("queue a handoff run when the write of the PR to the run fails after the watch holds it", async () => {

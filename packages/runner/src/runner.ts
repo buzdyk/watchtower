@@ -394,6 +394,7 @@ export function createRunner({
       jev,
       settings: settings.current,
       ownCommits: ({ worktree, from, base }) => github.ownCommits({ cwd: worktree, from, to: "HEAD", base }),
+      headConflicts: ({ worktree, base }) => github.headConflicts({ cwd: worktree, base }),
       log,
     }),
     beat: turns.beat,

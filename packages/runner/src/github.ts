@@ -26,6 +26,8 @@ export type GitHubPort = {
   behind: (input: { cwd: string; branch: string; base: string }) => Promise<number>;
   // True when a merge of origin/<base> into origin/<branch> has conflicts. Git makes no commit and changes no file.
   conflicts: (input: { cwd: string; branch: string; base: string }) => Promise<boolean>;
+  // True when a merge of origin/<base> into HEAD of the worktree has conflicts. Git makes no commit and changes no file.
+  headConflicts: (input: { cwd: string; base: string }) => Promise<boolean>;
   // The commits after from, up to to, with changes of their own (ownCommits of MergeInput), the newest first. git walks
   // the first parents from to back to from. A merge passes when its second parent is on origin/<base> and its tree is
   // the tree of a clean merge of its two parents. Each other commit has changes of its own. An empty list when from is
@@ -318,6 +320,19 @@ export function createGitHub({
     return info.defaultBranch;
   }
 
+  // True when a merge of base into head has conflicts. Git makes no commit and changes no file. --quiet: exit code 1
+  // and no output on a conflict. A bad ref also gives exit code 1, with stderr: that throws.
+  async function mergeConflicts(cwd: string, base: string, head: string): Promise<boolean> {
+    try {
+      await exec("git", ["merge-tree", "--write-tree", "--quiet", base, head], { cwd, env });
+      return false;
+    } catch (err) {
+      const stderr = (err as { stderr?: string }).stderr?.trim();
+      if ((err as { code?: unknown }).code === 1 && !stderr) return true;
+      throw new Error(`git merge-tree failed: ${stderr || String(err)}`);
+    }
+  }
+
   async function run(
     file: string,
     args: string[],
@@ -448,15 +463,11 @@ export function createGitHub({
     },
 
     async conflicts({ cwd, branch, base }) {
-      try {
-        await exec("git", ["merge-tree", "--write-tree", "--quiet", `origin/${base}`, `origin/${branch}`], { cwd, env });
-        return false;
-      } catch (err) {
-        // --quiet: exit code 1 and no output on a conflict. A bad ref also gives exit code 1, with stderr.
-        const stderr = (err as { stderr?: string }).stderr?.trim();
-        if ((err as { code?: unknown }).code === 1 && !stderr) return true;
-        throw new Error(`git merge-tree failed: ${stderr || String(err)}`);
-      }
+      return mergeConflicts(cwd, `origin/${base}`, `origin/${branch}`);
+    },
+
+    async headConflicts({ cwd, base }) {
+      return mergeConflicts(cwd, `origin/${base}`, "HEAD");
     },
 
     async ownCommits({ cwd, from, to, base }) {
