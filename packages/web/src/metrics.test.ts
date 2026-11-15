@@ -94,6 +94,27 @@ describe("runTime", () => {
     expect(runTime({ ...dev!, turns: [open] })).toMatchObject({ slotWaitMs: 2 * MIN, spanMs: null, waits: [] });
   });
 
+  it("counts the time after a done turn in the other time, and not as a wait between turns", () => {
+    const iso = (hm: string) => `2026-11-12T${hm}:00.000Z`;
+    const t = (n: number, queuedAt: string, startedAt: string, endedAt: string, endStatus: MetricsTurn["endStatus"], wakeupReason: MetricsTurn["wakeupReason"]): MetricsTurn => ({
+      n,
+      queuedAt: iso(queuedAt),
+      startedAt: iso(startedAt),
+      endedAt: iso(endedAt),
+      endStatus,
+      wakeupReason,
+    });
+    // The review run ends done. An answer run works, then a review-answered wakeup starts the review run again.
+    const review = metricsRun("r61", iso("10:00"), 0, 40, {
+      kind: "review",
+      turns: [t(1, "10:00", "10:00", "10:10", "done", null), t(2, "10:30", "10:31", "10:40", "done", "review-answered")],
+    });
+    const answer = metricsRun("r62", iso("10:10"), 2, 18, { kind: "answer", turns: [t(1, "10:10", "10:12", "10:30", "done", null)] });
+    const pr = { ...TURN_PRS[0]!, createdAt: iso("10:00"), mergedAt: iso("12:00"), runs: [review, answer] };
+    expect(prStats(pr)).toMatchObject({ otherMs: 80 * MIN, otherClamped: false, totals: { slotWaitMs: 3 * MIN, spanMs: 37 * MIN, betweenMs: 0 } });
+    expect(waitsByReason(pr.runs)).toEqual([]);
+  });
+
   it("counts the waits between turns out of the other time of the PR", () => {
     const stats = prStats(TURN_PRS[0]!);
     // The review run is from before the turn log: betweenMs does not include its waits between turns.
@@ -123,7 +144,7 @@ describe("waitsByReason", () => {
       queuedAt: `2026-11-12T${queuedAt}:00.000Z`,
       startedAt: `2026-11-12T${startedAt}:00.000Z`,
       endedAt: `2026-11-12T${endedAt}:00.000Z`,
-      endStatus: "done",
+      endStatus: "waiting",
       wakeupReason,
     });
     // A wait of 30 min for a usage limit, and a wait of 20 min with no wakeup.

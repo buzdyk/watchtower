@@ -1,4 +1,4 @@
-import type { MetricsPr, MetricsRework, MetricsRun, RunKind, WakeupReason } from "@watchtower/contract";
+import type { MetricsPr, MetricsRework, MetricsRun, RunKind, TurnEndStatus, WakeupReason } from "@watchtower/contract";
 
 // The version groups (WT-931). Each run goes in the group of its own bundle version, or in none. The
 // totals of a PR go in the group of the version of all its runs, in mixed when its runs have two versions or more,
@@ -46,15 +46,19 @@ const REASON_LABELS: Record<WakeupReason, string> = {
 };
 export const reasonLabel = (reason: WakeupReason | null) => (reason === null ? "no wakeup" : REASON_LABELS[reason]);
 
+// The end statuses of a turn after which the run waits for its next turn.
+const PAUSES: ReadonlySet<TurnEndStatus> = new Set<TurnEndStatus>(["waiting", "interrupted"]);
+
 const between = (from: string, to: string) => Math.max(0, Date.parse(to) - Date.parse(from));
 
 // A wait between two turns of a run, by the reason of the next turn.
 export type TurnWait = { reason: string; ms: number };
 
-// The time parts of a run. With turns: slotWaitMs is the sum of the waits for a slot of the turns, spanMs the
-// sum of the work of the ended turns, and waits the waits between the turns. With turns null (a run from before the
-// turn log): the slot wait and the span of the run, and estimate when the span of a resumed run includes the waits
-// between its turns. Null: no claim, or no ended turn.
+// The time parts of a run. With turns: slotWaitMs is the sum of the slot waits of the turns, spanMs the sum of the work
+// of the ended turns, and waits the waits after a turn that ended waiting or interrupted. A turn after a done or failed
+// turn is new work, so the time before it is not a wait between turns. With turns null (a run from before the turn
+// log): the slot wait and the span of the run, and estimate when the span of a resumed run includes the waits between
+// its turns. Null: no claim, or no ended turn.
 export type RunTime = { slotWaitMs: number | null; spanMs: number | null; waits: TurnWait[]; estimate: boolean };
 
 export function runTime(run: MetricsRun): RunTime {
@@ -65,8 +69,9 @@ export function runTime(run: MetricsRun): RunTime {
     slotWaitMs: turns.length === 0 ? null : sum(turns.map((t) => between(t.queuedAt, t.startedAt))),
     spanMs: ended.length === 0 ? null : sum(ended.map((t) => between(t.startedAt, t.endedAt!))),
     waits: turns.slice(1).flatMap((t, i) => {
-      const before = turns[i]!.endedAt;
-      return before === null ? [] : [{ reason: reasonLabel(t.wakeupReason), ms: between(before, t.queuedAt) }];
+      const before = turns[i]!;
+      const paused = before.endedAt !== null && before.endStatus !== null && PAUSES.has(before.endStatus);
+      return paused ? [{ reason: reasonLabel(t.wakeupReason), ms: between(before.endedAt!, t.queuedAt) }] : [];
     }),
     estimate: false,
   };
