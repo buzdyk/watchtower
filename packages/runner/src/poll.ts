@@ -102,7 +102,7 @@ export function createPoll({
   notes: Notes;
   claiming: Pick<ReturnType<typeof createClaim>, "readPause" | "usagePaused" | "readDrain" | "drained" | "skipUnreadable" | "unfailed">;
   // The worktree of the run, made again when the sweep removed it.
-  liveWorktree: (r: Run, worktree: string) => Promise<string>;
+  liveWorktree: (r: Run, worktree: string) => Promise<{ path: string; made: boolean }>;
   // Runs the task in the queue of the fetches and pushes of the runner.
   inFetchQueue: <T>(task: () => Promise<T>) => Promise<T>;
   // True when a disk has less free space than the limit.
@@ -452,11 +452,13 @@ export function createPoll({
       }
       // The run is running now. liveWorktree waits for the slot of the sweep that runs, and makes the worktree again
       // when the sweep removed it (WT-635).
-      const worktree = r.worktree ? await step(liveWorktree(r, r.worktree)) : null;
+      const live = r.worktree ? await step(liveWorktree(r, r.worktree)) : null;
+      const worktree = live?.path ?? null;
       const cwd = worktree ?? root;
       // The directory of the turn, for the command on the run card that resumes the session in a terminal. Only
-      // the run card reads it, so a failed write does not stop the turn.
-      if (r.cwd !== cwd) {
+      // the run card reads it, so a failed write does not stop the turn. The sweep can clear the cwd after the read of
+      // r (WT-700), so a worktree that liveWorktree made again gets the write also when r.cwd is the same path.
+      if (r.cwd !== cwd || live?.made) {
         await client.runs.update(r.id, { cwd }).catch((err: unknown) => log(`run ${r.id}: set cwd: ${message(err)}`));
       }
       // The agent of a dev run or a merge run has no GitHub token (ADR 0012, ADR 0013), so the runner

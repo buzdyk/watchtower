@@ -8,7 +8,7 @@ async function reviewRun(db: Awaited<ReturnType<typeof setup>>["db"], author: { 
   const at = new Date().toISOString();
   const [reviewer] = await db
     .insert(runs)
-    .values({ id: randomUUID(), watchId: author.watchId, issue: author.issue, kind: "review", status: "running", createdAt: at, updatedAt: at, statusAt: at })
+    .values({ id: randomUUID(), watchId: author.watchId, issue: author.issue, kind: "handoff", status: "running", createdAt: at, updatedAt: at, statusAt: at })
     .returning({ id: runs.id });
   return reviewer!.id;
 }

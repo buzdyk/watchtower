@@ -33,7 +33,9 @@ export function reviewRoutes(db: Api) {
       const input = await readBody(c, CreateReview);
       const row = await db.write(async (tx) => {
         // A chat run has no review tools (ADR 0038).
-        requireWatchRun(await requireRun(tx, input.reviewerRunId), "review");
+        const reviewer = requireWatchRun(await requireRun(tx, input.reviewerRunId), "review");
+        // Only a handoff run reviews: the merge check reads the newest round of the PR, not who opened it.
+        if (reviewer.kind !== "handoff") throw forbidden("only a handoff run opens a review round");
         const [row] = await tx
           .insert(reviews)
           .values({ id: randomUUID(), ...input, createdAt: now() })
@@ -70,8 +72,10 @@ export function reviewRoutes(db: Api) {
       const input = await readBody(c, CloseReview);
       const review = await db.write(async (tx) => {
         const before = await requireReview(tx, c.req.param("id"));
-        await requireRun(tx, input.authorRunId);
+        const author = await requireRun(tx, input.authorRunId);
         if (before.reviewerRunId !== input.authorRunId) throw forbidden("only the reviewer run of the round closes it");
+        // A round from before the check of the open can have a reviewer run of another kind.
+        if (author.kind !== "handoff") throw forbidden("only a handoff run closes a review round");
         const all = await loadFindings(tx, [before.id]);
         const left = all.filter((f) => !closes(f)).map((f) => f.label);
         if (left.length > 0) {

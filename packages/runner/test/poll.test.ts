@@ -50,7 +50,7 @@ function pollOf(pending: Wakeup[], { drained = false, maxRuns = 2, runs = [] as 
     acks,
     notes: createNotes({ client: client as unknown as TeamClient, log }),
     claiming: { readPause: () => {}, usagePaused: () => false, readDrain: async () => { drain.read = drain.record; }, drained: () => drain.read, skipUnreadable: () => {}, unfailed: () => false },
-    liveWorktree: async (_r, worktree) => worktree,
+    liveWorktree: async (_r, worktree) => ({ path: worktree, made: false }),
     inFetchQueue: (task) => task(),
     diskHeld: async () => false,
     leaseGone: () => lease.gone,
