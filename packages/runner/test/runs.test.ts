@@ -5558,27 +5558,32 @@ describe("handoff runs", () => {
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "greg/wt-12 has no open PR.", closeQuestions: `The run failed: ${prUrl} is no longer open. No run reads this answer.`, runner: RUNNER_ID }]);
   });
 
-  // The failed run reads no answer: the failed update answers its open questions, and the answer names the PR of the
-  // run. Else they block Mark done (WT-897).
-  it("answer the open questions of a handoff run whose PR closed in the failed update of its refused turn", async () => {
-    const { fake, runner, github } = resumeHandoff({});
-    github.findOpenPr.mockResolvedValueOnce(null);
-    await runner.poll();
-    await runner.idle();
-    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", {
-      status: "failed",
-      error: "greg/wt-12 has no open PR.",
-      closeQuestions: "The run failed: https://github.com/buzdyk/watchtower/pull/9 is no longer open. No run reads this answer.",
-      runner: RUNNER_ID,
-    });
-  });
-
-  it("answer the open questions with the error of the PR check when the watch has no PR", async () => {
+  it("send the error of the PR check as the answer to the open questions when the watch has no PR", async () => {
     const { fake, runner, github, runUpdates } = resumeHandoff({});
     fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl: null }));
     github.findOpenPr.mockResolvedValueOnce(null);
     await runner.poll();
     await runner.idle();
+    expect(runUpdates().at(-1)).toEqual([
+      "run1",
+      { status: "failed", error: "greg/wt-12 has no open PR.", closeQuestions: "The run failed: greg/wt-12 has no open PR. No run reads this answer.", runner: RUNNER_ID },
+    ]);
+  });
+
+  // The read of the watch after the PR check fails: the answer has no PR of the run, so it is the error of the check.
+  it("send the error of the PR check as the answer to the open questions when the read of the watch fails", async () => {
+    const { fake, runner, github, runUpdates } = resumeHandoff({});
+    const watch = watchWithRuns({ prUrl });
+    let failed = false;
+    fake.watches.get.mockImplementation(async () => {
+      if (github.findOpenPr.mock.calls.length === 0 || failed) return watch;
+      failed = true;
+      throw new Error("GET /watches/w1 failed: 503");
+    });
+    github.findOpenPr.mockResolvedValueOnce(null);
+    await runner.poll();
+    await runner.idle();
+    expect(failed).toBe(true);
     expect(runUpdates().at(-1)).toEqual([
       "run1",
       { status: "failed", error: "greg/wt-12 has no open PR.", closeQuestions: "The run failed: greg/wt-12 has no open PR. No run reads this answer.", runner: RUNNER_ID },
