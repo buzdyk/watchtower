@@ -28,8 +28,7 @@ export type StackSweepPort = {
   slot: () => Promise<void> | undefined;
 };
 
-// The calls of the api that the sweep needs. runs.listReadable gives the runs newest first. runs.update clears the cwd
-// of an ended run whose worktree is gone (WT-700).
+// The calls of the api that the sweep needs. runs.listReadable gives the runs newest first.
 export type StackClient = {
   runs: {
     listReadable: () => Promise<{ runs: Run[]; unreadable: { runId: string | null }[] }>;
