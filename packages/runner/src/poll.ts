@@ -539,10 +539,12 @@ export function createPoll({
     return true;
   }
 
-  // After each await, the poll returns when the signal aborted or stop() came. The poll can end after the stop,
-  // and then starts no resume, publish, send of replies, filing, ack or interrupt.
+  // After each await, the poll returns when the signal aborted, stop() came, or the runner has no held renew of the
+  // lease (a lapse, or a lost lease). The poll can end after the stop or in a lapse, and then starts no resume,
+  // publish, send of replies, filing, ack, stop of a run or interrupt: another runner can hold the lease. A renew that
+  // holds the lease again ends the lapse, and the next check goes on.
   async function poll(signal?: AbortSignal): Promise<void> {
-    const stopped = () => runnerStopped() || signal?.aborted === true;
+    const stopped = () => runnerStopped() || signal?.aborted === true || leaseGone();
     // A poll that fails before its wakeups clears the gate, so the claim goes on.
     slots.clearWait();
     // Before the wakeups: a pending answer to a run that is running with no turn starts a resume on each
@@ -742,8 +744,8 @@ export function createPoll({
   // claimed a run beats from the claim, so a slow start in another runner does not go stale.
   // The supervisor checks the ops runs, so the runner skips them (ADR 0017). It skips a run that it cannot
   // read: a newer runner can run it. An unreadable ops run or a run in unfailed does not log.
-  // Returns the readable runs that are running after the check. After the stop, the check interrupts no run:
-  // another runner can hold the lease and run the turn of the run.
+  // Returns the readable runs that are running after the check. After the stop and in a lapse of the lease, the check
+  // interrupts no run: another runner can hold the lease and run the turn of the run.
   async function interruptStale(stopped: () => boolean): Promise<Run[]> {
     const { runs, unreadable } = await client.runs.listReadable({ status: "running" });
     if (stopped()) return [];
