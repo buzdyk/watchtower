@@ -101,11 +101,11 @@ describe("the merge check", () => {
     expect(lines).toEqual([`merge verdict WT-12: merge at ccccccc`, `merge verdict WT-12: merged ${prUrl} at ccccccc`]);
   });
 
-  // The Quint gap witness runnerMergesAfterFailedHandoffTest: a handoff run that closes its round at the head and then
-  // fails, as after a crash or a stop by the user.
+  // The Quint gap witness runnerHoldsAfterFailedHandoffTest: a handoff run that closes its round at the head and then
+  // fails, as after a crash.
   it("holds a PR whose reviewer run of the round failed after it closed the round, and merges after a resume ends it done", async () => {
     const { fake, github, runner, later } = setup([watchRow({ latestRun: run({ id: "run2", kind: "handoff", status: "failed" }) })]);
-    fake.runs.get.mockResolvedValue(run({ id: "run2", watchId: "w1", kind: "handoff", status: "failed", stoppedAt: at }));
+    fake.runs.get.mockResolvedValue(run({ id: "run2", watchId: "w1", kind: "handoff", status: "failed" }));
     await runner.checkMergeVerdicts();
     expect(fake.runs.get).toHaveBeenCalledWith("run2");
     expect(fake.watches.mergeVerdict).toHaveBeenCalledWith("w1", { prUrl, decision: "hold", reasons: ["the reviewer run of the round failed"], headSha: HEAD_SHA });
@@ -117,6 +117,20 @@ describe("the merge check", () => {
     await runner.checkMergeVerdicts();
     expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "merge", reasons: [], headSha: HEAD_SHA });
     expect(github.mergePr).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl, headSha: HEAD_SHA });
+  });
+
+  // The api refuses a resume of a stopped run: the hold stays.
+  it("holds a PR whose reviewer run of the round the user stopped", async () => {
+    const { fake, github, runner, later } = setup([watchRow({ latestRun: run({ id: "run2", kind: "handoff", status: "failed" }) })]);
+    fake.runs.get.mockResolvedValue(run({ id: "run2", watchId: "w1", kind: "handoff", status: "failed", stoppedAt: at }));
+    const verdict = { prUrl, decision: "hold", reasons: ["the reviewer run of the round failed"], headSha: HEAD_SHA };
+    await runner.checkMergeVerdicts();
+    expect(fake.watches.mergeVerdict).toHaveBeenCalledWith("w1", verdict);
+    later();
+    await runner.checkMergeVerdicts();
+    expect(fake.watches.mergeVerdict).toHaveBeenCalledTimes(2);
+    expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", verdict);
+    expect(github.mergePr).not.toHaveBeenCalled();
   });
 
   it("holds a PR whose reviewer run handed back the PR", async () => {
