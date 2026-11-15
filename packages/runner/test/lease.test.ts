@@ -66,6 +66,14 @@ const work = (fake: ReturnType<typeof fakeClient>["fake"]) =>
   fake.runner.report.mock.calls.length +
   fake.inProgress.list.mock.calls.length;
 
+// The calls that the work of a wakeup starts with.
+const started = (fake: ReturnType<typeof fakeClient>["fake"], a: ReturnType<typeof runnerOn>) =>
+  a.calls.length +
+  fake.runs.get.mock.calls.length +
+  fake.drafts.get.mock.calls.length +
+  fake.extractions.get.mock.calls.length +
+  fake.wakeups.ack.mock.calls.length;
+
 // The count of the takes before each poll, after the previous poll. A tick that only renews takes the lease
 // and does no work, so the takes and the polls do not pair by index.
 function takesBeforeEachPoll(fake: ReturnType<typeof fakeClient>["fake"]): number[] {
@@ -93,14 +101,6 @@ const workWakeups = [
 ];
 
 describe("a poll call that hangs at the stop", () => {
-  // The calls that the work of a wakeup starts with.
-  const started = (fake: ReturnType<typeof fakeClient>["fake"], a: ReturnType<typeof runnerOn>) =>
-    a.calls.length +
-    fake.runs.get.mock.calls.length +
-    fake.drafts.get.mock.calls.length +
-    fake.extractions.get.mock.calls.length +
-    fake.wakeups.ack.mock.calls.length;
-
   it.each([
     ["wakeups.pending", (fake: ReturnType<typeof fakeClient>["fake"], hang: Promise<unknown>) =>
       fake.wakeups.pending.mockImplementationOnce(() => hang.then(() => [...workWakeups]))],
@@ -212,19 +212,10 @@ describe("a poll call that hangs at the stop", () => {
   });
 });
 
-// A renew during the poll gives lost while a poll call hangs (WT-694).
 describe("a poll call that hangs at a lost lease", () => {
   afterEach(() => {
     vi.useRealTimers();
   });
-
-  // The calls that the work of a wakeup starts with.
-  const started = (fake: ReturnType<typeof fakeClient>["fake"], a: ReturnType<typeof runnerOn>) =>
-    a.calls.length +
-    fake.runs.get.mock.calls.length +
-    fake.drafts.get.mock.calls.length +
-    fake.extractions.get.mock.calls.length +
-    fake.wakeups.ack.mock.calls.length;
 
   // A on fake timers. The poll of the first tick hangs on the call of hangOn until gate resolves.
   async function hangingPoll(hangOn: (fake: ReturnType<typeof fakeClient>["fake"], hang: Promise<unknown>) => unknown) {
