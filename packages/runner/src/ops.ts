@@ -6,8 +6,9 @@ import type { OpsAction, OpsFollowUp, ReleaseCommit, ReleasePr, RunStackService 
 import { envValue } from "./dotenv.ts";
 import { MAKE_STATE } from "./run-env.ts";
 
-// The result of a command: its exit code, and its stdout and stderr in the order that they came.
-export type ExecResult = { exitCode: number; output: string };
+// The result of a command: its exit code, and its stdout and stderr in the order that they came. stdout and stderr:
+// each stream on its own, for a caller that parses stdout. A fake exec can give only output.
+export type ExecResult = { exitCode: number; output: string; stdout?: string; stderr?: string };
 // timeout: the most milliseconds that the command runs. After it, the command is killed and the result is not 0.
 // An abort of the signal kills the process group of the command, and the result settles at once. whole: the result
 // keeps all of the output, for a caller that parses it. Without it, the result can keep only the end of the output.
@@ -173,6 +174,8 @@ export const UNTRACKED_READ = ["--literal-pathspecs", ...NO_QUOTES, "ls-files", 
 export const STATUS_READ = [...NO_QUOTES, "status", "--porcelain", "-z", "--untracked-files=no"];
 // The read of MERGE_HEAD: exit 0 when a merge is in progress, 1 when it is not.
 const MERGE_HEAD_READ = ["rev-parse", "-q", "--verify", "MERGE_HEAD"];
+// The read of the full sha of HEAD.
+const HEAD_READ = ["rev-parse", "HEAD"];
 // The steps that restart the runner. Their env has DRAIN=0: the supervisor drains in op_execute, so make does not drain
 // a second time, or after the answer go-on (WT-818). The drain hook of execute and executeProjectRunner runs just
 // before each of these steps.
@@ -308,17 +311,19 @@ export function createOps({
   const run = (file: string, ...args: string[]) => exec(file, args, options);
   const wait = () => new Promise<void>((resolve) => setTimeout(resolve, retryMs));
 
-  // The output of a git read, trimmed. Throws with the output when git fails.
+  // The stdout of a git read, trimmed. Throws with the output when git fails.
   async function git(...args: string[]): Promise<string> {
     return (await gitOutput(args)).trim();
   }
 
-  // The output of a git read, not trimmed: git status --porcelain starts a line with a space. whole: the output
-  // keeps all of the lines, for a read that parses each line.
-  async function gitOutput(args: string[], whole = false): Promise<string> {
-    const { exitCode, output } = await exec("git", args, { ...options, ...(whole ? { whole } : {}) });
-    if (exitCode !== 0) throw new Error(`git ${args.join(" ")} exited with ${exitCode}: ${tail(output.trim(), 500) || "no output"}`);
-    return output;
+  // The stdout of a git read, not trimmed: git status --porcelain starts a line with a space. whole: the output
+  // keeps all of the lines, for a read that parses each line. A warning of git on stderr is not in the value: warn
+  // gets the result of a read that exits 0, for its stderr.
+  async function gitOutput(args: string[], whole = false, warn?: (read: ExecResult) => void): Promise<string> {
+    const read = await exec("git", args, { ...options, ...(whole ? { whole } : {}) });
+    if (read.exitCode !== 0) throw new Error(`git ${args.join(" ")} exited with ${read.exitCode}: ${tail(read.output.trim(), 500) || "no output"}`);
+    warn?.(read);
+    return stdoutOf(read);
   }
 
   // Fetches origin main, so that the counts of checkout() are against the origin/main of now. Throws with the
@@ -387,8 +392,15 @@ export function createOps({
   // its follow-up, after the pull and make install.
   async function execute(action: OpsAction, prevSha: string | null = null, ahead = 0, beforeRestart?: (step: string) => Promise<void>): Promise<ExecuteResult> {
     const pulls = action === "pull" || action === "release";
-    const before = pulls ? await git("rev-parse", "HEAD") : null;
     let output = "";
+    // A parsed git read that exits 0 with a warning on stderr: its command line and the warning go in the output.
+    // line: the command line after "git".
+    const warned = (line: string) => (read: ExecResult) => {
+      if (read.exitCode === 0 && read.stderr) output += `$ git ${line}\n${read.stderr}${read.stderr.endsWith("\n") ? "" : "\n"}`;
+    };
+    // The full sha of HEAD. A warning of git on stderr goes in the output.
+    const headSha = async () => (await gitOutput(HEAD_READ, false, warned(HEAD_READ.join(" ")))).trim();
+    const before = pulls ? await headSha() : null;
     // HEAD after the merge, whatever its exit code: a merge that timed out can have moved HEAD. Null when the merge
     // did not run, or when git cannot read HEAD after the merge.
     let after: string | null = null;
@@ -452,7 +464,7 @@ export function createOps({
             if (step === MERGE_STEP && !merged && mergeOfRun) stopped = await abortMerge();
             // An error of git does not hide the exit code of the merge, and does not stop the steps: it goes in the
             // output. Then the facts of the pull are not known (ADR 0017).
-            after = await git("rev-parse", "HEAD").catch((err: Error) => {
+            after = await headSha().catch((err: Error) => {
               output += `${err.message}\n`;
               headUnknown = true;
               return null;
@@ -504,7 +516,8 @@ export function createOps({
       if (inProgress.exitCode !== 0) return {};
       const unmerged = await exec("git", CONFLICTS_READ, { ...options, whole: true });
       if (unmerged.exitCode !== 0) output += `$ git ${CONFLICTS_READ.join(" ")}\n${unmerged.output}`;
-      const conflicts = unmerged.exitCode === 0 ? { conflicts: nulList(unmerged.output) } : {};
+      warned(CONFLICTS_READ.join(" "))(unmerged);
+      const conflicts = unmerged.exitCode === 0 ? { conflicts: nulList(stdoutOf(unmerged)) } : {};
       const abort = await run("git", "merge", "--abort");
       output += `$ git merge --abort\n${abort.output}${abort.exitCode !== 0 ? `git merge --abort exited with ${abort.exitCode}.\n` : ""}`;
       return { ...conflicts, aborted: abort.exitCode === 0 };
@@ -518,7 +531,8 @@ export function createOps({
         output += `$ git ${ADDED_READ.join(" ")}\n${read.output}git exited with ${read.exitCode}, so no cleanup runs after a failed merge.\n`;
         return null;
       }
-      const paths = nulList(read.output);
+      warned(ADDED_READ.join(" "))(read);
+      const paths = nulList(stdoutOf(read));
       const existed = new Set<string>();
       for (const path of paths) {
         if (await exists(path)) existed.add(path);
@@ -541,7 +555,8 @@ export function createOps({
         output += `$ git ${UNTRACKED_READ.join(" ")} <${written.length} paths>\n${read.output}git exited with ${read.exitCode}, so the supervisor removed no file.\n`;
         return { keptFiles: written };
       }
-      const untracked = new Set(nulList(read.output));
+      warned(`${UNTRACKED_READ.join(" ")} <${written.length} paths>`)(read);
+      const untracked = new Set(nulList(stdoutOf(read)));
       const removedFiles: string[] = [];
       const keptFiles: string[] = [];
       for (const path of written) {
@@ -669,7 +684,8 @@ export function createOps({
           output += `$ git ${args.join(" ")}\n${read.output}git exited with ${read.exitCode}, so no restore of tracked files runs after a failed merge.\n`;
           return null;
         }
-        reads.push(read.output);
+        warned(args.join(" "))(read);
+        reads.push(stdoutOf(read));
       }
       return { paths: new Set(nulList(reads[0]!)), changed: new Set(parseStatus(reads[1]!)) };
     }
@@ -693,7 +709,8 @@ export function createOps({
           // The files that an earlier try restored are not known.
           return { changesLeft: null };
         }
-        const left = parseStatus(read.output).filter((path) => paths.has(path) && !changed.has(path));
+        warned(STATUS_READ.join(" "))(read);
+        const left = parseStatus(stdoutOf(read)).filter((path) => paths.has(path) && !changed.has(path));
         first ??= left;
         const restoredFiles = first.filter((path) => !left.includes(path));
         if (!left.length || tries > CLEANUP_TRIES) return { restoredFiles, changesLeft: left };
@@ -710,7 +727,8 @@ export function createOps({
       // A release takes its files from the previous SHA, not from the merge.
       if (action === "release") return { headMoved: before !== after };
       // An error of git goes in the output, as for HEAD. Then the files are not known.
-      const diff = before === after ? "" : await gitOutput([...FILES_READ, before, after], true).catch((err: Error) => {
+      const args = [...FILES_READ, before, after];
+      const diff = before === after ? "" : await gitOutput(args, true, warned(args.join(" "))).catch((err: Error) => {
         output += `${err.message}\n`;
         return null;
       });
@@ -723,7 +741,8 @@ export function createOps({
       if (!merged || prevSha === null) return {};
       const args = [...FILES_READ, prevSha, "HEAD"];
       const result = await exec("git", args, { ...options, whole: true });
-      if (result.exitCode === 0) return { changedFiles: nulList(result.output) };
+      warned(args.join(" "))(result);
+      if (result.exitCode === 0) return { changedFiles: nulList(stdoutOf(result)) };
       output += `$ git ${args.join(" ")}\n${result.output}git exited with ${result.exitCode}, so the follow-up is up.\n`;
       return {};
     }
@@ -822,12 +841,13 @@ export function createOps({
   }
 
   // The full sha of the newest commit that both HEAD and origin/main have. Throws on each exit code of git other
-  // than 0, for example 1 when the two have no common commit, or 128 for a checkout with no origin/main.
+  // than 0, for example 1 when the two have no common commit, or 128 for a checkout with no origin/main. The sha comes
+  // from stdout: a warning of git on stderr with exit 0 is not in the sha.
   async function rangeEnd(): Promise<string> {
-    const { exitCode, output } = await exec("git", MERGE_BASE_READ, options);
-    const sha = output.trim();
-    if (exitCode === 0 && FULL_SHA.test(sha)) return sha;
-    throw new Error(`git ${MERGE_BASE_READ.join(" ")} exited with ${exitCode}: ${tail(sha, 500) || "no output"}`);
+    const read = await exec("git", MERGE_BASE_READ, options);
+    const sha = stdoutOf(read).trim();
+    if (read.exitCode === 0 && FULL_SHA.test(sha)) return sha;
+    throw new Error(`git ${MERGE_BASE_READ.join(" ")} exited with ${read.exitCode}: ${tail(read.output.trim(), 500) || "no output"}`);
   }
 
   return {
@@ -927,7 +947,7 @@ export const MAIN_LINE_FORMAT = "--format=%H%x1f%P%x1f%s%x1f%b%x1e";
 // (ADR 0023): the last entry is the end of the range. The walk follows first parents from the end of the range, and
 // also each other parent of a merge that is not a PR merge. A PR merge goes in prs, with the first line of its body
 // as the title (GitHub writes it there). A commit that is not a merge goes in commits. Throws on an entry with no
-// full sha, for example a warning of git on stderr.
+// full sha.
 export function parseMainLine(log: string, repo: string): MainLine {
   const entries = log.split("\x1e").flatMap((entry) => {
     const text = entry.replace(/^\n+/, "");
@@ -999,6 +1019,11 @@ export function serviceProblem(s: RunStackService): string | null {
 
 export function tail(text: string, max = OUTPUT_TAIL): string {
   return text.length > max ? `…${text.slice(-(max - 1))}` : text;
+}
+
+// The text that a parsed read parses: stdout, without a warning of stderr. A fake exec with no stdout gives output.
+function stdoutOf(read: ExecResult): string {
+  return read.stdout ?? read.output;
 }
 
 // The paths of a list of git with -z: each path ends with NUL.
@@ -1087,13 +1112,13 @@ function signalTree(tree: Tree, sig: NodeJS.Signals): void {
 // With a signal, the command runs in its own session and process group. An abort sends SIGTERM to the group, and
 // the result settles at once with exit code 127 and the abort error. A child that keeps the pipes open does not keep
 // this process alive.
-export const spawnExec: Exec = (file, args, options) => spawnStreams(file, args, options).then(({ exitCode, output }) => ({ exitCode, output }));
+export const spawnExec: Exec = (file, args, options) => spawnStreams(file, args, options).then(({ exitCode, output, stdout, stderr }) => ({ exitCode, output, stdout, stderr }));
 
-// The result of spawnStreams: the result of spawnExec, with stdout and stderr each on its own, and timedOut when the
+// The result of spawnStreams: the result of spawnExec, with stdout and stderr always set, and timedOut when the
 // timeout killed the command. The line of a timeout or of an error is at the end of stderr too.
 export type StreamsResult = ExecResult & { stdout: string; stderr: string; timedOut: boolean };
 
-// spawnExec, with stdout and stderr each on its own. Its timeout kills the command as the timeout of spawnExec does.
+// spawnExec, with timedOut. Its timeout kills the command as the timeout of spawnExec does.
 export const spawnStreams = (file: string, args: string[], { cwd, env, timeout, signal, whole = false }: Parameters<Exec>[2]) =>
   new Promise<StreamsResult>((resolve) => {
     let output = "";
