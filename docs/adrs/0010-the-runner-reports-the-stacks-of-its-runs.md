@@ -33,7 +33,9 @@ the newest run of that worktree, whatever the status of the run or of its watch.
 that stays up after its run ends still shows. The runner does not list all projects. It does
 not report the project of the main checkout or its own stack.
 
-The api has no Docker access. It stores the last report of each run and serves it with the run.
+The api has no Docker access. It stores the last report of each run. It serves the report only
+with the newest run of its worktree, over all watches and chats: the run with the highest
+createdAt, then seq. An older run of the worktree gets no report.
 The route for a report takes a run id, and no route takes a project name. So no route can reach
 the stack of the main checkout, a stack that a person started, or the stack of another run.
 
@@ -56,4 +58,4 @@ serves the api, or a stack that another run needs.
 ## Related
 
 - ADRs: [0004](0004-watch-tower-owns-the-agent-message-store-and-api.md).
-- Issues: WT-162 (epic), WT-156 (ADR), WT-157 (api), WT-158 (runner), WT-159 (web), WT-82, WT-115, WT-161.
+- Issues: WT-162 (epic), WT-156 (ADR), WT-157 (api), WT-158 (runner), WT-159 (web), WT-82, WT-115, WT-161, WT-722.

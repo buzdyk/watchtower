@@ -569,7 +569,7 @@ describe("mark a watch done on the merge of its PR", () => {
     const at = new Date().toISOString();
     const [reviewer] = await db
       .insert(runs)
-      .values({ id: randomUUID(), watchId: watch.id, issue: watch.issue, kind: "review", status: "done", sdkSessionId: "sdk-review", createdAt: at, updatedAt: at, statusAt: at })
+      .values({ id: randomUUID(), watchId: watch.id, issue: watch.issue, kind: "handoff", status: "done", sdkSessionId: "sdk-review", createdAt: at, updatedAt: at, statusAt: at })
       .returning({ id: runs.id });
     const review = await client.reviews.create(reviewInput(reviewer!.id));
     const finding = await client.reviews.addFinding(review.id, { ...findingInput("B1"), severity: "blocking" });
