@@ -260,6 +260,32 @@ describe("a poll call that hangs at a lost lease", () => {
     expect(s.fake.runs.claim).not.toHaveBeenCalled();
   });
 
+  it("starts no work when the poll ends after the lost and before stop()", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+    const { fake, client, lease } = fakeClient();
+    const a = runnerOn(client, A, done, { pollMs: 30_000 });
+    const gate = deferred();
+    const hung = fake.wakeups.pending.mockImplementationOnce(() => gate.promise.then(() => [...workWakeups]));
+    const stop = new AbortController();
+    let outcome: string | undefined;
+    const serving = a.runner.serve(stop.signal).then((o) => (outcome = o));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(hung).toHaveBeenCalledOnce();
+
+    // B takes the lease, and the renew of the poll at 10 s gives lost. stop.signal does not abort.
+    lease.holder = { ...B, expiresAt: new Date(Date.now() + 60_000).toISOString() };
+    await vi.advanceTimersByTimeAsync(LEASE_RENEW_MS);
+    expect(outcome).toBe("lost");
+    await serving;
+
+    // serve ended, and stop() did not come yet.
+    gate.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(started(fake, a)).toBe(0);
+    expect(a.linear.createIssue).not.toHaveBeenCalled();
+    expect(fake.runs.claim).not.toHaveBeenCalled();
+  });
+
   it("interrupts no stale run when runs.listReadable answers after the lost", async () => {
     const stale = run({ id: "run-stale", status: "running", lastHeartbeatAt: new Date(Date.now() - 3_600_000).toISOString() });
     const s = await hangingPoll((fake, hang) =>
