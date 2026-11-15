@@ -2,7 +2,7 @@
 
 [ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md) gives each team its own runner. Only the runner of the `WT` team starts check runs and writes to the test PR.
 
-[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves `release_test_pr` and `merge_hold_paths` from `watchtower.yaml` to the runner settings of the team in the store.
+[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves `release_test_pr` and `merge_hold_paths` to the runner settings of the team in the store.
 
 Status: accepted
 Date: 2026-11-07
@@ -19,11 +19,9 @@ sets up this PR and this watch for the checks.
 
 ## Decision
 
-`watchtower.yaml` names one test PR:
-
-```yaml
-release_test_pr: 123   # a PR number in WATCHTOWER_REPO
-```
+The runner settings of the team in the store
+([ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md)) name one test PR:
+`release_test_pr`, a PR number in `WATCHTOWER_REPO`, or null for none.
 
 When it is set, a check run also has four `watchtower` tools, the test tools. When it is not set,
 a check run has the tools of ADR 0024 only.
@@ -85,8 +83,10 @@ merge the test PR, also with `auto_merge: rules`. It stores a hold whose reason 
 Without the target repo, it holds each PR with the number of the test PR. The reason then says that
 the target repo is unknown, not that the PR is the test PR.
 
-Two files are hold paths of ADR 0021, in the default list and in `merge_hold_paths` of
-`watchtower.yaml`. A person merges a change to them:
+Two files are hold paths of ADR 0021, in the default hold paths. A team that sets its own
+`merge_hold_paths` in its settings
+([ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md)) keeps them in its list. A
+person merges a change to them:
 
 - `packages/runner/src/test-tools.ts`: the test tools and their gate.
 - `packages/runner/src/pr-url.ts`: the PR number and the repo of a URL, and the test PR match. The
