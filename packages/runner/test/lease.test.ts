@@ -217,7 +217,7 @@ describe("a poll call that hangs at a lost lease", () => {
     vi.useRealTimers();
   });
 
-  // A on fake timers. The poll of the first tick hangs on the call of hangOn until gate resolves.
+  // Runner A on fake timers. The poll of the first tick hangs on the call of hangOn until gate resolves.
   async function hangingPoll(hangOn: (fake: ReturnType<typeof fakeClient>["fake"], hang: Promise<unknown>) => unknown) {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
     const { fake, client, lease } = fakeClient();
