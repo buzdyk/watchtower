@@ -2854,9 +2854,29 @@ export const MetricsQuery = z
     path: ["from"],
   });
 
+// The status that ends a turn of a run.
+export const TurnEndStatus = z.enum(["waiting", "interrupted", "done", "failed"]);
+
+// A turn of a run (WT-953): the claim or a change to running starts it, and the next change of status ends it. A chat
+// turn on the run is not a turn. queuedAt: when the turn could start. For turn 1, the createdAt of the run. For a
+// later turn, the createdAt of its wakeup, or the dueAt of the wakeup when it is later. startedAt - queuedAt is the
+// wait for a slot of the turn.
+export const MetricsTurn = z.object({
+  n: z.number().int().min(1),
+  queuedAt: Timestamp,
+  startedAt: Timestamp,
+  // Null while the turn runs.
+  endedAt: Timestamp.nullable(),
+  endStatus: TurnEndStatus.nullable(),
+  // The reason of the wakeup that started the turn. Null for turn 1, and for a turn with no wakeup.
+  wakeupReason: WakeupReason.nullable(),
+});
+
 // A run of a merged PR. The times come from the columns of the run: claimedAt is the time of the first turn, and
 // endedAt is the statusAt of a done or failed run. resumed: the runner gave a turn wakeup to the agent after the claim
 // and before the end (the rule of the feed), so spanMs includes the waits between the turns and is an estimate.
+// turns: the turns of the run, in order. Null for a claimed run from before the turn log: such a run keeps the
+// estimate of spanMs.
 export const MetricsRun = z.object({
   id: Id,
   kind: RunKind,
@@ -2872,6 +2892,7 @@ export const MetricsRun = z.object({
   resumed: z.boolean(),
   bundleVersion: z.object({ bundle: BundleName, number: z.number().int().min(1) }).nullable(),
   usage: UsageTotals.nullable(),
+  turns: z.array(MetricsTurn).nullable(),
 });
 
 // A watch with a merged PR, and all its runs other than chat, oldest first. createdAt: the time of the watch.
@@ -2942,6 +2963,8 @@ export type FeedEvent = z.infer<typeof FeedEvent>;
 export type FeedQuery = z.input<typeof FeedQuery>;
 export type FeedPage = z.infer<typeof FeedPage>;
 export type MetricsQuery = z.input<typeof MetricsQuery>;
+export type TurnEndStatus = z.infer<typeof TurnEndStatus>;
+export type MetricsTurn = z.infer<typeof MetricsTurn>;
 export type MetricsRun = z.infer<typeof MetricsRun>;
 export type MetricsPr = z.infer<typeof MetricsPr>;
 export type CreateWatch = z.input<typeof CreateWatch>;
