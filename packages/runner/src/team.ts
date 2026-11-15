@@ -32,6 +32,7 @@ type TeamCalls = {
   wakeups: "pending";
   issues: "cursor" | "setBlockers" | "synced" | "syncStatus";
   extractions: "pendingHints";
+  chats: "pendingTitles";
 };
 
 // The call with no team in its last argument: the client of the team sends it.
@@ -94,6 +95,9 @@ export function teamClient(client: Client, team: Team): TeamClient {
     },
     extractions: {
       pendingHints: (question) => client.extractions.pendingHints(question, team),
+    },
+    chats: {
+      pendingTitles: (params = {}) => client.chats.pendingTitles({ ...params, team }),
     },
   };
   const groups = Object.fromEntries(
