@@ -111,8 +111,7 @@ export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
 // The hold paths that a WT save with autoMerge "rules" must keep: the default merge_hold_paths (ADR 0036).
 export const REQUIRED_HOLD_PATHS: readonly string[] = Object.freeze([...DEFAULT_TEAM_SETTINGS.mergeHoldPaths]);
 
-// The paths under a required glob that a glob must match to keep it. Each ** gives two short segments, a long name
-// and a deep path. Each * gives a short name and a long name. Each ? gives one character.
+// Sample paths under a required glob. A glob keeps the entry only when it matches each of them.
 const LONG_NAME = "sample-0001.md";
 const samplePaths = (glob: string): string[] =>
   [
