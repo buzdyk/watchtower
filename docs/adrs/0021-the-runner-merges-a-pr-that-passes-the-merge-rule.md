@@ -27,10 +27,10 @@ No runner tool merges a PR. A handoff run gets `GH_TOKEN`
 ## Decision
 
 - The merge rule is one pure function, `mergeVerdict` in `packages/contract/src/merge.ts`. It
-  takes the PR, its checks, its newest review round, the commits after the round with changes
-  of their own, the paths that it touches, the count of the questions of the watch that wait
-  and the config. It gives `merge`, `wait` or `hold`, and each reason that applies. It does no
-  I/O and calls no model.
+  takes the PR, its checks, its newest review round, the reviewer run of that round, the
+  commits after the round with changes of their own, the paths that it touches, the count of
+  the questions of the watch that wait and the config. It gives `merge`, `wait` or `hold`, and
+  each reason that applies. It does no I/O and calls no model.
 - A question of the watch waits while it is open, its run is not stopped and its watch is not
   done. An open question of a stopped run does not count.
 - A hold reason wins over a wait reason. The rule gives `merge` only when no reason applies.
@@ -46,20 +46,32 @@ No runner tool merges a PR. A handoff run gets `GH_TOKEN`
   round, the rule holds, with a reason that says so. Examples are a force push, and a PR of
   another repo than the checkout of the runner, by the current name of the repo. The rule holds
   on a blocking finding that is not accepted, and on an open non-blocking finding.
+- The rule merges only after the reviewer run of the newest round (`reviewerRunId`) ended
+  `done`, with no hand back ([ADR 0039](0039-a-handoff-run-hands-back-its-pr.md)). The round
+  records the work of that run, and the run can close the round and then fail. The rule holds
+  when the reviewer run failed, also after a stop by the user, and when it handed back the PR.
+  It waits while the reviewer run is `queued`, `running`, `waiting` or `interrupted`. It holds
+  when the reviewer run is a run of another watch, and when the reviewer run is not known.
+- Only a run that the user did not stop can resume. A resume that ends the run `done` clears
+  the hold on the next check. After a stop, a new round of a later handoff run clears the
+  hold, or a person merges the PR.
 - The rule waits on a pending check, on GitHub when it computes `mergeable`, on a PR with no
   review round, on a round that is not closed, and on a question of the watch that waits.
 - The rule holds on a value of the PR or of `auto_merge` that is not known, and waits on a
   count of the questions that wait that is not known.
 - The merge check of the runner process (`packages/runner/src/merge-check.ts`) gathers the input
   of the rule for each open watch with a PR that is not merged and no active run, and stores the
-  verdict on the watch. It reads the commits after the round with git in its checkout. When git
-  does not find them, or finds a commit with changes of its own, it fetches origin one time for
-  each pair of heads and reads them again. It does not read them for a PR of another repo than
-  its checkout, by the current name of the repo: that PR holds after a push after the review. A
-  failed fetch or a failed read of git logs, and the PR holds. After a failed fetch, the next
-  check fetches again. After a failed read of git, the next check reads git again. A closed PR
-  gets a hold. It merges a PR when the rule gives `merge`, only at the head that it read. It uses
-  its own GitHub token. A failed merge stores a hold with the error.
+  verdict on the watch. It reads the reviewer run of the newest round from the api. A run of
+  another watch holds the PR, with a reason that says so. A failed read logs one line and keeps
+  the stored verdict, as a failed read of the PR or of the round does. It reads the commits
+  after the round with git in its checkout. When git does not find them, or finds a commit with
+  changes of its own, it fetches origin one time for each pair of heads and reads them again. It
+  does not read them for a PR of another repo than its checkout, by the current name of the
+  repo: that PR holds after a push after the review. A failed fetch or a failed read of git
+  logs, and the PR holds. After a failed fetch, the next check fetches again. After a failed
+  read of git, the next check reads git again. A closed PR gets a hold. It merges a PR when the
+  rule gives `merge`, only at the head that it read. It uses its own GitHub token. A failed
+  merge stores a hold with the error.
 - Agents never merge. No runner tool merges, and no run gets a merge tool.
 - The runner settings of the team in the store set the rule
   ([ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md)). The runner reads them
@@ -93,4 +105,5 @@ test must cover each row.
 ## Related
 
 - ADRs: [0007](0007-runner-implementation-runs-commit-and-push.md),
-  [0009](0009-runner-handoff-runs.md), [0012](0012-handoff-runs-and-chats-get-the-github-token.md).
+  [0009](0009-runner-handoff-runs.md), [0012](0012-handoff-runs-and-chats-get-the-github-token.md),
+  [0039](0039-a-handoff-run-hands-back-its-pr.md).
