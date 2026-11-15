@@ -895,6 +895,19 @@ check "a SIGTERM during the install: the worktree is not in git worktree list" \
   '! git -C "$repo" worktree list | grep -qF "/.worktrees/term"'
 touch "$tmp/install-gate"
 
+# A SIGHUP during the install: the trap of HUP runs the same undo.
+rm -f "$tmp/install-gate"
+: >"$tmp/install-log"
+PATH="$tmp/pnpmbin:$PATH" WORKTREE_SKIP_INSTALL= setsid bash -c 'cd "$1" && exec make --no-print-directory worktree NAME=hup' _ "$repo" \
+  >"$tmp/hup.out" 2>&1 & phup=$!
+wait_for "$tmp/install-log" "start hup"
+started=$([ -d "$repo/.worktrees/hup" ] && git -C "$repo" show-ref --verify --quiet refs/heads/hup && echo yes)
+kill -HUP -- -"$phup"
+wait "$phup"; rc=$?
+check "a SIGHUP during the install: the undo removes the worktree and the branch" \
+  '[ "$started" = yes ] && [ $rc -ne 0 ] && [ ! -e "$repo/.worktrees/hup" ] && ! git -C "$repo" show-ref --verify --quiet refs/heads/hup'
+touch "$tmp/install-gate"
+
 # The bin check. A fake pnpm install writes a bin in node_modules/.bin at the root and in
 # packages/web, with the mode of PNPM_STUB_BIN_MODE (default 755).
 mkdir -p "$tmp/binbin"
