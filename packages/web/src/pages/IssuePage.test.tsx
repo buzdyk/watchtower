@@ -1,6 +1,6 @@
 import { act, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiRequestError } from "@watchtower/contract";
+import { ApiRequestError, CANCELED_BY_USER } from "@watchtower/contract";
 import { issue, question, run, watch } from "../test/fixtures.ts";
 import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
 import { mockClipboard } from "../test/clipboard.ts";
@@ -101,6 +101,20 @@ describe("issue page header", () => {
     expect(client.issues.get).toHaveBeenCalledTimes(1);
     await act(async () => changes.change("issue_blockers"));
     expect(client.issues.get).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows a canceled latest run as canceled, not failed", async () => {
+    const canceled = { status: "failed" as const, error: CANCELED_BY_USER, stoppedAt: "2026-10-21T11:00:00.000Z" };
+    const v = view(
+      fakeClient({
+        runs: async () => [run({ id: "r2", watchId: "w2", issue: "WT-86", ...canceled })],
+        watches: async () => [watch({ id: "w2", issue: "WT-86" })],
+      }),
+      "/issues/WT-86",
+    );
+    const link = await within(header(v)).findByRole("link", { name: /^Watch started / });
+    expect(link.parentElement).toHaveTextContent(/^Watch started .+ Latest run canceled$/);
+    expect(link.parentElement).not.toHaveTextContent(/failed/);
   });
 
   it("links to the newest open watch with the status of its latest run, next to Start dev run", async () => {
