@@ -2,7 +2,7 @@
 
 [ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md) gives each team its own runner. Only the runner of the `WT` team starts check runs and writes to the test PR.
 
-[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves `release_test_pr` and `merge_hold_paths` to the runner settings of the team in the store.
+[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves `release_check_writes` and `merge_hold_paths` to the runner settings of the team in the store.
 
 Status: accepted
 Date: 2026-11-07
@@ -14,17 +14,38 @@ read-only. A check that needs a write, such as a handoff run, a review thread or
 PR, ends `needs-user` and becomes an ask. Many checks of the runner and of the review flow need such
 a write.
 
-A write to the live stack is acceptable when it goes only to one test PR and its watch. The user
-sets up this PR and this watch for the checks.
+A write to the live stack is acceptable when it goes only to one test PR and its watch. The test PR
+never merges, but a person can close it or mark its watch done. A setting that names the PR by its
+number then names a dead PR.
 
 ## Decision
 
-The runner settings of the team in the store
-([ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md)) name one test PR:
-`release_test_pr`, a PR number in `WATCHTOWER_REPO`, or null for none.
+The test PR is the open PR of the branch `watchtower/release-checks` in `WATCHTOWER_REPO`
+(`RELEASE_TEST_BRANCH` in `packages/contract/src/settings.ts`). The runner owns the branch.
 
-When it is set, a check run also has four `watchtower` tools, the test tools. When it is not set,
-a check run has the tools of ADR 0024 only.
+The runner settings of the team in the store
+([ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md)) have the switch
+`release_check_writes`. When it is on, a check run also has four `watchtower` tools, the test tools.
+When it is off, a check run has the tools of ADR 0024 only.
+
+At each turn of a check run with `release_check_writes` on, the runner finds the test PR. When the
+branch has no open PR, the runner opens it, in these steps:
+
+1. It makes one commit on `origin/<base>` that adds the marker file `.watchtower/release-checks.md`.
+   The commit uses a temporary index, so no file and no branch of the primary checkout changes.
+2. It pushes the commit to the branch with force. No PR of the branch is open, so the push replaces
+   the branch of an old test PR.
+3. It opens a draft PR of the branch into the base.
+4. When no open watch with an issue has the PR, it takes the open Linear issue of the team with the
+   title "Release checks: the test PR" from the store, or makes a new one in "In Review". The open
+   watch of the issue takes the PR (`POST /watches/:id/pr`). When the issue has no open watch, the
+   runner starts one: `POST /watches` with the branch of the test PR and `stopFirstRun`. The first
+   run of the watch holds the branch, and the api stops it in the same write, so the watch has no
+   active run. A handoff or an answer run of the watch then works on the test PR.
+
+The turn then has the test tools with the number of the PR. When a step fails, the turn has no
+test tools, and the prompt gives the step and its error: a check that needs a write ends
+`needs-user` with them. The runner logs the step and the error.
 
 | Tool | Write |
 | --- | --- |
@@ -38,7 +59,9 @@ the runner. A handoff and an answer run need a watch with an issue.
 
 A gate in each tool refuses a write to any other PR or watch. Nothing is written after a refusal:
 
-- A `pr` that is not `release_test_pr`. The reason names the test PR.
+- A `pr` that is not the test PR of the turn. The reason names the test PR.
+- A test PR that is not the open PR of the branch now: each write reads the open PR of the branch
+  again.
 - A run or a reply round that is not of the test watch.
 - No open watch with an issue has the test PR, or the test PR is not open on GitHub. The check
   then ends `needs-user`.
@@ -57,7 +80,7 @@ One check run is active at a time, as all check runs share the test watch. The c
 skips a queued check run while another check run is `running`, `waiting` or `interrupted`. Two
 releases close together each start a check run: the later check run waits in the queue until the
 first ends, and the claim gives the other runs in that time. The rule applies to all check runs,
-also when `release_test_pr` is not set.
+also when `release_check_writes` is off.
 
 A change to `running` of a check run through `PATCH /runs/:id` gets 409 while another check run is
 active. The error names the active check run. Each `Run` that the api gives has `waitsForCheck`:
@@ -79,9 +102,9 @@ When the runner cannot read the target repo, the gate cannot tell the test PR fr
 repo. A check run then has no test tools, and the runner logs one line.
 
 The merge check of [ADR 0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md) does not
-merge the test PR, also with `auto_merge: rules`. It stores a hold whose reason names the test PR.
-Without the target repo, it holds each PR with the number of the test PR. The reason then says that
-the target repo is unknown, not that the PR is the test PR.
+merge a PR whose head branch is `watchtower/release-checks`, also with `auto_merge: rules`, with
+`release_check_writes` on or off, and in any repo. It stores a hold whose reason names the branch.
+The overseer reads the head branch of a PR before a merge, and does not merge a PR of the branch.
 
 Two files are hold paths of ADR 0021, in the default hold paths. A person who edits the
 `merge_hold_paths` of a team
@@ -92,9 +115,10 @@ the `WT` settings with `auto_merge: rules` that drops one gets 400. A person mer
 - `packages/runner/src/pr-url.ts`: the PR number and the repo of a URL, and the test PR match. The
   gate of the test tools and the hold of the merge check use them.
 
-Four files wire the gate into the runner: `packages/runner/src/runner.ts`,
-`packages/runner/src/repos.ts`, `packages/runner/src/agent-turn.ts` and
-`packages/runner/src/tools.ts`. The first three are not hold paths, as with the publish check of
+Five files wire the gate into the runner: `packages/runner/src/runner.ts`,
+`packages/runner/src/repos.ts`, `packages/runner/src/agent-turn.ts`,
+`packages/runner/src/test-pr.ts` (the find and the open of the test PR) and
+`packages/runner/src/tools.ts`. The first four are not hold paths, as with the publish check of
 [ADR 0026](0026-the-runner-process-publishes-each-done-release-to-github-and-linear.md).
 `tools.ts` holds the tool lists of the runs, so it is a default hold path of
 [ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md).
@@ -115,6 +139,10 @@ Rejected:
   issue in Todo.
 - A test PR in another repo than `WATCHTOWER_REPO`: the runner reads only the origin of the target
   repo.
+- A PR number in the settings: a person sets up the PR and its watch by hand, for each team, and a
+  closed PR leaves the setting on a dead PR with no sign of the cause.
+- A test PR that opens only at the first write of a test tool: the prompt and the tools could not
+  name the PR, and the runner cannot tell which checks need a write.
 - A write to Linear by the check run: the issue of the test PR is not part of the check. The runs
   that the check run starts still write to that issue.
 
@@ -122,9 +150,9 @@ Rejected:
 
 - A check of a handoff, an answer run, a review thread or a reply round can pass with no step of the
   user.
-- The user sets up the test PR and its open watch with an issue. When the PR closes or the watch
-  is done, each check that needs a write becomes an ask again.
-- The runner never merges the test PR.
+- The runner sets up the test PR, its issue and its open watch. When the PR closes, the next check
+  run opens a new PR on the same branch.
+- The runner never merges a PR of the branch. A person closes an old test PR by hand.
 - A check run of a later release starts only after the check run before it ends. The pages show
   which check run it waits for.
 - A new write in a check run needs a new tool with the same gate, and a change to this ADR.
@@ -137,4 +165,4 @@ Rejected:
   [0024](0024-a-release-runs-the-release-checks-in-a-read-only-check-run.md),
   [0025](0025-answer-runs-draft-the-replies-of-a-review-round.md),
   [0026](0026-the-runner-process-publishes-each-done-release-to-github-and-linear.md).
-- Issues: WT-646, WT-631, WT-617, WT-680.
+- Issues: WT-646, WT-631, WT-617, WT-680, WT-926.

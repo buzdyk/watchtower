@@ -25,7 +25,7 @@ api. No file gives settings.
 
 | Point | Decision |
 | -- | -- |
-| Settings | All eleven keys: `merge_main`, `handoff_after_dev`, `dev_after_scoping`, `auto_merge`, `merge_hold_paths`, `full_review_paths`, `max_runs`, `release_test_pr`, `output_proof_threshold`, `light_review_threshold` and `skim_max_lines`. The two thresholds are the thresholds of rule 3 of the pick of the shape of a handoff run, `skim_max_lines` (`skimMaxLines`) is the limit of its size rule, and `full_review_paths` (`fullReviewPaths`) are the globs of its rule 4 ([ADR 0031](0031-the-runner-picks-the-shape-of-a-handoff-run.md)). `full_review_paths` gives a handoff run the full review. It does not hold a merge: only `merge_hold_paths` does. The runner has no settings file and no parser. The process profile is the bundle of the team ([ADR 0034](0034-the-store-holds-the-instructions-of-the-runs.md)). |
+| Settings | All eleven keys: `merge_main`, `handoff_after_dev`, `dev_after_scoping`, `auto_merge`, `merge_hold_paths`, `full_review_paths`, `max_runs`, `release_check_writes`, `output_proof_threshold`, `light_review_threshold` and `skim_max_lines`. The two thresholds are the thresholds of rule 3 of the pick of the shape of a handoff run, `skim_max_lines` (`skimMaxLines`) is the limit of its size rule, and `full_review_paths` (`fullReviewPaths`) are the globs of its rule 4 ([ADR 0031](0031-the-runner-picks-the-shape-of-a-handoff-run.md)). `full_review_paths` gives a handoff run the full review. It does not hold a merge: only `merge_hold_paths` does. The runner has no settings file and no parser. The process profile is the bundle of the team ([ADR 0034](0034-the-store-holds-the-instructions-of-the-runs.md)). |
 | Team | Each team has its own settings. A team with no settings version gets `DEFAULT_TEAM_SETTINGS` in `packages/contract/src/settings.ts`. Its `merge_hold_paths` are the default hold paths. No other list gives them. |
 | Version | Each save makes version N+1 with a note, as with bundles. A version does not change. A write takes `base` and gives 409 on a stale base. |
 | Read | A read of a stored version takes each key of the settings as optional. A missing key gets the value of `DEFAULT_TEAM_SETTINGS`, and the read drops a key that the schema does not name. So a version from before a new key reads with the default for that key. A write takes each key, and gives 400 on a missing or an unknown key. |
@@ -38,7 +38,7 @@ api. No file gives settings.
 Rejected:
 
 - One row with no history: no record of a change to `auto_merge`.
-- `max_runs` and `release_test_pr` in a file: two sources, and a project devcontainer needs a
+- `max_runs` and `release_check_writes` in a file: two sources, and a project devcontainer needs a
   file.
 - A read at start only: a change needs a restart.
 

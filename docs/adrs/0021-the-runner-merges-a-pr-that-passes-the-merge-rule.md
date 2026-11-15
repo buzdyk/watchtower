@@ -2,7 +2,7 @@
 
 [ADR 0026](0026-the-runner-process-publishes-each-done-release-to-github-and-linear.md) adds the file of the publish check, `packages/runner/src/publish-check.ts`, to the default hold paths: it writes to GitHub and Linear with the tokens of the runner process.
 
-[ADR 0027](0027-a-check-run-writes-to-one-test-pr-through-the-runner.md) makes the merge check hold the test PR of `release_test_pr`, also when the rule gives merge. It adds the file of the test tools, `packages/runner/src/test-tools.ts`, and the file of the PR URL match of the gate, `packages/runner/src/pr-url.ts`, to the default hold paths: the test tools write to GitHub and to the live stack with the tokens of the runner process.
+[ADR 0027](0027-a-check-run-writes-to-one-test-pr-through-the-runner.md) makes the merge check hold each PR of the branch `watchtower/release-checks`, the branch of the test PR, also when the rule gives merge. It adds the file of the test tools, `packages/runner/src/test-tools.ts`, and the file of the PR URL match of the gate, `packages/runner/src/pr-url.ts`, to the default hold paths: the test tools write to GitHub and to the live stack with the tokens of the runner process.
 
 [ADR 0030](0030-a-search-session-reads-the-web-for-scoping-runs-and-chats.md) adds the file of the search session, `packages/runner/src/search.ts`, to the default hold paths: it holds the limits of the search session.
 
