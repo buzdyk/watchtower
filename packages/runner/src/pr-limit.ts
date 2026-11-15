@@ -5,7 +5,7 @@ import type { InProgressWatch, Team } from "@watchtower/contract";
 // interrupted and has no PR yet. A dev run that ends with no PR frees its place at its end.
 
 // The statuses of a dev run that counts: the run has a turn, waits for an answer in its turn, or is interrupted. The poll
-// resumes an interrupted run, so it counts until its end, also when a resume fails.
+// resumes an interrupted run, so it counts until it ends: a resume ends it, INTERRUPT_LIMIT fails it, or its watch ends.
 const RUNS = new Set(["running", "waiting", "interrupted"]);
 
 // The IDs of the watches of the team that count as open PRs: each watch of the team that is not done and has an issue,

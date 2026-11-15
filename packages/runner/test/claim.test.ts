@@ -262,7 +262,7 @@ describe("createClaim", () => {
       expect(lines).toContain("claim: 1 open PR, the limit is 1, so the runner claims no dev run that is not forced.");
     });
 
-    // GET /in-progress is heavy: the claim reads it at most once each mergeMs.
+    // GET /in-progress is heavy: the claim reads it at most once each PR_EVERY_MS.
     it("reads the open watches once in the claims of one PR_EVERY_MS, and again after it", async () => {
       const { claim, client, clock } = claimOf({ maxOpenPrs: () => 2, inProgress: async () => opens(2) });
       for (let i = 0; i < 6; i++) {
