@@ -363,9 +363,12 @@ describe("the lease check of the runner report (WT-893)", () => {
   });
 
   it("does not keep the runner in the stored report", async () => {
-    const { client } = await setup();
-    const { report } = await client.runner.report({ ...stopped, runner: A.runner }, { team: "WT" });
-    expect(report).not.toHaveProperty("runner");
+    const { call } = await setup();
+    const res = await call("PUT", "/runner?team=WT", { ...stopped, runner: A.runner });
+    expect(res.status).toBe(200);
+    expect((res.body as RunnerState).report).not.toHaveProperty("runner");
+    const get = await call("GET", "/runner?team=WT");
+    expect((get.body as RunnerState).report).not.toHaveProperty("runner");
   });
 
   it("answers 400 to a runner that is not a UUID, and keeps the last report", async () => {
