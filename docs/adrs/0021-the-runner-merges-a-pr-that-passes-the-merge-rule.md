@@ -27,8 +27,8 @@ No runner tool merges a PR. A handoff run gets `GH_TOKEN`
 ## Decision
 
 - The merge rule is one pure function, `mergeVerdict` in `packages/contract/src/merge.ts`. It
-  takes the PR, its checks, its newest review round, the commits after the round with changes
-  of their own, the paths that it touches, the open questions of the watch and the config. It
+  takes the PR, its checks, its newest review round, the reviewer run of that round, the
+  commits after the round with changes of their own, the paths that it touches, the open questions of the watch and the config. It
   gives `merge`, `wait` or `hold`, and each reason that applies. It does no I/O and calls no
   model.
 - A hold reason wins over a wait reason. The rule gives `merge` only when no reason applies.
@@ -44,13 +44,21 @@ No runner tool merges a PR. A handoff run gets `GH_TOKEN`
   round, the rule holds, with a reason that says so. Examples are a force push, and a PR of
   another repo than the checkout of the runner. The rule holds on a blocking finding that is
   not accepted, and on an open non-blocking finding.
+- The rule merges only after the reviewer run of the newest round (`reviewerRunId`) ended
+  `done`, with no hand back. The round records the work of that run, and the run can close the
+  round and then fail. The rule holds when the reviewer run failed, also after a stop by the
+  user, and when it handed back the PR. It waits while the reviewer run is `queued`, `running`,
+  `waiting` or `interrupted`. It holds when the reviewer run is not known. A resume that ends
+  the run `done` clears the hold on the next check.
 - The rule waits on a pending check, on GitHub when it computes `mergeable`, on a PR with no
   review round, on a round that is not closed, and on an open question of the watch.
 - The rule holds on a value of the PR or of `auto_merge` that is not known, and waits on a
   count of open questions that is not known.
 - The merge check of the runner process (`packages/runner/src/merge-check.ts`) gathers the input
   of the rule for each open watch with a PR that is not merged and no active run, and stores the
-  verdict on the watch. It reads the commits after the round with git in its checkout. When git
+  verdict on the watch. It reads the reviewer run of the newest round from the api. A run of
+  another watch, or a failed read, gives a reviewer run that is not known, and the PR holds. A
+  failed read logs. It reads the commits after the round with git in its checkout. When git
   does not find them, or finds a commit with changes of its own, it fetches origin one time for
   each pair of heads and reads them again. It does not read them for a PR of another repo than
   its checkout: that PR holds after a push after the review. A failed fetch or a failed read
