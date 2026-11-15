@@ -4892,6 +4892,17 @@ describe("set the PR of the watch", () => {
   const title = (base: { issue?: null }) => ("issue" in base ? "Watch" : "WT-12");
   const form = (v: View) => actions(v).getByRole("form", { name: "Set the PR" });
 
+  // The run card of a queued run and the open form are on the page together: each button has its own name.
+  it("has one Cancel, the one of the form, and Cancel run in the card of a queued run", async ({ signal }) => {
+    const user = setupUser(signal);
+    const { v } = page({ ...withRuns(run({ status: "queued" })) });
+    await openActions(user, v);
+    await user.click(await actions(v).findByRole("button", { name: "Set PR" }));
+    expect(v.getAllByRole("button", { name: "Cancel", hidden: true })).toEqual([within(form(v)).getByRole("button", { name: "Cancel" })]);
+    const card = v.getByRole("article", { name: "WT-12 scoping", hidden: true });
+    expect(within(card).getByRole("button", { name: "Cancel run", hidden: true })).toBeInTheDocument();
+  });
+
   describe.each(headers)("in %s", (_, base) => {
     it("shows Set PR in the Actions tab when the watch has no PR, and Change PR with the link in the header when it has one", async ({ signal }) => {
       const user = setupUser(signal);

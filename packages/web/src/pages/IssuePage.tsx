@@ -1,6 +1,6 @@
 import { useId, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { ApiRequestError, IssueKey, type Question, type Run, type Watch } from "@watchtower/contract";
+import { ApiRequestError, isCanceled, IssueKey, type Question, type Run, type Watch } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { Count } from "../components/Count.tsx";
 import { IssueHeader } from "../components/IssueHeader.tsx";
@@ -241,7 +241,8 @@ function StartDevRun({ issue }: { issue: string }) {
 
 // The badges are outside the link, so the underline of the link ends at the date. The badges describe
 // the link, so a screen reader that moves from link to link still hears the run status and "done".
-// The run badge shows "run" before the status, so a done run and a done watch do not show the same badge.
+// The run badge shows "run" before the status, so a done run and a done watch do not show the same badge. A canceled
+// run shows as canceled, not failed, as on its run card.
 // run: the latest run of the watch. Every watch has a run, but the page reads the runs and the watches
 // at the same time, so the runs can be from before a new watch. Then run is null, and the next load
 // shows the run.
@@ -251,6 +252,7 @@ function WatchItem({ watch, run }: { watch: Watch; run: Run | null }) {
   const runBadge = `${id}-run`;
   const doneBadge = `${id}-done`;
   const describedBy = [run && runBadge, watch.doneAt && doneBadge].filter(Boolean).join(" ") || undefined;
+  const status = run && (isCanceled(run) ? "canceled" : run.status);
   return (
     <>
       <Link to={`/watches/${encodeURIComponent(watch.id)}`} aria-describedby={describedBy}>
@@ -259,9 +261,9 @@ function WatchItem({ watch, run }: { watch: Watch; run: Run | null }) {
       {run && (
         <>
           {" "}
-          <span id={runBadge} className={`badge badge-${run.status}`}>
+          <span id={runBadge} className={`badge badge-${status}`}>
             <span className="visually-hidden">Latest </span>
-            run {run.status}
+            run {status}
           </span>
         </>
       )}

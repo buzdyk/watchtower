@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import {
+  CANCELED_BY_OVERSEER,
+  CANCELED_BY_USER,
   type Client,
   type CreateUsage,
   DEFAULT_TEAM_SETTINGS,
@@ -18,7 +20,7 @@ import {
   type RunKind,
   WRITER_HEADERS,
 } from "@watchtower/contract";
-import { bundles, bundleVersions, extractionHints, extractions, findings, reviews, runs, teamSettingsVersions, wakeups, watches } from "../src/db/schema.ts";
+import { bundles, bundleVersions, extractionHints, extractions, findings, reviews, runs, runTurns, teamSettingsVersions, wakeups, watches } from "../src/db/schema.ts";
 import { agentRun, decisionInput, findingInput, questionInput, setup, syncTodo, TOKEN } from "./helpers.ts";
 
 const RUNNER = randomUUID();
@@ -99,6 +101,7 @@ describe("GET /metrics/prs", () => {
             modelSetting: null,
             usedModels: ["claude-opus-5-5"],
             usage: { inputTokens: 10, outputTokens: 20, cacheReadTokens: 300, cacheCreationTokens: 40, costUsd: 0.5, queries: 1 },
+            turns: [expect.objectContaining({ n: 1, endStatus: "done", wakeupReason: null })],
           },
           {
             id: dev.id,
@@ -116,6 +119,8 @@ describe("GET /metrics/prs", () => {
             modelSetting: null,
             usedModels: [],
             usage: null,
+            // The test sets the status done in the store, so the turn stays open.
+            turns: [expect.objectContaining({ n: 1, endedAt: null, endStatus: null })],
           },
         ],
         rework: {
@@ -274,6 +279,7 @@ describe("GET /metrics/prs", () => {
         resumed: false,
         bundleVersion: null,
         usage: expect.objectContaining({ costUsd: 0.25, queries: 1 }),
+        turns: [],
       }),
     ]);
   });
@@ -309,6 +315,32 @@ describe("GET /metrics/prs", () => {
     expect(runOf(PR(1)).spanMs).not.toBeNull();
   });
 
+  it("gives the turns of a run in order, and null for a claimed run from before the turn log", async () => {
+    const { client, db } = await setup();
+    await client.watches.create({ issue: "WT-1" });
+    await client.watches.create({ issue: "WT-2" });
+    const logged = (await client.runs.claim({ runner: RUNNER, team: "WT" }))!;
+    const interrupted = await client.runs.interrupt(logged.id, drainedError("Next: open the PR."), { drained: true, runner: RUNNER });
+    const [wakeup] = await client.wakeups.pending({ team: "WT" });
+    const second = await client.runs.update(logged.id, { status: "running", error: null, wakeupId: wakeup!.id, runner: RUNNER });
+    await client.wakeups.ack(wakeup!.id);
+    const done = await client.runs.update(logged.id, { status: "done", runner: RUNNER });
+    const old = (await client.runs.claim({ runner: RUNNER, team: "WT" }))!;
+    await client.runs.update(old.id, { status: "done", runner: RUNNER });
+    await db.delete(runTurns).where(eq(runTurns.runId, old.id));
+    const now = new Date().toISOString();
+    await merge(client, logged.watchId!, 1, now);
+    await merge(client, old.watchId!, 2, now);
+    const prs = await client.metrics.prs({ team: "WT" });
+    const runOf = (prUrl: string) => prs.find((p) => p.prUrl === prUrl)!.runs[0]!;
+    expect(runOf(PR(1)).turns).toEqual([
+      { n: 1, queuedAt: logged.createdAt, startedAt: logged.claimedAt, endedAt: interrupted.statusAt, endStatus: "interrupted", wakeupReason: null },
+      // The interrupt writes the drained wakeup before the end of turn 1: turn 2 waits from that end.
+      { n: 2, queuedAt: interrupted.statusAt, startedAt: second.statusAt, endedAt: done.statusAt, endStatus: "done", wakeupReason: "drained" },
+    ]);
+    expect(runOf(PR(2))).toMatchObject({ id: old.id, turns: null });
+  });
+
   it("does not mark resumed a run whose turn wakeup came after its end, or was not acked or not delivered", async () => {
     const { client, db } = await setup();
     const cases = [
@@ -342,6 +374,25 @@ describe("GET /metrics/prs", () => {
     await merge(client, run.watchId!, 1, new Date().toISOString());
     const [pr] = await client.metrics.prs({ team: "WT" });
     expect(pr!.runs.map((r) => r.id)).toEqual([run.id]);
+  });
+
+  it("leaves out a canceled run, and keeps a failed run with the cancel error and no stop and a stopped run with no error", async () => {
+    const { client, db } = await setup();
+    await syncTodo(client);
+    const run = await agentRun(client, "WT-1");
+    await client.runs.update(run.id, { status: "done" });
+    const watchId = run.watchId!;
+    const canceled = await client.watches.startRun(watchId, { kind: "handoff" });
+    expect(await client.runs.cancel(canceled.id)).toMatchObject({ status: "failed", error: CANCELED_BY_USER, stoppedAt: expect.any(String) });
+    const at = new Date().toISOString();
+    const row = (more: { status: "failed"; error: string | null; stoppedAt: string | null }) => ({ id: randomUUID(), watchId, issue: "WT-1", kind: "dev" as const, prompt: "", createdAt: at, updatedAt: at, statusAt: at, ...more });
+    const overseer = row({ status: "failed", error: CANCELED_BY_OVERSEER, stoppedAt: at });
+    const noStop = row({ status: "failed", error: CANCELED_BY_USER, stoppedAt: null });
+    const noError = row({ status: "failed", error: null, stoppedAt: at });
+    await db.insert(runs).values([overseer, noStop, noError]);
+    await merge(client, watchId, 1, new Date().toISOString());
+    const [pr] = await client.metrics.prs({ team: "WT" });
+    expect(new Set(pr!.runs.map((r) => r.id))).toEqual(new Set([run.id, noStop.id, noError.id]));
   });
 
   it("gives 200 for an early to with no from: the default from is not before the year 1", async () => {
@@ -426,6 +477,7 @@ describe("GET /metrics/prs", () => {
         regrillBlocking,
         proofDefects,
         shotOnlyDefects: null,
+        rounds: 0,
       });
       await doneRun(db, watchId, "handoff", { handoffOutcome: outcome(2, 1), handedBack: true });
       // The second handoff run of the PR.
@@ -540,20 +592,20 @@ async function decided(
   return e;
 }
 
-const jev = { pOutput: 0.92, pLight: 0.85, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [], codeLines: 30, testLines: 10 };
+const jev = { pOutput: 0.92, pLight: 0.85, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [], codeLines: 30, testLines: 10, maxRounds: 2 };
 const shapes = {
-  noJev: { proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev", model: null, pOutput: null, pLight: null, outputThreshold: null, lightThreshold: null, skimMaxLines: null, reviewPaths: null, codeLines: null, testLines: null },
+  noJev: { proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev", model: null, pOutput: null, pLight: null, outputThreshold: null, lightThreshold: null, skimMaxLines: null, reviewPaths: null, codeLines: null, testLines: null, maxRounds: 2 },
   outputLight: { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: JEV, ...jev },
   outputSkim: { proof: "output", proofReason: "jev", review: "skim", reviewReason: "size", model: JEV, ...jev, pLight: 0.5 },
   pathFull: { proof: "output", proofReason: "jev", review: "full", reviewReason: "review-path", model: JEV, ...jev, reviewPaths: ["packages/api/src/db/schema.ts"] },
   shotsFull: { proof: "shots", proofReason: "jev-unsure", review: "full", reviewReason: "jev-unsure", model: JEV, ...jev, pOutput: 0.5, pLight: 0.5 },
 } satisfies Record<string, HandoffShape>;
 const outcomes = {
-  clean: { sliceBlocking: null, sliceNonBlocking: null, regrillBlocking: 0, proofDefects: 0, shotOnlyDefects: null },
-  regrill: { sliceBlocking: null, sliceNonBlocking: null, regrillBlocking: 1, proofDefects: 0, shotOnlyDefects: null },
-  defect: { sliceBlocking: null, sliceNonBlocking: null, regrillBlocking: 0, proofDefects: 2, shotOnlyDefects: null },
-  fullClean: { sliceBlocking: 0, sliceNonBlocking: 1, regrillBlocking: 0, proofDefects: 0, shotOnlyDefects: 0 },
-  sliceBlocker: { sliceBlocking: 3, sliceNonBlocking: 1, regrillBlocking: 0, proofDefects: 0, shotOnlyDefects: 0 },
+  clean: { sliceBlocking: null, sliceNonBlocking: null, regrillBlocking: 0, proofDefects: 0, shotOnlyDefects: null, rounds: 0 },
+  regrill: { sliceBlocking: null, sliceNonBlocking: null, regrillBlocking: 1, proofDefects: 0, shotOnlyDefects: null, rounds: 0 },
+  defect: { sliceBlocking: null, sliceNonBlocking: null, regrillBlocking: 0, proofDefects: 2, shotOnlyDefects: null, rounds: 0 },
+  fullClean: { sliceBlocking: 0, sliceNonBlocking: 1, regrillBlocking: 0, proofDefects: 0, shotOnlyDefects: 0, rounds: 0 },
+  sliceBlocker: { sliceBlocking: 3, sliceNonBlocking: 1, regrillBlocking: 0, proofDefects: 0, shotOnlyDefects: 0, rounds: 0 },
 } satisfies Record<string, HandoffOutcome>;
 
 // A handoff run on a new watch of the issue, created at createdAt, with the shape and the outcome.

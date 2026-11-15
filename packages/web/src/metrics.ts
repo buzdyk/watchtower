@@ -1,4 +1,4 @@
-import { MODEL_KINDS, type MetricsPr, type MetricsRework, type MetricsRun, type RunKind } from "@watchtower/contract";
+import { MODEL_KINDS, type MetricsPr, type MetricsRework, type MetricsRun, type RunKind, type TurnEndStatus, type WakeupReason } from "@watchtower/contract";
 
 // The version groups (WT-931). Each run goes in the group of its own bundle version, or in none. The
 // totals of a PR go in the group of the version of all its runs of a model kind (see pairRuns), in mixed when these runs
@@ -88,36 +88,105 @@ export const tokensOf = (run: MetricsRun) =>
 export const costOf = (run: MetricsRun) => run.usage?.costUsd ?? 0;
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
 
-// The time and the cost of a set of runs. timed: the runs with a span. estimate: a resumed run with a span counts in spanMs, so spanMs includes
-// the waits between its turns. open: the runs that are not over (no endedAt). Such a run has no span and can get more usage, so spanMs, tokens
-// and costUsd are at least the values. queued: the open runs with no claim. Such a run has no slot wait, so slotWaitMs is at least the value.
+// The label of the reason of a wait between two turns: the reason of the wakeup of the next turn.
+const REASON_LABELS: Record<WakeupReason, string> = {
+  "question-answered": "answer",
+  "review-answered": "review answered",
+  "review-disputed": "review disputed",
+  "file-extraction": "file extraction",
+  "chat-reply": "message",
+  "runner-restarted": "restart",
+  "scoping-complete": "scoping complete",
+  "usage-limit": "usage limit",
+  "send-replies": "send replies",
+  "run-stopped": "stop",
+  drained: "drain",
+};
+export const reasonLabel = (reason: WakeupReason | null) => (reason === null ? "no wakeup" : REASON_LABELS[reason]);
+
+// The end statuses of a turn after which the run waits for its next turn.
+const PAUSES: ReadonlySet<TurnEndStatus> = new Set<TurnEndStatus>(["waiting", "interrupted"]);
+
+const between = (from: string, to: string) => Math.max(0, Date.parse(to) - Date.parse(from));
+
+// A wait between two turns of a run, by the reason of the next turn.
+export type TurnWait = { reason: string; ms: number };
+
+// The time parts of a run. With turns: slotWaitMs is the sum of the slot waits of the turns, spanMs the sum of the work
+// of the ended turns, and waits the waits after a turn that ended waiting or interrupted. A turn after a done or failed
+// turn is new work, so the time before it is not a wait between turns. With turns null (a run from before the turn
+// log): the slot wait and the span of the run, and estimate when the span of a resumed run includes the waits between
+// its turns. Null: no claim, or no ended turn.
+export type RunTime = { slotWaitMs: number | null; spanMs: number | null; waits: TurnWait[]; estimate: boolean };
+
+export function runTime(run: MetricsRun): RunTime {
+  const turns = run.turns;
+  if (turns === null) return { slotWaitMs: run.slotWaitMs, spanMs: run.spanMs, waits: [], estimate: run.resumed && run.spanMs !== null };
+  const ended = turns.filter((t) => t.endedAt !== null);
+  return {
+    slotWaitMs: turns.length === 0 ? null : sum(turns.map((t) => between(t.queuedAt, t.startedAt))),
+    spanMs: ended.length === 0 ? null : sum(ended.map((t) => between(t.startedAt, t.endedAt!))),
+    waits: turns.slice(1).flatMap((t, i) => {
+      const before = turns[i]!;
+      const paused = before.endedAt !== null && before.endStatus !== null && PAUSES.has(before.endStatus);
+      return paused ? [{ reason: reasonLabel(t.wakeupReason), ms: between(before.endedAt!, t.queuedAt) }] : [];
+    }),
+    estimate: false,
+  };
+}
+
+// The time and the cost of a set of runs. timed: the runs with a span. logged: the runs with turns; with none, betweenMs
+// is not known. estimate: spanMs includes the waits of a resumed run with turns null. betweenEstimate: betweenMs does not
+// include the waits of a run with turns null that resumed or is open. open: the runs with no endedAt, so spanMs,
+// betweenMs, tokens and costUsd are at least the values. slotOpen: the open runs that can get more slot wait (slotOpen).
 export type RunTotals = {
   runs: number;
   timed: number;
+  logged: number;
   failed: number;
   open: number;
-  queued: number;
+  slotOpen: number;
   slotWaitMs: number;
   spanMs: number;
+  betweenMs: number;
   estimate: boolean;
+  betweenEstimate: boolean;
   tokens: number;
   costUsd: number;
 };
 
+// An open run with no claim has no slot wait yet, and the next turn of an open logged run adds its slot wait. A claimed
+// run with turns null has the slot wait of its claim only: the span includes its later waits (estimate).
+export const slotOpen = (run: MetricsRun) => run.endedAt === null && (run.claimedAt === null || run.turns !== null);
+
 export function runTotals(runs: MetricsRun[]): RunTotals {
+  const times = runs.map(runTime);
   const open = runs.filter((r) => r.endedAt === null);
   return {
     runs: runs.length,
-    timed: runs.filter((r) => r.spanMs !== null).length,
+    timed: times.filter((t) => t.spanMs !== null).length,
+    logged: runs.filter((r) => r.turns !== null).length,
     failed: runs.filter((r) => r.status === "failed").length,
     open: open.length,
-    queued: open.filter((r) => r.claimedAt === null).length,
-    slotWaitMs: sum(runs.map((r) => r.slotWaitMs ?? 0)),
-    spanMs: sum(runs.map((r) => r.spanMs ?? 0)),
-    estimate: runs.some((r) => r.resumed && r.spanMs !== null),
+    slotOpen: runs.filter(slotOpen).length,
+    slotWaitMs: sum(times.map((t) => t.slotWaitMs ?? 0)),
+    spanMs: sum(times.map((t) => t.spanMs ?? 0)),
+    betweenMs: sum(times.flatMap((t) => t.waits.map((w) => w.ms))),
+    estimate: times.some((t) => t.estimate),
+    betweenEstimate: runs.some((r) => r.turns !== null) && runs.some((r) => r.turns === null && (r.resumed || r.endedAt === null)),
     tokens: sum(runs.map(tokensOf)),
     costUsd: sum(runs.map(costOf)),
   };
+}
+
+// The waits between the turns of the runs by reason, the reason with the most waits first: the count, and the p50 and
+// the p90 of the waits.
+export function waitsByReason(runs: MetricsRun[]): { reason: string; waits: number; spread: Spread }[] {
+  const reasons = new Map<string, number[]>();
+  for (const w of runs.flatMap((r) => runTime(r).waits)) reasons.set(w.reason, [...(reasons.get(w.reason) ?? []), w.ms]);
+  return [...reasons.entries()]
+    .sort(([a, x], [b, y]) => y.length - x.length || (a < b ? -1 : 1))
+    .map(([reason, values]) => ({ reason, waits: values.length, spread: spread(values) }));
 }
 
 // The run kinds in the order of the work.
@@ -131,10 +200,10 @@ export function byKind<T>(runs: MetricsRun[], of: (runs: MetricsRun[]) => T): { 
   });
 }
 
-// A merged PR with its totals. otherMs: the time to merge that is not a slot wait and not a run span, for example the
-// waits for a person and for the merge. otherClamped: the slot waits and the spans are longer than the time to merge,
-// for example with the waits of a resumed run or with a run after the merge, so otherMs is 0. otherEstimate: a run is
-// not over, so otherMs includes a part of its time, or otherClamped.
+// A merged PR with its totals. otherMs: the time to merge that is not a slot wait, a run span or a wait between turns,
+// for example the waits between the runs and for the merge. otherClamped: the slot waits, the spans and the waits
+// between turns are longer than the time to merge, for example with the waits of a resumed run or with a run after the
+// merge, so otherMs is 0. otherEstimate: a run is not over, so otherMs includes a part of its time, or otherClamped.
 export type PrStats = {
   pr: MetricsPr;
   group: string;
@@ -148,7 +217,7 @@ export type PrStats = {
 export function prStats(pr: MetricsPr, by: GroupBy = "bundle"): PrStats {
   const totals = runTotals(pr.runs);
   const timeToMergeMs = Date.parse(pr.mergedAt) - Date.parse(pr.createdAt);
-  const otherMs = timeToMergeMs - totals.slotWaitMs - totals.spanMs;
+  const otherMs = timeToMergeMs - totals.slotWaitMs - totals.spanMs - totals.betweenMs;
   return {
     pr,
     group: prGroup(pr, by),
@@ -161,18 +230,22 @@ export function prStats(pr: MetricsPr, by: GroupBy = "bundle"): PrStats {
 }
 
 // The p50 and the p90 of the PRs that merged on one day (UTC). open: a PR of the day has a run that is not over, so the
-// span is at least the value. queued: a PR of the day has a run with no claim that is not over, so the slot wait is at
-// least the value. otherEstimate and otherClamped: a PR of the day has that flag, so the other time is an estimate.
+// span and the waits between turns are at least the values. slotOpen: a PR of the day has a slotOpen run, so the slot
+// wait is at least the value. between: only the PRs with a logged run, null with none.
+// betweenEstimate: a PR of the day has a betweenEstimate, so the waits between turns are an estimate. otherEstimate and
+// otherClamped: a PR of the day has that flag, so the other time is an estimate.
 export type DayRow = {
   day: string;
   prs: number;
   timeToMerge: Spread;
   slotWait: Spread;
   span: Spread;
+  between: Spread;
   other: Spread;
   estimate: boolean;
+  betweenEstimate: boolean;
   open: boolean;
-  queued: boolean;
+  slotOpen: boolean;
   otherEstimate: boolean;
   otherClamped: boolean;
 };
@@ -191,10 +264,12 @@ export function byDay(prs: PrStats[]): DayRow[] {
       timeToMerge: spread(list.map((p) => p.timeToMergeMs)),
       slotWait: spread(list.map((p) => p.totals.slotWaitMs)),
       span: spread(list.map((p) => p.totals.spanMs)),
+      between: spread(list.filter((p) => p.totals.logged > 0).map((p) => p.totals.betweenMs)),
       other: spread(list.map((p) => p.otherMs)),
       estimate: list.some((p) => p.totals.estimate),
+      betweenEstimate: list.some((p) => p.totals.betweenEstimate),
       open: list.some((p) => p.totals.open > 0),
-      queued: list.some((p) => p.totals.queued > 0),
+      slotOpen: list.some((p) => p.totals.slotOpen > 0),
       otherEstimate: list.some((p) => p.otherEstimate),
       otherClamped: list.some((p) => p.otherClamped),
     }));

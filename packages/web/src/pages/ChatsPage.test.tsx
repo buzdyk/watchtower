@@ -1,6 +1,6 @@
 import { act, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiRequestError, ApiTimeoutError, StartedChat, UnreadableBodyError } from "@watchtower/contract";
+import { ApiRequestError, ApiTimeoutError, CANCELED_BY_USER, StartedChat, UnreadableBodyError } from "@watchtower/contract";
 import { chatListItem, run, watch } from "../test/fixtures.ts";
 import { changes, fakeClient, findNoOpenChats, setupUser, type View, view } from "../test/render.tsx";
 
@@ -674,10 +674,10 @@ describe("close a chat from the list", () => {
         params?.closed
           ? []
           : [
-              chatListItem({ id: "c1", title: "Queued chat", latestRun: { status: "queued" } }),
-              chatListItem({ id: "c2", title: "Running chat", latestRun: { status: "running" } }),
-              chatListItem({ id: "c3", title: "Interrupted chat", latestRun: { status: "interrupted" } }),
-              chatListItem({ id: "c4", title: "Waiting chat", latestRun: { status: "waiting" } }),
+              chatListItem({ id: "c1", title: "Queued chat", latestRun: { status: "queued", stoppedAt: null, error: null } }),
+              chatListItem({ id: "c2", title: "Running chat", latestRun: { status: "running", stoppedAt: null, error: null } }),
+              chatListItem({ id: "c3", title: "Interrupted chat", latestRun: { status: "interrupted", stoppedAt: null, error: null } }),
+              chatListItem({ id: "c4", title: "Waiting chat", latestRun: { status: "waiting", stoppedAt: null, error: null } }),
             ],
     });
     const v = view(client, "/chats");
@@ -691,6 +691,24 @@ describe("close a chat from the list", () => {
     expect(closeButton(v, "Interrupted chat")).toHaveAccessibleDescription("The runner resumes the run. Close the chat after its turn.");
     expect(closeButton(v, "Waiting chat")).toBeEnabled();
     expect(closeButton(v, "Waiting chat")).toHaveAttribute("title", "Close the chat Waiting chat");
+  });
+
+  it("shows canceled, not failed, for a chat whose latest run the user canceled, and failed for a run that failed", async () => {
+    const client = fakeClient({
+      chats: async (params) =>
+        params?.closed
+          ? []
+          : [
+              chatListItem({ id: "c1", title: "Canceled chat", latestRun: { status: "failed", stoppedAt: "2026-10-20T10:05:00.000Z", error: CANCELED_BY_USER } }),
+              chatListItem({ id: "c2", title: "Failed chat", latestRun: { status: "failed", stoppedAt: null, error: "no slot" } }),
+            ],
+    });
+    const v = view(client, "/chats");
+    const canceled = await v.findByRole("article", { name: "Canceled chat" });
+    expect(within(canceled).getByText("canceled")).toHaveClass("badge", "badge-canceled");
+    expect(within(canceled).queryByText("failed")).toBeNull();
+    expect(closeButton(v, "Canceled chat")).toBeEnabled();
+    expect(within(v.getByRole("article", { name: "Failed chat" })).getByText("failed")).toHaveClass("badge", "badge-failed");
   });
 
   it("shows an error line when the close fails, and keeps the row", async ({ signal }) => {
@@ -787,7 +805,7 @@ describe("open a chat from the list", () => {
   it("gives an Open button and no Close button to a closed chat, also while its run is queued", async ({ signal }) => {
     const user = setupUser(signal);
     const client = fakeClient({
-      chats: async (params) => (params?.closed ? [chatListItem({ id: "c9", title: "Old chat", closedAt, latestRun: { status: "queued" } })] : []),
+      chats: async (params) => (params?.closed ? [chatListItem({ id: "c9", title: "Old chat", closedAt, latestRun: { status: "queued", stoppedAt: null, error: null } })] : []),
     });
     const v = await closedList(user, client);
     const row = v.getByRole("article", { name: "Old chat" });

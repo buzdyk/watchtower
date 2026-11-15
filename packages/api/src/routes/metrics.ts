@@ -1,6 +1,8 @@
-import { and, asc, count, desc, eq, gte, inArray, isNotNull, lte, ne, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, lte, ne, notInArray, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import {
+  CANCELED_BY_OVERSEER,
+  CANCELED_BY_USER,
   type ExtractionAction,
   type HandoffOutcome,
   type HandoffShape,
@@ -32,6 +34,7 @@ import {
 } from "../db/schema.ts";
 import { validate } from "../http.ts";
 import { TURN_REASONS } from "./feed.ts";
+import { turnsOf } from "./turns.ts";
 import { runUsageSums, toUsage } from "./usage.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -207,9 +210,9 @@ async function reworkOf(db: Reader, watchList: { watchId: string; prUrl: string 
 
 export function metricsRoutes(db: Api) {
   return new Hono()
-    // The watches of the team with a prMergedAt in the range, newest merge first, each with all its runs other than chat,
-    // oldest first. A new PR clears prMergedAt, so a watch whose PR is not merged is not in the list. Each PR has its rework
-    // (reworkOf).
+    // The watches of the team with a prMergedAt in the range, newest merge first, each with all its runs other than chat
+    // and other than a canceled run (isCanceled), oldest first. A new PR clears prMergedAt, so a watch whose PR is not
+    // merged is not in the list. Each PR has its rework (reworkOf).
     .get("/prs", async (c) => {
       const query = validate(MetricsQuery, c.req.query());
       const { from, to } = rangeOf(query);
@@ -288,10 +291,17 @@ export function metricsRoutes(db: Api) {
             ),
             isNotNull(runs.kind),
             ne(runs.kind, "chat"),
+            // A canceled run did no work: it is not a run of the metrics and not a failed run (WT-925).
+            or(isNull(runs.stoppedAt), isNull(runs.error), notInArray(runs.error, [CANCELED_BY_USER, CANCELED_BY_OVERSEER])),
           ),
         )
         .orderBy(asc(runs.createdAt), asc(runs.seq));
 
+      // The turn log. A run with no claim has no turn. A claimed run with no turn is from before the log: null.
+      const turns = await turnsOf(
+        db,
+        rows.map((r) => r.id),
+      );
       const byWatch = new Map<string, MetricsRun[]>();
       for (const r of rows) {
         const settingsVersion = r.settingsTeam !== null && r.settingsNumber !== null ? { team: r.settingsTeam, number: r.settingsNumber } : null;
@@ -315,6 +325,7 @@ export function metricsRoutes(db: Api) {
           modelSetting: settingsVersion && kind.success ? { model: entry?.model ?? null, effort: entry?.effort ?? null } : null,
           usedModels: r.usedModels,
           usage: toUsage(r.usage),
+          turns: turns.get(r.id) ?? (r.claimedAt === null ? [] : null),
         };
         const list = byWatch.get(r.watchId!) ?? [];
         list.push(run);

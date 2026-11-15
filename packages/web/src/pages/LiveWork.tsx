@@ -2,7 +2,7 @@ import { CircleAlert, GitPullRequestArrow, HeartCrack, Hourglass, type LucideIco
 import { useId, useState } from "react";
 import { Link } from "react-router";
 import type { InProgressWatch, Sighting } from "@watchtower/contract";
-import { kindName, prState, watchLabel, watchTitle } from "../processMap.ts";
+import { kindName, prState, runStatusName, watchLabel, watchTitle } from "../processMap.ts";
 import { STAGES, stageOf } from "../stages.ts";
 import { liveRows, type LiveRow, type Mark, type MarkKind } from "../stuck.ts";
 import { formatDate, formatDuration } from "../time.ts";
@@ -122,7 +122,7 @@ function LiveRowView({ row, now, stale }: { row: LiveRow; now: number; stale: bo
       <td data-label="Newest run" className="live-run">
         {run ? (
           <>
-            {kindName(run)} · {run.status} · <Since at={run.statusAt} now={now} />
+            {kindName(run)} · {runStatusName(run)} · <Since at={run.statusAt} now={now} />
             {!stale && (
               <>
                 {" "}
