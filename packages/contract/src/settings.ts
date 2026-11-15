@@ -71,6 +71,10 @@ export const TeamSettings = z.strictObject({
   // The most agent turns of the runner at a time, besides the forced slot and the chat turns. The --max-runs flag of
   // serve goes over it.
   maxRuns: z.number().int().min(1).max(INT4_MAX),
+  // The most open PRs of the team (WT-924): the PRs that are not merged and not closed, and the dev runs that run and
+  // have no PR yet. At the limit, the runner claims no dev run that is not forced: the open PRs get the slots for their
+  // handoffs and merges. Null: no limit.
+  maxOpenPrs: z.number().int().min(1).max(INT4_MAX).nullable(),
   // The number of the test PR of the release checks (ADR 0027). Null: a check run has no test tools.
   releaseTestPr: z.number().int().positive().max(INT4_MAX).nullable(),
   // The thresholds of the pick of the shape of a handoff run (ADR 0031, rule 3). At or above it, the pOutput of Jev
@@ -144,6 +148,7 @@ export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
   ],
   testPaths: ["**/test/**", "**/tests/**", "**/__tests__/**", "**/spec/**", "**/*.test.*", "**/*.spec.*", "**/*_test.*", "**/test_*.*"],
   maxRuns: 5,
+  maxOpenPrs: 4,
   releaseTestPr: null,
   outputProofThreshold: 0.8,
   lightReviewThreshold: 0.8,
@@ -190,6 +195,7 @@ export const StoredTeamSettings = z.object({
   fullReviewPaths: TeamSettings.shape.fullReviewPaths.default(() => [...DEFAULT_TEAM_SETTINGS.fullReviewPaths]),
   testPaths: TeamSettings.shape.testPaths.default(() => [...DEFAULT_TEAM_SETTINGS.testPaths]),
   maxRuns: TeamSettings.shape.maxRuns.default(DEFAULT_TEAM_SETTINGS.maxRuns),
+  maxOpenPrs: TeamSettings.shape.maxOpenPrs.default(DEFAULT_TEAM_SETTINGS.maxOpenPrs),
   releaseTestPr: TeamSettings.shape.releaseTestPr.default(DEFAULT_TEAM_SETTINGS.releaseTestPr),
   outputProofThreshold: TeamSettings.shape.outputProofThreshold.default(DEFAULT_TEAM_SETTINGS.outputProofThreshold),
   lightReviewThreshold: TeamSettings.shape.lightReviewThreshold.default(DEFAULT_TEAM_SETTINGS.lightReviewThreshold),

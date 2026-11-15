@@ -399,6 +399,11 @@ export function createRunner({
     maxHandoffRounds: () => settings.current().maxHandoffRounds,
     beat: turns.beat,
     startRun: turns.startRun,
+    prLimit: {
+      max: () => settings.current().maxOpenPrs,
+      closed: prFlow.closedPr,
+      everyMs: mergeMs,
+    },
     now,
     log,
   });

@@ -82,6 +82,8 @@ const SEED: TeamSettings = {
   ],
   testPaths: ["**/test/**", "**/tests/**", "**/__tests__/**", "**/spec/**", "**/*.test.*", "**/*.spec.*", "**/*_test.*", "**/test_*.*"],
   maxRuns: 5,
+  // The seed has no maxOpenPrs: the read gives the default.
+  maxOpenPrs: 4,
   releaseTestPr: null,
   outputProofThreshold: 0.8,
   lightReviewThreshold: 0.8,
