@@ -6,7 +6,7 @@ import { fields, messages, type Row, runs, wakeups, watches } from "../db/schema
 import { now } from "../http.ts";
 import { byOwner, type Owner, ownerOf } from "./owner.ts";
 import { addWakeup } from "./wakeups.ts";
-import { isOps } from "./watches.ts";
+import { closedInStore, isOps } from "./watches.ts";
 
 // The messages of the watch or the chat, oldest first.
 export async function listMessages(store: Reader, owner: Owner): Promise<Message[]> {
@@ -156,13 +156,13 @@ export async function laterReader(store: Reader, wakeup: { runId: string }, mess
   return latest !== undefined && latest.id !== wakeup.runId && !unreading(latest);
 }
 
-// True while a user message waits for the agent: a chat-reply wakeup has no ack, or a message has no
-// wakeup that waits or that the agent read. In an ops watch, only a chat-reply wakeup with no ack counts: the
-// watch takes no new run to read the other messages (ADR 0017). In a watch whose PR merged, also only a
-// chat-reply wakeup with no ack counts: a handoff run cannot resume with no open PR, so a message that the runner
-// gave back goes to no run, and it must not keep the watch from Mark done. Resume makes it wait again.
+// True while a user message waits for the agent: a chat-reply wakeup has no ack, or a message has no wakeup that
+// waits or that the agent read. Only a chat-reply wakeup with no ack counts in an ops watch (ADR 0017), after the
+// merge of the PR, or while the store has the issue closed (closedInStore, WT-674, WT-717, WT-898): no run reads the
+// other messages then, so they must not keep the watch from Mark done. They stay, and count again after Resume or
+// when a sync writes the issue open.
 export async function messageWaits(store: Reader, owner: Owner): Promise<boolean> {
-  const pendingOnly = owner.watchId !== null && ((await isOps(store, owner.watchId)) || (await prMerged(store, owner.watchId)));
+  const pendingOnly = owner.watchId !== null && ((await isOps(store, owner.watchId)) || (await settled(store, owner.watchId)));
   if (!pendingOnly && (await first(unwokenMessages(store, owner).limit(1)))) return true;
   const waiting = await first(
     store
@@ -175,7 +175,11 @@ export async function messageWaits(store: Reader, owner: Owner): Promise<boolean
   return waiting !== undefined;
 }
 
-async function prMerged(store: Reader, watchId: string): Promise<boolean> {
-  const row = await first(store.select({ at: watches.prMergedAt }).from(watches).where(eq(watches.id, watchId)).limit(1));
-  return Boolean(row?.at);
+// True when the PR of the watch merged, or its issue is closed in the store.
+async function settled(store: Reader, watchId: string): Promise<boolean> {
+  const row = await first(
+    store.select({ at: watches.prMergedAt, issue: watches.issue }).from(watches).where(eq(watches.id, watchId)).limit(1),
+  );
+  if (row?.at) return true;
+  return row?.issue ? closedInStore(store, row.issue) : false;
 }
