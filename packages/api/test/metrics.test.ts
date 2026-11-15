@@ -236,7 +236,7 @@ describe("GET /metrics/prs", () => {
     const canceled = await client.watches.startRun(watchId, { kind: "handoff" });
     expect(await client.runs.cancel(canceled.id)).toMatchObject({ status: "failed", error: CANCELED_BY_USER, stoppedAt: expect.any(String) });
     const at = new Date().toISOString();
-    const row = (more: Partial<typeof runs.$inferInsert>) => ({ id: randomUUID(), watchId, issue: "WT-1", kind: "dev" as const, prompt: "", createdAt: at, updatedAt: at, statusAt: at, ...more });
+    const row = (more: { status: "failed"; error: string | null; stoppedAt: string | null }) => ({ id: randomUUID(), watchId, issue: "WT-1", kind: "dev" as const, prompt: "", createdAt: at, updatedAt: at, statusAt: at, ...more });
     const overseer = row({ status: "failed", error: CANCELED_BY_OVERSEER, stoppedAt: at });
     const noStop = row({ status: "failed", error: CANCELED_BY_USER, stoppedAt: null });
     const noError = row({ status: "failed", error: null, stoppedAt: at });
