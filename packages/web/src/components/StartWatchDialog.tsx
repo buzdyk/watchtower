@@ -6,8 +6,8 @@ import { useStartDraft } from "../startDraft.tsx";
 
 const FOCUSABLE = "a[href], button:not(:disabled), textarea:not(:disabled), input:not(:disabled)";
 
-// The New chat card of the Chats page: one button that opens a popup with the start form. A started chat or watch opens its page. A typed prompt
-// stays after the popup closes, and after the user goes to another page.
+// A New chat card: one button that opens a popup with the start form. A started chat or watch opens its page. A typed
+// prompt stays after the popup closes, and after the user goes to another page.
 export function StartWatchDialog() {
   const id = useId();
   const navigate = useNavigate();
