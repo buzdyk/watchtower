@@ -5,7 +5,7 @@
 // shape, for example the runs from before the shapes. A handoff run is in the window when the runner claimed it
 // and it was created at or after --since. Only a handoff run that ended (done or failed) and whose agent started (it
 // has an sdkSessionId) counts. A note under the table gives the count of the others. An answer run counts only when
-// its agent started. A run with a merge scope (WT-895) reviewed only the delta after merge runs: it gets its own row,
+// its agent started. A run with a merge scope reviewed only the delta after merge runs: it gets its own row,
 // the shape with +merge, for example output/skim+merge, so that the rows of the shapes stay on whole branches. Columns:
 //
 //   handoffs   the count of handoff runs that ended and whose agent started.
@@ -94,7 +94,8 @@
 //              a revert counts on the merged handoff only, not on an earlier handoff on the same PR.
 //
 // The size bands: ≤skim, at most the skimMaxLines of the shape (only a shape with a size limit), ≤200, ≤500 and >500
-// changed lines, merge: a run with a merge scope, which reviewed only the delta, not the PR; and unknown: the run is not on a merged PR (a handoff of the watch on its last PR, before the merge),
+// changed lines. merge: a run with a merge scope, which reviewed only the delta. unknown: the run is not on a merged
+// PR (a handoff of the watch on its last PR, before the merge),
 // the PR is not of the repo of origin, or its merge commit is not in git log origin/main. Each handoff on a merged PR
 // gets its band, not only the merged handoff. The names of the repo compare in lower case, as in GitHub. The script
 // does no fetch: run git fetch origin main first. A note gives the count of the runs on a merged PR with an unknown
@@ -221,7 +222,7 @@ function activeMs(activities) {
   return { ms, longGap };
 }
 
-// A run with a merge scope (WT-895). An api from before WT-895 gives no mergeScope key.
+// A run with a merge scope. An api from before WT-895 gives no mergeScope key.
 const scoped = (run) => Boolean(run.handoffShape?.mergeScope);
 // "none" for a run with no shape. An api from before the shapes gives no handoffShape field. A run with a merge scope
 // gets +merge.

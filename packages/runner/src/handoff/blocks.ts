@@ -22,7 +22,7 @@ export const BLOCKS = {
   shotsProof: read("shots-proof"),
   outputProof: read("output-proof"),
   close: read("close"),
-  // The scope merge (WT-895): before the review of each value, and before the proof of each value.
+  // The scope merge: before the review of each value, and before the proof of each value.
   mergeScopeReview: read("merge-scope-review"),
   mergeScopeReviewEmpty: read("merge-scope-review-empty"),
   mergeScopeProof: read("merge-scope-proof"),

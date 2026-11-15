@@ -801,7 +801,7 @@ export const HandoffReview = z.enum(["skim", "light", "full"]);
 // Why an axis of the shape took its value: Jev was sure, Jev was not sure, no Jev answer, a full review path (rule 4,
 // only for the review), the fullHandoff flag of the watch, or a small branch (the size rule, only for the review).
 // hold-path: a merge hold path, the rule 4 of before WT-845. Only a stored shape has it. merge: only merge runs changed
-// the branch since the last done handoff run, and no commit after it has changes of its own (WT-895).
+// the branch since the last done handoff run, and no commit after it has changes of its own.
 export const ShapeReason = z.enum(["jev", "jev-unsure", "no-jev", "review-path", "hold-path", "user", "size", "merge"]);
 // The most paths that a shape records in reviewPaths.
 export const REVIEW_PATHS_MAX = 20;

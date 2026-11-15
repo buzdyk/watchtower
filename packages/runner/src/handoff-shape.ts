@@ -100,7 +100,7 @@ export async function deltaLineCounts(worktree: string, commits: string[], base:
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 // The head that the closed round of the last done handoff run covers, when only merge runs ended done after that run
-// and at least one did (WT-895). Else null: the run reviews the whole branch. runs: the runs of the watch in the order
+// and at least one did. Else null: the run reviews the whole branch. runs: the runs of the watch in the order
 // of their creation. rounds: the review rounds of the PR, the newest first. prOpenedAt: the time that the watch got its
 // PR. A handoff run counts when its last update is not before it, as for the queue of a handoff run.
 export function mergeScopeSince(runs: Run[], rounds: Review[], prOpenedAt: string | null): string | null {
@@ -160,7 +160,7 @@ export function smallBranch(files: BranchFile[], maxLines: number): boolean {
 // review path, sorted (reviewPathMatches). The size rule applies after rule 3, and only with output proof. Rule 4
 // applies last: with no answer, the pick ends at rule 2 and small and reviewPaths do not change the shape.
 // thresholds: only with an answer, and the shape records them, the limit and the review paths. mergeScope: the scope
-// merge, with the commits whose files went to the rules (WT-895). A scope with no commit gives output and skim with
+// merge, with the commits whose files went to the rules. A scope with no commit gives output and skim with
 // the reason merge, with no Jev answer. The user override has no scope.
 export function pickShape({
   fullHandoff,
@@ -254,7 +254,7 @@ export function createHandoffShape({
   deltaCounts?: (worktree: string, commits: string[], base: string) => Promise<BranchFile[]>;
   log: (message: string) => void;
 }) {
-  // The scope merge of the run (WT-895), with the files of its delta, or null for the whole branch. A failed read of the
+  // The scope merge of the run, with the files of its delta, or null for the whole branch. A failed read of the
   // own commits or of the delta, or more own commits than a scope records, logs one line and gives null.
   async function readScope(runId: string, { worktree, base, prBase, since }: HandoffShapeInput): Promise<{ scope: MergeScope; files: BranchFile[] } | null> {
     if (since === null || !ownCommits) return null;

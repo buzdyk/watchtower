@@ -192,8 +192,8 @@ export function createClaim({
     }
   }
 
-  // The head that the closed round of the last done handoff run covers, when only merge runs ended done after it
-  // (WT-895). A failed read of the rounds logs one line and gives null: the run reviews the whole branch.
+  // The head that the closed round of the last done handoff run covers, when only merge runs ended done after it. A
+  // failed read of the rounds logs one line and gives null: the run reviews the whole branch.
   async function scopeSince(r: Run, watch: { runs: Run[]; prOpenedAt: string | null }, prUrl: string): Promise<string | null> {
     const match = /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)$/.exec(prUrl);
     if (!match) return null;
