@@ -327,7 +327,10 @@ export function createClaim({
   // signal: the signal of serve. After each await, the claim returns when the signal aborted or stop() came. Serve
   // does not wait for a claim at the stop, so the claim can end after the stop: then it makes no API call and
   // claims no run. A run that runs.claim gave after the stop gets no work and no beats: the heartbeat check of the
-  // next runner interrupts it, and its poll resumes it.
+  // next runner interrupts it, and its poll resumes it. A run that runs.claim set running after the stop and that
+  // this runner cannot read (UnreadableRunError) does not go into unfailed, so this runner does not fail it. The
+  // heartbeat check skips a run that it cannot read, so the run stays running until a runner that reads it, or the
+  // user, ends it.
   async function claim(signal?: AbortSignal): Promise<void> {
     const stopped = () => runnerStopped() || signal?.aborted === true;
     await failUnfailed(stopped);
@@ -391,6 +394,9 @@ export function createClaim({
     try {
       r = await client.runs.claim(inForced ? { runner: runner, forced: true } : { runner: runner });
     } catch (err) {
+      // After the stop, an unreadable run does not go into unfailed, and this runner does not fail it. The heartbeat
+      // check skips a run that it cannot read, so the run stays running until a runner that reads it, or the user,
+      // ends it.
       if (stopped()) return false;
       if (err instanceof UnreadableBodyError) {
         await stopClaim(`The claim response body cannot be read as JSON: ${message(err.cause)}`, stopped);

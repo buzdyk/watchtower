@@ -273,6 +273,26 @@ describe("a claim call that hangs at the stop", () => {
     expect(a.calls).toHaveLength(0);
   });
 
+  it("fails no unreadable run that runs.claim gives after the stop", async () => {
+    const { fake, client } = fakeClient();
+    const a = runnerOn(client, A);
+    const gate = deferred();
+    const raw = { id: "run-new", kind: "deploy" };
+    const err = new UnreadableRunError("run-new", raw, Run.safeParse(raw).error!);
+    const hung = fake.runs.claim.mockImplementationOnce(() => gate.promise.then(() => Promise.reject(err)));
+    const stop = new AbortController();
+    const exit = serveUntilStop(a.runner, stop.signal);
+    await vi.waitFor(() => expect(hung).toHaveBeenCalled());
+    await settled();
+
+    stop.abort();
+    expect(await exit).toBe(0);
+    // The run stays running: this runner does not fail it, and the heartbeat check of the next runner skips it.
+    gate.resolve();
+    await settled();
+    expect(fake.runs.failUnreadable).not.toHaveBeenCalled();
+  });
+
   it("checks the hold of no other queued run when the hold check of a run fails after the stop", async () => {
     const { fake, client } = fakeClient();
     const a = runnerOn(client, A);
