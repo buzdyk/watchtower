@@ -186,7 +186,7 @@ export const Question = z.object({
   context: z.string(),
   status: QuestionStatus,
   // True while the question waits for an answer: it is open, its run is not stopped and its watch is not done.
-  // Derived: status stays open.
+  // Derived: status stays open. An answer to an open question that does not wait is stored, and resumes no run.
   waits: z.boolean(),
   answer: Answer.nullable(),
   adr: AdrUrl.nullable(),

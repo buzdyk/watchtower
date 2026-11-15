@@ -128,7 +128,7 @@ export function questionRoutes(db: Api) {
       });
       return c.json(toQuestion(row));
     })
-    // The answer of the user, or of the overseer (writerOf).
+    // The answer of the user, or of the overseer (writerOf). Only an answer to a question that waits wakes its run.
     .post("/:id/answer", async (c) => {
       const input = await readBody(c, AnswerQuestion);
       const writer = writerOf(c);
@@ -157,7 +157,9 @@ export function questionRoutes(db: Api) {
         // size, so the read check above stops a second answer. The WHERE is a second protection: when it finds
         // no open question, another answer made the wakeup.
         if (!updated) throw conflict("question is already answered");
-        await addWakeup(tx, { reason: "question-answered", runId: question.runId, refId: question.id });
+        // An answer to a question that does not wait (questionWaits, read in this transaction) resumes no run: its
+        // run stopped, its watch is done, or it is of a chat.
+        if (question.waits) await addWakeup(tx, { reason: "question-answered", runId: question.runId, refId: question.id });
         return { ...updated!, watchId: question.watchId, chatId: question.chatId, waits: false };
       });
       return c.json(toQuestion(row));

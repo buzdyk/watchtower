@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { ApiRequestError, RUN_IS_RUNNING } from "@watchtower/contract";
-import { questions, watches } from "../src/db/schema.ts";
+import { questions, wakeups, watches } from "../src/db/schema.ts";
 import type { PGlite, Transaction } from "@electric-sql/pglite";
 import type { Client } from "@watchtower/contract";
 import { agentRun, decisionInput, issueInput, questionInput, setup } from "./helpers.ts";
@@ -535,12 +535,21 @@ describe("waits", () => {
     expect((await call("GET", `/questions/${body.id}`)).body).toEqual(body);
   });
 
-  it("an answer to an open question that does not wait is stored", async () => {
-    const { call, ofStopped, ofDone } = await rows();
-    for (const id of [ofStopped.id, ofDone.id]) {
+  // The run of the done watch did not stop, so only the waits rule keeps its wakeup out.
+  it("an answer to an open question that does not wait is stored, and adds no wakeup", async () => {
+    const { call, client, db, waits, ofStopped, ofDone, ofChat } = await rows();
+    expect((await client.runs.get(ofDone.runId)).stoppedAt).toBeNull();
+    const answeredWakeups = async (refId: string) =>
+      (await db.select().from(wakeups).where(eq(wakeups.refId, refId))).filter((w) => w.reason === "question-answered");
+    for (const id of [ofStopped.id, ofDone.id, ofChat]) {
       const { status, body } = await call("POST", `/questions/${id}/answer`, { optionKey: "a" });
       expect(status).toBe(200);
       expect(body).toMatchObject({ status: "answered", waits: false });
+      expect((await client.questions.get(id)).answer).toMatchObject({ optionKey: "a" });
+      expect(await answeredWakeups(id), id).toEqual([]);
     }
+    // The control: the answer to the question that waits wakes its run.
+    await client.questions.answer(waits.id, { optionKey: "a" });
+    expect(await answeredWakeups(waits.id)).toEqual([expect.objectContaining({ runId: waits.runId })]);
   });
 });
