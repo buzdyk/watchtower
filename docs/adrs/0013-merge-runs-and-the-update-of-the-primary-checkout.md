@@ -7,9 +7,9 @@
 
 [ADR 0025](0025-answer-runs-draft-the-replies-of-a-review-round.md) adds a rule to the queue of a merge run: the runner queues none in a watch whose newest reply round is in `draft`, `sending` or `failed`.
 
-[ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md) gives each team its own runner, with one primary checkout. "The runner" is the runner of the team of the watch or the chat, and `watchtower.yaml` is the file in the `/workspace` of its devcontainer.
+[ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md) gives each team its own runner, with one primary checkout. "The runner" is the runner of the team of the watch or the chat.
 
-[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves `merge_main` from `watchtower.yaml` to the runner settings of the team in the store. The runner reads a change of the settings with no restart.
+[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves `merge_main` to the runner settings of the team in the store.
 
 Status: accepted
 Date: 2026-10-26
@@ -44,12 +44,13 @@ A run has the kind `merge`. It merges `origin/main` into the branch of the PR of
 - The runner also queues it once each minute, at most 2 at a time, and at most one run for each
   commit of `origin/main`, as `merge_main` says. The PR of the watch must be the open PR of the
   branch, with the base `main`, and behind `origin/main`. The watch must have no active run.
-- `merge_main` in `watchtower.yaml` sets when the runner queues a merge run. The file is at the
-  root of the checkout that runs the runner, not of `WATCHTOWER_REPO`. `never`: the runner queues
-  none. `conflicts`: only when `git merge-tree` finds conflicts in a merge of `origin/main` into
-  the branch. `always`: on each commit of `origin/main`. The default is `conflicts`, also when
-  the file does not exist. A key or a value that the runner does not know stops its start. A
-  merge run that the user starts runs in each mode.
+- `merge_main` in the runner settings of the team in the store
+  ([ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md)) sets when the runner
+  queues a merge run. `never`: the runner queues none. `conflicts`: only when `git merge-tree`
+  finds conflicts in a merge of `origin/main` into the branch. `always`: on each commit of
+  `origin/main`. The default is `conflicts`. The runner reads the settings of its team from the
+  api, and a change applies to the next decision with no restart. A merge run that the user
+  starts runs in each mode.
 - A stacked PR has the branch of another PR as its base. A merge of `main` into it adds the
   commits of `main` to its diff. The runner queues no merge run for it, and a merge run that
   the user starts fails.

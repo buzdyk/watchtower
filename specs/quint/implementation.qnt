@@ -1,4 +1,4 @@
-// Segment 4: the implementation run. A dev run takes a Todo issue to a PR, or hands it back to Scoping.
+// Segment 4: the dev run. A dev run takes a Todo issue to a PR, or hands it back to Scoping.
 //
 // Models: the start of a dev run by the user or the overseer, the order of the dev runs (ADR 0018, ADR 0020), the
 // claim, the live status check, the hold and the stack, the hold check of the queue, the sync of the issue
@@ -75,9 +75,9 @@ module implementation {
 
   def at(r: int): Run = w.runs.get(r)
   def issue(i: int): IssueStatus = w.issues.get(i).linear
-  def isDev(r: int): bool = at(r).kind == Implementation and at(r).status != NoRun
+  def isDev(r: int): bool = at(r).kind == DevRun and at(r).status != NoRun
   // A turn of the agent of a dev run that did not hand back. A hand back stops the turn.
-  def inDevTurn(r: int): bool = at(r).inTurn and at(r).kind == Implementation and not(at(r).turnHandedBack)
+  def inDevTurn(r: int): bool = at(r).inTurn and at(r).kind == DevRun and not(at(r).turnHandedBack)
 
   // onOrigin: the base when origin has its branch, else main.
   pure def onOrigin(x: World, base: int): int = if (base != MAIN and x.blockers.get(base).branch) base else MAIN
@@ -129,7 +129,7 @@ module implementation {
     canStartDev(watch),
     runWatch.get(r) == watch,
     at(r).status == NoRun,
-    w' = queue(w, r, Implementation).tick(),
+    w' = queue(w, r, DevRun).tick(),
   }
 
   // A scoping run on the issue: it takes the issue and the watch, as a dev run does.
@@ -145,12 +145,12 @@ module implementation {
   action claim(r: int): bool = all {
     canClaim(r),
     // A dev run first gets its order and its worktree in begin. A scoping run starts its turn.
-    w' = setRun(w, r, x => { ...x, status: Running, inTurn: x.kind != Implementation, claimedHeld: x.heldBy != Set() }).tick(),
+    w' = setRun(w, r, x => { ...x, status: Running, inTurn: x.kind != DevRun, claimedHeld: x.heldBy != Set() }).tick(),
   }
 
   action endOther(r: int, s: RunStatus): bool = all {
     at(r).inTurn,
-    at(r).kind != Implementation,
+    at(r).kind != DevRun,
     Set(Done, Failed).contains(s),
     w' = setRun(w, r, x => { ...x, status: s, inTurn: false }).tick(),
   }
@@ -164,7 +164,7 @@ module implementation {
   // --- The runner --------------------------------------------------------------------------------
 
   // A claimed dev run before its turn: running, with no turn and no session yet.
-  def claimedDev(r: int): bool = at(r).kind == Implementation and at(r).status == Running and not(at(r).inTurn) and not(at(r).session)
+  def claimedDev(r: int): bool = at(r).kind == DevRun and at(r).status == Running and not(at(r).inTurn) and not(at(r).session)
 
   // The live status check at the claim: Linear decides, not the issue store.
   def liveDevStatus(r: int): bool = DEV_STATUSES.contains(issue(runIssue(r)))
@@ -201,7 +201,7 @@ module implementation {
     else copyOrder(r)._2
   }
   action holdCheck(r: int): bool = all {
-    at(r).kind == Implementation,
+    at(r).kind == DevRun,
     at(r).status == Queued,
     checkedHold(r) != at(r).heldBy,
     w' = setRun(w, r, x => { ...x, heldBy: checkedHold(r) }).tick(),
@@ -275,7 +275,7 @@ module implementation {
 
   action endTurn(r: int, err: bool): bool = all {
     at(r).inTurn,
-    at(r).kind == Implementation,
+    at(r).kind == DevRun,
     w' = setRun(w, r, x => { ...x, status: outcome(x, err), inTurn: false, chatBefore: NoRun, turnPr: NoCall, turnHandedBack: false }).tick(),
   }
 
@@ -332,8 +332,8 @@ module implementation {
   val oneActivePerIssue = ISSUES.forall(i => activeOfIssue(w, i).size() <= 1)
 
   // A dev run never pushes main. It pushes only the branch of its issue.
-  val devNeverPushesMain = RUNS.forall(r => at(r).kind == Implementation implies not(at(r).pushed.contains(MAIN)))
-  val devPushesOwnBranch = RUNS.forall(r => at(r).kind == Implementation implies at(r).pushed.subseteq(Set(runIssue(r))))
+  val devNeverPushesMain = RUNS.forall(r => at(r).kind == DevRun implies not(at(r).pushed.contains(MAIN)))
+  val devPushesOwnBranch = RUNS.forall(r => at(r).kind == DevRun implies at(r).pushed.subseteq(Set(runIssue(r))))
 
   // A dev run ends done only with a PR or a hand back.
   val doneHasPrOrHandBack = RUNS.forall(r => (isDev(r) and at(r).status == Done) implies (at(r).prUrl or at(r).handedBack))
@@ -543,7 +543,7 @@ module implementation {
     init.then(sync)
       .then(startDev(2, 2)).then(claim(2)).then(begin(2, true))
       .then(edit(2))
-      .expect(and { not(bashPushAllowed(Implementation)), not(canOpenPr(2)) })
+      .expect(and { not(bashPushAllowed(DevRun)), not(canOpenPr(2)) })
       .then(openPr(2)).then(endTurn(2, false))
       .expect(and { inv, at(2).status == Failed, at(2).pushed == Set(), issue(1) == InProgress })
 
