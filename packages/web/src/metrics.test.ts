@@ -1,3 +1,4 @@
+import type { MetricsRun } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { byDay, byRunKey, groupsOf, modelKeys, otherModels, percentile, prGroup, prStats, runKey } from "./metrics.ts";
 import { METRICS_PRS, MODEL_PRS, metricsRun } from "./test/metricsFixture.ts";
@@ -104,6 +105,22 @@ describe("group by model", () => {
     ]);
     // A PR with only runs of other kinds is in none.
     expect(prGroup({ ...pr5!, runs: [ops, review] }, "model")).toBe("none");
+  });
+
+  it("orders the groups by bundle version, then by settings version, then mixed, then none", () => {
+    const at = "2026-11-10T10:00:00.000Z";
+    const on = (n: number, over: Partial<MetricsRun>) => ({ ...pr8!, watchId: `w${n}`, issue: `WT-${n}`, runs: [metricsRun(`r${n}`, at, 1, 1, over)] });
+    const v2 = on(10, { bundleVersion: { bundle: "wt", number: 2 }, settingsVersion: { team: "WT", number: 2 } });
+    // A run with no bundle version.
+    const none = on(11, { settingsVersion: { team: "WT", number: 2 } });
+    expect(groupsOf([none, ...MODEL_PRS, v2], "model").map((g) => g.key)).toEqual([
+      "wt v2 · settings v2",
+      "wt v1 · settings v4",
+      "wt v1 · settings v2",
+      "wt v1 · no settings version",
+      "mixed",
+      "none",
+    ]);
   });
 
   it("gives the key of each model kind of the runs in the order of the work", () => {
