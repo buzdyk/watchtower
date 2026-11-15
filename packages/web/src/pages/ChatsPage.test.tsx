@@ -200,7 +200,8 @@ describe("start popup", () => {
     const client = fakeClient({ chats: async (params) => (params?.closed ? [] : [chatListItem({ id: "c1", title: "First chat" })]) });
     const v = view(client, "/chats");
     const title = await v.findByRole("heading", { level: 1, name: "Chats" });
-    const list = await v.findByRole("list", { name: "Open chats" });
+    // The list of the page, not the list of open chats in the sidenav.
+    const list = await within(await v.findByRole("region", { name: "Chats" })).findByRole("list", { name: "Open chats" });
     expect(plus(v)).toBeVisible();
     // The caption is the name of the button. The plus icon has no name.
     expect(plus(v)).toHaveTextContent(/^New chat$/);
