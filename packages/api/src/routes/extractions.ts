@@ -33,7 +33,7 @@ import { chats, extractionHints, extractions, fields, issues, messages, type Row
 import { conflict, HttpError, notFound, now, readBody, uniqueConflict, validate } from "../http.ts";
 import { writerOf } from "../writer.ts";
 import { chatAbout } from "./chats.ts";
-import { addUserMessage, latestRun } from "./messages.ts";
+import { addUserMessage, giveBackMessage, laterReader, latestRun } from "./messages.ts";
 import { byOwner, ofWatch, type Owner, ownerOf } from "./owner.ts";
 import { active, requireRun } from "./runs.ts";
 import { requireRunnerTeam } from "./runner.ts";
@@ -286,8 +286,9 @@ async function fixHere(tx: Store, extraction: Extraction, decidedBy: ExtractionD
 // delivered: the runner acks it later in the turn, and the agent gets the message. The global write lock
 // (ADR 0014) makes the check exact. An interrupted run keeps its turnWakeupId, so the check also needs the
 // status running. A null messageId (a Fix here from before fixMessageId) changes no message.
-async function withdrawFixMessage(tx: Store, messageId: string | null) {
-  if (!messageId) return;
+// True when the message is withdrawn after the call, false when an agent has it or a turn of it has the lock.
+async function withdrawFixMessage(tx: Store, messageId: string | null): Promise<boolean> {
+  if (!messageId) return false;
   const ofMessage = and(eq(wakeups.reason, "chat-reply"), eq(wakeups.refId, messageId));
   const delivered = await first(
     tx
@@ -296,7 +297,7 @@ async function withdrawFixMessage(tx: Store, messageId: string | null) {
       .where(and(ofMessage, isNotNull(wakeups.ackedAt), eq(wakeups.delivered, true)))
       .limit(1),
   );
-  if (delivered) return;
+  if (delivered) return false;
   const locked = await first(
     tx
       .select({ id: wakeups.id })
@@ -305,10 +306,29 @@ async function withdrawFixMessage(tx: Store, messageId: string | null) {
       .where(and(ofMessage, isNull(wakeups.ackedAt)))
       .limit(1),
   );
-  if (locked) return;
+  if (locked) return false;
   const at = now();
   await tx.update(wakeups).set({ ackedAt: at, delivered: false }).where(and(ofMessage, isNull(wakeups.ackedAt)));
   await tx.update(messages).set({ withdrawnAt: at }).where(and(eq(messages.id, messageId), isNull(messages.withdrawnAt)));
+  return true;
+}
+
+// The runner refused a chat-reply wakeup because the issue of its run is closed or the runner cannot read it
+// (WT-701). The api decides under its write lock, so a run that starts after the read of the runner also counts. When
+// a later run of the watch or the chat can still read the message (laterReader), the message goes back to it
+// (giveBackMessage). Else no run reads the message: no run starts on a closed issue, and a message that waits blocks
+// Mark done. So the message is withdrawn, and the extraction of a Fix here message is unfiled again, as at Back to
+// unfiled. Then Mark done reports the unfiled extraction, and the user decides again.
+export async function refuseMessage(tx: Store, wakeup: { runId: string }, messageId: string) {
+  if (await laterReader(tx, wakeup, messageId)) {
+    await giveBackMessage(tx, wakeup, messageId);
+    return;
+  }
+  if (!(await withdrawFixMessage(tx, messageId))) return;
+  await tx
+    .update(extractions)
+    .set({ status: "unfiled", error: null, decidedBy: null, decidedVia: null })
+    .where(and(eq(extractions.fixMessageId, messageId), eq(extractions.status, "fixing")));
 }
 
 // The run ended or stopped, and no agent of it reads a Fix here message that waits: a message with no chat-reply
