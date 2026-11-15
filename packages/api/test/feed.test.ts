@@ -484,6 +484,18 @@ describe("GET /feed", () => {
     expect(byId(await all(client), `watch:${run.watchId}-done`)).toMatchObject({ actor: "watchtower", text: "Closed at the end of the run." });
   });
 
+  it("watch done: a later write of the cwd to the ended ops run keeps the watch-done watchtower", async () => {
+    const { client } = await setup();
+    const { run } = await client.ops.start({ action: "pull", team: "WT" });
+    await client.runs.claim({ kind: "ops", team: "WT" });
+    await client.runs.update(run.id, { cwd: "/r/.worktrees/x" });
+    await client.runs.update(run.id, { status: "done" });
+    // The runner clears the cwd of a run whose worktree is gone (clearCwds): updated_at moves past done_at.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await client.runs.update(run.id, { cwd: null });
+    expect(byId(await all(client), `watch:${run.watchId}-done`)).toMatchObject({ actor: "watchtower", text: "Closed at the end of the run." });
+  });
+
   it("watch done: watchtower when the end of its check run closed it, and the title Release check", async () => {
     const { client } = await setup();
     const source = await agentRun(client, "WT-1");

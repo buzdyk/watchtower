@@ -94,14 +94,17 @@ UNION ALL
 -- How a watch became done: by a merge (merge_done_at = done_at), by the end of its ops or check run (the run ended at
 -- done_at), by the end of its issue in its team (done_reason left-team, endWatchesOf), or else by the user or the
 -- overseer (done_by): Mark done, or the Drop or the File of the last unfiled extraction (closeIfNoBlocker). Each of
--- the first three has the actor watchtower. A null done_by has the actor user.
+-- the first three has the actor watchtower. A null done_by has the actor user. The end of the run writes done_at
+-- equal to updated_at of the run. A later write with no status moves updated_at, and keeps status_at. A chat turn that
+-- ends in the status before the turn moves updated_at to done_at, and sets status_at back. Thus each of the two keys
+-- matches the end.
 SELECT 'watch:' || d.id || '-done', 1, d.done_at, CASE WHEN d.how = 'user' THEN coalesce(d.done_by, 'user') ELSE 'watchtower' END,
   CASE WHEN d.how = 'user' THEN d.done_via END, 'watch-done', d.id, NULL, NULL,
   NULL, d.how, CASE WHEN d.how = 'merge' THEN d.pr_url END
 FROM (
   SELECT w.id, w.done_at, w.pr_url, w.done_by, w.done_via, CASE
     WHEN w.merge_done_at = w.done_at THEN 'merge'
-    WHEN EXISTS (SELECT 1 FROM runs o WHERE o.watch_id = w.id AND o.kind IN ('ops', 'check') AND o.updated_at = w.done_at) THEN 'run'
+    WHEN EXISTS (SELECT 1 FROM runs o WHERE o.watch_id = w.id AND o.kind IN ('ops', 'check') AND w.done_at IN (o.updated_at, o.status_at)) THEN 'run'
     WHEN w.done_reason = 'left-team' THEN 'left-team'
     ELSE 'user' END AS how
   FROM watches w WHERE w.done_at IS NOT NULL
