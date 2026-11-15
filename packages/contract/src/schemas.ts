@@ -2934,8 +2934,8 @@ export const MetricsRun = z.object({
   // SDK, also for a kind with no entry. Null when settingsVersion is null, and for a kind that is not a model kind (ops,
   // review): such a run does not read run_models.
   modelSetting: z.object({ model: z.string().nullable(), effort: Effort.nullable() }).nullable(),
-  // The distinct models of the usage rows of the run, in name order. A model that is not the setting is for example
-  // the model of a subagent.
+  // The distinct models of the usage rows of the run, in code point order. A model that is not the setting is for
+  // example the model of a subagent or of an internal call of the SDK.
   usedModels: z.array(z.string()),
   usage: UsageTotals.nullable(),
 });

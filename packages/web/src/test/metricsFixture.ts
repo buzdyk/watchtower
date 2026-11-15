@@ -76,7 +76,8 @@ const noEntry = { model: null, effort: null };
 
 // The PRs of the tests of the group by model, all runs on wt v1, newest merge first. Settings version 2 gives opus high
 // to dev, version 3 opus low, version 4 sonnet with the default effort.
-// WT-7: scoping and two dev runs on settings version 2. A dev run used haiku too, for example in a subagent.
+// WT-7: scoping and two dev runs on settings version 2. A dev run used haiku too, for example in a subagent or in an
+// internal call of the SDK.
 // WT-6: two dev runs on settings versions 2 and 3, so mixed.
 // WT-5: the same pair as WT-7.
 // WT-8: a dev run on settings version 4.

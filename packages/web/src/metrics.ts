@@ -38,9 +38,9 @@ export const kindModelKey = (run: MetricsRun) => {
 export const runKey = (run: MetricsRun, by: GroupBy = "bundle"): string =>
   by === "bundle" ? versionKey(run) : `${versionKey(run)} · ${kindModelKey(run)}`;
 
-// The models of the usage of the run that are not the model of its setting, for example the model of a subagent. A
-// setting with the default model does not name a model, so it gives none. A kind that is not a model kind has no
-// setting (modelSetting null), so it also gives none.
+// The models of the usage of the run that are not the model of its setting, for example the model of a subagent or of
+// an internal call of the SDK. A setting with the default model does not name a model, so it gives none. A kind that is
+// not a model kind has no setting (modelSetting null), so it also gives none.
 export const otherModels = (run: MetricsRun): string[] =>
   run.modelSetting?.model ? run.usedModels.filter((m) => m !== run.modelSetting!.model) : [];
 
