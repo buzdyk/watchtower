@@ -1360,6 +1360,16 @@ out=$(mw NAME=t-taker BRANCH=t-top 2>&1); rc=$?
 check "the branch in a half-made worktree with another worktree in it: exit not 0, a message that names it, both worktrees and the marker stay" \
   '[ $rc -ne 0 ] && [[ $out == *"has other worktrees in it: $repo/.worktrees/t/x."* ]] && [[ $out != *WARN* ]] && [ "$(cat "$repo/.worktrees/t/x/work.txt" 2>/dev/null)" = work ] && [ "$(git -C "$repo/.worktrees/t" branch --show-current 2>/dev/null)" = t-top ] && [ ! -e "$repo/.worktrees/t-taker" ] && [ -f "$making/t" ]'
 rm -f "$making/t"
+# .worktrees/sw is half-made, and git still lists sw/x in it, but its dir is gone: the sweep
+# moved it out and was cut before git worktree prune. NAME=sw removes sw and makes it again.
+mw NAME=sw BRANCH=sw-top >/dev/null 2>&1
+mw NAME=sw/x >/dev/null 2>&1
+mkdir -p "$tmp/sw-trash"
+mv "$repo/.worktrees/sw/x" "$tmp/sw-trash/x"
+: >"$making/sw"
+out=$(mw NAME=sw BRANCH=sw-top 2>&1); rc=$?
+check "a half-made worktree with only a pruneable entry in it: exit 0, one WARN, it is made again" \
+  '[ $rc -eq 0 ] && [[ $out == *"WARN: worktree: .worktrees/sw is half-made (a make was cut); removing it and making it again."* ]] && [[ $out == *"==> .worktrees/sw on the local branch sw-top"* ]] && [ "$(git -C "$repo/.worktrees/sw" branch --show-current)" = sw-top ] && [ ! -e "$making/sw" ]'
 # .worktrees/p has a marker and is not a worktree: a cut undo removed its .git, and a prune
 # removed its entry. NAME=p fails, and does not remove it.
 mw NAME=p >/dev/null 2>&1

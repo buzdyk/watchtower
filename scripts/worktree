@@ -172,11 +172,13 @@ no_flock() {
 }
 
 # worktrees_under <dir>: the registered worktrees under the dir, one for each line. git lists the
-# real path. awk reads all of the list, as in worktree_of_branch.
+# real path. awk reads all of the list, as in worktree_of_branch. An entry with no dir is skipped:
+# e.g. the sweep moved it to .worktrees/.trash and was cut before git worktree prune.
 worktrees_under() {
-  local real
+  local real w
   real=$(cd "$1" 2>/dev/null && pwd -P) || return 0
-  git worktree list --porcelain | awk -v p="worktree $real/" 'index($0, p) == 1 { print substr($0, 10) }'
+  git worktree list --porcelain | awk -v p="worktree $real/" 'index($0, p) == 1 { print substr($0, 10) }' |
+    while IFS= read -r w; do [[ ! -e "$w" ]] || printf '%s\n' "$w"; done
 }
 # remove_half_made <worktree> <its marker>: remove a worktree that a cut run left, so that the
 # script makes .worktrees/$NAME again. The branch stays. A SIGKILL during the checkout of git
