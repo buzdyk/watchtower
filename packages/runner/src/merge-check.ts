@@ -160,7 +160,7 @@ export function createMergeCheck({
     const { checks, files, ...facts } = pr;
     const covers = round?.coversSha ?? null;
     const ownCommits = covers === null || covers === pr.headSha ? [] : await commitsAfter(w.id, name, current, covers, pr);
-    const reviewer = round === null ? null : await reviewerRun(w.id, name, round.reviewerRunId);
+    const reviewer = round === null ? null : await reviewerRun(w.id, round.reviewerRunId);
     return mergeVerdict({ pr: facts, checks, round, reviewer, ownCommits, files, openQuestions: w.openQuestions, config: { autoMerge: autoMerge(), holdPaths: holdPaths() } });
   }
 
@@ -196,15 +196,14 @@ export function createMergeCheck({
     }
   }
 
-  // The status of the reviewer run of the round, and whether it handed back the PR. null when the read fails or the run
-  // is not a run of the watch: the rule holds. A failed read logs.
-  async function reviewerRun(watchId: string, name: string, runId: string): Promise<MergeInput["reviewer"]> {
+  // The status of the reviewer run of the round, and whether it handed back the PR. null when the run is not a run of
+  // the watch: the rule holds. A failed read throws: the check keeps the stored verdict and logs one line.
+  async function reviewerRun(watchId: string, runId: string): Promise<MergeInput["reviewer"]> {
     let run: Run;
     try {
       run = await client.runs.get(runId);
     } catch (err) {
-      log(`merge verdict ${name}: the runner cannot read the reviewer run ${runId} of the round: ${err instanceof Error ? err.message : String(err)}`);
-      return null;
+      throw new Error(`the runner cannot read the reviewer run ${runId} of the round: ${err instanceof Error ? err.message : String(err)}`);
     }
     if (run.watchId !== watchId) return null;
     return { status: run.status, handedBack: run.handedBack };

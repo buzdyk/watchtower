@@ -128,17 +128,24 @@ describe("the merge check", () => {
     expect(github.mergePr).not.toHaveBeenCalled();
   });
 
-  it("holds a PR whose reviewer run the check cannot read, or that is not a run of the watch", async () => {
-    const { fake, github, runner, lines, later } = setup([watchRow()]);
-    fake.runs.get.mockRejectedValueOnce(new Error("HTTP 500"));
+  it("keeps the stored verdict when the check cannot read the reviewer run, and logs one line", async () => {
+    const stored = { decision: "hold" as const, reasons: ["checks pending: test"], headSha: HEAD_SHA, at };
+    const { fake, github, runner, lines, later } = setup([watchRow({ mergeVerdict: stored })]);
+    fake.runs.get.mockRejectedValue(new Error("HTTP 500"));
     await runner.checkMergeVerdicts();
-    const reasons = ["the reviewer run of the round is not known"];
-    expect(fake.watches.mergeVerdict).toHaveBeenCalledWith("w1", { prUrl, decision: "hold", reasons, headSha: HEAD_SHA });
-    expect(lines).toContain("merge verdict WT-12: the runner cannot read the reviewer run run2 of the round: HTTP 500");
-    // The run of another watch.
-    fake.runs.get.mockResolvedValue(run({ id: "run2", watchId: "w2", kind: "handoff", status: "done" }));
     later();
     await runner.checkMergeVerdicts();
+    expect(fake.runs.get).toHaveBeenCalledTimes(2);
+    expect(fake.watches.mergeVerdict).not.toHaveBeenCalled();
+    expect(github.mergePr).not.toHaveBeenCalled();
+    expect(lines).toEqual(["merge verdict WT-12: Error: the runner cannot read the reviewer run run2 of the round: HTTP 500"]);
+  });
+
+  it("holds a PR whose reviewer run is not a run of the watch", async () => {
+    const { fake, github, runner } = setup([watchRow()]);
+    fake.runs.get.mockResolvedValue(run({ id: "run2", watchId: "w2", kind: "handoff", status: "done" }));
+    await runner.checkMergeVerdicts();
+    const reasons = ["the reviewer run of the round is not known"];
     expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "hold", reasons, headSha: HEAD_SHA });
     expect(github.mergePr).not.toHaveBeenCalled();
   });
