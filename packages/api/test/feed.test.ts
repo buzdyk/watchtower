@@ -14,6 +14,7 @@ import {
   WRITER_HEADERS,
 } from "@watchtower/contract";
 import { chats, extractions, messages, questions, releases, runs, watches } from "../src/db/schema.ts";
+import { addUserMessage } from "../src/routes/messages.ts";
 import { agentRun, decisionInput, issueInput, questionInput, setup, TOKEN } from "./helpers.ts";
 
 // The ID of the event of GET /feed that asks a question that the agent did not decide.
@@ -515,6 +516,163 @@ describe("GET /feed", () => {
     await new Promise((resolve) => setTimeout(resolve, 5));
     await client.runs.update(run.id, { cwd: null });
     expect(byId(await all(client), `watch:${run.watchId}-done`)).toMatchObject({ actor: "watchtower", text: "Closed at the end of the run." });
+  });
+
+  // A chat turn of the ended ops run that ends in its chatBefore status sets statusAt back to the first end, and a
+  // later write moves updatedAt: the close of the reopened watch matches neither. The feed reads done_reason (WT-896).
+  it("watch done: an ops run that ends a chat turn in its chatBefore status closes the reopened watch, and a later write keeps how run", async () => {
+    const { client, db } = await setup();
+    const { run } = await client.ops.start({ action: "pull", team: "WT" });
+    await client.runs.claim({ runner: RUNNER, kind: "ops", team: "WT" });
+    await client.runs.update(run.id, { status: "done", sdkSessionId: "sdk-1", runner: RUNNER });
+    const first = await client.runs.get(run.id);
+    expect((await client.watches.get(run.watchId!)).doneAt).toBe(first.statusAt);
+    await client.watches.reopen(run.watchId!);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    // The route refuses a message to an ops watch (WT-563): the store writes it.
+    await addUserMessage(db, { watchId: run.watchId!, chatId: null }, "Also pull the tags.", { actor: "user", via: null });
+    const [wakeup] = await client.wakeups.pending({ kind: "ops", team: "WT" });
+    expect(wakeup).toMatchObject({ reason: "chat-reply", runId: run.id });
+    await client.runs.update(run.id, { status: "running", error: null, wakeupId: wakeup!.id, runner: RUNNER, chatBefore: { status: "done", error: null } });
+    await client.wakeups.ack(wakeup!.id);
+    const ended = await client.runs.update(run.id, { status: "done", runner: RUNNER });
+    expect(ended.statusAt).toBe(first.statusAt);
+    const { doneAt } = await client.watches.get(run.watchId!);
+    expect(doneAt).not.toBeNull();
+    expect(doneAt).not.toBe(ended.statusAt);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const moved = await client.runs.update(run.id, { cwd: null });
+    expect([moved.updatedAt, moved.statusAt]).not.toContain(doneAt);
+    expect(byId(await all(client), `watch:${run.watchId}-done`)).toMatchObject({ actor: "watchtower", via: null, at: doneAt, text: "Closed at the end of the run." });
+  });
+
+  // The backfill of 20261115090319_watch_done_reason_run_end on a close of the code before it: done_reason null.
+  describe("the backfill of the closes by the end of an ops run or a check run", () => {
+    const backfill = readFileSync(new URL("../migrations/20261115090319_watch_done_reason_run_end.sql", import.meta.url), "utf8");
+    const reasonOf = async (db: Awaited<ReturnType<typeof setup>>["db"], watchId: string) =>
+      (await db.select({ doneReason: watches.doneReason }).from(watches).where(eq(watches.id, watchId)))[0]!.doneReason;
+
+    it("a close that matched by time gets run-end, and a Mark done of an ops watch keeps a null reason", async () => {
+      const { client, db } = await setup();
+      const { run: closed } = await client.ops.start({ action: "pull", team: "WT" });
+      await client.runs.claim({ kind: "ops", team: "WT" });
+      await client.runs.update(closed.id, { status: "done" });
+      // An ops run that ends with a pending message keeps its watch open. The user marks it done later.
+      const { run: marked } = await client.ops.start({ action: "pull", team: "WT" });
+      await client.runs.claim({ kind: "ops", team: "WT" });
+      await client.runs.update(marked.id, { sdkSessionId: "s1" });
+      await addUserMessage(db, { watchId: marked.watchId!, chatId: null }, "Also pull the tags.", { actor: "user", via: null });
+      await client.runs.update(marked.id, { status: "done" });
+      expect((await client.watches.get(marked.watchId!)).doneAt).toBeNull();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await db.update(watches).set({ doneAt: new Date().toISOString() }).where(eq(watches.id, marked.watchId!));
+      await db.update(watches).set({ doneReason: null }).where(eq(watches.id, closed.watchId!));
+      await db.execute(sql.raw(backfill));
+      expect(await reasonOf(db, closed.watchId!)).toBe("run-end");
+      expect(await reasonOf(db, marked.watchId!)).toBeNull();
+      const events = await all(client);
+      expect(byId(events, `watch:${closed.watchId}-done`)).toMatchObject({ actor: "watchtower", text: "Closed at the end of the run." });
+      expect(byId(events, `watch:${marked.watchId}-done`)).toMatchObject({ actor: "user", text: "Mark done." });
+    });
+
+    // An ops watch that the end of its run closed. The backfill sees it as the code before it wrote it: done_reason null.
+    const closedOps = async (client: Awaited<ReturnType<typeof setup>>["client"]) => {
+      const { run } = await client.ops.start({ action: "pull", team: "WT" });
+      await client.runs.claim({ kind: "ops", team: "WT" });
+      const ended = await client.runs.update(run.id, { status: "done" });
+      expect((await client.watches.get(run.watchId!)).doneAt).toBe(ended.statusAt);
+      return { run, doneAt: ended.statusAt };
+    };
+
+    it("a close whose run a later write moved gets run-end by the statusAt of the run", async () => {
+      const { client, db } = await setup();
+      const { run, doneAt } = await closedOps(client);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      const moved = await client.runs.update(run.id, { cwd: null });
+      expect(moved.updatedAt).not.toBe(doneAt);
+      expect(moved.statusAt).toBe(doneAt);
+      await db.update(watches).set({ doneReason: null }).where(eq(watches.id, run.watchId!));
+      await db.execute(sql.raw(backfill));
+      expect(await reasonOf(db, run.watchId!)).toBe("run-end");
+    });
+
+    // A chat turn that ends in its chatBefore status sets statusAt back to the first end: only updated_at is the done_at.
+    it("a close whose run ended a chat turn in its chatBefore status gets run-end by the updatedAt of the run", async () => {
+      const { client, db } = await setup();
+      const { run } = await client.ops.start({ action: "pull", team: "WT" });
+      await client.runs.claim({ runner: RUNNER, kind: "ops", team: "WT" });
+      await client.runs.update(run.id, { status: "done", sdkSessionId: "sdk-1", runner: RUNNER });
+      await client.watches.reopen(run.watchId!);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await addUserMessage(db, { watchId: run.watchId!, chatId: null }, "Also pull the tags.", { actor: "user", via: null });
+      const [wakeup] = await client.wakeups.pending({ kind: "ops", team: "WT" });
+      await client.runs.update(run.id, { status: "running", error: null, wakeupId: wakeup!.id, runner: RUNNER, chatBefore: { status: "done", error: null } });
+      await client.wakeups.ack(wakeup!.id);
+      const ended = await client.runs.update(run.id, { status: "done", runner: RUNNER });
+      const { doneAt } = await client.watches.get(run.watchId!);
+      expect(doneAt).toBe(ended.updatedAt);
+      expect(doneAt).not.toBe(ended.statusAt);
+      await db.update(watches).set({ doneReason: null }).where(eq(watches.id, run.watchId!));
+      await db.execute(sql.raw(backfill));
+      expect(await reasonOf(db, run.watchId!)).toBe("run-end");
+    });
+
+    it("a Mark done at the time of a write to a run that is not ops or check keeps a null reason", async () => {
+      const { client, db } = await setup();
+      const run = await agentRun(client, "WT-1");
+      expect(["ops", "check"]).not.toContain(run.kind);
+      await client.runs.update(run.id, { status: "done" });
+      await client.watches.done(run.watchId!);
+      const { doneAt } = await client.watches.get(run.watchId!);
+      expect(doneAt).not.toBeNull();
+      await db.update(runs).set({ updatedAt: doneAt!, statusAt: doneAt! }).where(eq(runs.id, run.id));
+      await db.update(watches).set({ doneReason: null }).where(eq(watches.id, run.watchId!));
+      await db.execute(sql.raw(backfill));
+      expect(await reasonOf(db, run.watchId!)).toBeNull();
+    });
+
+    it("a close of a check watch by the end of its check run gets run-end", async () => {
+      const { client, db } = await setup();
+      const source = await agentRun(client, "WT-1");
+      await client.watches.setPr(source.watchId!, { prUrl: PR(7) });
+      await client.checks.record({ runId: source.id, title: "The page loads", body: "GET / gives 200." });
+      const { run } = await client.ops.start({ action: "release", team: "WT" });
+      await client.runs.claim({ kind: "ops", team: "WT" });
+      await client.releases.finish(run.id, { status: "done", sha: SHA, failedStep: null, prs: [{ number: 7, title: "PR 7", url: PR(7) }] });
+      await client.runs.update(run.id, { status: "done" });
+      const check = (await client.runs.claim({ team: "WT" }))!;
+      expect(check.kind).toBe("check");
+      await client.runs.update(check.id, { status: "done" });
+      expect((await client.watches.get(check.watchId!)).doneAt).not.toBeNull();
+      await db.update(watches).set({ doneReason: null }).where(eq(watches.id, check.watchId!));
+      await db.execute(sql.raw(backfill));
+      expect(await reasonOf(db, check.watchId!)).toBe("run-end");
+    });
+
+    it("a close with the time of the merge keeps a null reason", async () => {
+      const { client, db } = await setup();
+      const { run, doneAt } = await closedOps(client);
+      await db.update(watches).set({ doneReason: null, mergeDoneAt: doneAt }).where(eq(watches.id, run.watchId!));
+      await db.execute(sql.raw(backfill));
+      expect(await reasonOf(db, run.watchId!)).toBeNull();
+    });
+
+    it("a close with a reason keeps its reason", async () => {
+      const { client, db } = await setup();
+      const { run } = await closedOps(client);
+      await db.update(watches).set({ doneReason: "left-team" }).where(eq(watches.id, run.watchId!));
+      await db.execute(sql.raw(backfill));
+      expect(await reasonOf(db, run.watchId!)).toBe("left-team");
+    });
+
+    it("a second run of the backfill changes no row", async () => {
+      const { client, db } = await setup();
+      const { run } = await closedOps(client);
+      await db.update(watches).set({ doneReason: null }).where(eq(watches.id, run.watchId!));
+      expect((await db.execute(sql.raw(backfill))).affectedRows).toBe(1);
+      expect((await db.execute(sql.raw(backfill))).affectedRows).toBe(0);
+      expect(await reasonOf(db, run.watchId!)).toBe("run-end");
+    });
   });
 
   it("watch done: watchtower when the end of its check run closed it, and the title Release check", async () => {

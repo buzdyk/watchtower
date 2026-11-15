@@ -1,27 +1,27 @@
 import { randomUUID } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
 import { Hono } from "hono";
-import { AnswerQuestion, CreateQuestion, Question, RecordDecision, UpdateQuestion } from "@watchtower/contract";
+import { AnswerQuestion, CreateQuestion, Question, QuestionsQuery, RecordDecision, UpdateQuestion } from "@watchtower/contract";
 import { type Api, first, type Reader } from "../db/index.ts";
-import { fields, questions, type Row as StoredRow, runs } from "../db/schema.ts";
+import { fields, questions, type Row as StoredRow, runs, watches } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
 import { writerOf } from "../writer.ts";
 import { requireWatchRun } from "./owner.ts";
+import { questionWaits } from "./question-waits.ts";
 import { requireNotStopped, requireRun } from "./runs.ts";
 import { addWakeup } from "./wakeups.ts";
 import { reopenForRun, requireWatch } from "./watches.ts";
 
-const ListQuery = Question.pick({ status: true, issue: true, runId: true }).partial();
-
 // The watch or the chat comes from the run: a question in a watch without an issue links to its watch. A question of
-// a chat is a record from before ADR 0038.
-type Row = StoredRow<typeof questions> & { watchId: string | null; chatId: string | null };
+// a chat is a record from before ADR 0038. waits comes from the run and the watch (questionWaits).
+type Row = StoredRow<typeof questions> & { watchId: string | null; chatId: string | null; waits: boolean };
 
 const selectQuestions = (store: Reader) =>
   store
-    .select({ ...fields(questions), watchId: runs.watchId, chatId: runs.chatId })
+    .select({ ...fields(questions), watchId: runs.watchId, chatId: runs.chatId, waits: questionWaits })
     .from(questions)
-    .innerJoin(runs, eq(runs.id, questions.runId));
+    .innerJoin(runs, eq(runs.id, questions.runId))
+    .leftJoin(watches, eq(watches.id, runs.watchId));
 
 function toQuestion({ answerOptionKey, answerText, answeredBy, answeredVia, answeredAt, toolCallId: _t, ...row }: Row): Question {
   const answer =
@@ -70,8 +70,8 @@ export function questionRoutes(db: Api) {
         const [inserted] = await tx
           .insert(questions)
           .values({ id: randomUUID(), ...input, issue, status: "open", createdAt: at })
-          .returning(fields(questions));
-        return { row: { ...inserted!, watchId: run.watchId, chatId: null }, repeat: false };
+          .returning({ id: questions.id });
+        return { row: await requireQuestion(tx, inserted!.id), repeat: false };
       });
       return c.json(toQuestion(row), repeat ? 200 : 201);
     })
@@ -99,18 +99,19 @@ export function questionRoutes(db: Api) {
             createdAt: at,
           })
           .returning(fields(questions));
-        return { row: { ...inserted!, watchId: run.watchId, chatId: null }, repeat: false };
+        return { row: { ...inserted!, watchId: run.watchId, chatId: null, waits: false }, repeat: false };
       });
       return c.json(toQuestion(row), repeat ? 200 : 201);
     })
     .get("/", async (c) => {
-      const { status, issue, runId } = validate(ListQuery, c.req.query());
+      const { status, issue, runId, waits } = validate(QuestionsQuery, c.req.query());
       const rows = await selectQuestions(db)
         .where(
           and(
             status ? eq(questions.status, status) : undefined,
             issue ? eq(questions.issue, issue) : undefined,
             runId ? eq(questions.runId, runId) : undefined,
+            waits ? questionWaits : undefined,
           ),
         )
         .orderBy(desc(questions.createdAt), desc(questions.seq));
@@ -123,11 +124,11 @@ export function questionRoutes(db: Api) {
       const row = await db.write(async (tx) => {
         const question = await requireQuestion(tx, c.req.param("id"));
         const [row] = await tx.update(questions).set({ adr }).where(eq(questions.id, question.id)).returning(fields(questions));
-        return { ...row!, watchId: question.watchId, chatId: question.chatId };
+        return { ...row!, watchId: question.watchId, chatId: question.chatId, waits: question.waits };
       });
       return c.json(toQuestion(row));
     })
-    // The answer of the user, or of the overseer (writerOf).
+    // The answer of the user, or of the overseer (writerOf). Only an answer to a question that waits wakes its run.
     .post("/:id/answer", async (c) => {
       const input = await readBody(c, AnswerQuestion);
       const writer = writerOf(c);
@@ -156,8 +157,10 @@ export function questionRoutes(db: Api) {
         // size, so the read check above stops a second answer. The WHERE is a second protection: when it finds
         // no open question, another answer made the wakeup.
         if (!updated) throw conflict("question is already answered");
-        await addWakeup(tx, { reason: "question-answered", runId: question.runId, refId: question.id });
-        return { ...updated!, watchId: question.watchId, chatId: question.chatId };
+        // An answer to a question that does not wait (questionWaits, read in this transaction) resumes no run: its
+        // run stopped, its watch is done, or it is of a chat.
+        if (question.waits) await addWakeup(tx, { reason: "question-answered", runId: question.runId, refId: question.id });
+        return { ...updated!, watchId: question.watchId, chatId: question.chatId, waits: false };
       });
       return c.json(toQuestion(row));
     });

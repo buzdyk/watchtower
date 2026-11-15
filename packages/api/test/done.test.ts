@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { eq, inArray } from "drizzle-orm";
 import { findings, reviews, runs, watches } from "../src/db/schema.ts";
-import { agentRun, answerInput, findingInput, issueInput, questionInput, reviewInput, setup } from "./helpers.ts";
+import { END_RUNNER, agentRun, answerInput, findingInput, issueInput, questionInput, reviewInput, setup } from "./helpers.ts";
 
 // No route starts a review run yet, so the test writes it to the store, in the watch of the author run.
 async function reviewRun(db: Awaited<ReturnType<typeof setup>>["db"], author: { watchId: string | null; issue: string | null }) {
@@ -66,7 +66,7 @@ describe("done", () => {
     const withIssue = await client.watches.create({ issue: "WT-1" });
     await client.runs.update(withIssue.run.id, { status: "done" });
     const dev = await client.runs.create({ watchId: withIssue.watch.id, kind: "dev" });
-    await client.runs.update(dev.id, { status: "done" });
+    await client.runs.update(dev.id, { status: "done", runner: END_RUNNER });
     await client.watches.done(withIssue.watch.id);
     const other = await client.watches.create({ issue: "WT-2", prompt: "Look at the logs" });
     await client.runs.addMessage(other.run.id, { text: "The runner stops." });

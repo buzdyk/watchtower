@@ -41,6 +41,7 @@ import {
   message,
   question,
   result,
+  review,
   run,
   RUNNER_ID,
   settled,
@@ -186,6 +187,8 @@ describe("claim", () => {
       key: "WT-12",
       branch: "greg/wt-12-store-the-runs",
       fetched: true,
+      signal: expect.any(AbortSignal),
+      onStep: expect.any(Function),
     });
     expect(linear.setStatus).toHaveBeenCalledWith("WT-12", "In Progress");
     expect(fake.runs.heartbeat).toHaveBeenCalledWith("run1");
@@ -3418,7 +3421,7 @@ describe("dev runs", () => {
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "w1", reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
     await runner.idle();
-    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/wt" }]]);
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/wt", signal: expect.any(AbortSignal) }]]);
     // The fetch ends before the turn starts: the ack of the wakeup is at the start of the turn.
     expect(github.fetch.mock.invocationCallOrder[0]).toBeLessThan(fake.wakeups.ack.mock.invocationCallOrder[0]!);
     expect(calls).toHaveLength(1);
@@ -4265,6 +4268,51 @@ describe("handoff runs that the runner queues", () => {
     expect(queued(fake)).toEqual([]);
   });
 
+  // The newest round of the PR covers COVERS, and the merge run pushed MERGED (#510 B1).
+  const COVERS = "c".repeat(40);
+  const MERGED = "d".repeat(40);
+  const roundAt = (fake: ReturnType<typeof setup>["fake"], github: ReturnType<typeof setup>["github"], own: string[] | null) => {
+    fake.reviews.list.mockResolvedValue([{ ...review(), coversSha: COVERS }]);
+    github.head.mockResolvedValue(MERGED);
+    github.ownCommits.mockResolvedValue(own);
+  };
+
+  it("queue no handoff run after a merge run that ends done with a clean merge of the base: no commit has changes of its own after the round", async () => {
+    const lines: string[] = [];
+    const { fake, runner, runUpdates, github } = setup({ queue: [mergeRun({ id: "run3" })], found: issue({ status: "In Review" }), log: (l) => lines.push(l) });
+    afterDev(fake, [run({ id: "run4", kind: "handoff", status: "done", updatedAt: at }), mergeEnded({ id: "run3" })]);
+    roundAt(fake, github, []);
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run3", { status: "done", runner: RUNNER_ID }]);
+    expect(queued(fake)).toEqual([]);
+    // The test of the merge verdict, in the worktree of the merge run, from the head of the round to the pushed head.
+    expect(fake.reviews.list).toHaveBeenCalledWith({ repo: "buzdyk/watchtower", pr: 9 });
+    expect(github.head).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", ref: "origin/greg/wt-12-store-the-runs" });
+    expect(github.ownCommits).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", from: COVERS, to: MERGED, base: "main" });
+    expect(lines).toContain("queue a handoff after run run3: no handoff: no commit with changes of its own after ccccccc, the head of the newest round");
+  });
+
+  it("queue a handoff run after a merge run that ends done with a conflict fix: a commit has changes of its own after the round", async () => {
+    const { fake, runner, github } = setup({ queue: [mergeRun({ id: "run3" })], found: issue({ status: "In Review" }) });
+    afterDev(fake, [run({ id: "run4", kind: "handoff", status: "done", updatedAt: at }), mergeEnded({ id: "run3" })]);
+    roundAt(fake, github, [MERGED]);
+    fake.runs.create.mockResolvedValueOnce(run({ id: "run9", kind: "handoff", status: "queued" }));
+    await runner.claim();
+    await runner.idle();
+    expect(queued(fake)).toEqual([[{ watchId: "w1", kind: "handoff" }]]);
+  });
+
+  it("queue a handoff run after a merge run that ends done when git cannot read the commits after the round", async () => {
+    const { fake, runner, github } = setup({ queue: [mergeRun({ id: "run3" })], found: issue({ status: "In Review" }) });
+    afterDev(fake, [mergeEnded({ id: "run3" })]);
+    roundAt(fake, github, null);
+    fake.runs.create.mockResolvedValueOnce(run({ id: "run9", kind: "handoff", status: "queued" }));
+    await runner.claim();
+    await runner.idle();
+    expect(queued(fake)).toEqual([[{ watchId: "w1", kind: "handoff" }]]);
+  });
+
   it("queue a handoff run when a turn ends done on a merge run after a later merge run ended done: a done handoff run before the later merge run does not count", async () => {
     // Merge run run3 ended done, then handoff run run4, then merge run run5. The queue after run5 failed. A chat turn
     // then ends done on run3: run4 reviewed a head before run5, so no round covers the head.
@@ -4806,10 +4854,51 @@ describe("handoff runs that the runner queues", () => {
 
   it("queue a handoff run when the only handoff run of the watch ended before its PR", async () => {
     const { fake, runner } = setup({ queue: [run({ kind: "dev" })] });
-    afterDev(fake, [run({ id: "run0", kind: "handoff", status: "done", createdAt: earlier, updatedAt: earlier })]);
+    afterDev(fake, [run({ id: "run0", kind: "handoff", status: "done", createdAt: earlier, updatedAt: earlier, statusAt: earlier })]);
     await runner.claim();
     await runner.idle();
     expect(queued(fake)).toEqual([[{ watchId: "w1", kind: "handoff" }]]);
+  });
+
+  // A handoff run of an old PR that ended before the open of the new PR, then a later write to it, for example the
+  // stack sweep or a clear of the cwd: its updatedAt is after the open, its statusAt is not (WT-896).
+  it("queue a handoff run when the handoff run of an old PR ended done before the new PR and a later write moved its updatedAt", async () => {
+    const { fake, runner } = setup({ queue: [run({ kind: "dev" })] });
+    afterDev(fake, [run({ id: "run0", kind: "handoff", status: "done", createdAt: earlier, statusAt: earlier, updatedAt: later })]);
+    await runner.claim();
+    await runner.idle();
+    expect(queued(fake)).toEqual([[{ watchId: "w1", kind: "handoff" }]]);
+  });
+
+  it("queue no handoff run when a handoff run of the PR ended done at or after its open", async () => {
+    const { fake, runner } = setup({ queue: [run({ kind: "dev" })] });
+    afterDev(fake, [run({ id: "run0", kind: "handoff", status: "done", createdAt: earlier, statusAt: at, updatedAt: at })]);
+    await runner.claim();
+    await runner.idle();
+    expect(queued(fake)).toEqual([]);
+  });
+
+  it.each([
+    ["at or after its open", "queue no handoff run", false],
+    ["before its open, and a later write moved its updatedAt", "queue a handoff run", true],
+  ] as const)("after a merge run, a handoff run of the PR that handed back and ended %s: %s", async (_, __, queues) => {
+    const { fake, runner } = setup({ queue: [mergeRun({ id: "run3" })], found: issue({ status: "In Review" }) });
+    const statusAt = queues ? earlier : at;
+    afterDev(fake, [
+      run({ id: "run2", kind: "handoff", status: "done", handedBack: true, createdAt: earlier, statusAt, updatedAt: later }),
+      mergeEnded({ id: "run3" }),
+    ]);
+    await runner.claim();
+    await runner.idle();
+    expect(queued(fake)).toEqual(queues ? [[{ watchId: "w1", kind: "handoff" }]] : []);
+  });
+
+  it.each(["queued", "running", "waiting", "interrupted"] as const)("queue no handoff run when a handoff run is %s, also from before the open of the PR", async (status) => {
+    const { fake, runner } = setup({ queue: [run({ kind: "dev" })] });
+    afterDev(fake, [run({ id: "run0", kind: "handoff", status, createdAt: earlier, statusAt: earlier, updatedAt: earlier })]);
+    await runner.claim();
+    await runner.idle();
+    expect(queued(fake)).toEqual([]);
   });
 
   it("queue no second handoff run when a handoff run that started before prOpenedAt was active after it", async () => {
@@ -4824,7 +4913,7 @@ describe("handoff runs that the runner queues", () => {
         prOpenedAt: iso(-59_000),
         runs: [
           run({ kind: "dev", status: "done", prUrl }),
-          run({ id: "run0", kind: "handoff", status: "done", createdAt: iso(-60_000), updatedAt: iso(-30_000) }),
+          run({ id: "run0", kind: "handoff", status: "done", createdAt: iso(-60_000), updatedAt: iso(-30_000), statusAt: iso(-30_000) }),
         ],
       }),
     );
@@ -4845,7 +4934,7 @@ describe("handoff runs that the runner queues", () => {
         prOpenedAt: iso(-3_600_000),
         runs: [
           run({ kind: "dev", status: "done", prUrl }),
-          run({ id: "run0", kind: "handoff", status: "done", createdAt: iso(-60_000), updatedAt: iso(-30_000) }),
+          run({ id: "run0", kind: "handoff", status: "done", createdAt: iso(-60_000), updatedAt: iso(-30_000), statusAt: iso(-30_000) }),
         ],
       }),
     );
@@ -4866,7 +4955,7 @@ describe("handoff runs that the runner queues", () => {
         prOpenedAt: iso(-3_600_000),
         runs: [
           run({ kind: "dev", status: "done", prUrl }),
-          run({ id: "run0", kind: "handoff", status: "failed", createdAt: iso(-1_900_000), updatedAt: iso(-1_800_000) }),
+          run({ id: "run0", kind: "handoff", status: "failed", createdAt: iso(-1_900_000), updatedAt: iso(-1_800_000), statusAt: iso(-1_800_000) }),
         ],
       }),
     );
@@ -4911,7 +5000,7 @@ describe("handoff runs", () => {
     withPr(fake);
     await runner.claim();
     await runner.idle();
-    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true });
+    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true, signal: expect.any(AbortSignal), onStep: expect.any(Function) });
     expect(github.findOpenPr).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" });
     expect(calls[0]!.prompt).toBe(SAFE_PROMPT);
     expect(calls[0]!.options.cwd).toBe("/repo/.worktrees/wt-12");
@@ -4932,6 +5021,49 @@ describe("handoff runs", () => {
     expect(github.findOpenPr).toHaveBeenCalledTimes(1);
   });
 
+  it("after a merge run with a conflict fix, record the range of the commits after the round in the shape, and start the prompt with it (#510 B1)", async () => {
+    const covers = "c".repeat(40);
+    const fix = "d".repeat(40);
+    const { fake, runner, calls, github, runUpdates } = setup({ queue: [handoffRun({ id: "run9" })], found: inReview });
+    fake.watches.get.mockResolvedValue(
+      watchWithRuns({
+        prUrl,
+        runs: [run({ id: "run1", kind: "dev", status: "done" }), run({ id: "run2", kind: "handoff", status: "done" }), run({ id: "run3", kind: "merge", status: "done" }), handoffRun({ id: "run9", status: "running" })],
+      }),
+    );
+    fake.reviews.list.mockResolvedValue([{ ...review(), coversSha: covers }]);
+    github.head.mockResolvedValue(fix);
+    github.ownCommits.mockResolvedValue([fix]);
+    await runner.claim();
+    await runner.idle();
+    expect(github.ownCommits).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", from: covers, to: fix, base: "main" });
+    const range = { from: covers, to: fix, commits: [fix], files: null };
+    expect(runUpdates()[0]).toEqual(["run9", { handoffShape: expect.objectContaining({ proof: "shots", review: "full", range }), runner: RUNNER_ID }]);
+    expect(calls[0]!.prompt).toBe(handoffPrompt(9, { proof: "shots", review: "full", range }));
+    expect(calls[0]!.prompt).toContain(`The newest review round of the PR covers \`${covers}\`.`);
+    expect(calls[0]!.prompt.indexOf("## The range of this review")).toBeLessThan(calls[0]!.prompt.indexOf("## 0. Merge the base"));
+  });
+
+  it("read the branch against its base when the run does not follow a merge run, or the merge was clean, or the watch asks for a full handoff (#510 B1)", async () => {
+    const covers = "c".repeat(40);
+    for (const [name, runs, own, fullHandoff] of [
+      ["after a dev run", [run({ id: "run3", kind: "merge", status: "done" }), run({ id: "run4", kind: "dev", status: "done" })], ["d".repeat(40)], false],
+      ["after a failed merge run", [run({ id: "run3", kind: "merge", status: "failed" })], ["d".repeat(40)], false],
+      ["after a clean merge", [run({ id: "run3", kind: "merge", status: "done" })], [], false],
+      ["with fullHandoff", [run({ id: "run3", kind: "merge", status: "done" })], ["d".repeat(40)], true],
+    ] as const) {
+      const { fake, runner, calls, github, runUpdates } = setup({ queue: [handoffRun({ id: "run9" })], found: inReview });
+      fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl, fullHandoff, runs: [...runs, handoffRun({ id: "run9", status: "running" })] }));
+      fake.reviews.list.mockResolvedValue([{ ...review(), coversSha: covers }]);
+      github.head.mockResolvedValue("d".repeat(40));
+      github.ownCommits.mockResolvedValue([...own]);
+      await runner.claim();
+      await runner.idle();
+      const shape = (runUpdates()[0]![1] as { handoffShape: object }).handoffShape;
+      expect([name, "range" in shape, calls[0]!.prompt.includes("## The range of this review")]).toEqual([name, false, false]);
+    }
+  });
+
   it("run the blocks of the safe shape on a stacked PR, whose base is not main", async () => {
     const { fake, runner, calls, github, runUpdates } = setup({ queue: [handoffRun()], found: inReview });
     withPr(fake);
@@ -4948,7 +5080,7 @@ describe("handoff runs", () => {
     await runner.claim();
     await runner.idle();
     // The first fetch is the one in the root, before make worktree.
-    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo/.worktrees/wt-12" }]]);
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo", signal: expect.any(AbortSignal) }], [{ cwd: "/repo/.worktrees/wt-12", signal: expect.any(AbortSignal) }]]);
     expect(github.fetch.mock.invocationCallOrder[1]).toBeGreaterThan(github.findOpenPr.mock.invocationCallOrder[0]!);
     expect(github.fetch.mock.invocationCallOrder[1]).toBeLessThan(fake.runs.update.mock.invocationCallOrder[0]!);
     expect(calls[0]!.prompt).toBe(SAFE_PROMPT);
@@ -5547,9 +5679,9 @@ describe("answer runs", () => {
     withPr(fake);
     await runner.claim();
     await runner.idle();
-    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true });
+    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true, signal: expect.any(AbortSignal), onStep: expect.any(Function) });
     expect(github.findOpenPr).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" });
-    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo/.worktrees/wt-12" }]]);
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo", signal: expect.any(AbortSignal) }], [{ cwd: "/repo/.worktrees/wt-12", signal: expect.any(AbortSignal) }]]);
     expect(github.fetch.mock.invocationCallOrder[1]).toBeLessThan(fake.runs.update.mock.invocationCallOrder[0]!);
     expect(calls[0]!.prompt).toBe("/wt:answer-pr 9");
     expect(calls[0]!.options.cwd).toBe("/repo/.worktrees/wt-12");
@@ -5895,9 +6027,9 @@ describe("merge runs", () => {
     fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
     await runner.claim();
     await runner.idle();
-    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true });
+    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true, signal: expect.any(AbortSignal), onStep: expect.any(Function) });
     // The first fetch is the one in the root, before make worktree.
-    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo/.worktrees/wt-12" }]]);
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo", signal: expect.any(AbortSignal) }], [{ cwd: "/repo/.worktrees/wt-12", signal: expect.any(AbortSignal) }]]);
     expect(github.fetch.mock.invocationCallOrder[1]).toBeLessThan(fake.runs.update.mock.invocationCallOrder[0]!);
     expect(calls[0]!.prompt).toContain("Merge origin/main into the branch of PR #9.");
     expect(calls[0]!.prompt).toContain("call push_branch");
@@ -6030,7 +6162,7 @@ describe("merge runs", () => {
     await runner.idle();
     expect(calls).toHaveLength(0);
     // Only the fetch in the root before make worktree.
-    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }]]);
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo", signal: expect.any(AbortSignal) }]]);
     expect(fake.watches.setPr).not.toHaveBeenCalled();
     expect(runUpdates()).toEqual([
       [
@@ -6051,7 +6183,7 @@ describe("merge runs", () => {
     await runner.idle();
     expect(calls).toHaveLength(0);
     // Only the fetch in the root before make worktree.
-    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }]]);
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo", signal: expect.any(AbortSignal) }]]);
     expect(runUpdates()).toEqual([["run1", { status: "failed", error: "greg/wt-12-store-the-runs has no open PR.", runner: RUNNER_ID }]]);
   });
 
@@ -6063,7 +6195,7 @@ describe("merge runs", () => {
     await runner.idle();
     expect(calls).toHaveLength(0);
     // Only the fetch in the root before make worktree.
-    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }]]);
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo", signal: expect.any(AbortSignal) }]]);
     expect(runUpdates()).toEqual([
       [
         "run1",
@@ -6169,7 +6301,7 @@ describe("merge runs", () => {
     pending.resolve();
     await check;
     await runner.idle();
-    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo/.worktrees/wt-12" }]]);
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo/.worktrees/wt-12", signal: expect.any(AbortSignal) }]]);
     // The fetch ends before the turn starts: the ack of the wakeup is at the start of the turn.
     expect(github.fetch.mock.invocationCallOrder[1]).toBeLessThan(fake.wakeups.ack.mock.invocationCallOrder[0]!);
     expect(calls).toHaveLength(1);
@@ -6825,7 +6957,7 @@ describe("merge runs that the runner queues", () => {
     pending.resolve();
     await check;
     await runner.idle();
-    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo" }], [{ cwd: "/repo/.worktrees/wt-12" }]]);
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo", signal: expect.any(AbortSignal) }], [{ cwd: "/repo/.worktrees/wt-12", signal: expect.any(AbortSignal) }]]);
     expect(calls).toHaveLength(1);
   });
 
@@ -8181,10 +8313,10 @@ describe("the primary checkout", () => {
     pending.resolve();
     await update;
     await runner.idle();
-    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }]]);
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo", signal: expect.any(AbortSignal) }]]);
     expect(checkout.update.mock.invocationCallOrder[0]).toBeLessThan(github.fetch.mock.invocationCallOrder[0]!);
     expect(github.fetch.mock.invocationCallOrder[0]).toBeLessThan(worktrees.ensureWorktree.mock.invocationCallOrder[0]!);
-    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true });
+    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true, signal: expect.any(AbortSignal), onStep: expect.any(Function) });
     expect(calls).toHaveLength(1);
   });
 
@@ -8195,7 +8327,7 @@ describe("the primary checkout", () => {
     await runner.claim();
     await runner.idle();
     expect(log).toHaveBeenCalledWith("make worktree NAME=wt-12: WARN: git fetch origin failed: git fetch failed: cannot lock ref [redacted]");
-    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true });
+    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true, signal: expect.any(AbortSignal), onStep: expect.any(Function) });
     expect(calls).toHaveLength(1);
     expect(runUpdates().filter(([, u]) => (u as { status?: string }).status === "failed")).toEqual([]);
   });
@@ -8860,7 +8992,7 @@ describe("the primary checkout", () => {
       await update;
       await s.runner.idle();
       expect(checkout.update).toHaveBeenCalledTimes(1);
-      expect(s.github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo/.worktrees/wt-12" }]]);
+      expect(s.github.fetch.mock.calls).toEqual([[{ cwd: "/repo", signal: expect.any(AbortSignal) }], [{ cwd: "/repo/.worktrees/wt-12", signal: expect.any(AbortSignal) }]]);
       expect(endedAtFetch).toEqual([true, true]);
       expect(log.mock.calls.filter(([m]) => m === failure)).toHaveLength(fail ? 1 : 0);
       expect(s.calls).toHaveLength(1);
@@ -8907,7 +9039,7 @@ describe("the primary checkout", () => {
         await expectNoFetch(s, 1);
         checkoutFetch.release();
         await vi.waitFor(() => expect(s.calls).toHaveLength(2));
-        expect(s.github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo/.worktrees/wt-12" }]]);
+        expect(s.github.fetch.mock.calls).toEqual([[{ cwd: "/repo", signal: expect.any(AbortSignal) }], [{ cwd: "/repo/.worktrees/wt-12", signal: expect.any(AbortSignal) }]]);
         expect(endedAtFetch).toEqual([true, true]);
         expect(log.mock.calls.filter(([m]) => m === failure)).toHaveLength(fail ? 1 : 0);
         expect(s.calls[1]!.options.cwd).toBe("/repo/.worktrees/wt-12");
