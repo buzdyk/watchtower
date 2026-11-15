@@ -1,6 +1,7 @@
-import { fireEvent, within } from "@testing-library/react";
+import { act, fireEvent, within } from "@testing-library/react";
 import { ApiRequestError } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
+import { runnerState } from "../test/fixtures.ts";
 import { fakeClient, setupUser, view, type View } from "../test/render.tsx";
 import { METRICS_PRS } from "../test/metricsFixture.ts";
 import { ESTIMATE_TITLE } from "./MetricsPage.tsx";
@@ -99,5 +100,21 @@ describe("Metrics page", () => {
   it("shows a line when no PR merged in the range", async () => {
     const v = view(fakeClient({}), RANGE);
     expect(await within(page(v)).findByText("No PR merged in this range.")).toBeVisible();
+  });
+
+  it("shows no metrics when the URL has NS and the runners do not load, and does not load the metrics of WT", async () => {
+    const prs = vi.fn(() => Promise.resolve(METRICS_PRS));
+    const v = view(fakeClient({ metricsPrs: prs, runners: () => Promise.reject(new Error("down")) }), `${RANGE}&team=NS`);
+    expect(await within(page(v)).findByRole("alert")).toHaveTextContent("Could not load the teams. The metrics of NS do not show.");
+    await act(async () => {});
+    expect(prs).not.toHaveBeenCalled();
+  });
+
+  it("loads the metrics of NS only, when the URL has NS and the runners load with NS", async () => {
+    const prs = vi.fn(() => Promise.resolve(METRICS_PRS));
+    const v = view(fakeClient({ metricsPrs: prs, runners: async () => [runnerState("NS"), runnerState("WT")] }), `${RANGE}&team=NS`);
+    await within(page(v)).findByRole("region", { name: /^wt v1/ });
+    expect(prs).toHaveBeenCalledWith({ team: "NS", from: "2026-11-01T00:00:00.000Z", to: "2026-11-15T23:59:59.999Z" });
+    expect(prs).not.toHaveBeenCalledWith(expect.objectContaining({ team: "WT" }));
   });
 });

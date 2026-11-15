@@ -4,7 +4,7 @@ import { type MetricsPr, METRICS_DEFAULT_DAYS } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { PrLink } from "../components/PrLink.tsx";
 import { byDay, byKind, type Group, groupsOf, MIXED, NONE, type PrStats, runTotals, spread, type Spread } from "../metrics.ts";
-import { MAIN_TEAM, pickerTeams, useTeams } from "../runners.tsx";
+import { MAIN_TEAM, pickerTeams, useRunners, useTeams } from "../runners.tsx";
 import { formatMs } from "../time.ts";
 import { shortTokens } from "../usage.ts";
 import { useLive } from "../useLive.ts";
@@ -56,9 +56,14 @@ const groupTitle = (key: string) =>
 export function MetricsPage() {
   const id = useId();
   const [params, setParams] = useSearchParams();
+  const { live } = useRunners();
   const teams = useTeams();
-  const named = params.get("team");
-  const team = named && teams.includes(named) ? named : MAIN_TEAM;
+  // A team in the URL can be in the list that is not loaded yet. The page waits for the list, so that it does not
+  // load the metrics of WT first. After a failed first load, the page does not know the team, so it shows no
+  // metrics. Only a list that loaded and does not have the team opens WT.
+  const named = params.get("team") || MAIN_TEAM;
+  const team = teams.includes(named) ? named : MAIN_TEAM;
+  const unknown = named !== MAIN_TEAM && !live.data;
   const { from, to } = rangeOf(params);
   const tab: Tab = TABS.find((t) => t.key === params.get("tab"))?.key ?? "time";
   const set = (key: string, value: string | null) =>
@@ -124,8 +129,18 @@ export function MetricsPage() {
         ))}
       </div>
       <div id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-${tab}-tab`}>
-        {/* A new body for each range, so that each load is of that range. */}
-        <MetricsBody key={`${team}|${from}|${to}`} team={team} from={from} to={to} tab={tab} />
+        {unknown && live.error ? (
+          <p className="state state-error" role="alert">
+            Could not load the teams. The metrics of {named} do not show.
+          </p>
+        ) : unknown ? (
+          <p className="state" role="status">
+            Loading…
+          </p>
+        ) : (
+          // A new body for each range, so that each load is of that range.
+          <MetricsBody key={`${team}|${from}|${to}`} team={team} from={from} to={to} tab={tab} />
+        )}
       </div>
     </section>
   );
