@@ -512,8 +512,7 @@ export function createRunner({
             // At the signal, serve stops waiting for the claim too, so a claim call that hangs does not hold the
             // stop. The claim ends in the background, makes no API call and claims no run. A run that a cut
             // runs.claim set running has claimedAt and no heartbeat: the heartbeat check of the next runner
-            // interrupts it, and its poll resumes it. The heartbeat check skips a run that it cannot read, so an
-            // unreadable run stays running until a runner that reads it, or the user, ends it.
+            // interrupts it, and its poll resumes it.
             const claimed = claim(signal).catch((err) => log(`claim: ${err}`));
             await abortable(claimed, signal).catch(() => {});
           }
