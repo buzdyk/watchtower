@@ -207,6 +207,27 @@ describe("createClaim", () => {
       ]);
     });
 
+    // The limit comes from the settings of the runner. With no count, the claim fails closed.
+    it("claims with skipDev when the first read fails, reports no count, and logs it once", async () => {
+      const { claim, client, lines, clock } = claimOf({
+        maxOpenPrs: () => 2,
+        inProgress: async () => {
+          throw new Error("api down");
+        },
+      });
+      await claim.claim();
+      clock.now += PR_EVERY_MS;
+      await claim.claim();
+      expect(client.runs.claim.mock.calls.map(([q]) => q)).toEqual([
+        { runner: RUNNER, skipDev: true },
+        { runner: RUNNER, skipDev: true },
+      ]);
+      expect(client.runner.report).toHaveBeenCalledWith(expect.objectContaining({ openPrs: null }));
+      expect(lines.filter((l) => l.includes("cannot read the open PRs"))).toEqual([
+        "claim: the runner cannot read the open PRs and has no count, so it claims no dev run that is not forced: Error: api down",
+      ]);
+    });
+
     // A dev run that runs has no PR yet, and opens one at its end: each dev run that the claim gives counts at once, so
     // the next claim of the same tick skips the dev runs at the limit.
     it("counts each dev run that it claims, so the next claim of the tick sends skipDev at the limit", async () => {

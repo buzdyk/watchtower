@@ -208,7 +208,10 @@ export function createClaim({
   let prsReadAt: number | null = null;
   // The count of the ends of the dev runs of this runner. A read during which a dev run ended does not stop the next read.
   let devRunEnds = 0;
-  // The open PRs of the team and the limit, or null when the team has no limit.
+  // True after a read of the open watches that succeeded. Before it, the runner has no count: at a limit, it claims no
+  // dev run that is not forced.
+  let prsRead = false;
+  // The open PRs of the team and the limit, or null when the team has no limit or the runner has no count.
   let prs: OpenPrs | null = null;
   // The last line of the hold of the dev runs at the limit of the open PRs, or null when the runner does not hold them.
   let prLine: string | null = null;
@@ -520,9 +523,9 @@ export function createClaim({
   async function claimOne(inForced: boolean, stopped: () => boolean): Promise<boolean> {
     let r: Run | null;
     try {
-      // At the limit of the open PRs, the claim skips each dev run that is not forced. A forced run, in either slot,
-      // does not wait for the limit.
-      r = await client.runs.claim(inForced ? { runner: runner, forced: true } : { runner: runner, ...(atPrLimit(prs) && { skipDev: true }) });
+      // At the limit of the open PRs, or with a limit and no count, the claim skips each dev run that is not forced. A
+      // forced run, in either slot, does not wait for the limit.
+      r = await client.runs.claim(inForced ? { runner: runner, forced: true } : { runner: runner, ...(holdsDev() && { skipDev: true }) });
     } catch (err) {
       // After the stop or a lost lease, an unreadable run does not go into unfailed, and this runner does not fail
       // it. The heartbeat check skips a run that it cannot read, so the run stays running until a runner that reads
@@ -597,10 +600,13 @@ export function createClaim({
     try {
       const watches = await client.inProgress.list();
       prWatches = openPrWatches(watches, { team, releaseTestPr: prLimit.releaseTestPr(), closed: prLimit.closed });
+      prsRead = true;
       if (devRunEnds === ends) prsReadAt = at;
       for (const id of ended) endedDevRuns.delete(id);
     } catch (err) {
-      const line = `claim: the runner cannot read the open PRs, so it keeps the last count: ${err}`;
+      const line = prsRead
+        ? `claim: the runner cannot read the open PRs, so it keeps the last count: ${err}`
+        : `claim: the runner cannot read the open PRs and has no count, so it claims no dev run that is not forced: ${err}`;
       if (line !== prReadError) log(line);
       prReadError = line;
       countPrs();
@@ -608,6 +614,12 @@ export function createClaim({
     }
     prReadError = null;
     countPrs();
+  }
+
+  // True when the claim skips each dev run that is not forced: the team is at its limit, or has a limit and the runner
+  // has no count yet.
+  function holdsDev(): boolean {
+    return prLimit?.max() != null && (!prsRead || atPrLimit(prs));
   }
 
   // A dev run of this runner ended: it counts until a read that starts after its end, and the next claim reads.
@@ -625,7 +637,7 @@ export function createClaim({
   // during the hold.
   function countPrs(): void {
     const limit = prLimit?.max() ?? null;
-    prs = limit === null ? null : { count: new Set([...prWatches, ...devRuns.values(), ...endedDevRuns]).size, limit };
+    prs = limit === null || !prsRead ? null : { count: new Set([...prWatches, ...devRuns.values(), ...endedDevRuns]).size, limit };
     const line = atPrLimit(prs) ? `claim: ${prLimitReason(prs!)}, so the runner claims no dev run that is not forced.` : null;
     if (line !== null && line !== prLine) log(line);
     if (line === null && prLine !== null) log("claim: the open PRs are under the limit, so the runner claims dev runs again.");
