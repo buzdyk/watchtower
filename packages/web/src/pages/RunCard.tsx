@@ -435,7 +435,7 @@ export function HeldBy({ run }: { run: Run }) {
 
 // Why a queued dev run waits at the limit of the open PRs of its team (max_open_prs), from the report of the runner of
 // the team while it holds the lease: "3 open PRs, the limit is 3". A forced run does not wait for the limit, and a
-// held run shows its blockers. The runner claims the run when a PR merges or closes, or its watch ends.
+// held run shows its blockers. The runner claims the run when the count goes under the limit.
 export function WaitsForPrs({ run }: { run: Run }) {
   const open = usePrLimitWait(run);
   if (!open) return null;

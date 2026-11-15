@@ -1,9 +1,8 @@
 import type { InProgressWatch, Team } from "@watchtower/contract";
 
-// The limit of the open PRs of the team (max_open_prs, WT-924). While the team has that many open PRs, the runner
-// claims no dev run that is not forced. The handoff, merge, answer and check runs, the chats and the forced runs go on:
-// they take the open PRs to the merge. An open PR is an open PR of a watch, or a dev run that runs and has no PR yet:
-// such a run opens a PR at its end. A dev run that ends with no PR frees its slot at its end.
+// The limit of the open PRs of a team (max_open_prs). At the limit, the runner claims no dev run that is not forced.
+// An open PR is a PR of a watch with an issue that is not merged and not closed, or a dev run that runs or is
+// interrupted and has no PR yet. A dev run that ends with no PR frees its place at its end.
 
 // The statuses of a dev run that counts: the run has a turn, waits for an answer in its turn, or is interrupted. The poll
 // resumes an interrupted run, so it counts until its end, also when a resume fails.
