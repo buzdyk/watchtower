@@ -140,6 +140,7 @@ describe("list rows", () => {
       expect(cascade(classes, "display"), classes.join(" ")).toBe("contents");
       expect(cascade(classes, "margin-top"), classes.join(" ")).toBeUndefined();
     }
+    expect(valueOf(".run-stop-inline > p", "flex-basis")).toBe("100%");
   });
 
   it("starts the head line and the expanded body of a box at the same left edge", () => {
