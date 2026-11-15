@@ -353,6 +353,12 @@ describe("Metrics page: group by", () => {
     // The Runs by key table and the PR WT-7.
     expect(marks).toHaveLength(2);
     for (const mark of marks) expect(mark).toHaveAttribute("aria-hidden", "true");
+    // The names show as text after the mark, not only in a title or in the hidden text.
+    const kinds = table(opus, /Runs by key/);
+    const names = within(kinds).getByText("claude-haiku-5-5");
+    expect(names).toHaveClass("metrics-other-models");
+    expect(names.closest(".visually-hidden, [aria-hidden='true'], [title]")).toBeNull();
+    expect(names.closest("td")).toHaveTextContent("claude-opus-5-5 + also used claude-haiku-5-5");
     expect(OTHER_MODEL_TITLE).toBe("A run also used another model, in a subagent or in an internal call of the SDK");
     expect(within(page(v)).getByText(/\+: a run also used another model, in a subagent or in an internal call of the SDK\./)).toBeInTheDocument();
     // The sonnet run used only its model.

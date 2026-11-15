@@ -100,8 +100,9 @@ function Partial({ on, children }: { on: boolean; children: ReactNode }) {
   );
 }
 
-// The mark of a key whose runs used other models than the model of the setting. The glyph shows the mark, and its
-// title names the models. A screen reader reads the hidden text.
+// The mark of a key whose runs used other models than the model of the setting, and the names of the models. The
+// glyph shows the mark, and its title tells what it is. A screen reader reads the hidden text, then the names, so it
+// reads the names once.
 function OtherModels({ models, children }: { models: string[]; children: ReactNode }) {
   return models.length > 0 ? (
     <>
@@ -109,7 +110,7 @@ function OtherModels({ models, children }: { models: string[]; children: ReactNo
       <span className="metrics-other-model" title={`${OTHER_MODEL_TITLE}: ${models.join(", ")}`} aria-hidden="true">
         +
       </span>
-      <span className="visually-hidden"> also used {models.join(", ")}</span>
+      <span className="visually-hidden"> also used</span> <span className="metrics-other-models">{models.join(", ")}</span>
     </>
   ) : (
     <>{children}</>

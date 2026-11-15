@@ -3444,3 +3444,9 @@ html:has(.bundle-save-bar) {
   font-weight: 600;
   cursor: help;
 }
+
+/* The names of the other models of a key, after the mark. */
+.metrics-other-models {
+  color: var(--gray-11);
+  font-size: var(--text-xs);
+}
