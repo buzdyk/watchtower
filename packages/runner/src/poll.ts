@@ -38,7 +38,8 @@ const CUT = new Set<string>(["runner-restarted", "usage-limit", "drained"]);
 // The wakeups of an answer of the user. A review-disputed wakeup is not in the set: it is a verdict of the reviewer
 // run, so its block gets no "Your answer waits" note.
 const ANSWERED = new Set<string>(["question-answered", "review-answered"]);
-// The kinds of run that need an open issue at each resume. A check or a chat run has no issue.
+// The kinds of run that need an open issue at each resume. A check, chat or ops run has no issue, and the runner
+// starts no review run.
 const ISSUE_KINDS = new Set<string>(["scoping", "dev", "handoff", "merge", "answer"]);
 
 // The block of an answer or chat-reply wakeup whose change to running got a 409. owner and issue: the id of the watch
