@@ -12,7 +12,7 @@ import type { JevPort } from "../src/jev.ts";
 import type { LinearPort } from "../src/linear.ts";
 import type { createOrder } from "../src/order.ts";
 import { createSlots } from "../src/slots.ts";
-import { claimReport, fakeGitHub, fakeLinear, run, settled, STACK_TARGETS, wakeup, watchWithRuns } from "./fakes.ts";
+import { claimReport, deferred, fakeGitHub, fakeLinear, run, settled, STACK_TARGETS, wakeup, watchWithRuns } from "./fakes.ts";
 
 const T0 = Date.parse("2026-10-28T10:00:00.000Z");
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -271,6 +271,37 @@ describe("createClaim", () => {
       await claim.claim();
       expect(client.inProgress.list).toHaveBeenCalledTimes(2);
       expect(client.runs.claim.mock.calls.at(-1)).toEqual([{ runner: RUNNER }]);
+    });
+
+    // A dev run ends while a read is in flight: that read can be older than the PR of the run. The read does not keep
+    // the cache, and the run counts until a read that starts after its end.
+    it("reads again at the next claim and counts the run when a dev run ends during a read", async () => {
+      const gate = deferred();
+      let watches: InProgressWatch[] = [];
+      let reads = 0;
+      const { claim, client, clock } = claimOf({
+        maxOpenPrs: () => 1,
+        inProgress: async () => {
+          reads += 1;
+          const snapshot = watches;
+          if (reads === 2) await gate.promise;
+          return snapshot;
+        },
+      });
+      await claim.claim();
+      clock.now += PR_EVERY_MS;
+      const second = claim.claim();
+      await vi.waitFor(() => expect(client.inProgress.list).toHaveBeenCalledTimes(2));
+      // d7 opens the PR of w7 and ends while the read of the second claim is in flight, with the list from before.
+      claim.devRunResumed(run({ kind: "dev", id: "d7", issue: "WT-7", watchId: "w7" }));
+      watches = [openPr(7)];
+      claim.devRunEnded("d7");
+      gate.resolve();
+      await second;
+      expect(client.runs.claim.mock.calls.at(-1)).toEqual([{ runner: RUNNER, skipDev: true }]);
+      await claim.claim();
+      expect(client.inProgress.list).toHaveBeenCalledTimes(3);
+      expect(client.runs.claim.mock.calls.at(-1)).toEqual([{ runner: RUNNER, skipDev: true }]);
     });
 
     // A dev run opens its PR and ends. The last read is older than the PR: the count keeps the dev run until a read
