@@ -2493,7 +2493,7 @@ describe("spawnExec", () => {
     expect(await isSettled(res)).toBe(false);
     // The clock does not move past the timeout: the result comes from the exit on SIGTERM, not from a SIGKILL.
     vi.advanceTimersByTime(1);
-    expect((await res).exitCode).toBe(124);
+    expect(await res).toMatchObject({ exitCode: 124, killed: false });
     expect(existsSync(cleaned)).toBe(true);
   });
 
@@ -2511,7 +2511,8 @@ describe("spawnExec", () => {
     expect(await isSettled(res)).toBe(false);
     expect(alive(pids()[0]!)).toBe(true);
     vi.advanceTimersByTime(1);
-    expect((await res).exitCode).toBe(124);
+    // pid: the cleanup of the index lock tells the git of the merge step from another git by it.
+    expect(await res).toMatchObject({ exitCode: 124, killed: true, pid: pids()[0] });
     // The process is gone, not only the result: a git that ignores SIGTERM must not keep its lock files.
     await until(() => !alive(pids()[0]!));
   });
@@ -2540,7 +2541,8 @@ describe("spawnExec", () => {
     await until(() => pids().length === 2);
     const [command, grandchild] = pids() as [number, number];
     vi.advanceTimersByTime(1_000);
-    expect((await res).exitCode).toBe(124);
+    // The command exited on SIGTERM: a child process that gets SIGKILL later does not count.
+    expect(await res).toMatchObject({ exitCode: 124, killed: false });
     await until(() => existsSync(termed) && !alive(command));
     vi.advanceTimersByTime(KILL_GRACE_MS - 1);
     await settled();

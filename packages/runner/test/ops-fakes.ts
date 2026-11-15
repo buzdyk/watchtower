@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -74,6 +75,10 @@ export type ExecState = {
   // The tracked files that a merge step of fail leaves changed: it adds them to changed. CHANGED gives them, with
   // added, as the paths of the merge.
   failChanges: string[];
+  // True: a merge step of fail with killed: true leaves the index lock at .git/index.lock in the cwd, as a git that got
+  // SIGKILL does. A git that exits on SIGTERM removes its lock. While the lock exists, a merge step, git merge --abort
+  // and git restore fail on it, as in git.
+  failLock: boolean;
   // The count of the restores of git restore that fail before one passes. A restore that passes takes its paths
   // out of changed.
   restoreFails: number;
@@ -110,6 +115,7 @@ export function fakeExec(over: Partial<ExecState> = {}) {
     failWrites: [],
     failHead: null,
     failChanges: [],
+    failLock: false,
     restoreFails: 0,
     restoreStuck: [],
     composeLog: [],
@@ -127,19 +133,29 @@ export function fakeExec(over: Partial<ExecState> = {}) {
     calls.push({ line, cwd: options.cwd, env: options.env });
     const result = await answer(file, args, options);
     const warning = Object.entries(state.warnings).find(([key]) => line === key || line.startsWith(`${key} `))?.[1];
-    return warning === undefined ? result : { exitCode: result.exitCode, output: `${warning}${result.output}`, stdout: result.output, stderr: warning };
+    return warning === undefined ? result : { ...result, output: `${warning}${result.output}`, stdout: result.output, stderr: warning };
   });
   const answer: Exec = async (file, args, { cwd, env }) => {
     const line = [file, ...args].join(" ");
     if (line === "git push origin main") state.pushEnv.push(env);
     const failed = state.fail[line];
-    if (failed && (line === "git merge --ff-only origin/main" || line === "git merge --no-edit origin/main")) {
+    const lockFile = join(cwd, ".git", "index.lock");
+    const merge = line === "git merge --ff-only origin/main" || line === "git merge --no-edit origin/main";
+    // git cannot take the lock of the index, so the merge does not start.
+    if ((merge || line === "git merge --abort" || line.startsWith(`${RESTORE} `)) && existsSync(lockFile)) {
+      return { exitCode: 128, output: `fatal: Unable to create '${lockFile}': File exists.\n` };
+    }
+    if (failed && merge) {
       for (const f of state.failWrites) {
         await mkdir(dirname(join(cwd, f)), { recursive: true });
         await writeFile(join(cwd, f), "from origin/main\n");
       }
       if (state.failHead) state.head = state.failHead;
       state.changed = [...state.changed, ...state.failChanges.filter((f) => !state.changed.includes(f))];
+      if (state.failLock && failed.killed) {
+        await mkdir(join(cwd, ".git"), { recursive: true });
+        await writeFile(join(cwd, ".git", "index.lock"), "");
+      }
     }
     if (failed) return failed;
     if (line === "git rev-parse --abbrev-ref HEAD") return out(`${state.branch}\n`);
@@ -266,14 +282,14 @@ export async function tempCheckout(): Promise<string> {
 
 // The ops tools of an ops run of the action of the supervisor of WT, on a fake client and a fake exec, with a clock that sleep moves.
 // retryMs: the wait between two tries of a command of the cleanup.
-// The last argument: the /proc of the scan for git processes, the pid of the supervisor, and the checkout (cwd), a new
-// temp directory when none.
+// The last argument: the /proc of the scan for git processes, the pid of the supervisor, the checkout (cwd), a new
+// temp directory when none, and the wait between two scans of /proc.
 export async function opsSetup(
   action: OpsAction,
   over: Partial<ExecState> = {},
   context: Partial<OpsToolContext> = {},
   retryMs = 0,
-  { cwd: checkout, ...opsOver }: { proc?: string; self?: number; cwd?: string } = {},
+  { cwd: checkout, ...opsOver }: { proc?: string; self?: number; cwd?: string; sleep?: (ms: number) => Promise<void> } = {},
 ) {
   const { fake, client, lease, drain } = fakeClient();
   const exec = fakeExec(over);

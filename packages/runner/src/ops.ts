@@ -7,8 +7,10 @@ import { envValue } from "./dotenv.ts";
 import { MAKE_STATE } from "./run-env.ts";
 
 // The result of a command: its exit code, and its stdout and stderr in the order that they came. stdout and stderr:
-// each stream on its own, for a caller that parses stdout. A fake exec can give only output.
-export type ExecResult = { exitCode: number; output: string; stdout?: string; stderr?: string };
+// each stream on its own, for a caller that parses stdout. A fake exec can give only output. killed: after a timeout,
+// true when the command still ran at the SIGKILL of the timeout, false when it exited on the SIGTERM. pid: after a
+// timeout, the pid of the command. None with no timeout.
+export type ExecResult = { exitCode: number; output: string; stdout?: string; stderr?: string; killed?: boolean; pid?: number };
 // timeout: the most milliseconds that the command runs. After it, the command is killed and the result is not 0.
 // An abort of the signal kills the process group of the command, and the result settles at once. whole: the result
 // keeps all of the output, for a caller that parses it. Without it, the result can keep only the end of the output.
@@ -202,6 +204,19 @@ export type CheckoutFacts = GitFacts & { indexLock: IndexLock };
 // The read of the path of the lock. A relative path is relative to the cwd of git, the checkout.
 export const INDEX_LOCK_READ = ["rev-parse", "--git-path", "index.lock"];
 
+// The exit code of a step that timed out: spawnExec gives it after the SIGTERM of the timeout, or after its SIGKILL.
+export const TIMEOUT_EXIT = 124;
+
+// The wait between two scans of /proc, while the git of a merge step that got SIGKILL still runs. The scans stop
+// after KILL_GRACE_MS.
+export const LOCK_SCAN_MS = 100;
+
+// The removal of the index lock after a merge step that timed out (ADR 0017, docs/supervisor.md). reason: the
+// condition that kept the lock. lock: the state of the lock after the merge step. error: the error of the removal.
+export type LockCleanup =
+  | { removed: true }
+  | { removed: false; reason: "existed" | "not-killed" | "held" | "unknown" | "rm-failed"; lock: IndexLock; error?: string };
+
 export type ExecuteResult = {
   exitCode: number;
   outputTail: string;
@@ -248,6 +263,9 @@ export type ExecuteResult = {
   // pull and release: the tracked files that keep changes of the failed merge after the restore. Null when git cannot
   // read the changed files after the merge. None when no restore ran, as for restoredFiles.
   changesLeft?: string[] | null;
+  // pull and release: the removal of the index lock after a merge step that timed out. None when the merge step did
+  // not time out, or no lock exists after it.
+  lockCleanup?: LockCleanup;
   // pull and release: the watchers that the supervisor paused for the merge step, and that docker compose unpause
   // did not start again. None when each one runs again.
   stillPaused?: string[];
@@ -315,6 +333,7 @@ export function createOps({
   log = console.error,
   proc = "/proc",
   self = process.pid,
+  sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
 }: {
   exec: Exec;
   cwd: string;
@@ -324,6 +343,8 @@ export function createOps({
   // The /proc of the scan for the git processes of the checkout, and the pid of the supervisor, which the scan skips.
   proc?: string;
   self?: number;
+  // The wait between two scans of /proc for the git of a merge step that got SIGKILL (LOCK_SCAN_MS).
+  sleep?: (ms: number) => Promise<void>;
 }) {
   const options = { cwd, env: opsEnv(env) };
   const run = (file: string, ...args: string[]) => exec(file, args, options);
@@ -362,21 +383,36 @@ export function createOps({
   // reads, so that they do not count in it.
   async function pullCheckout(): Promise<CheckoutFacts> {
     const facts = await checkout();
-    const path = await git(...INDEX_LOCK_READ).then((p) => (isAbsolute(p) ? p : join(cwd, p)), (err: Error) => err);
+    const path = await lockPath().catch((err: Error) => err);
     return { ...facts, indexLock: path instanceof Error ? { state: "unknown", error: path.message } : await indexLock(path) };
   }
 
-  // The state of the lock at path. Throws when the supervisor cannot read whether the lock exists. ENOTDIR: a
-  // directory of the path is a file, so the lock cannot exist.
-  async function indexLock(path: string): Promise<IndexLock> {
-    const exists = await lstat(path).then(
+  // The absolute path of the lock. Throws when git cannot give it.
+  async function lockPath(): Promise<string> {
+    const path = await git(...INDEX_LOCK_READ);
+    return isAbsolute(path) ? path : join(cwd, path);
+  }
+
+  // True when the lock at path exists. Throws when the supervisor cannot read whether it exists. ENOTDIR: a directory
+  // of the path is a file, so the lock cannot exist.
+  async function lockExists(path: string): Promise<boolean> {
+    return lstat(path).then(
       () => true,
       (err: NodeJS.ErrnoException) => {
         if (err.code === "ENOENT" || err.code === "ENOTDIR") return false;
         throw new Error(`cannot read ${path}: ${err.message}`);
       },
     );
-    if (!exists) return { state: "none" };
+  }
+
+  // The state of the lock at path. Throws when the supervisor cannot read whether the lock exists.
+  async function indexLock(path: string): Promise<IndexLock> {
+    if (!(await lockExists(path))) return { state: "none" };
+    return lockHolders();
+  }
+
+  // The state of a lock that exists, from the scan of /proc: stale, held, or unknown when /proc cannot be read.
+  async function lockHolders(): Promise<IndexLock> {
     try {
       const pids = await gitPids();
       return pids.length ? { state: "held", pids } : { state: "stale" };
@@ -507,6 +543,11 @@ export function createOps({
     let stillPaused: string[] = [];
     // True when the timer of PAUSE_TIMER_MS unpaused the watchers before the merge step and its cleanup ended.
     let unpausedEarly = false;
+    // Whether the index lock existed just before the merge step, or the error when the supervisor cannot read it.
+    let lockBefore: { exists: boolean } | { error: string } = { error: "the merge step did not run" };
+    // The removal of the index lock after a merge step that timed out. None when it did not time out, or no lock exists:
+    // also a lock that goes before its removal.
+    let lockCleanup: LockCleanup | undefined;
     const steps = async (list: readonly Step[]): Promise<ExecResult & { step: string | null }> => {
       for (const [file, ...args] of list) {
         const step = [file, ...args].join(" ");
@@ -530,6 +571,10 @@ export function createOps({
         if (merging) {
           added = await addedPaths();
           touched = await touchedPaths();
+          lockBefore = await lockPath().then(lockExists).then(
+            (exists) => ({ exists }),
+            (err: Error) => ({ error: err.message }),
+          );
         }
         let result: ExecResult;
         try {
@@ -537,6 +582,9 @@ export function createOps({
           output += `$ ${step}\n${result.output}`;
           if (merging) {
             merged = result.exitCode === 0;
+            // A git that got SIGKILL leaves the index lock, and git merge --abort and git restore fail on it. So
+            // the removal of the lock of the merge step comes first in the cleanup, whether HEAD moved or not.
+            if (result.exitCode === TIMEOUT_EXIT) lockCleanup = await cleanLock(result.killed === true, result.pid);
             // A merge of origin/main into local commits that fails or times out can leave a merge in progress. The
             // supervisor aborts it: HEAD and the work tree go back to where they were (ADR 0035).
             if (step === MERGE_STEP && !merged && mergeOfRun) stopped = await abortMerge();
@@ -566,7 +614,7 @@ export function createOps({
     let end = await steps(pulls ? actionSteps(action, ahead) : OPS_COMMANDS[action]);
     const { changedFiles: mergeFiles, ...facts } = {
       ...(await pulled()),
-      ...(pulls ? { localCommits: ahead, ...stopped, ...cleaned, ...restored } : {}),
+      ...(pulls ? { localCommits: ahead, ...(lockCleanup ? { lockCleanup } : {}), ...stopped, ...cleaned, ...restored } : {}),
       ...(stillPaused.length ? { stillPaused, unpauseCommand: `docker ${(await compose("unpause", ...stillPaused)).join(" ")}` } : {}),
       ...(unpausedEarly ? { unpausedEarly: true as const } : {}),
       ...(mergeNotRun ? { mergeNotRun } : {}),
@@ -585,6 +633,53 @@ export function createOps({
       // The files of a release are the files since prevSha, not the files of the merge.
       ...(action === "release" ? { ...facts, ...release, prevSha, followUp } : { ...facts, ...(mergeFiles ? { changedFiles: mergeFiles } : {}) }),
     };
+
+    // After a merge step that timed out: removes the index lock when the git of the merge step left it. That is so
+    // when the lock did not exist before the merge step, the git of the merge step got the SIGKILL of the timeout
+    // (killed), and the scan of /proc finds no git process in the checkout. A git that exits on SIGTERM removes its
+    // own lock, so a lock after it is of another git, for example a git on the host. Each other lock stays, and the
+    // output says why. None when no lock exists, also when the lock goes before its removal. pid: the pid of the git of
+    // the merge step.
+    async function cleanLock(killed: boolean, pid: number | undefined): Promise<LockCleanup | undefined> {
+      const keep = (reason: Exclude<LockCleanup, { removed: true }>["reason"], lock: IndexLock, why: string): LockCleanup => {
+        output += `The supervisor did not remove the index lock: ${why}.\n`;
+        return { removed: false, reason, lock };
+      };
+      const path = await lockPath().catch((err: Error) => err);
+      if (path instanceof Error) return keep("unknown", { state: "unknown", error: path.message }, path.message);
+      const exists = await lockExists(path).catch((err: Error) => err);
+      if (exists instanceof Error) return keep("unknown", { state: "unknown", error: exists.message }, exists.message);
+      if (!exists) return undefined;
+      let lock = await lockHolders();
+      if ("error" in lockBefore) return keep("existed", lock, `the supervisor cannot read whether it existed before the merge step: ${lockBefore.error}`);
+      if (lockBefore.exists) return keep("existed", lock, "it existed before the merge step");
+      if (!killed) return keep("not-killed", lock, "the merge step exited on the SIGTERM of its timeout, and git then removes its own lock, so the lock is of another git");
+      // The result of the timeout comes at the SIGKILL, and the git of the merge step can still run, for example in
+      // state D on a slow disk. While it is the only git in the checkout, the scan runs again, for up to KILL_GRACE_MS.
+      // Only its pid counts: another git, also a child process of it, can hold the lock, and the lock then stays.
+      const mergeGit = (l: IndexLock) => pid !== undefined && l.state === "held" && l.pids.every((p) => p === pid);
+      for (let waited = 0; mergeGit(lock) && waited < KILL_GRACE_MS; waited += LOCK_SCAN_MS) {
+        await sleep(LOCK_SCAN_MS);
+        lock = await lockHolders();
+      }
+      if (lock.state === "held") return keep("held", lock, `git processes run in the checkout: pids ${lock.pids.join(", ")}`);
+      if (lock.state === "unknown") return keep("unknown", lock, lock.error);
+      // No force: a lock that goes before its removal, during the scans or just before it, is no removal of the
+      // supervisor. Then no lock exists after the merge step, as when the merge step left none.
+      try {
+        await rm(path);
+        output += `removed ${path}: the index lock that the merge step left when it timed out.\n`;
+        return { removed: true };
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+          output += `${path} went before its removal.\n`;
+          return undefined;
+        }
+        const error = (err as Error).message;
+        output += `cannot remove ${path}: ${error}\n`;
+        return { removed: false, reason: "rm-failed", lock, error };
+      }
+    }
 
     // With a merge in progress (MERGE_HEAD), reads the files with a conflict, then runs git merge --abort. Each
     // command goes in the output. No merge in progress: nothing to abort. When git cannot read the files, conflicts is
@@ -1191,11 +1286,21 @@ function signalTree(tree: Tree, sig: NodeJS.Signals): void {
 // With a signal, the command runs in its own session and process group. An abort sends SIGTERM to the group, and
 // the result settles at once with exit code 127 and the abort error. A child that keeps the pipes open does not keep
 // this process alive. spawnStreams with inSession keeps the command in the session of the caller: see there.
-export const spawnExec: Exec = (file, args, options) => spawnStreams(file, args, options).then(({ exitCode, output, stdout, stderr }) => ({ exitCode, output, stdout, stderr }));
+// After a timeout, killed is true when the command still ran KILL_GRACE_MS after the SIGTERM, and got SIGKILL, and pid
+// is the pid of the command. The result comes at the SIGKILL: the command can still run after it.
+export const spawnExec: Exec = (file, args, options) =>
+  spawnStreams(file, args, options).then(({ exitCode, output, stdout, stderr, timedOut, killed, pid }) => ({
+    exitCode,
+    output,
+    stdout,
+    stderr,
+    ...(timedOut ? { killed, ...(pid !== undefined ? { pid } : {}) } : {}),
+  }));
 
 // The result of spawnStreams: the result of spawnExec, with stdout and stderr always set, and timedOut when the
-// timeout killed the command. The line of a timeout or of an error is at the end of stderr too.
-export type StreamsResult = ExecResult & { stdout: string; stderr: string; timedOut: boolean };
+// timeout killed the command. killed: the command still ran at the SIGKILL of a kill, of the timeout or of an abort in
+// the session of the caller. The line of a timeout or of an error is at the end of stderr too.
+export type StreamsResult = ExecResult & { stdout: string; stderr: string; timedOut: boolean; killed: boolean };
 
 // The options of spawnStreams. killGrace: the milliseconds from the SIGTERM to the SIGKILL, KILL_GRACE_MS by default.
 // inSession: with a signal, the command stays in the session and the process group of the caller, so that a SIGKILL of
@@ -1214,11 +1319,14 @@ export const spawnStreams = (
     let output = "";
     const streams = { stdout: "", stderr: "" };
     let timedOut = false;
+    let killed = false;
     const cut = (text: string) => (whole ? text : text.slice(-EXEC_OUTPUT_MAX));
     const keep = (name: keyof typeof streams) => (text: string) => {
       output = cut(output + text);
       streams[name] = cut(streams[name] + text);
     };
+    // The pid of the command. A signal that aborted before the call starts no command, and leaves no pid.
+    let pid: number | undefined;
     // A result with a last line on stderr: the line of a timeout or of an error.
     const ended = (exitCode: number, line = ""): StreamsResult => ({
       exitCode,
@@ -1226,12 +1334,15 @@ export const spawnStreams = (
       stdout: streams.stdout,
       stderr: `${streams.stderr}${line}`,
       timedOut,
+      killed,
+      ...(pid !== undefined ? { pid } : {}),
     });
     const abortLine = "The operation was aborted\n";
     if (inSession && signal?.aborted) return resolve(ended(127, abortLine));
     // True after an abort of the signal in the session of the caller.
     let aborted = false;
     const child = spawn(file, args, { cwd, env, detached: signal !== undefined && !inSession, stdio: ["ignore", "pipe", "pipe"] });
+    pid = child.pid;
     // The child processes of the command that get the signals of the timeout. The command gets them from
     // child.kill: after the command exits, child.kill sends nothing, also when its pid is reused.
     const tree: Tree = new Map();
@@ -1255,7 +1366,9 @@ export const spawnStreams = (
     const kill = () => {
       signalAll("SIGTERM");
       setTimeout(() => {
-        // signalAll reads the tree again: a process that started after the SIGTERM gets SIGKILL too.
+        // signalAll reads the tree again: a process that started after the SIGTERM gets SIGKILL too. killed: the
+        // command did not exit on the SIGTERM. A child process that did not exit does not count.
+        killed = running();
         signalAll("SIGKILL");
         killResult();
       }, killGrace);
