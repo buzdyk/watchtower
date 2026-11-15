@@ -219,12 +219,18 @@ describe("createDiskJob", () => {
     const port = { minFree: 10, check: vi.fn(() => check.promise) };
     const report = vi.fn(async () => {});
     const client = { disk: { report } } as unknown as TeamClient;
-    const job = createDiskJob({ client, port, diskReportMs: 60_000, leaseGone: () => gone, now: Date.now, log: () => {} });
+    // Only the report reads leaseGone. A report while gone is true counts.
+    let reportsInLapse = 0;
+    const leaseGone = vi.fn(() => gone);
+    report.mockImplementation(async () => {
+      if (gone) reportsInLapse++;
+    });
+    const job = createDiskJob({ client, port, diskReportMs: 60_000, leaseGone, now: Date.now, log: () => {} });
     const held = job.held();
     gone = true;
     check.resolve(disks(50));
     expect(await held).toBe(false);
-    await new Promise((r) => setTimeout(r, 0));
+    await vi.waitFor(() => expect(leaseGone).toHaveBeenCalled());
     expect(report).not.toHaveBeenCalled();
     // The state did not change, and diskReportMs did not pass: the next check reports as after a failed report.
     gone = false;
@@ -232,6 +238,7 @@ describe("createDiskJob", () => {
     await job.held();
     await job.stop();
     expect(report).toHaveBeenCalledTimes(1);
+    expect(reportsInLapse).toBe(0);
   });
 
   it("stop() waits for the report in flight", async () => {
