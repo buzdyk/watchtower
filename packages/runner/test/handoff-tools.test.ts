@@ -54,6 +54,25 @@ function setup({
 }
 
 describe("handoff tools", () => {
+  // The api opens and closes a round only for a handoff run, so only a handoff run sees the reviewer tools.
+  it("give open_review, post_finding, resolve_finding and close_review only to a handoff run, and get_review and answer_finding to each", () => {
+    const reviewer = ["open_review", "post_finding", "resolve_finding", "close_review"];
+    const each = ["get_review", "answer_finding"];
+    expect(setup().names).toEqual(expect.arrayContaining([...reviewer, ...each]));
+    const others = {
+      dev: setup({ handoff: false }),
+      scoping: setup({ handoff: false, kind: "scoping" }),
+      merge: setup({ merge: true }),
+      answer: setup({ answer: true }),
+      "handoff with merge": setup({ merge: true, kind: "handoff" }),
+      "handoff with answer": setup({ answer: true, kind: "handoff" }),
+    };
+    for (const [kind, { names }] of Object.entries(others)) {
+      expect(names.filter((n) => reviewer.includes(n)), kind).toEqual([]);
+      expect(names, kind).toEqual(expect.arrayContaining(each));
+    }
+  });
+
   it("are only in a handoff toolset, which has no open_pr and its own hand_back", () => {
     const tools = ["push_branch", "update_pr", "upload_proof"];
     expect(setup().names).toEqual(

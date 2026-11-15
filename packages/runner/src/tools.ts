@@ -360,26 +360,6 @@ export function createToolset({
         }),
     ),
     tool(
-      "open_review",
-      "Open a review round on a PR at a pinned head sha. You are the reviewer.",
-      reviewShape,
-      (args) =>
-        call(CreateReview, { ...args, reviewerRunId: runId }, async (input) => {
-          const review = await client.reviews.create(input);
-          return { reviewId: review.id };
-        }),
-    ),
-    tool(
-      "post_finding",
-      "Add a finding to a review round.",
-      { reviewId: Id, ...CreateFinding.shape },
-      ({ reviewId, ...args }) =>
-        call(CreateFinding, args, async (input) => {
-          const finding = await client.reviews.addFinding(reviewId, input);
-          return { findingId: finding.id, label: finding.label };
-        }),
-    ),
-    tool(
       "get_review",
       "Get a review round: its findings with their status, answers and verdicts, and coversSha, the PR head that the closed round covers.",
       { reviewId: Id },
@@ -395,28 +375,54 @@ export function createToolset({
           return { findingId: finding.id, status: finding.status };
         }),
     ),
-    // The API takes a verdict and a close only from the reviewer run of the round.
-    tool(
-      "resolve_finding",
-      "Give your verdict on the answer of a finding in your review round: accepted, or disputed with the reason. A disputed finding is open again and needs a new answer.",
-      { findingId: Id, ...verdictShape },
-      ({ findingId, ...args }) =>
-        call(CreateFindingVerdict, { ...args, authorRunId: runId }, async (input) => {
-          const finding = await client.findings.verdict(findingId, input);
-          return { findingId: finding.id, status: finding.status };
-        }),
-    ),
-    tool(
-      "close_review",
-      "Close your review round at the full sha of the PR head that it covers. Each blocking finding must be accepted, and each non-blocking finding answered or accepted. A new finding, answer or verdict opens the round again.",
-      { reviewId: Id, ...closeShape },
-      ({ reviewId, ...args }) =>
-        call(CloseReview, { ...args, authorRunId: runId }, async (input) => {
-          const review = await client.reviews.close(reviewId, input);
-          return { reviewId: review.id, coversSha: review.coversSha };
-        }),
-    ),
   );
+  // Only a handoff run reviews: the api opens and closes a round only for a handoff run, and the model of another run
+  // does not see the reviewer tools. A merge and an answer run are not handoff runs.
+  if (kind === "handoff" && !handoff?.merge && !handoff?.answer) {
+    tools.push(
+      tool(
+        "open_review",
+        "Open a review round on a PR at a pinned head sha. You are the reviewer.",
+        reviewShape,
+        (args) =>
+          call(CreateReview, { ...args, reviewerRunId: runId }, async (input) => {
+            const review = await client.reviews.create(input);
+            return { reviewId: review.id };
+          }),
+      ),
+      tool(
+        "post_finding",
+        "Add a finding to a review round.",
+        { reviewId: Id, ...CreateFinding.shape },
+        ({ reviewId, ...args }) =>
+          call(CreateFinding, args, async (input) => {
+            const finding = await client.reviews.addFinding(reviewId, input);
+            return { findingId: finding.id, label: finding.label };
+          }),
+      ),
+      // The API takes a verdict and a close only from the reviewer run of the round.
+      tool(
+        "resolve_finding",
+        "Give your verdict on the answer of a finding in your review round: accepted, or disputed with the reason. A disputed finding is open again and needs a new answer.",
+        { findingId: Id, ...verdictShape },
+        ({ findingId, ...args }) =>
+          call(CreateFindingVerdict, { ...args, authorRunId: runId }, async (input) => {
+            const finding = await client.findings.verdict(findingId, input);
+            return { findingId: finding.id, status: finding.status };
+          }),
+      ),
+      tool(
+        "close_review",
+        "Close your review round at the full sha of the PR head that it covers. Each blocking finding must be accepted, and each non-blocking finding answered or accepted. A new finding, answer or verdict opens the round again.",
+        { reviewId: Id, ...closeShape },
+        ({ reviewId, ...args }) =>
+          call(CloseReview, { ...args, authorRunId: runId }, async (input) => {
+            const review = await client.reviews.close(reviewId, input);
+            return { reviewId: review.id, coversSha: review.coversSha };
+          }),
+      ),
+    );
+  }
 
   // A merge and an answer run write no document (ADR 0028).
   const documents = !handoff?.merge && !handoff?.answer;

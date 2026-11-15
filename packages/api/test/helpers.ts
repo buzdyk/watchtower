@@ -1,10 +1,11 @@
 import { PGlite } from "@electric-sql/pglite";
-import type { Logger } from "drizzle-orm";
+import { eq, type Logger } from "drizzle-orm";
 import { afterEach, beforeAll } from "vitest";
 import { createClient, type Client, type Run, type UpsertIssue } from "@watchtower/contract";
 import { createApp } from "../src/app.ts";
 import { ChangeFeed, CHANGES_CHANNEL, type Listen } from "../src/changes.ts";
-import { migrationsFolder } from "../src/db/index.ts";
+import { migrationsFolder, type Store } from "../src/db/index.ts";
+import { runs } from "../src/db/schema.ts";
 import { migrate } from "../src/db/migrate.ts";
 import { pgliteDb } from "./pglite.ts";
 
@@ -146,6 +147,13 @@ export const decisionInput = (runId: string) => ({
   pick: "a",
   reason: "The store is small.",
 });
+
+// Makes the run a handoff run: only a handoff run opens and closes a review round. No route starts a handoff run
+// with an agent in a test, so the test writes the kind to the store.
+export async function asHandoff<T extends { id: string }>(db: Store, run: T): Promise<T> {
+  await db.update(runs).set({ kind: "handoff" }).where(eq(runs.id, run.id));
+  return run;
+}
 
 export const reviewInput = (reviewerRunId: string) => ({
   repo: "buzdyk/rental-ledger",

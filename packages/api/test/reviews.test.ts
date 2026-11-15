@@ -1,15 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
-import { asc, max } from "drizzle-orm";
-import { findingAnswers, runs, wakeups } from "../src/db/schema.ts";
+import { asc, eq, max } from "drizzle-orm";
+import { findingAnswers, reviews, runs, wakeups } from "../src/db/schema.ts";
 import { agentRun, answerInput, findingInput, reviewInput, setup } from "./helpers.ts";
 
 afterEach(() => {
   vi.useRealTimers();
 });
 
-// The author opened the PR in its run and ended. The reviewer is a run of kind review in the same watch.
-// No route starts a review run yet, so the test writes it to the store.
+// The author opened the PR in its run and ended. The reviewer is a run of kind handoff in the same watch.
+// No route starts a handoff run with an agent in a test, so the test writes it to the store.
 async function withReview() {
   const ctx = await setup();
   const author = await ctx.client.runs.update((await agentRun(ctx.client)).id, { status: "done" });
@@ -17,7 +17,7 @@ async function withReview() {
   const at = new Date().toISOString();
   const [reviewer] = await ctx.db
     .insert(runs)
-    .values({ id: randomUUID(), watchId: author.watchId, issue: author.issue, kind: "review", status: "running", createdAt: at, updatedAt: at, statusAt: at })
+    .values({ id: randomUUID(), watchId: author.watchId, issue: author.issue, kind: "handoff", status: "running", createdAt: at, updatedAt: at, statusAt: at })
     .returning({ id: runs.id });
   if (!reviewer) throw new Error("no reviewer run");
   const review = (await ctx.call("POST", "/reviews", reviewInput(reviewer.id))).body;
@@ -43,6 +43,17 @@ describe("reviews", () => {
 
     const got = (await call("GET", `/reviews/${review.id}`)).body;
     expect(got.findings).toEqual([finding.body]);
+  });
+
+  it("returns 201 for a handoff reviewer run, and 403 with no row for a run of each other kind of a watch", async () => {
+    const { call, db, reviewer, author } = await withReview();
+    expect((await call("POST", "/reviews", { ...reviewInput(reviewer.id), pr: 8 })).status).toBe(201);
+    for (const kind of ["dev", "scoping", "merge", "answer", "review", null] as const) {
+      await db.update(runs).set({ kind }).where(eq(runs.id, author.id));
+      const res = await call("POST", "/reviews", { ...reviewInput(author.id), pr: 9 });
+      expect(res, String(kind)).toEqual({ status: 403, body: { error: "only a handoff run opens a review round" } });
+    }
+    expect(await db.select({ id: reviews.id }).from(reviews).where(eq(reviews.pr, 9))).toEqual([]);
   });
 
   it("returns 404 for an unknown reviewer run or review", async () => {
@@ -322,6 +333,15 @@ describe("verdicts and close", () => {
   it("returns 403 for a close by another run", async () => {
     const { call, review, author } = await withReview();
     expect((await call("POST", `/reviews/${review.id}/close`, { coversSha: sha, authorRunId: author.id })).status).toBe(403);
+    expect((await call("GET", `/reviews/${review.id}`)).body.coversSha).toBeNull();
+  });
+
+  // A round from before the check of the open has a reviewer run of another kind.
+  it("returns 403 for a close by the reviewer run of an old round that is not a handoff run", async () => {
+    const { call, db, review, reviewer } = await withReview();
+    await db.update(runs).set({ kind: "review" }).where(eq(runs.id, reviewer.id));
+    const res = await call("POST", `/reviews/${review.id}/close`, { coversSha: sha, authorRunId: reviewer.id });
+    expect(res).toEqual({ status: 403, body: { error: "only a handoff run closes a review round" } });
     expect((await call("GET", `/reviews/${review.id}`)).body.coversSha).toBeNull();
   });
 

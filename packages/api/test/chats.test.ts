@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import type { Client } from "@watchtower/contract";
 import { questions, wakeups } from "../src/db/schema.ts";
-import { decisionInput, findingInput, questionInput, reviewInput, setup } from "./helpers.ts";
+import { asHandoff, decisionInput, findingInput, questionInput, reviewInput, setup } from "./helpers.ts";
 
 // A chat is its own entity, not a watch (ADR 0038). More than one chat can be open (ADR 0019).
 
@@ -311,7 +311,7 @@ describe("Close and Open", () => {
 
 describe("a chat run makes no question, decision, ask, check or review", () => {
   it("gives 400 on runId for each", async () => {
-    const { call, client } = await setup();
+    const { call, client, db } = await setup();
     const { run } = await chatWithAgent(client);
     const refusals: [string, unknown, string][] = [
       ["/questions", questionInput(run.id), "a chat run makes no question"],
@@ -325,7 +325,7 @@ describe("a chat run makes no question, decision, ask, check or review", () => {
     }
     // A review of a watch run takes no finding answer from a chat run.
     const { run: author } = await client.watches.create({ issue: "WT-1" });
-    const review = await client.reviews.create(reviewInput(author.id));
+    const review = await client.reviews.create(reviewInput((await asHandoff(db, author)).id));
     const finding = await client.reviews.addFinding(review.id, { ...findingInput("B1"), severity: "blocking" });
     const answer = await call("POST", `/findings/${finding.id}/answers`, { triage: "answer", body: "Fine.", authorRunId: run.id });
     expect(answer.status).toBe(400);
@@ -355,7 +355,7 @@ describe("a chat starts watches", () => {
   });
 
   it("Fix here is not available on a chat extraction: 409", async () => {
-    const { call, client } = await setup();
+    const { call, client, db } = await setup();
     const { run } = await chatWithAgent(client);
     const recorded = await client.extractions.record({ runId: run.id, ...extraction });
     expect(await call("POST", `/extractions/${recorded.id}/fix-here`)).toEqual({
