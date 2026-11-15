@@ -14,6 +14,8 @@ const CASES: [string, string[], string | null][] = [
   ["KEY=x and a space is x", ["KEY=x "], "x"],
   ['KEY="x" and a CR is x', ['KEY="x"\r'], "x"],
   ["KEY=x # c and a CR is x", ["KEY=x # c\r"], "x"],
+  ['KEY="x", a CR and # c is x', ['KEY="x"\r# c'], "x"],
+  ["KEY=x # c, a CR and OTHER=1 is x", ["KEY=x # c\rOTHER=1"], "x"],
   ["KEY=x # c is x", ["KEY=x # c"], "x"],
   ['KEY="x" # c is x', ['KEY="x" # c'], "x"],
   ["KEY='x' # c is x", ["KEY='x' # c"], "x"],

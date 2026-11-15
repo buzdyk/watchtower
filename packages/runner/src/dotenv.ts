@@ -14,7 +14,7 @@ export function envValue(text: string, key: string): string | null {
     .at(-1);
   if (line === undefined) return null;
   let value = line.replace(/\s+$/, "");
-  if (!/^["']/.test(value)) value = value.replace(/ #.*/, "");
-  value = value.replace(/\s+$/, "").replace(/^"([^"]*)".*|^'([^']*)'.*/, (_, d, s) => d ?? s);
+  if (!/^["']/.test(value)) value = value.replace(/ #.*/s, "");
+  value = value.replace(/\s+$/, "").replace(/^"([^"]*)".*|^'([^']*)'.*/s, (_, d, s) => d ?? s);
   return value.trim() || null;
 }
