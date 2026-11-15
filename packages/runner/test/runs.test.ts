@@ -3700,14 +3700,26 @@ describe("handoff runs that the runner queues", () => {
     expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
-  // The client throws UnreadableRunError and UnreadableBodyError only on a 2xx: the api stored the done (WT-840).
+  // The client throws UnreadableRunError and UnreadableBodyError only on a 2xx: the api stored the done (WT-840). A run
+  // that does not parse is, for example, a run with a field value that a newer release of the api added.
+  const unparsable = (over: Partial<Run> = {}) => ({ ...run({ kind: "dev", status: "done", prUrl, ...over }), chatBefore: { status: "parked", error: null } });
+  const unreadableRun = (raw: { id: string }) => new UnreadableRunError(raw.id, raw, Run.safeParse(raw).error!);
+  // The watch as the real client reads it when runs do not parse: each such run is in unreadable, not in watch.runs.
+  const readWith = (fake: ReturnType<typeof setup>["fake"], runs: Run[], unreadable: UnreadableRunError[]) =>
+    fake.watches.getReadable.mockImplementation(async (id: string) => ({
+      watch: watchWithRuns({ id, prUrl, prOpenedAt: at, runs }),
+      unreadable,
+    }));
+
   it.each([
-    ["UnreadableRunError", () => new UnreadableRunError("run1", { ...run({ status: "done" }), kind: "deploy" }, Run.safeParse({ kind: "deploy" }).error!)],
+    ["UnreadableRunError", () => unreadableRun(unparsable())],
     ["UnreadableBodyError", () => new UnreadableBodyError(200, new SyntaxError("Unterminated string in JSON at position 25"))],
   ])("queue a handoff run when the done of the dev run throws %s: the api stored the done (WT-840)", async (name, unreadable) => {
     const lines: string[] = [];
     const { fake, runner, runUpdates } = setup({ queue: [run({ kind: "dev" })], log: (l) => lines.push(l) });
-    afterDev(fake);
+    // The done run does not parse in the reply of the write, so it does not parse in the watch either.
+    if (name === "UnreadableRunError") readWith(fake, [], [unreadable() as UnreadableRunError]);
+    else afterDev(fake);
     fake.runs.update.mockImplementation(async (id: string, input: unknown) => {
       if ((input as { status?: string }).status === "done") throw unreadable();
       return run({ id });
@@ -3719,8 +3731,44 @@ describe("handoff runs that the runner queues", () => {
     expect(queued(fake)).toEqual([[{ watchId: "w1", kind: "handoff" }]]);
     const ends = lines.filter((l) => l.startsWith("end run run1"));
     expect(ends).toHaveLength(1);
+    expect(ends[0]).not.toContain("\n");
     expect(ends[0]).toContain("the api stored the end, and the reply is not readable");
-    expect(ends[0]).toContain(name === "UnreadableRunError" ? "The run run1 does not parse" : "The API answered 200");
+    expect(ends[0]).toContain(name === "UnreadableRunError" ? "The run run1 does not parse: chatBefore.status: Invalid option" : "The API answered 200");
+  });
+
+  it("queue no handoff run when another run of the watch does not parse, and log one line (WT-840)", async () => {
+    const lines: string[] = [];
+    const { fake, runner } = setup({ queue: [run({ kind: "dev" })], log: (l) => lines.push(l) });
+    // run1 is done with the PR. run5 can be a handoff run of the PR: the runner does not know.
+    readWith(fake, [run({ kind: "dev", status: "done", prUrl })], [unreadableRun(unparsable({ id: "run5", kind: "handoff", createdAt: later, updatedAt: later }))]);
+    await runner.claim();
+    await runner.idle();
+    expect(fake.runs.create).not.toHaveBeenCalled();
+    expect(lines.filter((l) => l.startsWith("queue a handoff after run run1"))).toEqual([
+      "queue a handoff after run run1: no handoff: The run run5 does not parse: chatBefore.status: Invalid option: expected one of \"done\"|\"failed\"|\"waiting\"",
+    ]);
+  });
+
+  it("queue no handoff run when the done dev run does not parse and the turn gave no PR, and log one line (WT-840)", async () => {
+    const lines: string[] = [];
+    // The turn saves a document, opens no PR and ends done. The PR of the watch can be of an earlier dev run.
+    const { fake, runner, github } = setup({
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("save_issue_document", { title: "WT-12 plan", content: "# Plan" });
+        yield result();
+      },
+      queue: [run({ kind: "dev" })],
+      log: (l) => lines.push(l),
+    });
+    github.ahead.mockResolvedValue(0);
+    readWith(fake, [], [unreadableRun(unparsable({ prUrl: null }))]);
+    await runner.claim();
+    await runner.idle();
+    expect(fake.runs.create).not.toHaveBeenCalled();
+    expect(lines.filter((l) => l.startsWith("queue a handoff after run run1"))).toEqual([
+      "queue a handoff after run run1: no handoff: the run does not parse, and the turn gave no PR",
+    ]);
   });
 
   it("queue no handoff run when the done of the dev run gets the 409 of a user stop: the run ends failed", async () => {

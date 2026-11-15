@@ -736,6 +736,11 @@ export function fakeClient() {
     },
     watches: {
       get: vi.fn(async (id: string): Promise<WatchWithRuns> => watchWithRuns({ id })),
+      // The watch of get, with each run readable. A test gives the unreadable runs with its own implementation.
+      getReadable: vi.fn(async (id: string): Promise<{ watch: WatchWithRuns; unreadable: UnreadableRunError[] }> => ({
+        watch: await fake.watches.get(id),
+        unreadable: [],
+      })),
       list: vi.fn(async (_params?: { issue?: string; issues?: string[] }): Promise<Watch[]> => []),
       // A new watch on the issue, with its first run queued.
       create: vi.fn(async (input: { issue?: string | null; kind?: string; startedBy?: string }) => ({
