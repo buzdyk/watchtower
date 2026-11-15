@@ -3585,14 +3585,14 @@ describe("handoff runs that the runner queues", () => {
   // The queue table of WT-715: a handoff run of the PR in each state, after a dev run and after a merge run. Each row
   // lists the handoff run before the merge run, so a done one reviewed an older head.
   it.each([
-    ["no handoff run", null, true, true],
-    ["a queued handoff run", { status: "queued" }, false, false],
-    ["a running handoff run", { status: "running" }, false, false],
-    ["a waiting handoff run", { status: "waiting" }, false, false],
-    ["a handoff run that ended done before the merge run", { status: "done" }, false, true],
-    ["a handoff run that failed before the merge run", { status: "failed" }, true, true],
-    ["a handoff run that handed back, and no later dev run ended done", { status: "done", handedBack: true }, true, false],
-  ] as const)("queue table (WT-715): with %s, queue after a dev run %s, after a merge run %s", async (_what, handoff, afterDevRun, afterMergeRun) => {
+    ["no handoff run", true, true, null],
+    ["a queued handoff run", false, false, { status: "queued" }],
+    ["a running handoff run", false, false, { status: "running" }],
+    ["a waiting handoff run", false, false, { status: "waiting" }],
+    ["a handoff run that ended done before the merge run", false, true, { status: "done" }],
+    ["a handoff run that failed before the merge run", true, true, { status: "failed" }],
+    ["a handoff run that handed back, and no later dev run ended done", true, false, { status: "done", handedBack: true }],
+  ] as const)("queue table (WT-715): with %s, queue after a dev run %s, after a merge run %s", async (_what, afterDevRun, afterMergeRun, handoff) => {
     const handoffs = handoff ? [run({ id: "run2", kind: "handoff", createdAt: later, updatedAt: later, ...handoff })] : [];
     for (const [ended, queues] of [["dev", afterDevRun], ["merge", afterMergeRun]] as const) {
       const ran = ended === "dev" ? run({ kind: "dev" }) : mergeRun({ id: "run3" });
