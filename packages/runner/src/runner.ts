@@ -248,8 +248,7 @@ export function createRunner({
   let streamed = false;
   // The acks of the delivered wakeups at the first stop(). A later stop() awaits them.
   let stopAcks: Promise<void> | undefined;
-  // The bounded wait for the background jobs from the first stop(). A later stop() awaits it, so both end by the
-  // same deadline and the line of the jobs that still run logs once.
+  // The bounded wait for the background jobs, from the first stop(). A later stop() awaits it.
   let stopJobs: Promise<void> | undefined;
   // Starts a tick of serve at once. serve sets it.
   let wakeServe: () => void = () => {};
