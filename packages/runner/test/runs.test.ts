@@ -59,7 +59,7 @@ import {
 } from "./fakes.ts";
 
 // The first message of a handoff run that starts with no Jev: the blocks of the safe shape (ADR 0031).
-const SAFE_PROMPT = handoffPrompt(9, { proof: "shots", review: "full" });
+const SAFE_PROMPT = handoffPrompt(9, { proof: "shots", review: "full", maxRounds: 2 });
 
 // A dev run ends done only with a PR, so it opens one. A scoping run has no open_pr.
 const done: Script = async function* ({ tools, call }) {
@@ -5094,7 +5094,7 @@ describe("handoff runs", () => {
     expect(github.ownCommits).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", from: covers, to: fix, base: "main" });
     const range = { from: covers, to: fix, commits: [fix], files: null };
     expect(runUpdates()[0]).toEqual(["run9", { handoffShape: expect.objectContaining({ proof: "shots", review: "full", range }), runner: RUNNER_ID }]);
-    expect(calls[0]!.prompt).toBe(handoffPrompt(9, { proof: "shots", review: "full", range }));
+    expect(calls[0]!.prompt).toBe(handoffPrompt(9, { proof: "shots", review: "full", range, maxRounds: 2 }));
     expect(calls[0]!.prompt).toContain(`The newest review round of the PR covers \`${covers}\`.`);
     expect(calls[0]!.prompt.indexOf("## The range of this review")).toBeLessThan(calls[0]!.prompt.indexOf("## 0. Merge the base"));
   });
@@ -5356,7 +5356,7 @@ describe("handoff runs", () => {
     withPr(fake);
     await runner.claim();
     await runner.idle();
-    expect(calls[0]!.prompt).toBe(handoffPrompt(9, { proof: "output", review: "light" }));
+    expect(calls[0]!.prompt).toBe(handoffPrompt(9, { proof: "output", review: "light", maxRounds: 2 }));
     expect(calls[0]!.prompt).toContain("`/proof-pr 9 output`");
     // A light review runs no /grill-pr agent, and the steps replace handoff-pr.
     expect(calls[0]!.options.skills).toEqual(handoffSkills(shape).map(pluginSkill));
@@ -5370,7 +5370,7 @@ describe("handoff runs", () => {
     withPr(fake);
     await runner.claim();
     await runner.idle();
-    expect(calls[0]!.prompt).toBe(handoffPrompt(9, { proof: "output", review: "skim" }));
+    expect(calls[0]!.prompt).toBe(handoffPrompt(9, { proof: "output", review: "skim", maxRounds: 2 }));
     expect(calls[0]!.options.skills).toEqual(["wt:proof-pr"]);
     const append = (calls[0]!.options.systemPrompt as { append: string }).append;
     expect(append).toContain("You, the main agent, hold the two seats, and start no subagent.");

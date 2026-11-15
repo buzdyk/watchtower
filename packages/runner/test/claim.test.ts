@@ -58,6 +58,7 @@ function claimOf({
   lease = { gone: false },
   identity = undefined as RunnerIdentity | undefined,
   github = fakeGitHub(),
+  maxHandoffRounds = 2,
 } = {}) {
   const client = {
     watches: { get: vi.fn(async () => watch) },
@@ -112,6 +113,7 @@ function claimOf({
     watchPr: async () => ({ url: "https://github.com/buzdyk/watchtower/pull/9", base: "main", createdAt: iso(T0) }) as never,
     mergeBaseError: () => null,
     handoffShape,
+    maxHandoffRounds: () => maxHandoffRounds,
     beat: () => () => {},
     startRun,
     now: () => clock.now,
@@ -699,8 +701,8 @@ describe("createClaim", () => {
   });
 
   describe("the shape of a handoff run (ADR 0031)", () => {
-    const claimRun = async (claimed: Run, watch = watchWithRuns(), pick?: PickShape) => {
-      const out = claimOf({ claims: [claimed], watch, ...(pick ? { pick } : {}) });
+    const claimRun = async (claimed: Run, watch = watchWithRuns(), pick?: PickShape, maxHandoffRounds = 2) => {
+      const out = claimOf({ claims: [claimed], watch, maxHandoffRounds, ...(pick ? { pick } : {}) });
       await out.claim.claim();
       await Promise.all(out.slots.claimTasks());
       await settled();
@@ -800,6 +802,35 @@ describe("createClaim", () => {
       expect(handoffShape).not.toHaveBeenCalled();
       expect(client.runs.update).not.toHaveBeenCalledWith(claimed.id, expect.objectContaining({ handoffShape: expect.anything() }));
       expect(startRun).toHaveBeenCalledWith(claimed, expect.objectContaining({ kind: "handoff", prompt: expect.stringContaining("proof output, review light") }), expect.any(Function));
+    });
+
+    // A stored shape with no round cap: the first message gets the cap of the current settings, and the stored shape
+    // keeps null. A shape from before WT-921 has no cap, and a run that goes back to the queue keeps it (WT-921 N2).
+    for (const cap of [0, 5]) {
+      it(`gives a stored shape with no round cap the maxHandoffRounds ${cap} of the settings, and logs it`, async () => {
+        const claimed = run({ kind: "handoff", handoffShape: { ...SHAPE, maxRounds: null } });
+        const { client, startRun, handoffShape, lines } = await claimRun(claimed, watchWithRuns(), undefined, cap);
+        expect(handoffShape).not.toHaveBeenCalled();
+        expect(client.runs.update).not.toHaveBeenCalledWith(claimed.id, expect.objectContaining({ handoffShape: expect.anything() }));
+        const [started, input] = startRun.mock.calls[0]! as unknown as [Run, { prompt: string }];
+        expect(started.handoffShape).toEqual({ ...SHAPE, maxRounds: null });
+        const flat = input.prompt.replace(/\s+/g, " ");
+        expect(flat).toContain(`proof output, review light, at most ${cap} review rounds after the first review.`);
+        expect(flat).toContain(`This run does at most ${cap} review rounds after the first review.`);
+        expect(flat).toContain(`When the run has done ${cap} rounds, fix no more.`);
+        // With the cap of 0, this sentence of step 2 applies: step 2 fixes no blocker.
+        expect(flat).toContain("When the round cap of step 3 is 0, step 2 fixes no blocking finding");
+        expect(input.prompt).toContain(fillBlock(BLOCKS.lightReview, 9, cap));
+        expect(lines).toContain(`run ${claimed.id}: the stored handoff shape has no round cap, so the cap comes from max_handoff_rounds of the settings: at most ${cap} review rounds`);
+      });
+    }
+
+    it("logs no cap line for a stored shape with a round cap, and keeps its cap", async () => {
+      const claimed = run({ kind: "handoff", handoffShape: { ...SHAPE, maxRounds: 3 } });
+      const { startRun, lines } = await claimRun(claimed, watchWithRuns(), undefined, 0);
+      const [, input] = startRun.mock.calls[0]! as unknown as [Run, { prompt: string }];
+      expect(input.prompt).toContain("at most 3 review rounds after the first review.");
+      expect(lines.some((line) => line.includes("has no round cap"))).toBe(false);
     });
 
     it("fails the run with an error that names the write when the write of the shape fails, and starts no turn", async () => {

@@ -1,8 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_TEAM_SETTINGS } from "@watchtower/contract";
 import { SEED_COMMIT } from "../../api/src/bundle-seed.ts";
-import { BLOCKS, fillBlock, handoffBlocks, handoffSkills, type Shape } from "../src/handoff/blocks.ts";
+import { BLOCKS, type CappedShape, fillBlock, handoffBlocks, handoffSkills } from "../src/handoff/blocks.ts";
 import { handoffPrompt, mergePrompt } from "../src/prompts.ts";
 
 // The instruction files are in the store (ADR 0034). The test reads them at the pinned commit of the seed: the
@@ -14,29 +13,29 @@ const RUNNER_TOOLS = atSeed("docs/agents/runner-tools.md");
 // The step headings of a markdown text, for example "## 0. Merge the base".
 const steps = (text: string) => text.match(/^## \d+\. .+$/gm) ?? [];
 
-const SHAPES: { shape: Shape; blocks: string[]; skills: string[] }[] = [
+const SHAPES: { shape: CappedShape; blocks: string[]; skills: string[] }[] = [
   {
-    shape: { proof: "shots", review: "full" },
+    shape: { proof: "shots", review: "full", maxRounds: 2 },
     blocks: [BLOCKS.mergeBase, BLOCKS.fullReview, BLOCKS.outstanding, BLOCKS.shotsProof, BLOCKS.close],
     skills: ["grill-pr", "proof-pr"],
   },
   {
-    shape: { proof: "output", review: "full" },
+    shape: { proof: "output", review: "full", maxRounds: 2 },
     blocks: [BLOCKS.mergeBase, BLOCKS.fullReview, BLOCKS.outstanding, BLOCKS.outputProof, BLOCKS.close],
     skills: ["grill-pr", "proof-pr"],
   },
   {
-    shape: { proof: "shots", review: "light" },
+    shape: { proof: "shots", review: "light", maxRounds: 2 },
     blocks: [BLOCKS.mergeBase, BLOCKS.lightReview, BLOCKS.outstanding, BLOCKS.shotsProof, BLOCKS.close],
     skills: ["grill-pr-review", "proof-pr"],
   },
   {
-    shape: { proof: "output", review: "light" },
+    shape: { proof: "output", review: "light", maxRounds: 2 },
     blocks: [BLOCKS.mergeBase, BLOCKS.lightReview, BLOCKS.outstanding, BLOCKS.outputProof, BLOCKS.close],
     skills: ["grill-pr-review", "proof-pr"],
   },
   {
-    shape: { proof: "output", review: "skim" },
+    shape: { proof: "output", review: "skim", maxRounds: 2 },
     blocks: [BLOCKS.mergeBase, BLOCKS.skimReview, BLOCKS.outstanding, BLOCKS.outputProof, BLOCKS.close],
     skills: ["proof-pr"],
   },
@@ -63,8 +62,8 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
   }
 
   it("give each value but the cheap value of an axis the block of its safe value", () => {
-    const unknown = { proof: "screenshots", review: "none" } as never;
-    expect(handoffBlocks(42, unknown)).toEqual(handoffBlocks(42, { proof: "shots", review: "full" }));
+    const unknown = { proof: "screenshots", review: "none", maxRounds: 2 } as never;
+    expect(handoffBlocks(42, unknown)).toEqual(handoffBlocks(42, { proof: "shots", review: "full", maxRounds: 2 }));
     expect(handoffSkills(unknown)).toEqual(["grill-pr", "proof-pr"]);
   });
 
@@ -151,22 +150,19 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
     });
   }
 
-  it("give the cap of the shape to each block, and the default cap to a shape from before WT-921", () => {
+  it("give the cap of the shape to each block", () => {
     for (const maxRounds of [0, 1, 5]) {
       const prompt = handoffPrompt(42, { proof: "shots", review: "full", maxRounds }).replace(/\s+/g, " ");
       expect(prompt).toContain(`This run does at most ${maxRounds} review rounds after the first review.`);
       expect(prompt).toContain(`When the run has done ${maxRounds} rounds, fix no more.`);
       expect(prompt).toContain(`against the cap of ${maxRounds}.`);
     }
-    const old = handoffPrompt(42, { proof: "shots", review: "full", maxRounds: null });
-    expect(old).toBe(handoffPrompt(42, { proof: "shots", review: "full", maxRounds: DEFAULT_TEAM_SETTINGS.maxHandoffRounds }));
-    expect(handoffPrompt(42, { proof: "shots", review: "full" })).toBe(old);
     for (const block of [BLOCKS.fullReview, BLOCKS.lightReview, BLOCKS.skimReview]) expect(block).toContain(BLOCKS.roundCap);
   });
 
   it("give the full shape the steps of /handoff-pr at the seed commit, with step 2 in place of the reviewer's seat", () => {
     expect(steps(SKILL)).toHaveLength(7);
-    const full = steps(handoffPrompt(42, { proof: "shots", review: "full" }));
+    const full = steps(handoffPrompt(42, { proof: "shots", review: "full", maxRounds: 2 }));
     expect(full).toEqual(steps(SKILL).map((step) => (step.startsWith("## 2. ") ? "## 2. Open the round and fix" : step)));
   });
 
@@ -224,7 +220,7 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
   });
 
   it("let a skim review apply the review lens itself, and re-grill with the revert check of each pinning test", () => {
-    const prompt = handoffPrompt(42, { proof: "output", review: "skim" });
+    const prompt = handoffPrompt(42, { proof: "output", review: "skim", maxRounds: 2 });
     expect(prompt).not.toMatch(/`\/grill-pr[ `]|`\/grill-pr-review[ `]/);
     expect(prompt).not.toContain("answer-pr/SKILL.md` §4");
     const skim = BLOCKS.skimReview.replace(/\n\s*/g, " ");
@@ -241,7 +237,7 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
   });
 
   it("let a light review re-grill with the review lens, not with /grill-pr or /answer-pr", () => {
-    for (const review of [BLOCKS.lightReview, handoffPrompt(42, { proof: "output", review: "light" })]) {
+    for (const review of [BLOCKS.lightReview, handoffPrompt(42, { proof: "output", review: "light", maxRounds: 2 })]) {
       expect(review).not.toContain("`/answer-pr` §4");
       expect(review).not.toContain("answer-pr/SKILL.md` §4");
       expect(review).not.toMatch(/`\/grill-pr[ `]/);
@@ -283,7 +279,7 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
   });
 
   it("write the GitHub actions of the steps with the runner tools", () => {
-    const prompt = handoffPrompt(42, { proof: "shots", review: "full" });
+    const prompt = handoffPrompt(42, { proof: "shots", review: "full", maxRounds: 2 });
     expect(prompt).not.toMatch(/gh api -X PATCH|gh pr ready|git push/);
     expect(prompt).toContain("`update_pr({ ready: true })`");
     expect(prompt).toContain("`push_branch()`");
@@ -300,8 +296,8 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
       "Close the round",
     ]);
     const heading = (cell: string) => `## ${cell.trim().split(",")[0]}`;
-    const full = steps(handoffPrompt(42, { proof: "shots", review: "full" }));
-    const light = steps(handoffPrompt(42, { proof: "shots", review: "light" }));
+    const full = steps(handoffPrompt(42, { proof: "shots", review: "full", maxRounds: 2 }));
+    const light = steps(handoffPrompt(42, { proof: "shots", review: "light", maxRounds: 2 }));
     for (const row of rows) {
       const [, , fullCell, lightCell] = row.split("|") as [string, string, string, string];
       // The full review has no reviewer's seat: its step 2 opens the round and posts the findings of step 1.

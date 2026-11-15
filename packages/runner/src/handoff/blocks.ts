@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { DEFAULT_TEAM_SETTINGS, type HandoffShape } from "@watchtower/contract";
+import type { HandoffShape } from "@watchtower/contract";
 
 // The instruction blocks of a handoff run (ADR 0031). The first message of the run is the blocks of its shape, in
 // the order of the steps 0 to 6. The full review and the shots proof keep the steps of docs/skills/handoff-pr/SKILL.md,
@@ -7,10 +7,10 @@ import { DEFAULT_TEAM_SETTINGS, type HandoffShape } from "@watchtower/contract";
 // checks the step headings. {{pr}} in a block is the number of the PR. The range block has no step heading: it comes
 // before step 0, and only a shape with a range gets it. {{rounds}} in a block is the round cap of the shape.
 
-// maxRounds: the round cap of the shape. Null or no key, for a shape from before WT-921: the default maxHandoffRounds.
-export type Shape = Pick<HandoffShape, "proof" | "review" | "range"> & { maxRounds?: number | null };
-
-export const roundCap = (shape: Shape): number => shape.maxRounds ?? DEFAULT_TEAM_SETTINGS.maxHandoffRounds;
+export type Shape = Pick<HandoffShape, "proof" | "review" | "range">;
+// A shape with its round cap: the blocks need the cap. A stored shape from before WT-921 has no cap: the claim gives it
+// the maxHandoffRounds of the current settings.
+export type CappedShape = Shape & { maxRounds: number };
 
 const read = (name: string) => readFileSync(new URL(`./${name}.md`, import.meta.url), "utf8").trim();
 // Step 3 of each review: at most {{rounds}} review rounds after the first review, then the open blockers go to the
@@ -42,8 +42,8 @@ export const fillBlock = (block: string, pr: number, rounds: number): string =>
 // The blocks of a shape, in order, with the PR number in place. Only a cheap value of an axis gets its cheap block.
 // Each other value gets the block of the safe value (ADR 0031). A shape with a range starts with the range block.
 // Each block gets the round cap of the shape.
-export function handoffBlocks(pr: number, shape: Shape): string[] {
-  const rounds = roundCap(shape);
+export function handoffBlocks(pr: number, shape: CappedShape): string[] {
+  const rounds = shape.maxRounds;
   const range = shape.range
     ? [BLOCKS.range.replaceAll("{{from}}", `\`${shape.range.from}\``).replaceAll("{{commits}}", shape.range.commits.map((sha) => `- \`${sha}\``).join("\n"))]
     : [];

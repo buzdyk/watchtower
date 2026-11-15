@@ -237,12 +237,12 @@ describe("the settings of the team", () => {
     const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", title: "t", description: "d" };
     const before = await pick("run1", input);
     expect(before).toMatchObject({ review: "light", maxRounds: 2 });
-    expect(handoffPrompt(42, before)).toContain("This run does at most 2 review rounds after the first review.");
+    expect(handoffPrompt(42, { ...before, maxRounds: before.maxRounds! })).toContain("This run does at most 2 review rounds after the first review.");
     await settings.refresh();
     expect(lines).toEqual(["settings: max_handoff_rounds: 4 (store v2)"]);
     const after = await pick("run2", input);
     expect(after).toMatchObject({ review: "light", maxRounds: 4 });
-    const prompt = handoffPrompt(42, after);
+    const prompt = handoffPrompt(42, { ...after, maxRounds: after.maxRounds! });
     expect(prompt).toContain("at most 4 review rounds after the first review. Do the steps below in order.");
     expect(prompt).toContain("This run does at most 4 review rounds after the first review.");
     expect(prompt).not.toMatch(/\b2 (review )?rounds\b/);
