@@ -104,6 +104,7 @@ describe("settings.ts", () => {
     const narrow = (glob: string) => missingHoldPaths([...REQUIRED_HOLD_PATHS.filter((p) => p !== "docs/adrs/**"), glob]);
     expect(narrow("docs/adrs/*")).toEqual(["docs/adrs/**"]);
     expect(narrow("docs/adrs/**/*.md")).toEqual(["docs/adrs/**"]);
+    expect(narrow("docs/adrs/x/**")).toEqual(["docs/adrs/**"]);
     expect(narrow("docs/*/**")).toEqual([]);
   });
 });
