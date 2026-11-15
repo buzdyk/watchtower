@@ -257,6 +257,22 @@ describe("createClaim", () => {
       expect(client.inProgress.list).toHaveBeenCalledTimes(2);
     });
 
+    // The poll resumes a dev run inside the time of the last read: the run counts at once, and its end starts a read.
+    it("counts a resumed dev run at once, and reads the open watches at the next claim after the end of the resume", async () => {
+      const { claim, client, clock } = claimOf({ maxOpenPrs: () => 1, inProgress: async () => [] });
+      await claim.claim();
+      expect(client.runs.claim.mock.calls.at(-1)).toEqual([{ runner: RUNNER }]);
+      claim.devRunResumed(run({ kind: "dev", id: "d9", issue: "WT-9", watchId: "w9" }));
+      clock.now += 5_000;
+      await claim.claim();
+      expect(client.runs.claim.mock.calls.at(-1)).toEqual([{ runner: RUNNER, skipDev: true }]);
+      expect(client.inProgress.list).toHaveBeenCalledTimes(1);
+      claim.devRunEnded("d9");
+      await claim.claim();
+      expect(client.inProgress.list).toHaveBeenCalledTimes(2);
+      expect(client.runs.claim.mock.calls.at(-1)).toEqual([{ runner: RUNNER }]);
+    });
+
     // A dev run opens its PR and ends. The last read is older than the PR: the count keeps the dev run until a read
     // that starts after its end, and the next claim reads.
     describe("a dev run of the runner that ends", () => {

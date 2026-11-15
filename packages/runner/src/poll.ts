@@ -108,7 +108,10 @@ export function createPoll({
   actions: Pick<ReturnType<typeof createWakeupActions>, "sendReplies" | "publish" | "file" | "prune" | "withChangedIssues">;
   acks: Acks;
   notes: Notes;
-  claiming: Pick<ReturnType<typeof createClaim>, "readPause" | "usagePaused" | "readDrain" | "drained" | "skipUnreadable" | "unfailed">;
+  claiming: Pick<
+    ReturnType<typeof createClaim>,
+    "readPause" | "usagePaused" | "readDrain" | "drained" | "skipUnreadable" | "unfailed" | "devRunResumed" | "devRunEnded"
+  >;
   // The worktree of the run, made again when the sweep removed it.
   // signal: the stop of the run. The call rejects after make worktree exits. made: true when make worktree made it again.
   liveWorktree: (r: Run, worktree: string, signal?: AbortSignal) => Promise<{ path: string; made: boolean }>;
@@ -241,6 +244,8 @@ export function createPoll({
     const read = retried ? { ...found, status: prior.status, error: prior.error, chatBefore: prior.chatBefore } : found;
     // A run from before the kind was stored: a dev run has a branch.
     const r = { ...read, kind: read.kind ?? (read.branch ? "dev" : "scoping") } satisfies Run;
+    // A resumed dev run counts as an open PR until the end of the resume.
+    claiming.devRunResumed(r);
     // Only an interrupted run has a turn to resume. A run of a second stop, before the ack of the first
     // wakeup, has two runner-restarted wakeups: the first resumes it, and the second ends here. A run that
     // is running again has a turn in progress, or the heartbeat check interrupts it.
@@ -767,6 +772,7 @@ export function createPoll({
         })
         .finally(() => {
           slots.resumeEnded(runId);
+          claiming.devRunEnded(runId);
           resumeEnded(wakeup, threw);
         });
     }

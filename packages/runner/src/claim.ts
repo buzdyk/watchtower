@@ -863,5 +863,12 @@ export function createClaim({
     skipUnreadable,
     // True when the claim failed to fail the unreadable run, and tries again.
     unfailed: (runId: string) => unfailed.has(runId),
+    // The poll resumes a run. A dev run counts as an open PR at once, until devRunEnded at the end of the resume.
+    devRunResumed: (r: Run) => {
+      if (r.kind !== "dev") return;
+      devRuns.set(r.id, r.watchId ?? r.id);
+      countPrs();
+    },
+    devRunEnded,
   };
 }
