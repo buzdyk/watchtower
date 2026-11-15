@@ -1181,7 +1181,7 @@ module process {
       .then(answer(ByUser, 2))
       .expect(and { inv, at(6).status == Waiting, not(at(6).prUrl), not(hasOpenQuestion(w, 6)), not(canEndWaiting(6)) })
       .then(stop(6))
-      .expect(and { inv, at(6).status != Done })
+      .expect(and { inv, at(6).stopped, at(6).status == Failed })
 
   // --- Gaps: a test that expects the broken rule, and the rule stays out of inv ----------------------
 
