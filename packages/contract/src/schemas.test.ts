@@ -187,7 +187,7 @@ describe("Question", () => {
     createdAt: "2026-10-20T10:00:00.000Z",
   };
 
-  // An old api sends no waits: the client does not read it as a question that waits or does not.
+  // A Question with no waits does not parse: the client does not guess the value.
   it("has waits", () => {
     expect(Question.safeParse({ ...stored, waits: false }).success).toBe(true);
     const { waits: _w, ...old } = stored;

@@ -31,7 +31,7 @@ export type MergeInput = {
   ownCommits: string[] | null;
   // Each path that the PR touches, from all pages. A rename gives the old path (previous_filename) and the new.
   files: string[];
-  // The open questions of the watch.
+  // The count of the questions of the watch that wait: open, of a run that is not stopped, on a watch that is not done.
   openQuestions: number;
   // auto_merge and merge_hold_paths of the runner settings of the team (ADR 0036).
   config: { autoMerge: "never" | "rules"; holdPaths: string[] };
@@ -110,8 +110,8 @@ export function mergeVerdict({ pr, checks, round, ownCommits, files, openQuestio
     if (nonBlocking.length > 0) holds.push(`non-blocking findings open: ${nonBlocking.map((f) => f.label).join(", ")}`);
   }
 
-  if (!Number.isInteger(openQuestions) || openQuestions < 0) waits.push(`the open questions of the watch are not known: ${String(openQuestions)}`);
-  else if (openQuestions > 0) waits.push(`the watch has ${openQuestions} open question${openQuestions === 1 ? "" : "s"}`);
+  if (!Number.isInteger(openQuestions) || openQuestions < 0) waits.push(`the questions of the watch that wait are not known: ${String(openQuestions)}`);
+  else if (openQuestions > 0) waits.push(`the watch has ${openQuestions} ${openQuestions === 1 ? "question that waits" : "questions that wait"}`);
 
   if (holds.length === 0 && waits.length === 0) {
     if (config.autoMerge === "never") holds.push("auto_merge is never");
