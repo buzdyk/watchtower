@@ -261,8 +261,8 @@ export async function tempCheckout(): Promise<string> {
 
 // The ops tools of an ops run of the action of the supervisor of WT, on a fake client and a fake exec, with a clock that sleep moves.
 // retryMs: the wait between two tries of a command of the cleanup.
-// opsOver: the /proc of the scan for git processes, the pid of the supervisor, and the checkout, a new temp directory
-// when none.
+// The last argument: the /proc of the scan for git processes, the pid of the supervisor, and the checkout (cwd), a new
+// temp directory when none.
 export async function opsSetup(
   action: OpsAction,
   over: Partial<ExecState> = {},
