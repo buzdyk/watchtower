@@ -56,8 +56,8 @@ export type GitHubPort = {
   // branch has no open PR.
   findOpenPr: (input: { cwd: string; branch: string }) => Promise<OpenPr | null>;
   // Pushes the sha, or HEAD when no sha is given, to the branch on origin, with no force. Git rejects a push that is
-  // not a fast-forward. force: git replaces the branch on origin, also when the push is not a fast-forward. Only the
-  // branch of the test PR, which the runner owns, gets it (test-pr.ts).
+  // not a fast-forward. force: git replaces the branch on origin, also when the push is not a fast-forward. Use it only
+  // on a branch that the runner owns.
   pushHead: (input: { cwd: string; branch: string; sha?: string; force?: boolean }) => Promise<void>;
   // Makes a commit on the ref base that adds the file at path with the content, and gives its sha. The worktree, the
   // index and the branches of cwd do not change: git writes the commit with a temporary index.

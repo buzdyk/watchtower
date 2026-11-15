@@ -1450,9 +1450,8 @@ describe("migrations", { timeout: 60_000 }, () => {
     const pending = await (await chatTitleRoutes(api(db)).request("/pending?team=WT")).json();
     expect(pending.map((p: { chatId: string }) => p.chatId).sort()).toEqual(["closed", "open"]);
   });
-  // WT-926: the team settings name no test PR number. A team whose current version has a releaseTestPr gets a new
-  // version with releaseCheckWrites on, and the migration logs it. An older version keeps its value: a version does not
-  // change (ADR 0036).
+  // An older version keeps its value: a version does not change (ADR 0036). The open watch of the old test PR of the
+  // team becomes done.
   it("give each team whose current settings version has a releaseTestPr a new version with releaseCheckWrites on, and log it", async () => {
     const db = emptyDb();
     await migrate(db, migrationsUpTo("20261115142026_chat_summary_title"), silent);

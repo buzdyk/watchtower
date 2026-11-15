@@ -1202,8 +1202,7 @@ export const CreateWatch = z
     // of the issue, else WT. A team other than WT with no runner report gives 400, also for a watch with an issue.
     team: Team.optional(),
     // The branch of the first run. A handoff, a merge or an answer run of the watch then works on the open PR of this
-    // branch, not of the branch of the issue. The runner sets it for the watch of the test PR of the release checks
-    // (ADR 0027).
+    // branch, not of the branch of the issue.
     branch: z.string().trim().min(1).refine(isBranchName, { message: BRANCH_NAME_MESSAGE }).optional(),
     // True: the API stops the first run in the same write, so that the watch is open with no active run. Only with
     // branch: the stopped run holds the branch of the watch.
