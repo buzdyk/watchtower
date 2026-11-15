@@ -256,7 +256,9 @@ function SettingsForm({
 
   const edit = <K extends keyof Fields>(key: K, value: Fields[K]) => {
     setFields((f) => ({ ...f, [key]: value }));
-    setApiErrors(({ [key]: _, ...rest }) => rest);
+    // The hold-paths error of the api applies only with auto merge rules, so a change of Auto merge clears it too.
+    const cleared: string[] = key === "autoMerge" ? [key, "mergeHoldPaths"] : [key];
+    setApiErrors((errs) => Object.fromEntries(Object.entries(errs).filter(([k]) => !cleared.includes(k))));
     setSaved(null);
   };
 
