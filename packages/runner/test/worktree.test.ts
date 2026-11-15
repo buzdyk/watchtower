@@ -431,7 +431,7 @@ describe("ensureWorktree with the signal of the stop of the run", () => {
     }
   });
 
-  it("kills a real make worktree and its child processes at a stop, in the session of the runner, waits WORKTREE_KILL_GRACE_MS for its undo, and rejects after make exits", { timeout: 15_000 }, async () => {
+  it("kills a real make worktree and its child processes at a stop, in the session of the runner, waits longer than KILL_GRACE_MS for its undo, and rejects after make exits", { timeout: 15_000 }, async () => {
     // The undo takes 3 s: longer than KILL_GRACE_MS, so the SIGKILL of the default grace would cut it.
     const recipe = [
       "worktree:",

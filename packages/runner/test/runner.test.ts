@@ -4905,7 +4905,7 @@ describe("restarts", () => {
 
     // stop() aborts the setup of each claimed run with SETUP_RUNNER_STOP (WT-709). No turn starts, and the run is not
     // failed: the runner interrupts it, as a run that a restart cut, and the next runner puts it back in the queue.
-    it("starts no first turn of a claimed run when stop comes during the setup of the work, and writes no status", async () => {
+    it("starts no first turn of a claimed run when stop comes during the setup of the work, interrupts the run with STOPPED, and writes no PATCH status", async () => {
       const { fake, client, run: current } = store(
         run({ kind: "scoping", status: "running", lastHeartbeatAt: null, claimedAt: new Date().toISOString() }),
         [],
