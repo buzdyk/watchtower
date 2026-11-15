@@ -1,9 +1,11 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { KILL_GRACE_MS } from "../src/ops.ts";
-import { createWorktrees, repoRoot, type ExecFn, WORKTREE_TIMEOUT_MS } from "../src/worktree.ts";
+import { createWorktrees, repoRoot, type ExecFn, WORKTREE_KILL_GRACE_MS, WORKTREE_TIMEOUT_MS } from "../src/worktree.ts";
+import { readMakeTargets } from "../src/makefile.ts";
+import { deferred } from "./fakes.ts";
 
 // A temp repo whose Makefile has the targets of a repo in stack mode.
 function tempRepo(makefile = "worktree:\nup:\ndown:\n"): string {
@@ -114,7 +116,7 @@ describe("ensureWorktree", () => {
       const next = worktrees.ensureWorktree({ key: "WT-13", branch: "c" });
       // The read of the Makefile is real I/O: make starts after it.
       await vi.waitFor(() => expect(make).toHaveBeenCalledTimes(1));
-      await vi.advanceTimersByTimeAsync(WORKTREE_TIMEOUT_MS + KILL_GRACE_MS);
+      await vi.advanceTimersByTimeAsync(WORKTREE_TIMEOUT_MS + WORKTREE_KILL_GRACE_MS);
       expect(make.mock.calls.map(([, , o]) => [o.env.NAME, o.timeout])).toEqual([["wt-12", WORKTREE_TIMEOUT_MS]]);
       await vi.advanceTimersByTimeAsync(1_000);
       expect(await hung).toBe("make worktree NAME=wt-12 did not end in 10 min (WORKTREE_TIMEOUT_MS): the runner killed it, and the run fails.");
@@ -343,6 +345,145 @@ describe("ensureWorktree", () => {
     await expect(worktrees.ensureWorktree({ key: "WT-12", branch: "b" })).rejects.toThrow(
       "did not create",
     );
+  });
+});
+
+// True when the promise has settled, after the pending I/O and microtasks.
+async function isSettled(promise: Promise<unknown>): Promise<boolean> {
+  let done = false;
+  void promise.then(
+    () => (done = true),
+    () => (done = true),
+  );
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  return done;
+}
+
+// The stop of a run during its make worktree (WT-709).
+describe("ensureWorktree with the signal of the stop of the run", () => {
+  it("a stop while the make waits in the queue: make does not start, the call rejects with the reason, and the next slot starts", async () => {
+    const repo = tempRepo();
+    const done = fakeMake(repo);
+    const first = deferred();
+    const exec = vi.fn<ExecFn>(async (file, args, options) => {
+      if (options.env.NAME === "wt-11") await first.promise;
+      return done(file, args, options);
+    });
+    const worktrees = createWorktrees({ repo, base: "origin/main", exec });
+    const running = worktrees.ensureWorktree({ key: "WT-11", branch: "a" });
+    await vi.waitFor(() => expect(exec).toHaveBeenCalledTimes(1));
+    const stop = new AbortController();
+    const onStep = vi.fn();
+    const waiting = worktrees.ensureWorktree({ key: "WT-12", branch: "b", signal: stop.signal, onStep });
+    const next = worktrees.ensureWorktree({ key: "WT-13", branch: "c" });
+    stop.abort("stopped by the user");
+    // The call rejects at once, while the first make still runs.
+    await expect(waiting).rejects.toBe("stopped by the user");
+    first.resolve();
+    expect(await running).toBe(join(repo, ".worktrees", "wt-11"));
+    expect(await next).toBe(join(repo, ".worktrees", "wt-13"));
+    expect(exec.mock.calls.map(([, , o]) => o.env.NAME)).toEqual(["wt-11", "wt-13"]);
+    // The make that waits is not the make worktree step of the log line of a runner stop.
+    expect(onStep).not.toHaveBeenCalled();
+  });
+
+  it("a stop while make runs: the exec gets the abort, the call rejects after the exec settles, and only then does the next make start", async () => {
+    const repo = tempRepo();
+    const done = fakeMake(repo);
+    const exited = deferred();
+    let signal: AbortSignal | undefined;
+    const exec = vi.fn<ExecFn>(async (file, args, options) => {
+      if (options.env.NAME !== "wt-12") return done(file, args, options);
+      signal = options.signal;
+      await exited.promise;
+      throw new Error("Command failed: make worktree exited with 143");
+    });
+    const worktrees = createWorktrees({ repo, base: "origin/main", exec });
+    const stop = new AbortController();
+    const onStep = vi.fn();
+    const call = worktrees.ensureWorktree({ key: "WT-12", branch: "b", signal: stop.signal, onStep });
+    const next = worktrees.ensureWorktree({ key: "WT-13", branch: "c" });
+    await vi.waitFor(() => expect(exec).toHaveBeenCalledTimes(1));
+    stop.abort("stopped by the user");
+    expect(signal).toBe(stop.signal);
+    // The step of the log line of a runner stop: make runs, and the abort sends it SIGTERM.
+    expect(onStep.mock.calls).toEqual([[{ name: "the read of the Makefile", signal: null }], [{ name: "make worktree", signal: "SIGTERM" }]]);
+    expect(await isSettled(call)).toBe(false);
+    // present waits for the make of the worktree until it exits.
+    expect(await isSettled(worktrees.present(join(repo, ".worktrees", "wt-12")))).toBe(false);
+    expect(exec).toHaveBeenCalledTimes(1);
+    exited.resolve();
+    // The reason of the stop, not the error of make.
+    await expect(call).rejects.toBe("stopped by the user");
+    expect(await next).toBe(join(repo, ".worktrees", "wt-13"));
+  });
+
+  it("a stop while the Makefile is read: the step of the log line is the read of the Makefile, and make does not start", async () => {
+    const repo = tempRepo();
+    const exec = vi.fn<ExecFn>();
+    const read = deferred();
+    const targets = async () => {
+      await read.promise;
+      return readMakeTargets(repo);
+    };
+    const worktrees = createWorktrees({ repo, base: "origin/main", exec, targets });
+    const stop = new AbortController();
+    const onStep = vi.fn();
+    const call = worktrees.ensureWorktree({ key: "WT-12", branch: "b", signal: stop.signal, onStep });
+    await vi.waitFor(() => expect(onStep).toHaveBeenCalled());
+    stop.abort("stopped by the user");
+    expect(onStep).toHaveBeenCalledExactlyOnceWith({ name: "the read of the Makefile", signal: null });
+    read.resolve();
+    await expect(call).rejects.toBe("stopped by the user");
+    expect(exec).not.toHaveBeenCalled();
+  });
+
+  it("at WORKTREE_TIMEOUT_MS, waits WORKTREE_KILL_GRACE_MS for the exit of make, not KILL_GRACE_MS", async () => {
+    vi.useFakeTimers();
+    try {
+      const repo = tempRepo();
+      const done = fakeMake(repo);
+      // make ends 20 s after its timeout: in the undo of scripts/worktree.
+      const exec = vi.fn<ExecFn>(async (file, args, options) => {
+        await new Promise((resolve) => setTimeout(resolve, WORKTREE_TIMEOUT_MS + 20_000));
+        return done(file, args, options);
+      });
+      const worktrees = createWorktrees({ repo, base: "origin/main", exec });
+      const call = worktrees.ensureWorktree({ key: "WT-12", branch: "b" });
+      await vi.waitFor(() => expect(exec).toHaveBeenCalledTimes(1));
+      await vi.advanceTimersByTimeAsync(WORKTREE_TIMEOUT_MS + 20_000);
+      expect(await call).toBe(join(repo, ".worktrees", "wt-12"));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("kills a real make worktree and its child processes at a stop, in the session of the runner, waits longer than KILL_GRACE_MS for its undo, and rejects after make exits", { timeout: 15_000 }, async () => {
+    // The undo takes 3 s: longer than KILL_GRACE_MS, so the SIGKILL of the default grace would cut it.
+    const recipe = [
+      "worktree:",
+      "\tps -o sid= -p $$$$ > sid.txt",
+      "\tsleep 30 & echo $$! > child.pid; trap 'sleep 3; echo undone > undo.txt; exit 143' TERM; wait",
+      "up:",
+      "down:",
+      "",
+    ].join("\n");
+    const repo = tempRepo(recipe);
+    const worktrees = createWorktrees({ repo, base: "origin/main" });
+    const stop = new AbortController();
+    const call = worktrees.ensureWorktree({ key: "WT-12", branch: "b", signal: stop.signal });
+    await vi.waitFor(() => expect(readFileSync(join(repo, "child.pid"), "utf8")).toMatch(/\d/), { timeout: 5_000 });
+    const sid = readFileSync(join(repo, "sid.txt"), "utf8").trim();
+    const ours = execFileSync("ps", ["-o", "sid=", "-p", String(process.pid)], { encoding: "utf8" }).trim();
+    expect(sid).toBe(ours);
+    const started = Date.now();
+    stop.abort("stopped by the user");
+    await expect(call).rejects.toBe("stopped by the user");
+    // The trap of the recipe ran before the call rejected: the undo of scripts/worktree gets its time.
+    expect(readFileSync(join(repo, "undo.txt"), "utf8")).toBe("undone\n");
+    expect(Date.now() - started).toBeLessThan(WORKTREE_KILL_GRACE_MS);
+    const pid = Number(readFileSync(join(repo, "child.pid"), "utf8"));
+    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 5_000 });
   });
 });
 

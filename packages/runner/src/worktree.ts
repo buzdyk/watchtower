@@ -3,19 +3,25 @@ import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { type MakeTargets, partialError, readMakeTargets, stackMode, TargetRepoError } from "./makefile.ts";
-import { KILL_GRACE_MS, spawnStreams } from "./ops.ts";
+import { queued, type SetupStep } from "./abort.ts";
+import { spawnStreams } from "./ops.ts";
 import { masked, withoutSecrets } from "./run-env.ts";
 
 export type ExecFn = (
   file: string,
   args: string[],
-  // timeout: the milliseconds after which the command stops and the call throws.
-  options: { cwd: string; env: NodeJS.ProcessEnv; timeout?: number },
+  // timeout: the milliseconds after which the command stops and the call throws. signal: an abort stops the command,
+  // and the call throws after the command exits.
+  options: { cwd: string; env: NodeJS.ProcessEnv; timeout?: number; signal?: AbortSignal },
 ) => Promise<{ stdout: string; stderr: string }>;
 
 // The most time that make worktree gets. A make worktree here took 15 s to 63 s, with its pnpm install. The limit is
 // the limit of make install of a pull (INSTALL_TIMEOUT_MS): a hung make worktree must not block the queue.
 export const WORKTREE_TIMEOUT_MS = 10 * 60_000;
+// The most time from the SIGTERM to the SIGKILL of make worktree, on a stop of the run and at WORKTREE_TIMEOUT_MS. On
+// SIGTERM, scripts/worktree undoes its work: it removes the worktree that it added and the branch that it made. The
+// grace of the other commands (KILL_GRACE_MS, 2 s) can cut that undo.
+export const WORKTREE_KILL_GRACE_MS = 30_000;
 
 export type WorktreePort = {
   // The main checkout. Scoping runs run here.
@@ -25,8 +31,17 @@ export type WorktreePort = {
   // When a worktree under .worktrees/ of another name has the branch checked out, returns that
   // worktree. When the primary checkout or a worktree outside .worktrees/ has it, throws. base: the ref that a
   // new branch starts from, by default origin/<base> of the runner. An existing branch keeps its base.
-  // fetched: the caller fetched origin, so make gets WORKTREE_SKIP_FETCH=1 and does not fetch.
-  ensureWorktree: (input: { key: string; branch: string; base?: string; fetched?: boolean }) => Promise<string>;
+  // fetched: the caller fetched origin, so make gets WORKTREE_SKIP_FETCH=1 and does not fetch. signal: the stop of the
+  // run. An abort skips a make that waits, and kills a make that runs: the call rejects after make exits. onStep: called
+  // after the wait in the queue, when the read of the Makefile starts and when make starts.
+  ensureWorktree: (input: {
+    key: string;
+    branch: string;
+    base?: string;
+    fetched?: boolean;
+    signal?: AbortSignal;
+    onStep?: (step: SetupStep) => void;
+  }) => Promise<string>;
   // Runs fn in the next slot of the serial queue of make worktree, and gives its result. The sweep of the stacks
   // reads the runs again and runs make down and the removal of a worktree in one slot (ADR 0022).
   serial: <T>(fn: () => Promise<T>) => Promise<T>;
@@ -42,11 +57,13 @@ export type WorktreePort = {
 
 const execFileAsync: ExecFn = promisify(execFile);
 
-// make worktree through spawnStreams. Its timeout kills the command and each child process of it, as for make down: SIGTERM,
-// then SIGKILL after KILL_GRACE_MS. A result that is not 0 throws, with stdout and stderr, as execFile does. The error
-// of a timeout has timedOut: true.
+// make worktree through spawnStreams. Its timeout and an abort of its signal kill the command and each child process of
+// it: SIGTERM, then SIGKILL after WORKTREE_KILL_GRACE_MS. make stays in the session of the runner, so the SIGKILL of
+// that session at a stop of the runner reaches it. A result that is not 0 throws, with stdout and stderr, as execFile
+// does. The error of a timeout has timedOut: true. An abort throws the reason of the signal, after make exits.
 const spawnMake: ExecFn = async (file, args, options) => {
-  const result = await spawnStreams(file, args, { ...options, whole: true });
+  const result = await spawnStreams(file, args, { ...options, whole: true, killGrace: WORKTREE_KILL_GRACE_MS, inSession: true });
+  if (options.signal?.aborted) throw options.signal.reason;
   if (result.exitCode === 0) return { stdout: result.stdout, stderr: result.stderr };
   const { stdout, stderr, exitCode, timedOut } = result;
   throw Object.assign(new Error(`Command failed: ${[file, ...args].join(" ")} exited with ${exitCode}`), { stdout, stderr, timedOut });
@@ -130,58 +147,76 @@ export function createWorktrees({
   // scripts/worktree fetches and adds worktrees in one repo, and picks host ports that the other
   // worktrees do not use. Two makes at the same time can collide, so they run in sequence.
   let queue: Promise<unknown> = Promise.resolve();
-  function serial<T>(fn: () => Promise<T>): Promise<T> {
-    const next = queue.then(fn);
-    queue = next.catch(() => {});
+  // The slot of fn and the result for the caller: an abort of the signal before the start skips fn (queued).
+  function slot<T>(fn: () => Promise<T>, signal?: AbortSignal): { run: Promise<T>; result: Promise<T> } {
+    const next = queued(queue, fn, signal);
+    queue = next.run.catch(() => {});
     return next;
+  }
+  function serial<T>(fn: () => Promise<T>): Promise<T> {
+    return slot(fn).result;
   }
   // The makes that wait in the queue or run, by the name of the worktree. The queue runs them in sequence, so the last
   // one of a worktree ends after the others of that worktree.
   const pending = new Map<string, Promise<unknown>>();
   // The key of the worktree at path: its name when it is in .worktrees/ of the repo, else its resolved path.
   const keyOf = (path: string): string => worktreeOf(repo, path) ?? resolve(path);
-  const byPath = <T>(path: string, fn: () => Promise<T>): Promise<T> => {
+  const byPath = <T>(path: string, fn: () => Promise<T>, signal?: AbortSignal): Promise<T> => {
     const key = keyOf(path);
-    const next = serial(fn);
-    const end = next.catch(() => {});
+    const { run, result } = slot(fn, signal);
+    const end = run.catch(() => {});
     pending.set(key, end);
     void end.then(() => {
       if (pending.get(key) === end) pending.delete(key);
     });
-    return next;
+    return result;
   };
 
   const limit = timeout % 60_000 === 0 ? `${timeout / 60_000} min` : `${timeout / 1000} s`;
   const timeoutError = (name: string) =>
     `make worktree NAME=${name} did not end in ${limit} (WORKTREE_TIMEOUT_MS): the runner killed it, and the run fails.`;
 
-  // The exec kills make at the timeout, and ends after KILL_GRACE_MS at most. An exec that does not end then fails
-  // with timedOut, so the queue of make worktree goes on.
+  // The exec kills make at the timeout, and ends after WORKTREE_KILL_GRACE_MS at most. An exec that does not end then
+  // fails with timedOut, so the queue of make worktree goes on.
   function guarded<T>(make: Promise<T>): Promise<T> {
     let timer: NodeJS.Timeout | undefined;
     const end = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(Object.assign(new Error("timed out"), { timedOut: true })), timeout + KILL_GRACE_MS + 1_000);
+      timer = setTimeout(() => reject(Object.assign(new Error("timed out"), { timedOut: true })), timeout + WORKTREE_KILL_GRACE_MS + 1_000);
     });
     return Promise.race([make, end]).finally(() => clearTimeout(timer));
   }
 
-  async function runMake(name: string, path: string, branch: string, from: string, fetched: boolean): Promise<string> {
+  async function runMake(
+    name: string,
+    path: string,
+    branch: string,
+    from: string,
+    fetched: boolean,
+    signal?: AbortSignal,
+    onStep?: (step: SetupStep) => void,
+  ): Promise<string> {
     // A repo with a partial set of targets fails the run before make worktree (docs/target-repo.md).
+    onStep?.({ name: "the read of the Makefile", signal: null });
     const read = await targets();
     const mode = stackMode(read);
     if (mode.mode === "partial") throw new TargetRepoError(partialError(repo, read, mode.missing));
+    signal?.throwIfAborted();
     let stdout: string;
     let stderr: string;
     try {
       // WORKTREE_SKIP_FETCH comes only from fetched, not from the env of the runner.
       const { WORKTREE_SKIP_FETCH: _, ...makeEnv } = withoutSecrets(env);
+      onStep?.({ name: "make worktree", signal: "SIGTERM" });
       const make = exec("make", ["worktree"], {
         cwd: repo,
         env: { ...makeEnv, NAME: name, BRANCH: branch, BASE: from, ...(fetched ? { WORKTREE_SKIP_FETCH: "1" } : {}) },
         timeout,
+        ...(signal ? { signal } : {}),
       });
       ({ stdout, stderr } = await guarded(make));
     } catch (err) {
+      // A stop of the run: the reason of the signal, not an error of make.
+      if (signal?.aborted) throw signal.reason;
       if ((err as { timedOut?: boolean }).timedOut) throw new Error(timeoutError(name));
       const stderr = (err as { stderr?: string }).stderr?.trim();
       throw new Error(masked(`make worktree NAME=${name} failed: ${stderr || String(err)}`, env));
@@ -197,11 +232,11 @@ export function createWorktrees({
 
   return {
     root: repo,
-    ensureWorktree({ key, branch, base: from = base, fetched = false }) {
+    ensureWorktree({ key, branch, base: from = base, fetched = false, signal, onStep }) {
       const name = worktreeName(key);
       const path = join(repo, ".worktrees", name);
       // present(path) waits for the make: git makes the directory before the make copies the env and installs.
-      return byPath(path, () => runMake(name, path, branch, from, fetched));
+      return byPath(path, () => runMake(name, path, branch, from, fetched, signal, onStep), signal);
     },
     serial,
     // A resume or a send does not wait for a make worktree of another worktree, for example for its pnpm install.

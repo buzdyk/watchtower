@@ -145,7 +145,7 @@ export type ProcessItem = {
   title: string;
   apiState: string;
   state: string | null;
-  // For example "1 open question".
+  // For example "1 question that waits".
   note: string | null;
 };
 
@@ -178,7 +178,7 @@ export function liveItems(machines: Machine[], { watches, issues, sightings }: P
         title: watchTitle(watch),
         apiState: run.status,
         state: specState(runMachine, run.status),
-        note: watch.openQuestions > 0 ? plural(watch.openQuestions, "open question", "open questions") : null,
+        note: watch.openQuestions > 0 ? plural(watch.openQuestions, "question that waits", "questions that wait") : null,
       },
     ];
   });

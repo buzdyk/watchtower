@@ -10,6 +10,7 @@ import {
   CreateAgentMessage,
   CreateReplyRound,
   CreateRun,
+  DEV_RUN_DONE_NEEDS_PR,
   HANDOFF_SHAPE_IS_SET,
   HANDOFF_SHAPE_NOT_SET,
   INTERRUPT_LIMIT,
@@ -557,6 +558,20 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
           requireTurnRunner(run, input.runner);
         }
         if (input.status && turnEnds.has(input.status)) requireTurnRunner(run, input.runner);
+        // A done of a dev run with no runner needs the PR of the run after the write. The runner keeps the checks of its
+        // end (ADR 0028): a PR, a hand back, or a document with no branch work. A write with no runner also does not
+        // clear the PR of a done dev run. A done dev run that the runner ended with no PR keeps the other writes.
+        const prUrl = input.prUrl !== undefined ? input.prUrl : run.prUrl;
+        const status = input.status ?? run.status;
+        if (
+          status === "done" &&
+          run.kind === "dev" &&
+          input.runner === undefined &&
+          prUrl === null &&
+          (input.status === "done" || run.prUrl !== null)
+        ) {
+          throw conflict(DEV_RUN_DONE_NEEDS_PR);
+        }
         // Only a running handoff run takes a shape, once, from the runner of the turn (ADR 0031). The check comes
         // before the early return of a waiting run, so that a waiting run does not drop the shape with 200. The
         // same shape again is a retry. The compare ignores the key order, because jsonb can change it.

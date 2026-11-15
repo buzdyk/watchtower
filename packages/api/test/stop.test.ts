@@ -370,7 +370,8 @@ describe("a stopped run", () => {
     const q = await t.client.questions.create(questionInput(run.id));
     await t.client.runs.stop(run.id);
     expect((await t.client.watches.done(run.watchId!)).doneAt).not.toBeNull();
-    expect(await t.client.questions.list({ runId: run.id, status: "open" })).toEqual([expect.objectContaining({ id: q.id })]);
+    expect(await t.client.questions.list({ runId: run.id, status: "open" })).toEqual([expect.objectContaining({ id: q.id, waits: false })]);
+    expect(await t.client.questions.list({ runId: run.id, waits: true })).toEqual([]);
     expect((await t.call("POST", `/questions/${q.id}/answer`, { optionKey: "a" })).status).toBe(200);
   });
 
