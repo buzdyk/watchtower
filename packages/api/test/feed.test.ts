@@ -430,6 +430,21 @@ describe("GET /feed", () => {
       expect(row).toEqual({ doneBy: "watchtower", doneReason: "left-team" });
     });
 
+    it("an end that stopped a busy run, then a later write to the run (the cwd clear): the watch-done becomes watchtower", async () => {
+      const { client, db } = await setup();
+      const run = await agentRun(client, "WT-1");
+      await client.runs.update(run.id, { cwd: "/r/.worktrees/x" });
+      await client.issues.remove(["WT-1"]);
+      await asBefore(db, run.watchId!);
+      // The runner clears the cwd of a run whose worktree is gone (clearCwds): updated_at moves past done_at.
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await client.runs.update(run.id, { cwd: null });
+      for (const statement of backfill) await db.execute(sql.raw(statement));
+      const [row] = await db.select({ doneBy: watches.doneBy, doneReason: watches.doneReason }).from(watches).where(eq(watches.id, run.watchId!));
+      expect(row).toEqual({ doneBy: "watchtower", doneReason: "left-team" });
+      expect(byId(await all(client), `watch:${run.watchId}-done`)).toMatchObject({ actor: "watchtower", via: null, text: "Closed: the issue left its team." });
+    });
+
     it("an end with no busy run, a stop of the user, and a Mark done more than a minute after the stop: no change", async () => {
       const { client, db } = await setup();
       // The issue leaves its team after the end of the run: no run stops.
@@ -448,8 +463,8 @@ describe("GET /feed", () => {
       const late = await agentRun(client, "WT-3");
       await client.issues.remove(["WT-3"]);
       await asBefore(db, late.watchId!);
-      const [failed] = await db.select({ updatedAt: runs.updatedAt }).from(runs).where(eq(runs.id, late.id));
-      const doneAt = new Date(Date.parse(failed!.updatedAt) + 2 * 60_000).toISOString();
+      const [failed] = await db.select({ stoppedAt: runs.stoppedAt }).from(runs).where(eq(runs.id, late.id));
+      const doneAt = new Date(Date.parse(failed!.stoppedAt!) + 2 * 60_000).toISOString();
       await db.update(watches).set({ doneAt }).where(eq(watches.id, late.watchId!));
       for (const statement of backfill) await db.execute(sql.raw(statement));
       const events = await all(client);
