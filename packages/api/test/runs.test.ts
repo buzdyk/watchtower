@@ -522,8 +522,6 @@ describe("runs", () => {
       });
     });
 
-    // Only the runner ends a dev run with no PR done (ADR 0028): a done from outside the runner, for example of the
-    // overseer, gets 409 DEV_RUN_DONE_NEEDS_PR and does not change the run.
     describe("done of a dev run", () => {
       // A waiting dev run of WT-1, after the end of a turn of END_RUNNER.
       async function waitingDev(client: Client) {
@@ -552,6 +550,27 @@ describe("runs", () => {
           status: 200,
           body: { status: "done", prUrl: "https://github.com/acme/app/pull/7" },
         });
+      });
+
+      it("returns 409 for a dev run whose PR the same body clears, with no runner, with no write", async () => {
+        const { call, client } = await setup();
+        const waiting = await waitingDev(client);
+        const run = await client.runs.update(waiting.id, { prUrl: "https://github.com/acme/app/pull/7" });
+        expect(await call("PATCH", `/runs/${run.id}`, { status: "done", prUrl: null })).toMatchObject({
+          status: 409,
+          body: { error: DEV_RUN_DONE_NEEDS_PR },
+        });
+        expect(await client.runs.get(run.id)).toEqual(run);
+      });
+
+      it("ends a dev run with no PR done with no runner when the same body sets the PR", async () => {
+        const { call, client } = await setup();
+        const run = await waitingDev(client);
+        expect(await call("PATCH", `/runs/${run.id}`, { status: "done", prUrl: "https://github.com/acme/app/pull/7" })).toMatchObject({
+          status: 200,
+          body: { status: "done", prUrl: "https://github.com/acme/app/pull/7" },
+        });
+        expect(await client.runs.get(run.id)).toMatchObject({ status: "done", prUrl: "https://github.com/acme/app/pull/7" });
       });
 
       it("ends a dev run with no PR done with the runner", async () => {

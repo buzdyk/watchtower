@@ -548,9 +548,10 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
           requireTurnRunner(run, input.runner);
         }
         if (input.status && turnEnds.has(input.status)) requireTurnRunner(run, input.runner);
-        // A done of a dev run from outside the runner, for example of the overseer, needs the PR of the run. The runner
-        // keeps the checks of its end (ADR 0028): a PR, a hand back, or a document with no branch work.
-        if (input.status === "done" && run.kind === "dev" && input.runner === undefined && run.prUrl === null) {
+        // A done of a dev run with no runner needs the PR of the run after the write. The runner keeps the checks of its
+        // end (ADR 0028): a PR, a hand back, or a document with no branch work.
+        const prUrl = input.prUrl !== undefined ? input.prUrl : run.prUrl;
+        if (input.status === "done" && run.kind === "dev" && input.runner === undefined && prUrl === null) {
           throw conflict(DEV_RUN_DONE_NEEDS_PR);
         }
         // Only a running handoff run takes a shape, once, from the runner of the turn (ADR 0031). The check comes
