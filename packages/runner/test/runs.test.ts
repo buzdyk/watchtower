@@ -1113,6 +1113,209 @@ describe("claim", () => {
       await runner.idle();
     });
 
+    describe("a wakeup whose resume always throws (WT-707)", () => {
+      const MIN = 60_000;
+
+      it("gives up at once a chat-reply wakeup whose message is not in the watch, and resumes the later wakeup of the run in the next poll", async () => {
+        let clock = 0;
+        const { fake, runner, calls, end } = interrupted(1, [], undefined, { pollMs: 1_000, now: () => clock });
+        const w1 = wakeup({ id: "wc1", runId: "run1", reason: "chat-reply", refId: "m1" });
+        const w2 = wakeup({ id: "wc2", runId: "run1", reason: "chat-reply", refId: "m2" });
+        fake.watches.messages.mockResolvedValue([message({ id: "m2", text: "Go on." })]);
+        fake.wakeups.pending.mockResolvedValue([w1, w2]);
+        await runner.poll();
+        await runner.idle();
+        expect(fake.wakeups.ack).toHaveBeenCalledWith("wc1", { delivered: false });
+        expect(fake.runs.addMessage.mock.calls.map(([, input]) => input.text)).toEqual([
+          "Your message did not reach the agent: No message m1 in watch w1.",
+        ]);
+        expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: "running" }));
+        expect(calls).toHaveLength(0);
+        // No skip: the next poll at the same time resumes the later wakeup of the run.
+        fake.wakeups.pending.mockResolvedValue([w2]);
+        await runner.poll();
+        await vi.waitFor(() => expect(calls.map((c) => c.options.resume)).toEqual(["sdk-run1"]));
+        fake.wakeups.pending.mockResolvedValue([]);
+        await end("sdk-run1");
+        await runner.idle();
+      });
+
+      it("gives the chat-reply wakeup no skip, so a poll that still lists it at the same time gives it up again", async () => {
+        const clock = 0;
+        const { fake, runner } = interrupted(1, [], undefined, { pollMs: 1_000, now: () => clock });
+        const w1 = wakeup({ id: "wc1", runId: "run1", reason: "chat-reply", refId: "m1" });
+        fake.wakeups.pending.mockResolvedValue([w1]);
+        await runner.poll();
+        await runner.idle();
+        await runner.poll();
+        await runner.idle();
+        expect(fake.wakeups.ack.mock.calls.filter(([id]) => id === "wc1")).toHaveLength(2);
+      });
+
+      // w1: a runner-restarted wakeup of run1 whose read of the run throws state.error. w2: a later chat-reply wakeup
+      // of run1. throwNext gives w1 one more throw stepMs after the last: the poll after a throw skips the wakeup, and
+      // the poll after that retries it.
+      function throwing(stepMs: number) {
+        let clock = 0;
+        let started = false;
+        const s = interrupted(1, [], undefined, { pollMs: 1_000, now: () => clock });
+        const get = s.fake.runs.get.getMockImplementation()!;
+        const state = { error: "boom" as string | null };
+        s.fake.runs.get.mockImplementation(async (id) => {
+          if (id === "run1" && state.error !== null) throw new Error(state.error);
+          return get(id);
+        });
+        const w1 = s.pending[0]!;
+        const w2 = wakeup({ id: "wc2", runId: "run1", reason: "chat-reply", refId: "m2" });
+        s.fake.watches.messages.mockResolvedValue([message({ id: "m2", text: "Go on." })]);
+        s.fake.wakeups.pending.mockResolvedValue([w1, w2]);
+        const reads = () => s.fake.runs.get.mock.calls.filter(([id]) => id === "run1").length;
+        const poll = async () => {
+          await s.runner.poll();
+          await s.runner.idle();
+        };
+        const throwNext = async () => {
+          const before = reads();
+          if (started) clock += stepMs;
+          started = true;
+          await poll();
+          if (reads() === before) await poll();
+          expect(reads()).toBe(before + 1);
+        };
+        const throws = async (n: number) => {
+          for (let i = 0; i < n; i++) await throwNext();
+        };
+        const gaveUp = () => s.fake.wakeups.ack.mock.calls.some(([id, body]) => id === "w1" && body?.delivered === false);
+        const notes = () => s.fake.runs.addMessage.mock.calls.map(([, input]) => input.text);
+        return { ...s, w1, w2, state, reads, poll, throwNext, throws, gaveUp, notes, at: () => clock, advance: (ms: number) => (clock += ms) };
+      }
+
+      it("skips and retries while the same error repeats, and gives up after 5 throws when the first is 10 minutes old", async () => {
+        const s = throwing(2.5 * MIN);
+        await s.throws(4);
+        await s.poll();
+        expect(s.gaveUp()).toBe(false);
+        // Each skip holds the later wakeup of the run back.
+        expect(s.calls).toHaveLength(0);
+        await s.throwNext();
+        expect(s.at()).toBe(10 * MIN);
+        s.state.error = null;
+        // The turn of w2 holds, so the test waits for the give-up and not for idle.
+        await s.runner.poll();
+        await vi.waitFor(() => expect(s.notes()).toHaveLength(1));
+        expect(s.fake.runs.update).toHaveBeenCalledWith("run1", { status: "failed", error: "boom" });
+        expect(s.fake.wakeups.ack).toHaveBeenCalledWith("w1", { delivered: false });
+        const order = (mock: { mock: { invocationCallOrder: number[] } }, i: number) => mock.mock.invocationCallOrder[i]!;
+        const failedAt = s.fake.runs.update.mock.calls.findIndex(([, body]) => (body as { status?: string }).status === "failed");
+        const ackedAt = s.fake.wakeups.ack.mock.calls.findIndex(([id]) => id === "w1");
+        expect(order(s.fake.runs.update, failedAt)).toBeLessThan(order(s.fake.wakeups.ack, ackedAt));
+        expect(s.notes()).toEqual(["The runner gave up the runner-restarted wakeup after 5 throws of its resume: boom"]);
+        // No new resume of w1: the read of run1 after the give-up is the one of w2, which resumes in the same poll.
+        expect(s.reads()).toBe(6);
+        await vi.waitFor(() => expect(s.calls.map((c) => c.options.resume)).toEqual(["sdk-run1"]));
+        s.fake.wakeups.pending.mockResolvedValue([]);
+        await s.end("sdk-run1");
+        await s.runner.idle();
+      });
+
+      it("does not give up after 5 throws in less than 10 minutes, and gives up at the throw after 10 minutes", async () => {
+        const s = throwing(2 * MIN);
+        await s.throws(5);
+        await s.poll();
+        expect(s.gaveUp()).toBe(false);
+        await s.throwNext();
+        expect(s.at()).toBe(10 * MIN);
+        await s.poll();
+        expect(s.gaveUp()).toBe(true);
+        expect(s.notes()).toEqual(["The runner gave up the runner-restarted wakeup after 6 throws of its resume: boom"]);
+      });
+
+      it("starts the series again at 1 when the resume throws a different error", async () => {
+        const s = throwing(5 * MIN);
+        await s.throws(4);
+        s.state.error = "bang";
+        await s.throws(4);
+        await s.poll();
+        expect(s.gaveUp()).toBe(false);
+        // The fifth throw of bang, 20 minutes after its first.
+        await s.throwNext();
+        await s.poll();
+        expect(s.gaveUp()).toBe(true);
+        expect(s.fake.runs.update).toHaveBeenCalledWith("run1", { status: "failed", error: "bang" });
+      });
+
+      it("clears the series when a resume returns with no throw", async () => {
+        const s = throwing(5 * MIN);
+        await s.throws(4);
+        // A resume that cannot read the run returns "waiting", with no throw.
+        const raw = { ...run({ id: "run1" }), kind: "deploy" };
+        s.fake.runs.get.mockRejectedValueOnce(new UnreadableRunError("run1", raw, Run.safeParse(raw).error!));
+        await s.throwNext();
+        await s.throws(4);
+        await s.poll();
+        expect(s.gaveUp()).toBe(false);
+        await s.throwNext();
+        await s.poll();
+        expect(s.gaveUp()).toBe(true);
+      });
+
+      it("clears the series when the resume starts a turn", async () => {
+        const s = throwing(5 * MIN);
+        await s.throws(4);
+        s.state.error = null;
+        s.advance(5 * MIN);
+        await s.runner.poll();
+        await s.runner.poll();
+        await vi.waitFor(() => expect(s.calls.map((c) => c.options.resume)).toEqual(["sdk-run1"]));
+        await s.end("sdk-run1");
+        await s.runner.idle();
+        // w1 is still pending, for example after an ack that failed: its throws start a new series.
+        s.state.error = "boom";
+        await s.throws(4);
+        await s.poll();
+        expect(s.gaveUp()).toBe(false);
+        await s.throwNext();
+        await s.poll();
+        expect(s.gaveUp()).toBe(true);
+      });
+
+      it("gives up again with no new count when the ack of the give-up fails, and posts the note once", async () => {
+        const s = throwing(2.5 * MIN);
+        await s.throws(5);
+        s.fake.wakeups.ack.mockRejectedValueOnce(new ApiRequestError(500, { error: "internal error" }));
+        await s.poll();
+        expect(s.fake.wakeups.ack).toHaveBeenCalledWith("w1", { delivered: false });
+        expect(s.notes()).toEqual([]);
+        // w1 stays pending with no new resume, and the later wakeup of the run stays back.
+        expect(s.reads()).toBe(5);
+        expect(s.calls).toHaveLength(0);
+        s.state.error = null;
+        await s.runner.poll();
+        await vi.waitFor(() => expect(s.notes()).toHaveLength(1));
+        expect(s.fake.wakeups.ack.mock.calls.filter(([id]) => id === "w1")).toHaveLength(2);
+        expect(s.notes()).toEqual(["The runner gave up the runner-restarted wakeup after 5 throws of its resume: boom"]);
+        await vi.waitFor(() => expect(s.calls.map((c) => c.options.resume)).toEqual(["sdk-run1"]));
+        s.fake.wakeups.pending.mockResolvedValue([]);
+        await s.end("sdk-run1");
+        await s.runner.idle();
+        expect(s.notes()).toHaveLength(1);
+      });
+
+      it("drops the series when the wakeup leaves the pending list", async () => {
+        const s = throwing(5 * MIN);
+        await s.throws(4);
+        s.fake.wakeups.pending.mockResolvedValue([]);
+        await s.poll();
+        s.fake.wakeups.pending.mockResolvedValue([s.w1, s.w2]);
+        await s.throws(4);
+        await s.poll();
+        expect(s.gaveUp()).toBe(false);
+        await s.throwNext();
+        await s.poll();
+        expect(s.gaveUp()).toBe(true);
+      });
+    });
+
     // The change to running of run1 gets a 409: another run of its watch is active. The stream sends a change of the
     // runs faster than pollMs, as the heartbeats of running runs do. Each change ends the skip of the blocked wakeup,
     // so the tick of each change tries it again while the claim of that tick finds its slot in use.
