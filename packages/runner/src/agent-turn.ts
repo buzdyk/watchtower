@@ -76,7 +76,7 @@ export type TurnEnd = {
   // the interrupt makes a drained wakeup.
   drained?: string;
   // The answer that each open question of a failed run gets from watchtower, with the failed update (closeQuestions of
-  // PATCH /runs/:id): the PR check refused the turn, and the failed run reads no answer (WT-897).
+  // PATCH /runs/:id): the PR check refused the turn, and the failed run reads no answer.
   closeQuestions?: string;
   // True when the abort deadline of the lease aborted the turn (LEASE_LAPSED), also when the end of the turn drops
   // the error, for example after ask_question or drain_stop, and when the lease is lapsed at the end of the turn, for
