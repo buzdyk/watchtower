@@ -156,6 +156,16 @@ check "runner says that no pid file came after RUNNER_START_TIMEOUT, and prints 
   '[[ $out == *"runner: no pid file after 1 s, log in $tmp/runner.log"* ]] && [[ $out != *"runner: $slow,"* ]]' 'echo "out: $out"'
 check "the runner of the late pid file starts, and the old one stops" \
   '[ "$(cat "$tmp/runner.pid")" != "$slow" ] && alive "$(cat "$tmp/runner.pid")" && [ "$(session_count "$slow")" -eq 0 ] && [ "$(stubs)" -eq 1 ]'
+# start_runner without stop_runner before it: the pid file holds the live pid of a process that is not the
+# runner. The start removes that pid file, so it does not print the stale pid as the pid of the new runner.
+m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)' >/dev/null
+sleep 60 & stale=$!
+echo "$stale" > "$tmp/runner.pid"
+out=$(PATH="$tmp/slow-setsid:$PATH" m RUNNER_START_TIMEOUT=1 -f Makefile -f - start <<<'start: ; @$(start_runner)')
+runner_started "$stale"
+check "start_runner removes a stale pid file, and prints not its pid when no pid file came after RUNNER_START_TIMEOUT" \
+  '[[ $out == *"runner: no pid file after 1 s, log in $tmp/runner.log"* ]] && [[ $out != *"runner: $stale,"* ]]' 'echo "out: $out"'
+kill "$stale" 2>/dev/null; wait "$stale" 2>/dev/null
 second=$(cat "$tmp/runner.pid")
 
 # The stop without a list (WT-510).
