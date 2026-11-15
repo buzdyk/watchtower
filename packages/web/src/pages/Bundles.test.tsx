@@ -1,6 +1,6 @@
 import { act, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiRequestError, type BundleFile, type BundleVersion } from "@watchtower/contract";
+import { ApiRequestError, bundleSkills, type BundleFile, type BundleVersion } from "@watchtower/contract";
 import { bundle, bundleSummary, bundleVersion, run, runnerState, watch } from "../test/fixtures.ts";
 import { changes, fakeClient, setupUser, view, type View } from "../test/render.tsx";
 
@@ -42,10 +42,18 @@ const save = (v: View) => main(v).getByRole("button", { name: "Save" });
 
 afterEach(() => vi.restoreAllMocks());
 
+describe("the bundle fixture", () => {
+  it("has the count of the files and the skills of its current version", () => {
+    const paths = bundleVersion().files.map((f) => f.path);
+    expect(bundle().files).toBe(paths.length);
+    expect(bundle().skills).toEqual(bundleSkills(paths));
+  });
+});
+
 describe("bundles page", () => {
   it("shows a card for each bundle with its current number, date, note, file count, teams and skills", async () => {
     const v = view(
-      wt({ bundles: async () => [bundle({ name: "light", current: null, files: 0, skills: [], teams: [] }), bundle({ skills: ["adr", "grill-pr"], teams: ["NS", "WT"] })] }),
+      wt({ bundles: async () => [bundle({ name: "light", current: null, files: 0, skills: [], teams: [] }), bundle({ files: 3, skills: ["adr", "grill-pr"], teams: ["NS", "WT"] })] }),
       "/settings/bundles",
     );
     const list = await main(v).findByRole("list", { name: "Bundles" });
@@ -53,7 +61,7 @@ describe("bundles page", () => {
     expect(cards.map((c) => within(c).getByRole("heading", { level: 2 }).textContent)).toEqual(["light", "wt"]);
     expect(cards[0]).toHaveAccessibleName("light");
     expect(cards[0]).toHaveTextContent(/^lightNo version yetNo teamView/);
-    expect(cards[1]).toHaveTextContent(/^wtv2.*2 filesTeams: NS, WTSkills: adr, grill-prShorter grill/);
+    expect(cards[1]).toHaveTextContent(/^wtv2.*3 filesTeams: NS, WTSkills: adr, grill-prShorter grill/);
     expect(within(cards[1]!).getByRole("time")).toHaveAttribute("dateTime", v2.createdAt);
   });
 
@@ -123,7 +131,7 @@ describe("bundles page", () => {
 
   it("a pick of a bundle for a team sends PUT /teams/:team/bundle, and the list shows the team on its new bundle", async ({ signal }) => {
     const user = setupUser(signal);
-    const light = bundle({ name: "light", current: bundleSummary({ id: "l1", bundle: "light", number: 1 }), teams: [] });
+    const light = bundle({ name: "light", current: bundleSummary({ id: "l1", bundle: "light", number: 1 }), files: 1, skills: [], teams: [] });
     const setTeamBundle = vi.fn(async () => ({ ...light, teams: ["WT" as const] }));
     const v = view(wt({ bundles: async () => [light, bundle()], setTeamBundle }), "/settings/bundles");
     const form = await main(v).findByRole("form", { name: "Bundle of team WT" });

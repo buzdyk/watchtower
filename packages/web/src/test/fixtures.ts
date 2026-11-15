@@ -31,6 +31,7 @@ import {
   Suggestion,
   UsageTotals,
   Watch,
+  bundleSkills,
 } from "@watchtower/contract";
 
 // Each fixture goes through the contract schema, so a test cannot stub a payload the API
@@ -500,9 +501,10 @@ export function bundleSummary(overrides: Partial<BundleVersionSummary> = {}): Bu
   return BundleVersionSummary.parse({ ...summary, ...overrides });
 }
 
-// The bundle wt with version 2 current and its 2 files, the bundle of WT.
+// The bundle wt with version 2 current, the bundle of WT. The count of the files and the skills come from version 2.
 export function bundle(overrides: Partial<Bundle> = {}): Bundle {
-  return Bundle.parse({ name: "wt", current: bundleSummary(), files: 2, skills: ["adr"], teams: ["WT"], ...overrides });
+  const paths = bundleVersion().files.map((f) => f.path);
+  return Bundle.parse({ name: "wt", current: bundleSummary(), files: paths.length, skills: bundleSkills(paths), teams: ["WT"], ...overrides });
 }
 
 // Version 2 of the settings of WT: version 1 with autoMerge rules.
