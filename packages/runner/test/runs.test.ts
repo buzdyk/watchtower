@@ -8266,7 +8266,7 @@ describe("watches that the merge of their PR ends", () => {
         await runner.checkMergedPrs();
         expect(r.target()).toBe("vibegarage/watchtower");
         expect(fake.watches.dropChecks).not.toHaveBeenCalled();
-        expect(fake.watches.setPr).toHaveBeenCalledWith("w5", { prUrl: renamedUrl, openedAt: PR_OPENED_AT });
+        expect(fake.watches.setPr).toHaveBeenCalledWith("w5", { prUrl: renamedUrl, openedAt: PR_OPENED_AT, expectedPrUrl: prUrl });
       });
 
       it("read the target in a pass with a null target at the start, so that target() gives it to the runner report and the test tools", async () => {
