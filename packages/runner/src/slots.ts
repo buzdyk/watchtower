@@ -2,8 +2,12 @@
 // taken. One, fixed.
 export const FORCED_SLOTS = 1;
 
+// The place of a turn: a slot of maxRuns, the forced slot, or no slot for a turn of a chat run (ADR 0038). A person
+// leads a chat and waits for each reply, so a chat turn starts at once and does not count against maxRuns.
+export type Place = "maxRuns" | "forced" | "chat";
+
 // The slots of maxRuns and the forced slot: the claimed runs and the resume turns, with the controller of each run for
-// its stop by the user.
+// its stop by the user. The turns of the chat runs are in their own set, out of the slots.
 export function createSlots({
   maxRuns: initialMaxRuns,
   wake,
@@ -30,6 +34,9 @@ export function createSlots({
   // Run IDs of the claimed runs and the resume turns in the forced slot. Each one is also in working or in resuming,
   // and takes no slot of maxRuns.
   const forced = new Set<string>();
+  // Run IDs of the claimed runs and the resume turns of the chat runs. Each one is also in working or in resuming, and
+  // takes no slot: neither a slot of maxRuns nor the forced slot. Chat turns have no limit: a person starts each turn.
+  const chats = new Set<string>();
   // True when the last poll left a wakeup of an agent turn for lack of a slot. The claim then claims only a forced
   // run, into the forced slot, so that a slot of maxRuns that frees goes to that wakeup. Each poll sets it again.
   let slotWaiting = false;
@@ -54,8 +61,14 @@ export function createSlots({
     if (runStops.get(runId) === controller) runStops.delete(runId);
   }
 
-  // The agent turns: the claimed runs and the resume turns, also those in the forced slot.
-  const active = () => working.size + resuming.size;
+  // The agent turns of the watch runs: the claimed runs and the resume turns, also those in the forced slot. Not the
+  // chat turns.
+  const active = () => working.size + resuming.size - chats.size;
+
+  function take(runId: string, place: Place): void {
+    if (place === "forced") forced.add(runId);
+    if (place === "chat") chats.add(runId);
+  }
 
   return {
     // True when a slot of maxRuns is free: the claimed runs and the resume turns out of the forced slot use less than
@@ -64,8 +77,9 @@ export function createSlots({
     // True when the forced slot is free. A forced run takes it when no slot of maxRuns is free.
     forcedFree: () => forced.size < FORCED_SLOTS,
     maxRuns: () => maxRuns,
-    // The turns for the runner report: maxRuns, the active turns, and the turns in the forced slot.
-    counts: () => ({ maxRuns, active: active(), forced: forced.size }),
+    // The turns for the runner report: maxRuns, the active turns of the watch runs, the turns in the forced slot, and
+    // the chat turns.
+    counts: () => ({ maxRuns, active: active(), forced: forced.size, chats: chats.size }),
     // A higher count starts a tick at once, so that the runner claims up to the new count.
     setMaxRuns(n: number): void {
       const higher = n > maxRuns;
@@ -87,31 +101,35 @@ export function createSlots({
     // True when the claimed run has its work in progress in this runner.
     claimed: (runId: string) => claimedIds.has(runId),
     // Takes a slot for a claimed run, and runs its work with the signal of its stop by the user. At the end of the
-    // work, it calls end, then frees the slot. inForced: the run takes the forced slot, not a slot of maxRuns.
-    claim(key: string, runId: string, work: (signal: AbortSignal) => Promise<void>, end: () => void, inForced = false): void {
+    // work, it calls end, then frees the slot. place: forced takes the forced slot, chat takes no slot.
+    claim(key: string, runId: string, work: (signal: AbortSignal) => Promise<void>, end: () => void, place: Place = "maxRuns"): void {
       claimedIds.add(runId);
-      if (inForced) forced.add(runId);
+      take(runId, place);
       const controller = runStop(runId);
       const task = work(controller.signal).finally(() => {
         end();
         working.delete(key);
         forced.delete(runId);
+        chats.delete(runId);
         claimedIds.delete(runId);
         claimTasks.delete(runId);
         dropRunStop(runId, controller);
-        slotFreed();
+        // A chat turn frees no slot of maxRuns.
+        if (place !== "chat") slotFreed();
       });
       working.set(key, task);
       claimTasks.set(runId, task);
     },
-    // The resume turn of the run takes a slot until resumeEnded. inForced: the forced slot, not a slot of maxRuns.
-    resumeStarted: (runId: string, inForced = false) => {
+    // The resume turn of the run takes a slot until resumeEnded. place: forced takes the forced slot, chat takes no
+    // slot.
+    resumeStarted: (runId: string, place: Place = "maxRuns") => {
       resuming.add(runId);
-      if (inForced) forced.add(runId);
+      take(runId, place);
     },
     resumeEnded: (runId: string) => {
       resuming.delete(runId);
       forced.delete(runId);
+      chats.delete(runId);
     },
     runStop,
     dropRunStop,

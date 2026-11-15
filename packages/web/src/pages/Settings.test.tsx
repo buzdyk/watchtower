@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, ApiTimeoutError, DEFAULT_TEAM_SETTINGS, SettingsVersion, UnreadableBodyError } from "@watchtower/contract";
@@ -5,6 +7,9 @@ import { runnerState, settingsVersion } from "../test/fixtures.ts";
 import { changes, fakeClient, setupUser, view, type View } from "../test/render.tsx";
 
 const main = (v: View) => within(v.getByRole("main"));
+
+// Vitest gives an empty string for a CSS import, so the test reads the file. jsdom has no layout.
+const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
 
 // The settings of WT with versions 1 and 2. Version 2 changed autoMerge from never to rules.
 const v2 = settingsVersion();
@@ -82,6 +87,13 @@ describe("settings page", () => {
     expect(within(table).getAllByRole("rowheader").map((h) => h.textContent)).toEqual(["scoping", "dev", "handoff", "merge", "answer", "chat", "check"]);
     expect(within(table).getByRole("textbox", { name: "Model of dev runs" })).toHaveValue("");
     expect(within(table).getByRole("combobox", { name: "Effort of dev runs" })).toHaveValue("");
+  });
+
+  // A phone gives the model field 9rem, so the table fits a 390px screen.
+  it("the model field is 9rem wide at least, and 12rem only from 768px", () => {
+    const outside = css.replace(/@media[^{]*\{(?:[^{}]*\{[^}]*\})*\s*\}/g, "");
+    expect(/\.settings-models input\s*\{([^}]*)\}/.exec(outside)?.[1]).toMatch(/min-width:\s*9rem;/);
+    expect(css).toMatch(/@media \(min-width: 768px\)\s*\{\s*\.settings-models input\s*\{\s*min-width:\s*12rem;\s*\}\s*\}/);
   });
 
   it("Edit and Save of the run models sends an entry only for a kind with a model or an effort; its hint tells what it does", async ({ signal }) => {
@@ -738,5 +750,24 @@ describe("run models of a version", () => {
     expect(within(changes).getByRole("listitem", { name: "Run models" })).toHaveTextContent(
       "Run modelsOldnoneNewdev: claude-opus-5-5, extra high effortchat: default model, low effortcheck: claude-haiku-5-5, default effort",
     );
+  });
+
+  it("the changes and the values list the kinds in the order of the Run models table, not in the stored order", async () => {
+    const v3 = settingsVersion({
+      id: "sv3",
+      number: 3,
+      settings: {
+        ...v2.settings,
+        runModels: { check: { model: "claude-haiku-5-5", effort: null }, handoff: { model: null, effort: "high" }, scoping: { model: "claude-opus-5-5", effort: null } },
+      },
+    });
+    const v = view(
+      wt({ settingsVersions: async () => [v3, v2, v1], settingsVersion: async (_team, number) => ({ 1: v1, 2: v2, 3: v3 })[number]! }),
+      "/settings/WT/versions/3",
+    );
+    const kinds = (box: HTMLElement) => within(box).getAllByText(/^(scoping|dev|handoff|merge|answer|chat|check):/).map((c) => c.textContent!.split(":")[0]);
+    const changes = await main(v).findByRole("list", { name: "Changed keys" });
+    expect(kinds(within(changes).getByRole("listitem", { name: "Run models" }))).toEqual(["scoping", "handoff", "check"]);
+    expect(kinds(main(v).getByRole("region", { name: "Values" }))).toEqual(["scoping", "handoff", "check"]);
   });
 });

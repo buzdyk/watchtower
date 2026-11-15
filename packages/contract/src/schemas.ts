@@ -1815,11 +1815,13 @@ export const UsageLimit = z.object({
   limit: z.string().min(1).nullable(),
 });
 
-// The agent turns of the runner. active counts the turns in the forced slot too, so it can be over maxRuns.
+// The agent turns of the runner. active counts the turns of the watch runs, also those in the forced slot, so it can be
+// over maxRuns. chats counts the turns of the chat runs (ADR 0038): they take no slot of maxRuns.
 export const RunnerSlots = z.object({
   maxRuns: z.number().int().min(0),
   active: z.number().int().min(0),
   forced: z.number().int().min(0),
+  chats: z.number().int().min(0).default(0),
 });
 
 // The code version of the runner: the 40-hex commit of its git checkout, and the 64-hex DIGEST of its runner package.
@@ -1920,12 +1922,18 @@ export const RunnerPackageQuery = z.object({ contract: ContractVersion });
 // watches of the team, and their wakeups (ADR 0033). A file-extraction wakeup goes by the team of its extraction,
 // not of its watch. The query must have the team. forced: only a forced run (Run.forcedAt), for the forced slot of
 // the runner. Without it, the claim gives the forced runs first. GET /wakeups does not read it. The query string
-// carries it as forced=true.
+// carries it as forced=true. chat: only a run of kind chat (ADR 0038), for the chat claim of the runner: a chat run
+// takes no slot of maxRuns. Without it, the claim gives no chat run. GET /wakeups does not read it. The query string
+// carries it as chat=true.
 export const ClaimQuery = z.object({
   kind: z.literal("ops").optional(),
   runner: z.uuid().optional(),
   team: Team,
   forced: z
+    .union([z.literal(true), z.literal("true")])
+    .transform(() => true as const)
+    .optional(),
+  chat: z
     .union([z.literal(true), z.literal("true")])
     .transform(() => true as const)
     .optional(),
@@ -1982,6 +1990,17 @@ export const BundlePath = BundleText.min(1)
 // stays in the store: the runner and make skills skip it.
 export const BUNDLE_LOADED_DIRS = ["docs/skills/", "docs/agents/", "scripts/"] as const;
 
+// The name of each skill of the paths of a version: a directory of docs/skills/ with a SKILL.md
+// (docs/skills/<name>/SKILL.md), in the order of the names. The order of the paths puts grill-pr-review before
+// grill-pr, because "-" comes before "/".
+export const bundleSkills = (paths: string[]): string[] =>
+  paths
+    .flatMap((path) => {
+      const parts = path.split("/");
+      return parts.length === 4 && parts[0] === "docs" && parts[1] === "skills" && parts[3] === "SKILL.md" ? [parts[2]!] : [];
+    })
+    .toSorted();
+
 // executable: the file has the mode 755 when a run loads it, for example a script.
 export const BundleFile = z.object({ path: BundlePath, content: BundleText, executable: z.boolean() });
 
@@ -2004,8 +2023,16 @@ export const BundleVersion = z.object({
 
 export const BundleVersionSummary = BundleVersion.omit({ files: true });
 
-// current: the newest version, null for a bundle with no version. teams: the teams whose bundle it is.
-export const Bundle = z.object({ name: BundleName, current: BundleVersionSummary.nullable(), teams: z.array(Team) });
+// current: the newest version, null for a bundle with no version. files: the count of the files of current, 0 for a
+// bundle with no version. skills: the names of the skills of current (bundleSkills), in name order, none for a bundle
+// with no version. teams: the teams whose bundle it is.
+export const Bundle = z.object({
+  name: BundleName,
+  current: BundleVersionSummary.nullable(),
+  files: z.number().int().min(0),
+  skills: z.array(z.string()),
+  teams: z.array(Team),
+});
 
 export const CreateBundle = z.object({ name: BundleName });
 

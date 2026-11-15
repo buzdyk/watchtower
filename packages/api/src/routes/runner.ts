@@ -51,8 +51,8 @@ function stateOf(team: Team, row: typeof runnerReport.$inferSelect | undefined):
   const claimStop = reason !== null && since !== null && retryAt !== null ? { reason, since, retryAt } : null;
   const { usageLimitSince, usageLimitResetsAt: resetsAt, usageLimitType: limit } = row;
   const usageLimit = usageLimitSince !== null && resetsAt !== null ? { since: usageLimitSince, resetsAt, limit } : null;
-  const { slotsMaxRuns: maxRuns, slotsActive: active, slotsForced: forced } = row;
-  const slots = maxRuns !== null && active !== null && forced !== null ? { maxRuns, active, forced } : null;
+  const { slotsMaxRuns: maxRuns, slotsActive: active, slotsForced: forced, slotsChats: chats } = row;
+  const slots = maxRuns !== null && active !== null && forced !== null ? { maxRuns, active, forced, chats: chats ?? 0 } : null;
   // A code with both columns null reads as null: the code is unknown.
   const code = row.codeCommit !== null || row.codeDigest !== null ? { commit: row.codeCommit, digest: row.codeDigest } : null;
   const report = { claimStop, usageLimit, repo, contract, slots, host, code, reportedAt } satisfies RunnerReport;
@@ -122,6 +122,7 @@ export function runnerRoutes(db: Api) {
           slotsMaxRuns: slots?.maxRuns ?? null,
           slotsActive: slots?.active ?? null,
           slotsForced: slots?.forced ?? null,
+          slotsChats: slots?.chats ?? null,
           host,
           codeCommit: code?.commit ?? null,
           codeDigest: code?.digest ?? null,

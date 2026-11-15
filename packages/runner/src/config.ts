@@ -2,6 +2,7 @@ import {
   ApiRequestError,
   type ChangeTopic,
   DEFAULT_TEAM_SETTINGS,
+  MODEL_KINDS,
   ModelKind,
   NO_SETTINGS_VERSION_ERROR,
   type RunKind,
@@ -171,8 +172,9 @@ function show(key: keyof TeamSettings, settings: TeamSettings): string {
   if (key === "mergeHoldPaths" || key === "fullReviewPaths" || key === "testPaths") return (value as string[]).length > 0 ? (value as string[]).join(", ") : "none";
   if (key === "releaseTestPr") return value === null ? "none" : `#${value}`;
   if (key === "runModels") {
-    const entries = Object.entries(settings.runModels);
-    return entries.length > 0 ? entries.map(([kind, m]) => `${kind} ${m!.model ?? "default"}/${m!.effort ?? "default"}`).join(", ") : "none";
+    // In the order of MODEL_KINDS, not in the order of the store.
+    const entries = MODEL_KINDS.flatMap((kind) => (settings.runModels[kind] ? [[kind, settings.runModels[kind]] as const] : []));
+    return entries.length > 0 ? entries.map(([kind, m]) => `${kind} ${m.model ?? "default"}/${m.effort ?? "default"}`).join(", ") : "none";
   }
   return String(value);
 }

@@ -64,6 +64,11 @@ export const changedKeys = (before: TeamSettings | null, after: TeamSettings): S
 export const runModelText = (entry: { model: string | null; effort: Effort | null }): string =>
   `${entry.model ?? "default model"}, ${entry.effort === null ? "default effort" : `${EFFORT_LABELS[entry.effort].toLowerCase()} effort`}`;
 
+// The entries of run models in the order of MODEL_KINDS, the order of the Run models table. The store does not keep the
+// order of the kinds.
+export const runModelEntries = (value: TeamSettings["runModels"]) =>
+  MODEL_KINDS.flatMap((kind) => (value[kind] ? [[kind, value[kind]] as const] : []));
+
 // The value of a key as text. A list gives one item on each line, and run models one kind on each line.
 export const valueText = (value: TeamSettings[SettingKey]): string =>
   value === null
@@ -71,7 +76,7 @@ export const valueText = (value: TeamSettings[SettingKey]): string =>
     : Array.isArray(value)
       ? value.join("\n")
       : typeof value === "object"
-        ? Object.entries(value).map(([kind, entry]) => `${kind}: ${runModelText(entry!)}`).join("\n") || "none"
+        ? runModelEntries(value).map(([kind, entry]) => `${kind}: ${runModelText(entry)}`).join("\n") || "none"
         : String(value);
 
 // The globs of the text of a list of globs (the merge hold paths, the full review paths, the test paths): one on each line. A blank
