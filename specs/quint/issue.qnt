@@ -365,9 +365,10 @@ module issue {
     }
   }
   action ackStart(r: int): bool = S1::ackStart(r)
-  // The overseer ends a waiting run, as in segment 1, but not a dev run with no PR (DEV_RUN_DONE_NEEDS_PR).
-  def canEndWaiting(r: int): bool = w.runs.get(r).kind == DevRun implies w.runs.get(r).prUrl
-  action endWaiting(r: int): bool = all { canEndWaiting(r), S1::endWaiting(r) }
+  // The overseer ends a waiting run, as in segment 1, but not a dev run with no PR (DEV_RUN_DONE_NEEDS_PR). This
+  // def is only the clause of the PR: S1::endWaiting checks the status and the open questions.
+  def endWaitingHasPr(r: int): bool = w.runs.get(r).kind == DevRun implies w.runs.get(r).prUrl
+  action endWaiting(r: int): bool = all { endWaitingHasPr(r), S1::endWaiting(r) }
   // POST /runs/:id/stop (base.qnt, WT-697).
   action stop(r: int): bool = S1::stop(r)
 
@@ -868,7 +869,7 @@ module issue {
       .then(answer(ByUser, 1))
       .expect(and {
         inv, w.runs.get(2).kind == DevRun, w.runs.get(2).status == Waiting, not(w.runs.get(2).prUrl),
-        not(hasOpenQuestion(w, 2)), not(canEndWaiting(2)),
+        not(hasOpenQuestion(w, 2)), not(endWaitingHasPr(2)),
       })
       .then(stop(2))
       .expect(and { inv, w.runs.get(2).stopped, w.runs.get(2).status == Failed })
