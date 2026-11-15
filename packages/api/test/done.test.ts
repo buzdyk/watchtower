@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
-import { runs, watches } from "../src/db/schema.ts";
+import { eq, inArray } from "drizzle-orm";
+import { findings, reviews, runs, watches } from "../src/db/schema.ts";
 import { agentRun, answerInput, findingInput, issueInput, questionInput, reviewInput, setup } from "./helpers.ts";
 
 // No route starts a review run yet, so the test writes it to the store, in the watch of the author run.
@@ -346,7 +346,7 @@ describe("mark done with an open finding in an earlier round", () => {
     const review = await t.client.reviews.create(reviewInput(reviewer));
     await t.client.reviews.addFinding(review.id, { ...findingInput("B1"), severity: "blocking" });
     await t.client.runs.update(reviewer, { status: "done" });
-    return { ...t, author, reviewer };
+    return { ...t, author, reviewer, review };
   }
 
   // A later round of a done reviewer run of the watch, with an open finding when finding is set.
@@ -397,6 +397,29 @@ describe("mark done with an open finding in an earlier round", () => {
   it("returns 409 when the newest round has an open finding too", async () => {
     const t = await openRound();
     await laterRound(t, { finding: true });
+    expect(await errorOf(t.client.watches.done(t.author.watchId!))).toMatchObject({
+      status: 409,
+      body: { error: "a review of the watch has an open finding" },
+    });
+  });
+
+  // Two rounds with the same createdAt: the round with the higher seq is the later round.
+  async function sameTime(t: Awaited<ReturnType<typeof openRound>>, input: { finding?: boolean } = {}) {
+    const later = await laterRound(t, input);
+    await t.db.update(reviews).set({ createdAt: "2026-10-01T00:00:00.000Z" }).where(inArray(reviews.id, [t.review.id, later.id]));
+    return later;
+  }
+
+  it("does not block on the finding of the round with the lower seq when the two rounds have the same createdAt", async () => {
+    const t = await openRound();
+    await sameTime(t);
+    expect((await t.client.watches.done(t.author.watchId!)).doneAt).not.toBeNull();
+  });
+
+  it("returns 409 when only the round with the higher seq has an open finding and the two rounds have the same createdAt", async () => {
+    const t = await openRound();
+    await t.db.delete(findings).where(eq(findings.reviewId, t.review.id));
+    await sameTime(t, { finding: true });
     expect(await errorOf(t.client.watches.done(t.author.watchId!))).toMatchObject({
       status: 409,
       body: { error: "a review of the watch has an open finding" },
