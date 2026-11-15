@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { type Client, type CreateUsage, drainedError, MetricsPr } from "@watchtower/contract";
-import { bundles, bundleVersions, runs, wakeups, watches } from "../src/db/schema.ts";
+import { type Client, type CreateUsage, DEFAULT_TEAM_SETTINGS, drainedError, MetricsPr } from "@watchtower/contract";
+import { bundles, bundleVersions, runs, teamSettingsVersions, wakeups, watches } from "../src/db/schema.ts";
 import { agentRun, setup, syncTodo } from "./helpers.ts";
 
 const RUNNER = randomUUID();
@@ -79,6 +79,9 @@ describe("GET /metrics/prs", () => {
             spanMs: 10 * 60_000,
             resumed: false,
             bundleVersion: { bundle: "wt", number: 1 },
+            settingsVersion: null,
+            modelSetting: null,
+            usedModels: ["claude-opus-5-5"],
             usage: { inputTokens: 10, outputTokens: 20, cacheReadTokens: 300, cacheCreationTokens: 40, costUsd: 0.5, queries: 1 },
           },
           {
@@ -93,6 +96,9 @@ describe("GET /metrics/prs", () => {
             spanMs: 30 * 60_000,
             resumed: false,
             bundleVersion: { bundle: "wt", number: 2 },
+            settingsVersion: null,
+            modelSetting: null,
+            usedModels: [],
             usage: null,
           },
         ],
@@ -100,6 +106,75 @@ describe("GET /metrics/prs", () => {
     ]);
     expect(body.map((row: unknown) => MetricsPr.parse(row))).toEqual(body);
     expect(await client.metrics.prs(range)).toEqual(body);
+  });
+
+  it("gives the settings version of each run, the runModels entry of its kind in that version, and the distinct models of its usage", async () => {
+    const { call, client, db } = await setup();
+    const res = await call("POST", "/teams/WT/settings/versions", {
+      base: 1,
+      note: "models",
+      settings: { ...DEFAULT_TEAM_SETTINGS, runModels: { dev: { model: "claude-opus-5-5", effort: "high" }, handoff: { model: null, effort: "low" } } },
+    });
+    expect(res.status).toBe(201);
+    const [v2, v1] = (await call("GET", "/teams/WT/settings/versions")).body as { id: string }[];
+    await syncTodo(client);
+    // Five runs of one watch: each a dev run, then set to its kind and its settings version in the store.
+    const scoping = await agentRun(client, "WT-1");
+    await client.runs.update(scoping.id, { status: "done" });
+    const watchId = scoping.watchId!;
+    const cases = [
+      { kind: "dev", version: v2!.id },
+      { kind: "handoff", version: v2!.id },
+      { kind: "merge", version: v2!.id },
+      { kind: "review", version: v2!.id },
+      { kind: "dev", version: v1!.id },
+    ] as const;
+    const ids: string[] = [];
+    for (const c of cases) {
+      const run = await client.watches.startRun(watchId, { kind: "dev" });
+      await db.update(runs).set({ kind: c.kind, status: "done", settingsVersionId: c.version }).where(eq(runs.id, run.id));
+      ids.push(run.id);
+    }
+    // The dev run used its model and a subagent model; a model shows once.
+    const twoModels: CreateUsage = {
+      ...usage(0.1),
+      models: { ...usage(0.1).models, "claude-haiku-5-5": { inputTokens: 1, outputTokens: 1, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUsd: 0.01, costBasis: "list" } },
+    };
+    await client.runs.addUsage(ids[0]!, twoModels);
+    await client.runs.addUsage(ids[0]!, usage(0.2));
+    await merge(client, watchId, 1, "2026-11-10T10:00:00.000Z");
+
+    const [pr] = await client.metrics.prs(range);
+    const byId = new Map(pr!.runs.map((r) => [r.id, r]));
+    const fields = (id: string) => {
+      const r = byId.get(id)!;
+      return { kind: r.kind, settingsVersion: r.settingsVersion, modelSetting: r.modelSetting, usedModels: r.usedModels };
+    };
+    const v = (number: number) => ({ team: "WT", number });
+    expect(fields(scoping.id)).toEqual({ kind: "scoping", settingsVersion: null, modelSetting: null, usedModels: [] });
+    expect(ids.map(fields)).toEqual([
+      { kind: "dev", settingsVersion: v(2), modelSetting: { model: "claude-opus-5-5", effort: "high" }, usedModels: ["claude-haiku-5-5", "claude-opus-5-5"] },
+      { kind: "handoff", settingsVersion: v(2), modelSetting: { model: null, effort: "low" }, usedModels: [] },
+      // A kind with no entry, and a kind that is not a model kind: the defaults.
+      { kind: "merge", settingsVersion: v(2), modelSetting: { model: null, effort: null }, usedModels: [] },
+      { kind: "review", settingsVersion: v(2), modelSetting: { model: null, effort: null }, usedModels: [] },
+      // Version 1, the seed, has no runModels entry.
+      { kind: "dev", settingsVersion: v(1), modelSetting: { model: null, effort: null }, usedModels: [] },
+    ]);
+  });
+
+  it("reads the runModels of a stored version as the settings read does: it drops an entry that does not parse", async () => {
+    const { call, client, db } = await setup();
+    const [v1] = (await call("GET", "/teams/WT/settings/versions")).body as { id: string }[];
+    await db
+      .update(teamSettingsVersions)
+      .set({ settings: { ...DEFAULT_TEAM_SETTINGS, runModels: { dev: { model: 7, effort: "high" }, scoping: { model: "claude-opus-5-5", effort: null } } } as never })
+      .where(eq(teamSettingsVersions.id, v1!.id));
+    const { run } = await client.watches.create({ issue: "WT-1" });
+    await db.update(runs).set({ status: "done", settingsVersionId: v1!.id }).where(eq(runs.id, run.id));
+    await merge(client, run.watchId!, 1, "2026-11-10T10:00:00.000Z");
+    const [pr] = await client.metrics.prs(range);
+    expect(pr!.runs[0]).toMatchObject({ kind: "scoping", settingsVersion: { team: "WT", number: 1 }, modelSetting: { model: "claude-opus-5-5", effort: null } });
   });
 
   it("leaves out a PR that is not merged, a new PR after a merge, a merge out of the range and a watch of another team, and puts the newest merge first", async () => {
