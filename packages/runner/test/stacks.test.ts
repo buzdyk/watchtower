@@ -1304,6 +1304,31 @@ describe("the clear of cwd in the sweep", () => {
     expect(log.mock.calls).toEqual([[`stacks: the clear of the cwd ${gone} of the run r1 failed: HTTP 503`]]);
   });
 
+  // The failed writes have one log key, so the last failed line is the only one that the sweep keeps. A key for each
+  // run would keep the line of r1, and would not log the second fail of r1.
+  it("logs a failed write again after a failed write of another run", async () => {
+    const repo = await repoWith([]);
+    const gone = join(repo, ".worktrees", "wt-1");
+    const { exec } = fakeExec();
+    const { sweep, client, log } = sweepWith(repo, [], [watch("w1", DONE)], exec);
+    client.runs.update.mockImplementation(async (id) => {
+      throw new Error(id === "r0" ? "HTTP 500" : "HTTP 503");
+    });
+    const listed = (ids: string[]) => client.runs.listReadable.mockResolvedValue({ runs: ids.map((id) => ofCwd(id, gone)), unreadable: [] });
+    listed(["r1"]);
+    await sweep.sweep();
+    // A newer run comes first in the list.
+    listed(["r0", "r1"]);
+    await sweep.sweep();
+    listed(["r1"]);
+    await sweep.sweep();
+    expect(log.mock.calls.filter(([m]) => m.includes("clear of the cwd"))).toEqual([
+      [`stacks: the clear of the cwd ${gone} of the run r1 failed: HTTP 503`],
+      [`stacks: the clear of the cwd ${gone} of the run r0 failed: HTTP 500`],
+      [`stacks: the clear of the cwd ${gone} of the run r1 failed: HTTP 503`],
+    ]);
+  });
+
   it("logs a failed read of the runs once, and writes nothing", async () => {
     const repo = await repoWith([]);
     const { exec } = fakeExec();
