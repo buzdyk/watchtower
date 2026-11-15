@@ -793,8 +793,9 @@ sup_state() {
 }
 # Waits up to 5 s for a started supervisor: a pid file with a live pid, one stub, and no process left in the session $1.
 # make supervisor and make up return before this state: the start writes the pid file before the loop starts the stub,
-# and waits only 1 s for it. The stub forks a subshell with its command line before the exec of its child. So for some
-# ms the pid file can be empty, and the count of stubs 0 or 2. A SIGKILL to the old session also takes some ms.
+# and can end before the pid file is there. The stub forks a subshell with its command line before the exec of its
+# child. So for some ms the pid file can be empty, and the count of stubs 0 or 2. A SIGKILL to the old session also
+# takes some ms.
 sup_started() {
   local p
   for _ in $(seq 50); do
