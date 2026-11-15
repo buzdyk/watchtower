@@ -699,6 +699,10 @@ export function createClient(options: ClientOptions) {
       settingsVersions: (team: s.Team) => call("GET", `/teams/${id(team)}/settings/versions`, z.array(settings.SettingsVersion)),
       settingsVersion: (team: s.Team, number: number) =>
         call("GET", `/teams/${id(team)}/settings/versions/${number}`, settings.SettingsVersion),
+      // The live state of the runner of the team. since: the start of the window of the restarts and the gaps, now - 24 h
+      // when not given.
+      health: (team: s.Team, params: s.HealthQuery = {}, options?: RequestOptions) =>
+        call("GET", `/teams/${id(team)}/health${query(params)}`, s.Health, undefined, options),
     },
     supervisor: {
       // The API keeps only the last report of the supervisor of each team, and stamps the time.

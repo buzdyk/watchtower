@@ -20,6 +20,7 @@ import { MAIN_TEAM, pickerTeams, useRunners, useTeams } from "../runners.tsx";
 import { topicsOf } from "../topics.ts";
 import { Time } from "../components/Time.tsx";
 import { useLive, useNow } from "../useLive.ts";
+import { HealthPanel } from "./HealthPanel.tsx";
 import { STACK_REPORT_LIMIT_MS } from "./RunCard.tsx";
 import { ownerPath } from "../owner.ts";
 import { formatDuration } from "../time.ts";
@@ -42,11 +43,12 @@ export const RELEASES_PAGE = 10;
 // The rows of the Commands tab of a team other than WT: its supervisor has only the runner action (ADR 0033).
 const TEAM_COMMANDS: OpsAction[] = ["runner"];
 
-type Tab = "releases" | "commands" | "stacks";
+type Tab = "releases" | "commands" | "stacks" | "health";
 const TABS: { key: Tab; label: string }[] = [
   { key: "releases", label: "Releases" },
   { key: "commands", label: "Commands" },
   { key: "stacks", label: "Stacks" },
+  { key: "health", label: "Health" },
 ];
 // The releases exist only for WT (ADR 0033), so another team has no Releases tab.
 const tabsOf = (team: string) => (team === MAIN_TEAM ? TABS : TABS.filter((t) => t.key !== "releases"));
@@ -135,7 +137,7 @@ export function OpsPage() {
 
 // The fixed ops actions of the team (ADR 0017, ADR 0023, ADR 0033), and for WT the list of the releases, in tabs.
 // Releases (WT only): the Release row and the releases. Commands: the rows of the other actions, only Restart the
-// runner for a team other than WT. Each button starts an ops run of the team, which the supervisor of the team runs.
+// runner for a team other than WT. Stacks and Health only read. Each button starts an ops run of the team, which the supervisor of the team runs.
 // The buttons are disabled when that supervisor has no current report, and while an op of the team is active.
 function OpsTeam({ team }: { team: string }) {
   const id = useId();
@@ -169,6 +171,7 @@ function OpsTeam({ team }: { team: string }) {
     topicsOf("releases"),
   );
   const stacks = useLive(() => client.stacks.get({ team }), topicsOf("stacks"));
+  const health = useLive(() => client.teamHealth(team), topicsOf("health"));
   const now = useNow();
   const [sending, setSending] = useState(false);
   // The error of the last start that failed, with its action and the createdAt of the op that the row of the action
@@ -269,7 +272,7 @@ function OpsTeam({ team }: { team: string }) {
         </p>
       )}
       {/* The supervisor line and the error of a start are above the tabs: they apply to the buttons of the Releases
-          and Commands tabs. The Stacks tab has no button. */}
+          and Commands tabs. The Stacks and Health tabs have no button. */}
       <div className="tabs" role="tablist" aria-label="Ops" onKeyDown={onKeyDown}>
         {tabs.map((t) => (
           <button
@@ -338,6 +341,9 @@ function OpsTeam({ team }: { team: string }) {
           )}
           {tab === t.key && t.key === "stacks" && (
             <StacksPanel snapshot={stacks.data} loading={stacks.loading} error={stacks.error} />
+          )}
+          {tab === t.key && t.key === "health" && (
+            <HealthPanel health={health.data} loading={health.loading} error={health.error} />
           )}
         </div>
       ))}

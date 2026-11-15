@@ -1,8 +1,9 @@
 import { Hono } from "hono";
-import { and, asc, eq, isNotNull, type SQL, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull, type SQL, sql } from "drizzle-orm";
 import {
   DRAIN_MS,
   EndDrainQuery,
+  HEARTBEAT_GAP_MS,
   LEASE_TTL_MS,
   ReleaseLease,
   type RunnerDrain,
@@ -15,7 +16,7 @@ import {
   type Team,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
-import { runnerReport } from "../db/schema.ts";
+import { runnerLeaseLog, runnerReport } from "../db/schema.ts";
 import { HttpError, readBody, teamOf, validate } from "../http.ts";
 import { activeOpsRun } from "./runs.ts";
 
@@ -57,6 +58,36 @@ function stateOf(team: Team, row: typeof runnerReport.$inferSelect | undefined):
   const code = row.codeCommit !== null || row.codeDigest !== null ? { commit: row.codeCommit, digest: row.codeDigest } : null;
   const report = { claimStop, usageLimit, repo, contract, slots, host, code, reportedAt } satisfies RunnerReport;
   return { team, report, lease, drain, heartbeatAt };
+}
+
+// The row of the lease log of the team for a take of the lease at at, when it is a restart or comes after a gap
+// (WT-957), else null. It runs in the write of the take, before the upsert, so it reads the heartbeat before the take.
+// A restart: the runner or the pid differs from the last row of the log. A team with no row of the log compares with
+// the lease of runner_report, so the first take after the deploy of the log is not a restart when the same runner
+// holds the lease. A gap: more than HEARTBEAT_GAP_MS since the last heartbeat. The release keeps the heartbeat, so a
+// take after a release and a long stop also has a gap.
+async function leaseLogRow(tx: Store, team: Team, { runner, pid }: TakeLease, at: Date) {
+  const last = await first(
+    tx
+      .select({ runner: runnerLeaseLog.runner, pid: runnerLeaseLog.pid })
+      .from(runnerLeaseLog)
+      .where(eq(runnerLeaseLog.team, team))
+      .orderBy(desc(runnerLeaseLog.at), desc(runnerLeaseLog.seq))
+      .limit(1),
+  );
+  const row = await first(
+    tx
+      .select({ heartbeatAt: runnerReport.heartbeatAt, ...leaseColumns })
+      .from(runnerReport)
+      .where(eq(runnerReport.team, team))
+      .limit(1),
+  );
+  const before = last ?? { runner: row?.leaseRunner ?? null, pid: row?.leasePid ?? null };
+  const restart = before.runner !== runner || before.pid !== pid;
+  const heartbeatAt = row?.heartbeatAt ?? null;
+  const gapFrom = heartbeatAt !== null && at.getTime() - Date.parse(heartbeatAt) > HEARTBEAT_GAP_MS ? heartbeatAt : null;
+  if (!restart && gapFrom === null) return null;
+  return { team, at: at.toISOString(), runner, pid, restart, gapFrom };
 }
 
 // The team has a runner report. A row that only the lease made is not a report.
@@ -176,6 +207,8 @@ export function runnerRoutes(db: Api) {
             heartbeatAt: at.toISOString(),
           };
           const { taken, holder } = await db.write(async (tx) => {
+            // The log reads the heartbeat before the upsert, and writes only for a take that holds.
+            const log = await leaseLogRow(tx, team, { runner, pid }, at);
             const taken = await first(
               tx
                 .insert(runnerReport)
@@ -187,7 +220,10 @@ export function runnerRoutes(db: Api) {
                 })
                 .returning(leaseColumns),
             );
-            if (taken) return { taken, holder: undefined };
+            if (taken) {
+              if (log) await tx.insert(runnerLeaseLog).values(log);
+              return { taken, holder: undefined };
+            }
             return {
               taken,
               holder: await first(tx.select(leaseColumns).from(runnerReport).where(eq(runnerReport.team, team)).limit(1)),

@@ -1,12 +1,12 @@
-import { type Client, LEASE_TTL_MS } from "@watchtower/contract";
+import { type Client, LEASE_RENEW_MS, LEASE_TTL_MS } from "@watchtower/contract";
 import { sleep } from "./abort.ts";
 import type { TeamClient } from "./team.ts";
 
 // The longest wait for an answer to a take of the lease. A take that times out skips the tick.
 export const LEASE_TIMEOUT_MS = 10_000;
-// The longest time between two renews of the lease that this runner holds. It is well below LEASE_TTL_MS,
-// so that the lease stays when some renews in a row fail or time out.
-export const LEASE_RENEW_MS = 10_000;
+// The longest time between two renews of the lease that this runner holds. The api reads the same constant for the
+// heartbeat gaps (Health).
+export { LEASE_RENEW_MS };
 // The error of a turn that the runner aborted when it had no held renew of the lease for LEASE_TTL_MS (WT-589).
 export const LEASE_LAPSED = `The runner aborted the turn: no renew of the runner lease held for ${LEASE_TTL_MS / 1000} s.`;
 // The clock of the abort deadline and of the claim age. setTimeout runs on a monotonic clock, so a jump of the

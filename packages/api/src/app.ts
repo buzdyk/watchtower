@@ -6,6 +6,7 @@ import { api, type Db } from "./db/index.ts";
 import { HttpError, uniqueConflict } from "./http.ts";
 import { askRoutes } from "./routes/asks.ts";
 import { bundleRoutes, teamRoutes } from "./routes/bundles.ts";
+import { healthRoutes } from "./routes/health.ts";
 import { chatRoutes, chatTitleRoutes } from "./routes/chats.ts";
 import { settingsRoutes } from "./routes/settings.ts";
 import { checkRoutes } from "./routes/checks.ts";
@@ -110,6 +111,7 @@ export function createApp({ db: store, changes, token, activityRetentionDays, ev
   app.route("/bundles", bundleRoutes(db));
   app.route("/teams", teamRoutes(db));
   app.route("/teams", settingsRoutes(db));
+  app.route("/teams", healthRoutes(db));
 
   app.notFound((c) => c.json({ error: "not found" }, 404));
   app.onError((err, c) => {

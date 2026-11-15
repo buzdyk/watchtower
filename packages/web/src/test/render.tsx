@@ -139,6 +139,8 @@ export function fakeClient(overrides: {
   releases?: WebClient["releases"]["list"];
   // The last snapshot of the worktree stacks of the host. Defaults to no snapshot yet.
   stacks?: WebClient["stacks"]["get"];
+  // The live state of the runner of a team. Defaults to a load that does not end.
+  teamHealth?: WebClient["teamHealth"];
   // The pages of GET /feed. Defaults to an empty feed.
   feed?: WebClient["feed"];
   // The bundles, in name order. Defaults to none.
@@ -353,6 +355,7 @@ export function fakeClient(overrides: {
         overrides.stacks ?? (() => Promise.resolve({ reportedAt: null, error: null, stacks: [] })),
       ),
     },
+    teamHealth: vi.fn<WebClient["teamHealth"]>(overrides.teamHealth ?? (() => new Promise(() => {}))),
     feed: vi.fn<WebClient["feed"]>(overrides.feed ?? (() => Promise.resolve({ events: [], next: null }))),
     bundles: {
       list: vi.fn<WebClient["bundles"]["list"]>(overrides.bundles ?? (() => Promise.resolve([]))),

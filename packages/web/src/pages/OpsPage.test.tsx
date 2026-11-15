@@ -1,5 +1,5 @@
 import { act, render, within } from "@testing-library/react";
-import { type OpsState, type ReleaseListItem, type Run, type RunnerDrain, SUPERVISOR_STALE_MS } from "@watchtower/contract";
+import { type Health, type OpsState, type ReleaseListItem, type Run, type RunnerDrain, SUPERVISOR_STALE_MS } from "@watchtower/contract";
 import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChangesProvider } from "../changes.tsx";
@@ -24,6 +24,7 @@ const LABELS = ["Restart the runner", "Pull main", "Docker up"];
 // The rows of runner, pull and up are in the Commands tab. The Release row is in the Releases tab, the default.
 const COMMANDS = "/ops?tab=commands";
 const STACKS = "/ops?tab=stacks";
+const HEALTH = "/ops?tab=health";
 
 const op = (overrides: Partial<Run>): Run =>
   run({ id: "op1", watchId: "w9", issue: null, kind: "ops", opsAction: "pull", status: "done", ...overrides });
@@ -943,11 +944,16 @@ describe("ops page", () => {
       expect(tab(v, "Stacks")).toHaveAttribute("aria-selected", "true");
       expect(tab(v, "Stacks")).toHaveFocus();
       expect(await within(page(v)).findByText("No stack report yet.")).toBeInTheDocument();
+      await user.keyboard("{ArrowRight}");
+      expect(tab(v, "Health")).toHaveAttribute("aria-selected", "true");
       // The arrows wrap at the ends.
       await user.keyboard("{ArrowRight}");
       expect(tab(v, "Releases")).toHaveAttribute("aria-selected", "true");
       expect(tab(v, "Releases")).toHaveFocus();
       expect(await releaseButton(v)).toBeInTheDocument();
+      await user.keyboard("{ArrowLeft}");
+      expect(tab(v, "Health")).toHaveAttribute("aria-selected", "true");
+      expect(tab(v, "Health")).toHaveFocus();
       await user.keyboard("{ArrowLeft}");
       expect(tab(v, "Stacks")).toHaveAttribute("aria-selected", "true");
       expect(tab(v, "Stacks")).toHaveFocus();
@@ -991,6 +997,7 @@ describe("ops page", () => {
       ["Releases", "/ops"],
       ["Commands", COMMANDS],
       ["Stacks", STACKS],
+      ["Health", HEALTH],
     ])("shows the supervisor warning above the tabs on the %s tab", async (_, path) => {
       const v = view(fakeClient({ ops: async () => ops({ supervisor: null }) }), path);
       const line = (await within(page(v)).findByText(/Supervisor not running/)).closest("p")!;
@@ -1249,7 +1256,7 @@ describe("ops page", () => {
     it("opens from the URL, after Releases and Commands, and keeps the ARIA of the tabs", async () => {
       const v = open(async () => stacks());
       const panelEl = await within(page(v)).findByRole("tabpanel", { name: "Stacks" });
-      expect(within(page(v)).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Releases", "Commands", "Stacks"]);
+      expect(within(page(v)).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Releases", "Commands", "Stacks", "Health"]);
       expect(tab(v, "Stacks")).toHaveAttribute("aria-selected", "true");
       expect(tab(v, "Stacks")).toHaveAttribute("tabindex", "0");
       expect(tab(v, "Releases")).toHaveAttribute("tabindex", "-1");
@@ -1507,6 +1514,75 @@ describe("ops page", () => {
       const list = within(panel(v)).getByRole("list", { name: "Worktree stacks" });
       expect(list.closest("[aria-live], [role=status], [role=alert]")).toBeNull();
       expect(list.querySelector("[aria-live], [role=status], [role=alert]")).toBeNull();
+    });
+  });
+  describe("health tab", () => {
+    const panel = (v: View) => within(page(v)).getByRole("tabpanel", { name: "Health" });
+    const zero = { scoping: 0, dev: 0, review: 0, handoff: 0, merge: 0, answer: 0, chat: 0, ops: 0, check: 0 };
+    const health = (overrides: Partial<Health> = {}): Health => ({
+      slots: {
+        maxRuns: 5,
+        forced: 1,
+        active: { ...zero, dev: 3, review: 1 },
+        queued: { ...zero, dev: 2, merge: 1 },
+        oldestQueuedAt: ago(5 * 60_000 + 30_000),
+      },
+      failedLastHour: [
+        { error: "git fetch failed: exit <n>", count: 2, runIds: ["run-b2", "run-b1"] },
+        { error: "", count: 1, runIds: ["run-c1"] },
+      ],
+      restarts: [{ at: ago(2 * 60 * 60_000), runner: "0a1b2c3d-0000-4000-8000-000000000001", pid: 4242 }],
+      heartbeatGaps: [{ from: ago(2 * 60 * 60_000 + 90_000), to: ago(2 * 60 * 60_000) }],
+      ...overrides,
+    });
+
+    it("shows the slots, the failures, the restarts and the gaps of the team of the page", async () => {
+      const teamHealth = vi.fn(async () => health());
+      const client = fakeClient({ ops: async () => ops(), teamHealth, runners: async () => [runnerState("WT"), runnerState("NS")] });
+      const v = view(client, `${HEALTH}&team=NS`);
+      const rows = within(await within(page(v)).findByRole("table", { name: "Runs by kind" })).getAllByRole("row");
+      expect(teamHealth).toHaveBeenCalledWith("NS");
+      expect(tab(v, "Health")).toHaveAttribute("aria-selected", "true");
+      expect(rows.map((r) => [...r.children].map((c) => c.textContent))).toEqual([
+        ["Kind", "Active", "Queued"],
+        ["dev", "3", "2"],
+        ["review", "1", "0"],
+        ["merge", "0", "1"],
+      ]);
+      expect(within(panel(v)).getByText("4 of 5 slots active, 1 forced. 3 queued.")).toBeInTheDocument();
+      expect(within(panel(v)).getByText(/The oldest queued run waits for 5m 30s/)).toBeInTheDocument();
+      const failures = within(within(panel(v)).getByRole("list", { name: "Failures by error" })).getAllByRole("listitem");
+      expect(failures.map((f) => f.querySelector("p")!.textContent)).toEqual(["2 runs: git fetch failed: exit <n>", "1 run: no error text"]);
+      expect(within(failures[0]!).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/runs/run-b2", "/runs/run-b1"]);
+      const restarts = within(within(panel(v)).getByRole("list", { name: "Restarts" })).getAllByRole("listitem");
+      expect(restarts.map((r) => r.textContent)).toEqual([`${formatRelative(ago(2 * 60 * 60_000), Date.now())} runner 0a1b2c3d, pid 4242`]);
+      const gaps = within(within(panel(v)).getByRole("list", { name: "Heartbeat gaps" })).getAllByRole("listitem");
+      expect(gaps[0]!.textContent).toMatch(/^1m 30s with no heartbeat, until /);
+    });
+
+    it("says when the team has no runner report and nothing to show", async () => {
+      const empty = health({
+        slots: { maxRuns: null, forced: null, active: zero, queued: zero, oldestQueuedAt: null },
+        failedLastHour: [],
+        restarts: [],
+        heartbeatGaps: [],
+      });
+      const v = view(fakeClient({ ops: async () => ops(), teamHealth: async () => empty }), HEALTH);
+      expect(await within(page(v)).findByText("No runner report: the max runs is unknown.")).toBeInTheDocument();
+      for (const text of [
+        "No run is active or queued.",
+        "No queued run waits for a slot.",
+        "No run failed in the last hour.",
+        "No restart of the runner.",
+        "No gap in the heartbeat of the runner.",
+      ]) {
+        expect(within(panel(v)).getByText(text)).toBeInTheDocument();
+      }
+    });
+
+    it("shows the error of a failed load", async () => {
+      const v = view(fakeClient({ ops: async () => ops(), teamHealth: async () => Promise.reject(new Error("boom")) }), HEALTH);
+      expect(await within(page(v)).findByRole("alert")).toHaveTextContent("Could not load the health: boom");
     });
   });
 });

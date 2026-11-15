@@ -1833,6 +1833,13 @@ export const RunnerReport = ReportRunner.omit({ runner: true }).extend({ reporte
 // expiresAt (WT-436).
 export const LEASE_TTL_MS = 60_000;
 
+// The longest time between two renews of the lease that a runner holds. It is well below LEASE_TTL_MS, so that the
+// lease stays when some renews in a row fail or time out.
+export const LEASE_RENEW_MS = 10_000;
+
+// A time between two lease writes of the runner of a team above this is a gap of its heartbeat (Health).
+export const HEARTBEAT_GAP_MS = 3 * LEASE_RENEW_MS;
+
 export const TakeLease = z.object({
   // A new UUID for each runner process.
   runner: z.uuid(),
@@ -1873,6 +1880,33 @@ export const RunnerState = z.object({
   // that holds (PUT /runner/lease 200). The release keeps it. Null before the first take, and from an older api that
   // does not send it.
   heartbeatAt: Timestamp.nullable().default(null),
+});
+
+// The query of GET /teams/:team/health. since: the start of the window of the restarts and the heartbeat gaps. The
+// api gives now - 24 h when the query has none.
+export const HealthQuery = z.object({ since: Timestamp.optional() });
+
+// The live state of the runner of a team (WT-957).
+// slots: maxRuns and forced from the last runner report, null when the team has no report or the report has no
+// slots. active: the running runs of the team by kind. queued: the queued runs of the team by kind. oldestQueuedAt:
+// the createdAt of the oldest queued run that no blocker holds (heldBy) and that waits for no check run
+// (waitsForCheck). Null when no queued run is free.
+// failedLastHour: the runs of the team that failed in the last hour, one group for each error text. The api replaces
+// the IDs, the SHAs and the numbers of an error with a placeholder, so errors that differ only in them are one group.
+// The group with the newest failure first, and in a group the newest run first.
+// restarts: each take of the lease by a new runner or a new pid since the start of the window, newest first.
+// heartbeatGaps: each time between two lease writes of more than HEARTBEAT_GAP_MS since the start, newest first.
+export const Health = z.object({
+  slots: z.object({
+    maxRuns: z.number().int().nonnegative().nullable(),
+    forced: z.number().int().nonnegative().nullable(),
+    active: z.record(RunKind, z.number().int().nonnegative()),
+    queued: z.record(RunKind, z.number().int().nonnegative()),
+    oldestQueuedAt: Timestamp.nullable(),
+  }),
+  failedLastHour: z.array(z.object({ error: z.string(), count: z.number().int().positive(), runIds: z.array(Id) })),
+  restarts: z.array(z.object({ at: Timestamp, runner: z.string(), pid: z.number().int().nullable() })),
+  heartbeatGaps: z.array(z.object({ from: Timestamp, to: Timestamp })),
 });
 
 // The contract version of GET /health: 64 hex characters.
@@ -2993,6 +3027,8 @@ export type RunnerSlots = z.infer<typeof RunnerSlots>;
 export type RunnerCode = z.infer<typeof RunnerCode>;
 export type RunnerReport = z.infer<typeof RunnerReport>;
 export type RunnerState = z.infer<typeof RunnerState>;
+export type Health = z.infer<typeof Health>;
+export type HealthQuery = z.infer<typeof HealthQuery>;
 export type TakeLease = z.infer<typeof TakeLease>;
 export type ReleaseLease = z.infer<typeof ReleaseLease>;
 export type RunnerLease = z.infer<typeof RunnerLease>;

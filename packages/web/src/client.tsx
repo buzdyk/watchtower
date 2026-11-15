@@ -24,6 +24,9 @@ export type WebClient = {
   ops: Pick<Client["ops"], "start" | "get">;
   releases: Pick<Client["releases"], "list">;
   stacks: Pick<Client["stacks"], "get">;
+  // GET /teams/:team/health: the live state of the runner of a team, for the Health tab of the Ops page. Not the health
+  // of the api above.
+  teamHealth: Client["teams"]["health"];
   // The reads of the bundles, and the writes of createBundleWriter: only a person writes a bundle (ADR 0034).
   bundles: Pick<Client["bundles"], "list" | "versions" | "version"> & Pick<BundleWriter, "create" | "write" | "setTeam">;
   // The reads of the runner settings of each team, and the write of createSettingsWriter: only a person writes the

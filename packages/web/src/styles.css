@@ -3225,3 +3225,31 @@ html:has(.settings-save) {
 .card-line-title {
   font-weight: 600;
 }
+
+/* The Health tab of the Ops page: the runs by kind, the failures by error, the restarts and the heartbeat gaps. */
+.ops-health h3 {
+  margin: var(--space-4) 0 var(--space-2);
+  font-size: var(--text-md);
+}
+
+.health-slots :is(th, td) {
+  padding: var(--space-1) var(--space-3) var(--space-1) 0;
+  text-align: left;
+}
+
+.health-slots td {
+  font-variant-numeric: tabular-nums;
+}
+
+.health-failures p {
+  margin: 0;
+}
+
+.health-failures code {
+  overflow-wrap: anywhere;
+}
+
+.health-list {
+  margin: 0;
+  padding-left: var(--space-5);
+}

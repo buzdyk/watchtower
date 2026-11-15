@@ -960,6 +960,26 @@ export const runnerReport = pgTable("runner_report", {
   drainUntil: timestamptz("drain_until"),
 });
 
+// The log of the runner lease of each team (WT-957): runner_report keeps only the last lease and heartbeat. A take of
+// the lease that holds writes a row when it is a restart (a runner or a pid that differs from the last row of the
+// team, or the first take of the team), or when it comes more than HEARTBEAT_GAP_MS after the last heartbeat
+// (gapFrom). A renew of the same runner and pid on time writes no row. at is the time of the take by the clock of the
+// API.
+export const runnerLeaseLog = pgTable(
+  "runner_lease_log",
+  {
+    seq: bigint("seq", { mode: "number" }).generatedAlwaysAsIdentity().primaryKey(),
+    team: text("team").notNull(),
+    at: timestamptz("at").notNull(),
+    runner: text("runner").notNull(),
+    pid: integer("pid"),
+    restart: boolean("restart").notNull(),
+    // The last heartbeat before the take, when the take came after a gap. Null when no gap.
+    gapFrom: timestamptz("gap_from"),
+  },
+  (t) => [index("runner_lease_log_team_at_idx").on(t.team, t.at)],
+);
+
 // One row for each team: the last report of the supervisor of the team (ADR 0017, ADR 0033). No row before the first
 // report. A new report of the team replaces it.
 export const supervisorReport = pgTable("supervisor_report", {
