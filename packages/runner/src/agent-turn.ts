@@ -234,8 +234,7 @@ export function createAgentTurn({
 
   // The issue tools need a dev, a handoff, a merge or an answer run with a branch and a worktree. The PR of
   // a dev run goes into the base of the run: the branch of its blocker for a stacked run, else prBase. When
-  // origin does not have that branch at open_pr, the PR goes into prBase. A push waits in the queue of the fetches, and
-  // checks the signal of the turn when it starts: after the abort, it makes no call (WT-711).
+  // origin does not have that branch at open_pr, the PR goes into prBase.
   function workFor(r: Run, signal: AbortSignal): Parameters<typeof toolset>[0]["work"] {
     if (r.kind !== "dev" && r.kind !== "handoff" && r.kind !== "merge" && r.kind !== "answer") return undefined;
     if (!r.branch || !r.worktree) return undefined;
