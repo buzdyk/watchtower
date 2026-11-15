@@ -181,3 +181,17 @@ describe("cards and the page", () => {
     expect(valueOf(".content", "max-width")).toBeUndefined();
   });
 });
+
+describe("sticky save bars", () => {
+  it("scrolls a field that gets the focus above each save bar that sticks to the bottom of the screen", () => {
+    const bars = [
+      ...new Set(
+        rules
+          .filter((r) => /(?:^|[^-])position:\s*sticky\s*(?:;|$)/.test(r.body) && /(?:^|[^-])bottom:\s*0\s*(?:;|$)/.test(r.body))
+          .flatMap((r) => r.selectors),
+      ),
+    ];
+    expect(bars.length).toBeGreaterThan(0);
+    for (const bar of bars) expect(valueOf(`html:has(${bar})`, "scroll-padding-bottom"), bar).toBeDefined();
+  });
+});

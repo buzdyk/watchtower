@@ -2547,8 +2547,9 @@ a.secondary {
 }
 
 /* The note, Save and the changed keys stay at the bottom of the screen. A field that gets the focus scrolls above the
-   save bar, so the bar does not hide it. */
-html:has(.settings-save) {
+   save bar, so the bar does not hide it. The save bar of a bundle also stays at the bottom of the screen. */
+html:has(.settings-save),
+html:has(.bundle-save-bar) {
   scroll-padding-bottom: 10rem;
 }
 
