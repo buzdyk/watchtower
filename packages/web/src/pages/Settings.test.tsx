@@ -169,6 +169,10 @@ describe("settings page", () => {
     const bar = main(v).getByRole("form", { name: "Settings of team NS" }).querySelector<HTMLElement>(".settings-save")!;
     expect(bar).toHaveTextContent("No version yet: Save writes version 1 with each key");
     expect(bar).not.toHaveTextContent("No change");
+    // An edit does not hide it: Save still writes each key.
+    await user.selectOptions(f.getByRole("combobox", { name: "Auto merge" }), "rules");
+    expect(bar).toHaveTextContent("No version yet: Save writes version 1 with each key. 1 key changed: Auto merge");
+    await user.selectOptions(f.getByRole("combobox", { name: "Auto merge" }), DEFAULT_TEAM_SETTINGS.autoMerge);
     await user.click(save(v));
     expect(writeSettings).toHaveBeenCalledWith("NS", { base: null, note: "", settings: DEFAULT_TEAM_SETTINGS });
   });

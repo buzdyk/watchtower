@@ -483,11 +483,11 @@ function SettingsForm({
               {sending ? "Saving…" : "Save"}
             </button>
             <span className="settings-changed">
+              {/* A team with no version saves each key as version 1, whatever the edits. */}
+              {base.number === null && "No version yet: Save writes version 1 with each key. "}
               {edited.length > 0
                 ? `${edited.length} ${edited.length === 1 ? "key" : "keys"} changed: ${edited.map((k) => SETTING_LABELS[k]).join(", ")}`
-                : base.number === null
-                  ? "No version yet: Save writes version 1 with each key"
-                  : "No change"}
+                : base.number !== null && "No change"}
             </span>
           </div>
         </div>
