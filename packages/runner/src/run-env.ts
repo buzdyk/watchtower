@@ -41,8 +41,8 @@ const SESSION_SECRETS: Partial<Record<RunKind, string[]>> = {
 // CLAUDE_CODE_DISABLE_BACKGROUND_TASKS keeps each Agent and Bash call in the foreground. The runner
 // gives a string prompt, so the CLI kills the background tasks when the main turn ends: after about
 // 10 minutes it cancels the tool calls of a background subagent, and the agent reads that as a no.
-// VITEST_MAX_WORKERS caps each vitest of the run at 2 workers, also a targeted `vitest run <file>`: up to 5
-// runs test at a time on one host (docs/ci.md).
+// VITEST_MAX_WORKERS caps each vitest of the run at 2 workers, also a targeted `vitest run <file>`.
+// Many runs test at the same time on one host (docs/ci.md).
 const RUN_ENV: Record<string, string> = {
   WATCHTOWER_RUN: "1",
   CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",

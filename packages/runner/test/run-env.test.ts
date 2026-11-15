@@ -55,7 +55,7 @@ describe("sessionEnv", () => {
     expect(sessionEnv({ CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: value }, "dev").CLAUDE_CODE_DISABLE_BACKGROUND_TASKS).toBe("1");
   });
 
-  it.each(["8", ""])("caps the vitest workers at 2 when the runner env sets it to %j", (value) => {
+  it.each(["8", ""])("gives the run VITEST_MAX_WORKERS=2 when the runner env sets it to %j", (value) => {
     expect(sessionEnv({ VITEST_MAX_WORKERS: value }, "dev").VITEST_MAX_WORKERS).toBe("2");
   });
 
