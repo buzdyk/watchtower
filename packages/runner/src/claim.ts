@@ -215,8 +215,8 @@ export function createClaim({
         const cwd = await step(ensureWorktree({ key: issue.key, branch: branch }));
         const { url: prUrl, base } = await step(watchPr(r.watchId!, cwd, branch));
         await step(fetchOrigin(cwd));
-        // The pick reads the files of HEAD (ADR 0031), so the branch moves to origin/<branch> first, as for an answer
-        // run (ADR 0025).
+        // The pick and the turn read the files of HEAD (ADR 0031), so the branch moves to origin/<branch> first, also
+        // for a run with a stored shape, as for an answer run (ADR 0025).
         await step(fastForward(cwd, branch));
         // The runner picks the shape once (ADR 0031). A run that has its shape keeps it, and Jev gets no second call.
         let shape = r.handoffShape;
