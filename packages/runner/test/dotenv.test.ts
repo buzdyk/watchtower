@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { envValue } from "../src/dotenv.ts";
 
-// The cases of the env_of block of test/make.sh: each gives the lines of a .env and the value of KEY. KEY=" x "
-// differs: envValue also trims the spaces in the quotes.
+// The cases of the env_of block of test/make.sh, plus KEY= and KEY='x' with a CR: each gives the lines of a .env and
+// the value of KEY. KEY=" x " differs: envValue also trims the spaces in the quotes.
 const CASES: [string, string[], string | null][] = [
   ["KEY=x is x", ["KEY=x"], "x"],
   ["export KEY=x is x", ["export KEY=x"], "x"],
@@ -16,6 +16,7 @@ const CASES: [string, string[], string | null][] = [
   ['KEY="x" and a CR is x', ['KEY="x"\r'], "x"],
   ["KEY=x # c and a CR is x", ["KEY=x # c\r"], "x"],
   ['KEY="x", a CR and # c is x', ['KEY="x"\r# c'], "x"],
+  ["KEY='x', a CR and # c is x", ["KEY='x'\r# c"], "x"],
   ["KEY=x # c, a CR and OTHER=1 is x", ["KEY=x # c\rOTHER=1"], "x"],
   ["KEY=x # c is x", ["KEY=x # c"], "x"],
   ['KEY="x" # c is x', ['KEY="x" # c'], "x"],
