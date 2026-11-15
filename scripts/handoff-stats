@@ -93,21 +93,20 @@
 //   reverts    the merged handoffs whose PR has a revert on origin/main: a commit whose message says
 //              "Reverts <owner>/<repo>#N" in any letter case, a commit whose message says "This reverts commit <sha>"
 //              of the merge commit of the PR (git revert -m 1), or a merge of a branch revert-N-…. As the extractions,
-//              a revert counts on the merged handoff only, not on an earlier handoff on the same PR.
+//              a revert counts on the merged handoff only, not on another handoff on the same PR.
 //
 // The size bands: ≤skim, at most the skimMaxLines of the shape (only a shape with a size limit), ≤200, ≤500 and >500
-// changed lines. merge: a run with a merge scope, which reviewed only the delta. unknown: the run is not on a merged
-// PR (a handoff of the watch on its last PR, before the merge),
-// the PR is not of the repo of origin, or its merge commit is not in git log origin/main. Each handoff on a merged PR
-// gets its band, not only the merged handoff. The names of the repo compare in lower case, as in GitHub. The script
-// does no fetch: run git fetch origin main first. A note gives the count of the runs on a merged PR with an unknown
-// band, and the date of the last commit of origin/main. reverts counts the merged handoff of such a PR as 0, but its
-// revert is not known. The changed lines are the added and the removed lines of git diff -z --numstat --no-renames
-// <merge>^1 <merge>, in the checkout of the current directory, as the size rule of the runner counts them: a rename
-// is a delete and an add. A PR with a binary file is not in ≤skim, as the size rule, and its text lines give its
-// band. The merge commit is "Merge pull request #N from …", or else a squash on the first-parent history of
-// origin/main whose subject ends "(#N)". The script reads no GitHub api. A row with fewer than 10 runs gets a * and a
-// note: too few runs for a change of a threshold.
+// changed lines. merge: a run with a merge scope, which reviewed only the delta. unknown: the run is not on a merged PR
+// (a handoff of the watch on its last PR, before the merge), the PR is not of the repo of origin, or its merge commit
+// is not in git log origin/main. Each handoff on a merged PR gets its band, not only the merged handoff. The names of
+// the repo compare in lower case, as in GitHub. The script does no fetch: run git fetch origin main first. A note gives
+// the count of the runs on a merged PR with an unknown band, and the date of the last commit of origin/main. reverts
+// counts the merged handoff of such a PR as 0, but its revert is not known. The changed lines are the added and the
+// removed lines of git diff -z --numstat --no-renames <merge>^1 <merge>, in the checkout of the current directory, as
+// the size rule of the runner counts them: a rename is a delete and an add. A PR with a binary file is not in ≤skim, as
+// the size rule, and its text lines give its band. The merge commit is "Merge pull request #N from …", or else a squash
+// on the first-parent history of origin/main whose subject ends "(#N)". The script reads no GitHub api. A row with
+// fewer than 10 runs gets a * and a note: too few runs for a change of a threshold.
 //
 // Usage:
 //   scripts/handoff-stats [--since <date>] [--buckets] [--shapes]
@@ -627,8 +626,8 @@ if (shapes) {
         s.usageBlockers += blockers;
       }
       s.answers += answersOf.get(run.id) ?? 0;
-      // The extractions and the reverts are misses of the merged handoff only, as in the main table: an earlier
-      // handoff on the same PR did not give the PR to the merge, and the revert of a PR counts one time.
+      // The extractions and the reverts are misses of the merged handoff only, as in the main table: the revert of a
+      // PR counts one time.
       const merged = mergedOf.get(run.id);
       if (merged) {
         s.extractions += merged.extractions;

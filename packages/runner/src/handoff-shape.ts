@@ -310,7 +310,8 @@ export function createHandoffShape({
     const { fullHandoff, worktree, base, title, description } = input;
     // The user override: no git read and no Jev call.
     if (fullHandoff) return pickShape({ fullHandoff, answer: null });
-    // The scope comes before the rules of ADR 0031. An empty delta gets no Jev call.
+    // After rule 1, the scope comes before the other rules of ADR 0031. An empty delta with no conflict of HEAD against
+    // origin/<prBase> gets no Jev call.
     const read = await readScope(runId, input);
     const mergeScope = read?.scope ?? null;
     if (mergeScope?.commits.length === 0) return pickShape({ fullHandoff, answer: null, mergeScope });

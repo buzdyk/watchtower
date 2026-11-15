@@ -292,7 +292,8 @@ export function createClaim({
             if (setup.aborted || isStopped(err)) throw err;
             throw new Error(`the write of the handoff shape failed: ${message(err)}`);
           });
-          const scope = picked.mergeScope ? `, scope merge since ${picked.mergeScope.since.slice(0, 7)} with ${picked.mergeScope.commits.length} commits` : "";
+          const count = picked.mergeScope?.commits.length ?? 0;
+          const scope = picked.mergeScope ? `, scope merge since ${picked.mergeScope.since.slice(0, 7)} with ${count} ${count === 1 ? "commit" : "commits"}` : "";
           log(`run ${r.id}: the handoff shape is ${picked.proof} (${picked.proofReason}) and ${picked.review} (${picked.reviewReason})${scope}`);
           shape = picked;
         }
