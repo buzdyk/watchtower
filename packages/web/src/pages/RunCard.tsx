@@ -3,6 +3,7 @@ import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } f
 import { Link } from "react-router";
 import { atPrLimit, type HandoffShape, type OpenPrs, prLimitReason, type Run, type ShapeReason } from "@watchtower/contract";
 import { versionPath } from "../bundles.ts";
+import { settingsVersionPath } from "../settings.ts";
 import { useClient } from "../client.tsx";
 import { CopySha, CopyValue } from "../components/CopyButton.tsx";
 import { githubRepoUrl } from "../components/MergeVerdict.tsx";
@@ -92,12 +93,21 @@ function RunIds({ run }: { run: Run }) {
           </Link>
         </span>
       )}
+      {run.settingsVersion && (
+        <span>
+          Settings{" "}
+          <Link to={settingsVersionPath(run.settingsVersion.team, run.settingsVersion.number)}>
+            {run.settingsVersion.team} v{run.settingsVersion.number}
+          </Link>
+        </span>
+      )}
     </p>
   );
 }
 
-// Why an axis of the shape took its value (ADR 0031). size names the limit that the shape recorded, and review-path
-// the paths of the branch that matched the full review paths. hold-path is the rule 4 of a shape from before WT-845.
+// Why an axis of the shape took its value (ADR 0031). size names the limit that the shape recorded, and the code lines
+// and the test lines when the shape has them: a shape from before WT-916 has none. review-path names the paths of the
+// branch that matched the full review paths. hold-path is the rule 4 of a shape from before WT-845.
 const SHAPE_REASONS: Record<ShapeReason, (shape: HandoffShape) => string> = {
   jev: () => "Jev was sure",
   "jev-unsure": () => "Jev was not sure",
@@ -105,7 +115,10 @@ const SHAPE_REASONS: Record<ShapeReason, (shape: HandoffShape) => string> = {
   "review-path": (shape) => `full review path${shape.reviewPaths?.length ? `: ${shape.reviewPaths.join(", ")}` : ""}`,
   "hold-path": () => "merge hold path",
   user: () => "Full handoff on the watch",
-  size: (shape) => `small PR, at most ${shape.skimMaxLines} lines`,
+  size: ({ skimMaxLines, codeLines, testLines }) =>
+    codeLines !== null && testLines !== null
+      ? `small PR, ${codeLines} code lines (${testLines} test lines), at most ${skimMaxLines}`
+      : `small PR, at most ${skimMaxLines} lines`,
 };
 
 // The shape of a handoff run (ADR 0031). Nothing for a run with no shape. prUrl is the PR URL of the watch.

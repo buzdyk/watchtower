@@ -63,8 +63,8 @@ const SEED: TeamSettings = {
     "packages/runner/test/bundles.test.ts",
     "packages/runner/test/settings.test.ts",
   ],
-  // The seed has no fullReviewPaths, no threshold keys and no skimMaxLines: the read gives the defaults (ADR 0036,
-  // Read).
+  // The seed has no fullReviewPaths, no testPaths, no threshold keys and no skimMaxLines: the read gives the defaults
+  // (ADR 0036, Read).
   fullReviewPaths: [
     "packages/runner/src/gate.ts",
     "packages/contract/src/merge.ts",
@@ -80,6 +80,7 @@ const SEED: TeamSettings = {
     "packages/runner/src/test-tools.ts",
     "packages/runner/src/pr-url.ts",
   ],
+  testPaths: ["**/test/**", "**/tests/**", "**/__tests__/**", "**/spec/**", "**/*.test.*", "**/*.spec.*", "**/*_test.*", "**/test_*.*"],
   maxRuns: 5,
   // The seed has no maxOpenPrs: the read gives the default.
   maxOpenPrs: 4,
@@ -87,6 +88,8 @@ const SEED: TeamSettings = {
   outputProofThreshold: 0.8,
   lightReviewThreshold: 0.8,
   skimMaxLines: 50,
+  // The seed has no runModels: the read gives {} (ADR 0036, Read).
+  runModels: {},
 };
 
 const settings: TeamSettings = { ...DEFAULT_TEAM_SETTINGS, mergeHoldPaths: ["docs/adrs/**"] };
@@ -181,6 +184,7 @@ describe("team settings", () => {
     const { lightReviewThreshold: _l, ...noLight } = settings;
     const { skimMaxLines: _m, ...noSkim } = settings;
     const { fullReviewPaths: _f, ...noReview } = settings;
+    const { runModels: _r, ...noModels } = settings;
     const cases: [unknown, string][] = [
       [{ base: null, note: "", settings: missing }, "settings.maxRuns"],
       [{ base: null, note: "", settings: noOutput }, "settings.outputProofThreshold"],
@@ -207,6 +211,18 @@ describe("team settings", () => {
       [{ base: null, note: "", settings: { ...settings, skimMaxLines: -1 } }, "settings.skimMaxLines"],
       [{ base: null, note: "", settings: { ...settings, skimMaxLines: "50" } }, "settings.skimMaxLines"],
       [{ base: null, note: "", settings: { ...settings, skimMaxLines: null } }, "settings.skimMaxLines"],
+      [{ base: null, note: "", settings: noModels }, "settings.runModels"],
+      [{ base: null, note: "", settings: { ...settings, runModels: { dev: { model: null, effort: "huge" } } } }, "settings.runModels.dev.effort"],
+      [{ base: null, note: "", settings: { ...settings, runModels: { dev: { model: "", effort: null } } } }, "settings.runModels.dev.model"],
+      [{ base: null, note: "", settings: { ...settings, runModels: { dev: { model: "claude-opus-5-5" } } } }, "settings.runModels.dev.effort"],
+      [{ base: null, note: "", settings: { ...settings, runModels: { nope: { model: null, effort: "low" } } } }, "settings.runModels"],
+      // The supervisor does not read run_models, and the runner does not start a review run (WT-954).
+      [{ base: null, note: "", settings: { ...settings, runModels: { ops: { model: "claude-haiku-5-5", effort: null } } } }, "settings.runModels"],
+      [{ base: null, note: "", settings: { ...settings, runModels: { review: { model: "claude-haiku-5-5", effort: null } } } }, "settings.runModels"],
+      // An entry with no model and no effort is the same as no entry (WT-954).
+      [{ base: null, note: "", settings: { ...settings, runModels: { dev: { model: null, effort: null } } } }, "settings.runModels.dev"],
+      [{ base: null, note: "", settings: { ...settings, runModels: { dev: { model: "  ", effort: "low" } } } }, "settings.runModels.dev.model"],
+      [{ base: null, note: "", settings: { ...settings, runModels: null } }, "settings.runModels"],
       [{ base: null, settings }, "note"],
       [{ note: "", settings }, "base"],
       [{ base: 0, note: "", settings }, "base"],
@@ -330,6 +346,53 @@ describe("team settings", () => {
       expect(res.body.settings.fullReviewPaths).toEqual(fullReviewPaths);
       expect((await call("GET", "/teams/NS/settings")).body.settings.fullReviewPaths).toEqual(fullReviewPaths);
     }
+  });
+
+  it("a stored version with no runModels key reads with {}, and a write and a read keep the given models", async () => {
+    const { db, call } = await setup();
+    const { runModels: _r, ...old } = settings;
+    await db.execute(
+      sql`INSERT INTO team_settings_versions (id, team, number, note, settings, created_at) VALUES (gen_random_uuid(), 'NS', 1, 'old', ${JSON.stringify(old)}::jsonb, now())`,
+    );
+    expect((await call("GET", "/teams/NS/settings")).body.settings.runModels).toEqual({});
+    for (const [base, runModels] of [
+      [1, { dev: { model: "claude-opus-5-5", effort: "high" }, chat: { model: null, effort: "low" } }],
+      [2, { scoping: { model: "claude-sonnet-5-5", effort: null } }],
+      [3, {}],
+    ] as const) {
+      const res = await call("POST", "/teams/NS/settings/versions", { base, note: "", settings: { ...settings, runModels } });
+      expect(res.status).toBe(201);
+      expect(res.body.settings.runModels).toEqual(runModels);
+      expect((await call("GET", "/teams/NS/settings")).body.settings.runModels).toEqual(runModels);
+    }
+  });
+
+  // ADR 0036, Read: the read drops what the schema does not name, so a stored entry of a kind that the runner does not
+  // read, or an entry that a write refuses, does not fail the read (WT-954). A write trims the model.
+  it("a read drops a stored entry of ops, of an unknown kind or with two nulls, and a write trims the model", async () => {
+    const { db, call } = await setup();
+    const runModels = { ops: { model: "x", effort: null }, gone: { model: "x", effort: null }, chat: { model: null, effort: null }, dev: { model: "y", effort: null } };
+    await db.execute(
+      sql`INSERT INTO team_settings_versions (id, team, number, note, settings, created_at) VALUES (gen_random_uuid(), 'NS', 1, 'old', ${JSON.stringify({ ...settings, runModels })}::jsonb, now())`,
+    );
+    const read = await call("GET", "/teams/NS/settings");
+    expect(read.status).toBe(200);
+    expect(read.body.settings.runModels).toEqual({ dev: { model: "y", effort: null } });
+    expect((await call("GET", "/teams/NS/settings/versions/1")).body.settings.runModels).toEqual({ dev: { model: "y", effort: null } });
+    expect((await call("GET", "/teams/NS/settings/versions")).body[0].settings.runModels).toEqual({ dev: { model: "y", effort: null } });
+    const res = await call("POST", "/teams/NS/settings/versions", { base: 1, note: "", settings: { ...settings, runModels: { dev: { model: " z ", effort: null } } } });
+    expect(res.status).toBe(201);
+    expect(res.body.settings.runModels).toEqual({ dev: { model: "z", effort: null } });
+    expect((await call("GET", "/teams/NS/settings")).body.settings.runModels).toEqual({ dev: { model: "z", effort: null } });
+  });
+
+  it("a write with the runModels of the current version in another key order gives 409", async () => {
+    const { call } = await setup();
+    const runModels = { dev: { model: "claude-opus-5-5", effort: "high" }, chat: { model: null, effort: "low" } };
+    expect((await call("POST", "/teams/NS/settings/versions", { base: null, note: "", settings: { ...settings, runModels } })).status).toBe(201);
+    const reordered = { chat: { effort: "low", model: null }, dev: { effort: "high", model: "claude-opus-5-5" } };
+    const res = await call("POST", "/teams/NS/settings/versions", { base: 1, note: "", settings: { ...settings, runModels: reordered } });
+    expect(res.status).toBe(409);
   });
 
   it("a write or a read for a bad team gives 400", async () => {

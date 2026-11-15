@@ -31,10 +31,12 @@ export type InjectionAnswer = { model: string; p: number };
 // A file that the branch of a PR changes, with its count of added and removed lines. The counts are null for a
 // binary file.
 export type BranchFile = { path: string; added: number | null; removed: number | null };
+// A file of the branch, and test: its path matches a testPaths glob of the settings of the team.
+export type HandoffFile = BranchFile & { test: boolean };
 // The state of the handoff call (ADR 0031): the issue of the PR and the files of its branch. No diff, no file content.
 // afterMerge: the run reviews again only the changes of its own of a merge after a review round (the range of the
 // shape), and files are only those changes.
-export type HandoffInput = { title: string; description: string; files: BranchFile[]; afterMerge?: boolean };
+export type HandoffInput = { title: string; description: string; files: HandoffFile[]; afterMerge?: boolean };
 
 // The line of the state of a handoff after a merge run, next to the issue.
 export const AFTER_MERGE_STATE =
@@ -109,18 +111,31 @@ export const branchFilesText = (files: string[]) =>
         ...(files.length > BRANCH_FILES ? [`… ${files.length - BRANCH_FILES} more …`] : []),
       ].join("\n");
 
-// The files of a handoff, at most BRANCH_FILES of them, after a line with the totals over all the files, also the
-// files after the cut. A binary file has no line counts: the totals line gives the count of binary files, so Jev
-// does not read the line counts as the counts of all the files.
-export const handoffFilesText = (files: BranchFile[]) => {
+// The added and removed lines of the files with line counts, apart for the code files and the test files. A binary
+// file has no lines.
+export const lineTotals = (files: HandoffFile[]) => {
+  const totals = { code: { added: 0, removed: 0 }, test: { added: 0, removed: 0 } };
+  for (const f of files) {
+    if (f.added === null || f.removed === null) continue;
+    const t = totals[f.test ? "test" : "code"];
+    t.added += f.added;
+    t.removed += f.removed;
+  }
+  return totals;
+};
+
+// The files of a handoff, at most BRANCH_FILES, after a totals line over all the files. The totals give the code lines
+// and the test lines apart, and the line of a test file starts with "test". A binary file has no line counts: the
+// totals line counts the binary files.
+export const handoffFilesText = (files: HandoffFile[]) => {
   if (files.length === 0) return "No branch files.";
   const binary = (f: BranchFile) => f.added === null || f.removed === null;
-  const text = files.filter((f) => !binary(f));
-  const sum = (key: "added" | "removed") => text.reduce((n, f) => n + (f[key] ?? 0), 0);
-  const binaries = files.length - text.length;
-  const line = (f: BranchFile) => (binary(f) ? `binary ${f.path}` : `+${f.added} -${f.removed} ${f.path}`);
+  const binaries = files.filter(binary).length;
+  const tests = files.filter((f) => f.test).length;
+  const { code, test } = lineTotals(files);
+  const line = (f: HandoffFile) => `${f.test ? "test " : ""}${binary(f) ? `binary ${f.path}` : `+${f.added} -${f.removed} ${f.path}`}`;
   return [
-    `Branch files: ${files.length}${binaries > 0 ? ` (${binaries} binary, not in the line counts)` : ""}, +${sum("added")} -${sum("removed")} lines`,
+    `Branch files: ${files.length}${binaries > 0 ? ` (${binaries} binary, not in the line counts)` : ""}, code files: ${files.length - tests}, +${code.added} -${code.removed} lines, test files: ${tests}, +${test.added} -${test.removed} lines`,
     ...files.slice(0, BRANCH_FILES).map(line),
     ...(files.length > BRANCH_FILES ? [`… ${files.length - BRANCH_FILES} more …`] : []),
   ].join("\n");
