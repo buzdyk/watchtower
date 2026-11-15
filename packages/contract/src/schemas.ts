@@ -812,16 +812,20 @@ const OLD_SHAPE_THRESHOLD = 0.8;
 // The limit of the size rule that the read gives a stored shape with a Jev answer and no skimMaxLines key: the fixed
 // limit of the pick before WT-834.
 const OLD_SHAPE_SKIM_MAX_LINES = 50;
-// The most commits that the range of a shape records.
+// The most commits and the most files that the range of a shape records.
 export const REVIEW_RANGE_COMMITS_MAX = 50;
+export const REVIEW_RANGE_FILES_MAX = 100;
 // The changes after the newest closed review round (ADR 0031). from: the coversSha of the round. to: the head at the
 // pick. commits: the commits from from to to with changes of their own (ownCommits of MergeInput), the newest first.
-// A clean merge of the base has no changes of its own, so it is not in commits.
+// A clean merge of the base has no changes of its own, so it is not in commits. files: the paths that the own changes
+// of the commits change, sorted, at most REVIEW_RANGE_FILES_MAX. Null when the pick did not read them: no Jev token,
+// or a failed read.
 export const ReviewRange = z
   .object({
     from: Sha,
     to: Sha,
     commits: z.array(Sha).min(1).max(REVIEW_RANGE_COMMITS_MAX),
+    files: z.array(z.string().min(1)).max(REVIEW_RANGE_FILES_MAX).nullable(),
   })
   .refine((range) => range.from !== range.to, { message: "a range has commits after from", path: ["to"] });
 export type ReviewRange = z.infer<typeof ReviewRange>;

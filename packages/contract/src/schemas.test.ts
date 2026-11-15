@@ -21,6 +21,7 @@ import {
   HandoffShape,
   StoredHandoffShape,
   REVIEW_RANGE_COMMITS_MAX,
+  REVIEW_RANGE_FILES_MAX,
   IssueKey,
   OpsState,
   PutPublish,
@@ -1010,7 +1011,7 @@ describe("handoff shapes", () => {
 
   // The range of a handoff run after a merge run (#510 B1).
   it("takes a range with commits after from, at most REVIEW_RANGE_COMMITS_MAX, on a shape that is not the user override", () => {
-    const range = { from: "a".repeat(40), to: "b".repeat(40), commits: ["b".repeat(40)] };
+    const range = { from: "a".repeat(40), to: "b".repeat(40), commits: ["b".repeat(40)], files: ["a.ts"] };
     expect(HandoffShape.parse({ ...shape, range })).toEqual({ ...shape, range });
     expect(HandoffShape.parse({ ...noJev, range })).toEqual({ ...noJev, range });
     expect(StoredHandoffShape.parse({ ...shape, range })).toEqual({ ...shape, range });
@@ -1021,6 +1022,9 @@ describe("handoff shapes", () => {
     expect(HandoffShape.safeParse({ ...shape, range: { ...range, commits: [] } }).success).toBe(false);
     expect(HandoffShape.safeParse({ ...shape, range: { ...range, commits: Array(REVIEW_RANGE_COMMITS_MAX + 1).fill(range.to) } }).success).toBe(false);
     expect(HandoffShape.safeParse({ ...shape, range: { ...range, from: "abc1234" } }).success).toBe(false);
+    // files: null when the pick did not read them, and at most REVIEW_RANGE_FILES_MAX.
+    expect(HandoffShape.parse({ ...noJev, range: { ...range, files: null } })).toEqual({ ...noJev, range: { ...range, files: null } });
+    expect(HandoffShape.safeParse({ ...shape, range: { ...range, files: Array(REVIEW_RANGE_FILES_MAX + 1).fill("a.ts") } }).success).toBe(false);
   });
 
   // A stored limit stays as it is.
