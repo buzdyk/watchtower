@@ -2501,6 +2501,27 @@ html:has(.settings-save) {
   list-style: none;
 }
 
+.settings-models {
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.settings-models th {
+  text-align: left;
+  font-weight: normal;
+  color: var(--gray-11);
+  padding: var(--space-1) var(--space-2) var(--space-1) 0;
+}
+
+.settings-models td {
+  padding: var(--space-1) var(--space-2) var(--space-1) 0;
+}
+
+.settings-models input {
+  width: 100%;
+  min-width: 12rem;
+}
+
 .bundle-file-row,
 .bundle-team {
   display: flex;

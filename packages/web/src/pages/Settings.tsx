@@ -6,6 +6,7 @@ import {
   AutoMerge,
   DEFAULT_TEAM_SETTINGS,
   DevAfterScoping,
+  Effort,
   HandoffAfterDev,
   MergeMain,
   type SettingsVersion,
@@ -20,6 +21,9 @@ import { MAIN_TEAM, useTeams, useTeamsFailed } from "../runners.tsx";
 import {
   CHOICE_LABELS,
   changedKeys,
+  EFFORT_LABELS,
+  MODEL_KINDS,
+  runModelText,
   holdGlobErrors,
   SETTING_GROUPS,
   SETTING_KEYS,
@@ -136,7 +140,11 @@ type Fields = {
   outputProofThreshold: string;
   lightReviewThreshold: string;
   skimMaxLines: string;
+  // The text of the model and the effort of each kind of the Run models table. "": the SDK default.
+  runModels: Record<ModelKind, { model: string; effort: Effort | "" }>;
 };
+
+type ModelKind = (typeof MODEL_KINDS)[number];
 
 const fieldsOf = (s: TeamSettings): Fields => ({
   mergeMain: s.mergeMain,
@@ -150,7 +158,23 @@ const fieldsOf = (s: TeamSettings): Fields => ({
   outputProofThreshold: String(s.outputProofThreshold),
   lightReviewThreshold: String(s.lightReviewThreshold),
   skimMaxLines: String(s.skimMaxLines),
+  runModels: Object.fromEntries(
+    MODEL_KINDS.map((kind) => [kind, { model: s.runModels[kind]?.model ?? "", effort: s.runModels[kind]?.effort ?? "" }]),
+  ) as Fields["runModels"],
 });
+
+// The run models of the form. A kind with no model and no effort gets no entry: the SDK default. The form keeps an
+// entry of a kind that it does not show, for example ops.
+const runModelsOf = (fields: Fields["runModels"], base: TeamSettings["runModels"]): TeamSettings["runModels"] => {
+  const shown = new Set<string>(MODEL_KINDS);
+  const kept = Object.fromEntries(Object.entries(base).filter(([kind]) => !shown.has(kind)));
+  const entries = MODEL_KINDS.flatMap((kind) => {
+    const model = fields[kind].model.trim();
+    const effort = fields[kind].effort;
+    return model === "" && effort === "" ? [] : [[kind, { model: model === "" ? null : model, effort: effort === "" ? null : effort }] as const];
+  });
+  return { ...kept, ...Object.fromEntries(entries) };
+};
 
 // The error of each field that is not valid in the form.
 function fieldErrors(fields: Fields): Partial<Record<SettingKey, string>> {
@@ -168,8 +192,9 @@ function fieldErrors(fields: Fields): Partial<Record<SettingKey, string>> {
   return errors;
 }
 
-// The settings of the form. A number field with an error gives null or NaN: check fieldErrors before a save.
-const settingsOf = (fields: Fields): TeamSettings => ({
+// The settings of the form. A number field with an error gives null or NaN: check fieldErrors before a save. base: the
+// settings that the form edits, for the run models of the kinds that the form does not show.
+const settingsOf = (fields: Fields, base: TeamSettings): TeamSettings => ({
   mergeMain: fields.mergeMain,
   handoffAfterDev: fields.handoffAfterDev,
   devAfterScoping: fields.devAfterScoping,
@@ -181,6 +206,7 @@ const settingsOf = (fields: Fields): TeamSettings => ({
   outputProofThreshold: threshold(fields.outputProofThreshold),
   lightReviewThreshold: threshold(fields.lightReviewThreshold),
   skimMaxLines: wholeNumber(fields.skimMaxLines, 0)!,
+  runModels: runModelsOf(fields.runModels, base.runModels),
 });
 
 const THRESHOLDS = ["outputProofThreshold", "lightReviewThreshold"] as const;
@@ -205,6 +231,8 @@ const HINTS: Record<SettingKey, string> = {
     "From 0 to 1. A handoff run gets light review when Jev gives light review a probability at or above it, and the PR touches no full review path, unless the size rule gives skim review.",
   skimMaxLines:
     "A whole number of 0 or more. A handoff run with output proof gets skim review when the added and removed lines of its branch are at most this number, and the PR touches no full review path.",
+  runModels:
+    "The model and the effort of each turn of a run of the kind, and of its search session. An empty model or the default effort: the default of the Agent SDK. A model that the SDK does not know fails the turn. A change applies to the next turn.",
 };
 
 const MAIN_HOLD_HINT = `${HINTS.mergeHoldPaths} With auto merge rules, the list keeps each default hold path of ${MAIN_TEAM}: a save that drops one gets an error.`;
@@ -228,7 +256,7 @@ const issueKey = (path: string): SettingKey | null => {
   return root === "settings" && key && key in SETTING_LABELS ? (key as SettingKey) : null;
 };
 
-// One Save sends the note and all eleven keys as one new version, with base the number of the current version. newest
+// One Save sends the note and all twelve keys as one new version, with base the number of the current version. newest
 // is the number of the newest version of the list, which loads again on a new version.
 function SettingsForm({
   team,
@@ -265,11 +293,11 @@ function SettingsForm({
 
   const errors = fieldErrors(fields);
   const valid = Object.keys(errors).length === 0;
-  const draft = valid ? settingsOf(fields) : null;
+  const draft = valid ? settingsOf(fields, base.settings) : null;
   // A team with no version saves the defaults as version 1, so only a team with a version can have no change.
   const unchanged = draft !== null && base.number !== null && changedKeys(base.settings, draft).length === 0;
   // The keys of the form that differ from the base. A field with an error differs: the base has no error.
-  const parsed = changedKeys(base.settings, settingsOf(fields));
+  const parsed = changedKeys(base.settings, settingsOf(fields, base.settings));
   const edited = SETTING_KEYS.filter((key) => errors[key] !== undefined || parsed.includes(key));
 
   // A disabled control cannot get focus, so the focus waits for the end of the save.
@@ -363,6 +391,10 @@ function SettingsForm({
       .join(" "),
   });
 
+  // An edit of one cell of the Run models table.
+  const editModel = (kind: ModelKind, cell: Partial<Fields["runModels"][ModelKind]>) =>
+    edit("runModels", { ...fields.runModels, [kind]: { ...fields.runModels[kind], ...cell } });
+
   // The control of a key: a select with the words of each choice, a textarea of globs, or a narrow field for a number.
   const input = (key: SettingKey) => {
     if (isChoice(key))
@@ -396,6 +428,55 @@ function SettingsForm({
           onChange={(e) => edit(key, e.target.value)}
           autoComplete="off"
         />
+      );
+    if (key === "runModels")
+      return (
+        <table className="settings-models" aria-describedby={control(key)["aria-describedby"]}>
+          <thead>
+            <tr>
+              <th scope="col">Kind</th>
+              <th scope="col">Model</th>
+              <th scope="col">Effort</th>
+            </tr>
+          </thead>
+          <tbody>
+            {MODEL_KINDS.map((kind, i) => (
+              <tr key={kind}>
+                <th scope="row">{kind}</th>
+                <td>
+                  <input
+                    id={i === 0 ? control(key).id : `${id}-${key}-${kind}-model`}
+                    disabled={sending}
+                    aria-invalid={shown[key] ? true : undefined}
+                    aria-label={`Model of ${kind} runs`}
+                    className="mono"
+                    placeholder="default"
+                    value={fields.runModels[kind].model}
+                    onChange={(e) => editModel(kind, { model: e.target.value })}
+                    autoComplete="off"
+                    spellCheck={false}
+                  />
+                </td>
+                <td>
+                  <select
+                    id={`${id}-${key}-${kind}-effort`}
+                    disabled={sending}
+                    aria-label={`Effort of ${kind} runs`}
+                    value={fields.runModels[kind].effort}
+                    onChange={(e) => editModel(kind, { effort: e.target.value as Effort | "" })}
+                  >
+                    <option value="">Default</option>
+                    {Effort.options.map((effort) => (
+                      <option key={effort} value={effort}>
+                        {EFFORT_LABELS[effort]}
+                      </option>
+                    ))}
+                  </select>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       );
     return null;
   };
@@ -661,8 +742,23 @@ function Changes({ before, after, number }: { before: TeamSettings | null; after
   );
 }
 
-// The value of a key. A list shows each item on its own line.
+// The value of a key. A list shows each item on its own line, and run models each kind on its own line.
 function Value({ value }: { value: TeamSettings[SettingKey] }) {
+  if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+    const entries = Object.entries(value);
+    if (entries.length === 0) return <code>none</code>;
+    return (
+      <ul className="settings-list">
+        {entries.map(([kind, entry]) => (
+          <li key={kind}>
+            <code>
+              {kind}: {runModelText(entry!)}
+            </code>
+          </li>
+        ))}
+      </ul>
+    );
+  }
   if (Array.isArray(value) && value.length > 0) {
     return (
       <ul className="settings-list">

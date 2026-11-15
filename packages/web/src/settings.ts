@@ -1,4 +1,4 @@
-import { HOLD_GLOB_MESSAGE, INT4_MAX, isHoldGlob, type TeamSettings } from "@watchtower/contract";
+import { type Effort, HOLD_GLOB_MESSAGE, INT4_MAX, isHoldGlob, type RunKind, type TeamSettings } from "@watchtower/contract";
 
 // The runner settings of each team (ADR 0036): the groups of the form, each with its heading and its keys.
 export const SETTING_GROUPS = [
@@ -6,6 +6,7 @@ export const SETTING_GROUPS = [
   { title: "Flow", keys: ["handoffAfterDev", "devAfterScoping"] },
   { title: "Review", keys: ["fullReviewPaths", "outputProofThreshold", "lightReviewThreshold", "skimMaxLines"] },
   { title: "Capacity", keys: ["maxRuns", "releaseTestPr"] },
+  { title: "Models", keys: ["runModels"] },
 ] as const satisfies readonly { title: string; keys: readonly (keyof TeamSettings)[] }[];
 
 // The keys in the order of the form, with the label of each.
@@ -25,7 +26,15 @@ export const SETTING_LABELS: Record<SettingKey, string> = {
   outputProofThreshold: "Output proof threshold",
   lightReviewThreshold: "Light review threshold",
   skimMaxLines: "Skim size limit",
+  runModels: "Run models",
 };
+
+// The run kinds of the turns of the runner, in the order of the Run models table. Not ops: the supervisor runs it.
+// Not review: the runner does not start a review run.
+export const MODEL_KINDS = ["scoping", "dev", "handoff", "merge", "answer", "chat", "check"] as const satisfies readonly RunKind[];
+
+// The words of each effort of the Run models table. The empty value is the SDK default.
+export const EFFORT_LABELS: Record<Effort, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
 
 // The words of each choice of a select of the form.
 export const CHOICE_LABELS = {
@@ -38,16 +47,32 @@ export const CHOICE_LABELS = {
 export const settingsPath = (team: string) => `/settings/${encodeURIComponent(team)}`;
 export const settingsVersionPath = (team: string, number: number) => `${settingsPath(team)}/versions/${number}`;
 
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+// The value as JSON with the keys of each object in sorted order: the store does not keep the order of the kinds of
+// runModels. The order of the items of a list counts.
+const sortedJson = (value: unknown): string =>
+  JSON.stringify(value, (_key, v: unknown) =>
+    v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : v,
+  );
+const same = (a: unknown, b: unknown) => sortedJson(a) === sortedJson(b);
 
 // The keys whose value differs from before to after, in the order of the form. With no before, each key: the first
 // version sets all the keys. The order of the globs of a list counts, as in the api.
 export const changedKeys = (before: TeamSettings | null, after: TeamSettings): SettingKey[] =>
   SETTING_KEYS.filter((key) => !before || !same(before[key], after[key]));
 
-// The value of a key as text. A list gives one item on each line.
+// The model and the effort of a run kind as text: "default" for a null field.
+export const runModelText = (entry: { model: string | null; effort: Effort | null }): string =>
+  `${entry.model ?? "default model"}, ${entry.effort === null ? "default effort" : `${EFFORT_LABELS[entry.effort].toLowerCase()} effort`}`;
+
+// The value of a key as text. A list gives one item on each line, and run models one kind on each line.
 export const valueText = (value: TeamSettings[SettingKey]): string =>
-  value === null ? "none" : Array.isArray(value) ? value.join("\n") : String(value);
+  value === null
+    ? "none"
+    : Array.isArray(value)
+      ? value.join("\n")
+      : typeof value === "object"
+        ? Object.entries(value).map(([kind, entry]) => `${kind}: ${runModelText(entry!)}`).join("\n") || "none"
+        : String(value);
 
 // The globs of the text of a list of globs (the merge hold paths, the full review paths): one on each line. A blank
 // line is not a glob.

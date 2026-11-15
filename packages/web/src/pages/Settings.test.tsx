@@ -64,19 +64,72 @@ describe("settings page", () => {
     expect(main(v).getByRole("combobox", { name: "Team" })).toHaveValue("NS");
   });
 
-  it("the form has a group with a heading for Merge, Flow, Review and Capacity, each with its fields", async () => {
+  it("the form has a group with a heading for Merge, Flow, Review, Capacity and Models, each with its fields", async () => {
     const v = view(wt(), "/settings/WT");
     const f = within(await form(v));
     const groups = f.getAllByRole("group");
-    expect(f.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Merge", "Flow", "Review", "Capacity"]);
+    expect(f.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Merge", "Flow", "Review", "Capacity", "Models"]);
     const labels = (g: HTMLElement) => [...g.querySelectorAll<HTMLInputElement>("select, textarea, input")].map((c) => c.labels?.[0]?.textContent);
-    expect(groups.map((g) => g.querySelector("legend")?.textContent)).toEqual(["Merge", "Flow", "Review", "Capacity"]);
-    expect(groups.map(labels)).toEqual([
+    expect(groups.map((g) => g.querySelector("legend")?.textContent)).toEqual(["Merge", "Flow", "Review", "Capacity", "Models"]);
+    expect(groups.slice(0, 4).map(labels)).toEqual([
       ["Merge main", "Auto merge", "Merge hold paths"],
       ["Handoff after dev", "Dev after scoping"],
       ["Full review paths", "Output proof threshold", "Light review threshold", "Skim size limit"],
       ["Max runs", "Release test PR"],
     ]);
+    // Models: a table with a model and an effort for each run kind of the runner.
+    const table = within(groups[4]!).getByRole("table");
+    expect(within(table).getAllByRole("rowheader").map((h) => h.textContent)).toEqual(["scoping", "dev", "handoff", "merge", "answer", "chat", "check"]);
+    expect(within(table).getByRole("textbox", { name: "Model of dev runs" })).toHaveValue("");
+    expect(within(table).getByRole("combobox", { name: "Effort of dev runs" })).toHaveValue("");
+  });
+
+  it("Edit and Save of the run models sends an entry only for a kind with a model or an effort; its hint tells what it does", async ({ signal }) => {
+    const user = setupUser(signal);
+    const runModels = { dev: { model: "claude-opus-5-5", effort: "high" as const }, chat: { model: null, effort: "low" as const } };
+    const settings = { ...v2.settings, runModels };
+    const writeSettings = vi.fn(async () => settingsVersion({ id: "sv3", number: 3, note: "", settings }));
+    const v = view(wt({ writeSettings }), "/settings/WT");
+    const el = await form(v);
+    const f = within(el);
+    const bar = el.querySelector<HTMLElement>(".settings-save")!;
+    expect(f.getByRole("table")).toHaveAccessibleDescription(expect.stringContaining("A change applies to the next turn."));
+    expect(within(f.getByRole("combobox", { name: "Effort of dev runs" })).getAllByRole("option").map((o) => [o.getAttribute("value"), o.textContent])).toEqual([
+      ["", "Default"],
+      ["low", "Low"],
+      ["medium", "Medium"],
+      ["high", "High"],
+      ["xhigh", "Extra high"],
+      ["max", "Max"],
+    ]);
+    await user.type(f.getByRole("textbox", { name: "Model of dev runs" }), "  claude-opus-5-5 ");
+    await user.selectOptions(f.getByRole("combobox", { name: "Effort of dev runs" }), "high");
+    await user.selectOptions(f.getByRole("combobox", { name: "Effort of chat runs" }), "low");
+    // A model with only spaces is the default: no entry.
+    await user.type(f.getByRole("textbox", { name: "Model of scoping runs" }), "   ");
+    expect(bar).toHaveTextContent("1 key changed: Run models");
+    await user.click(save(v));
+    expect(writeSettings).toHaveBeenCalledWith("WT", { base: 2, note: "", settings });
+    const rows = within(main(v).getByRole("list", { name: "Versions" })).getAllByRole("listitem");
+    expect(rows[0]).toHaveTextContent("Changed: Run models");
+  });
+
+  it("the form loads the run models of the version, keeps an entry of a kind that it does not show, and a clear of a kind drops its entry", async ({ signal }) => {
+    const user = setupUser(signal);
+    const stored = { ops: { model: "claude-haiku-5-5", effort: null }, scoping: { model: "claude-sonnet-5-5", effort: "max" as const } };
+    const current = settingsVersion({ ...v2, settings: { ...v2.settings, runModels: stored } });
+    const writeSettings = vi.fn(async () => settingsVersion({ id: "sv3", number: 3 }));
+    const v = view(wt({ settings: async () => current, writeSettings }), "/settings/WT");
+    const el = await form(v);
+    const f = within(el);
+    expect(f.getByRole("textbox", { name: "Model of scoping runs" })).toHaveValue("claude-sonnet-5-5");
+    expect(f.getByRole("combobox", { name: "Effort of scoping runs" })).toHaveValue("max");
+    // The store gives the kinds in another order: no change.
+    expect(el.querySelector(".settings-save")).toHaveTextContent("No change");
+    await user.clear(f.getByRole("textbox", { name: "Model of scoping runs" }));
+    await user.selectOptions(f.getByRole("combobox", { name: "Effort of scoping runs" }), "");
+    await user.click(save(v));
+    expect(writeSettings).toHaveBeenCalledWith("WT", { base: 2, note: "", settings: { ...v2.settings, runModels: { ops: stored.ops } } });
   });
 
   it("the selects show words for the choices; each hint has the hint class, under the control; the number fields are narrow", async () => {
@@ -188,7 +241,7 @@ describe("settings page", () => {
     expect(save(v)).toBeDisabled();
   });
 
-  it("Edit and Save sends one POST with base the current number, the note and all eleven keys; on 201 the page shows the new version as current", async ({ signal }) => {
+  it("Edit and Save sends one POST with base the current number, the note and all twelve keys; on 201 the page shows the new version as current", async ({ signal }) => {
     const user = setupUser(signal);
     const v3 = settingsVersion({ id: "sv3", number: 3, note: "Fewer runs", settings: { ...v2.settings, maxRuns: 3, releaseTestPr: 12 } });
     const writeSettings = vi.fn(async () => v3);
@@ -202,7 +255,7 @@ describe("settings page", () => {
     expect(writeSettings).toHaveBeenCalledTimes(1);
     expect(writeSettings).toHaveBeenCalledWith("WT", { base: 2, note: "Fewer runs", settings: { ...v2.settings, maxRuns: 3, releaseTestPr: 12 } });
     expect(Object.keys((writeSettings.mock.calls[0] as unknown[])[1] as object)).toEqual(["base", "note", "settings"]);
-    expect(Object.keys(((writeSettings.mock.calls[0] as unknown[])[1] as { settings: object }).settings)).toHaveLength(11);
+    expect(Object.keys(((writeSettings.mock.calls[0] as unknown[])[1] as { settings: object }).settings)).toHaveLength(12);
     expect(await f.findByRole("status")).toHaveTextContent("Saved version 3.");
     const current = main(v).getByRole("region", { name: "Current settings" });
     expect(within(current).getByText("current")).toHaveClass("badge");
@@ -621,6 +674,7 @@ describe("settings version page", () => {
     expect(values).toHaveTextContent("Output proof threshold0.8");
     expect(values).toHaveTextContent("Light review threshold0.8");
     expect(values).toHaveTextContent("Skim size limit50");
+    expect(values).toHaveTextContent("Run modelsnone");
     expect(within(values).getByText("docs/adrs/**")).toBeInTheDocument();
   });
 
@@ -639,7 +693,26 @@ describe("settings version page", () => {
       "Skim size limit",
       "Max runs",
       "Release test PR",
+      "Run models",
     ]);
     expect(within(changes).queryByText("Old")).not.toBeInTheDocument();
+  });
+});
+
+describe("run models of a version", () => {
+  it("the values show each kind with its model and its effort, and default for a null field", async () => {
+    const v3 = settingsVersion({
+      id: "sv3",
+      number: 3,
+      settings: { ...v2.settings, runModels: { dev: { model: "claude-opus-5-5", effort: "xhigh" }, chat: { model: null, effort: null } } },
+    });
+    const v = view(
+      wt({ settingsVersions: async () => [v3, v2, v1], settingsVersion: async (_team, number) => ({ 1: v1, 2: v2, 3: v3 })[number]! }),
+      "/settings/WT/versions/3",
+    );
+    const changes = await main(v).findByRole("list", { name: "Changed keys" });
+    expect(within(changes).getByRole("listitem", { name: "Run models" })).toHaveTextContent(
+      "Run modelsOldnoneNewdev: claude-opus-5-5, extra high effortchat: default model, default effort",
+    );
   });
 });
