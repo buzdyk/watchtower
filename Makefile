@@ -74,8 +74,11 @@ HANDOVER_MARK := watchtower-supervisor-handover
 # timeout: 300 s is only an allowance for it, and the sum is 2400 s. A restart step that runs longer can still be
 # killed. The test makefile-timeouts.test.ts of the runner package keeps this value at that sum or more.
 SUPERVISOR_STOP_TIMEOUT ?= 2400
-# Seconds that the start of the supervisor waits for its pid file. The wait ends when the file is there.
+# Seconds that the start of the supervisor and the start of its handover wait for their pid file. The wait ends when the
+# file is there, or when the handover ended: the handover removes its pid file when it ends.
 SUPERVISOR_START_TIMEOUT ?= 10
+# Seconds that the start of the runner waits for its pid file. The wait ends when the file is there.
+RUNNER_START_TIMEOUT ?= 10
 # Seconds that the stop of the runner waits after SIGTERM, then SIGKILL.
 STOP_TIMEOUT ?= 10
 # Seconds that the stop waits for /runs?status=running.
@@ -354,11 +357,12 @@ if [ -n "$(PRIMARY_RUNNER_PORT)" ]; then \
 	echo "runner: not started, port $(PRIMARY_RUNNER_PORT) is the port of the primary api ($(or $(PRIMARY_ENV_FILE),no primary .env: the default port 8100)). A worktree runner needs the port of the worktree api." >&2; \
 	exit 1; \
 fi; \
-mkdir -p $(DATA); \
+mkdir -p $(DATA); rm -f $(PID); \
 env $(UNSET_ENV) WATCHTOWER_TEAM='$(WATCHTOWER_TEAM)' \
 	setsid sh -c 'echo $$$$ > $(PID); exec nohup $(RUNNER)' </dev/null >>$(LOG) 2>&1 & \
-for i in 1 2 3 4 5 6 7 8 9 10; do [ -s $(PID) ] && break; sleep 0.1; done; \
-echo "runner: $$(cat $(PID)), log in $(LOG)"
+for i in $$(seq $$(($(RUNNER_START_TIMEOUT) * 10))); do [ -s $(PID) ] && break; sleep 0.1; done; \
+if [ -s $(PID) ]; then echo "runner: $$(cat $(PID)), log in $(LOG)"; \
+else echo "runner: no pid file after $(RUNNER_START_TIMEOUT) s, log in $(LOG)"; fi
 endef
 
 # The supervisor starts as the runner does: detached in a session of its own, without the names of UNSET_ENV, and only
@@ -490,6 +494,8 @@ endef
 # make runner then start a detached handover: it waits for the end of the ops run (WAIT_OPS_IDLE), then runs make
 # supervisor, which starts the loop. The target goes on at once: the ops run of the old supervisor runs it. No second
 # handover. The make supervisor of the handover gets the command-line variables through MAKEFLAGS.
+# The start waits for the pid file of the handover, or for the end of the handover. $! is the pid of the handover: the
+# recipe shell has no job control, so the background process is not a process group leader, and setsid does not fork.
 define handover_supervisor
 h=$$(cat $(SUPERVISOR_HANDOVER_PID) 2>/dev/null); \
 if [ -n "$$h" ] && kill -0 "$$h" 2>/dev/null && \
@@ -506,9 +512,16 @@ else \
 			echo "supervisor handover $$$$: waits for the end of the ops run"; \
 			if $(WAIT_OPS_IDLE); then $(MAKE) --no-print-directory -C $(CURDIR) supervisor; \
 			else echo "supervisor handover $$$$: the wait failed. The supervisor stays outside the loop."; fi; \
-			rm -f $(SUPERVISOR_HANDOVER_PID)' $(HANDOVER_MARK) </dev/null >>$(SUPERVISOR_LOG) 2>&1 & \
-		for i in 1 2 3 4 5 6 7 8 9 10; do [ -s $(SUPERVISOR_HANDOVER_PID) ] && break; sleep 0.1; done; \
-		echo "supervisor: not in the loop:$$outside. The handover $$(cat $(SUPERVISOR_HANDOVER_PID) 2>/dev/null) waits for the end of the ops run, then starts the supervisor again in the loop. Log in $(SUPERVISOR_LOG)"; \
+			rm -f $(SUPERVISOR_HANDOVER_PID)' $(HANDOVER_MARK) </dev/null >>$(SUPERVISOR_LOG) 2>&1 & h=$$!; \
+		hp=""; for i in $$(seq $$(($(SUPERVISOR_START_TIMEOUT) * 10))); do \
+			hp=$$(cat $(SUPERVISOR_HANDOVER_PID) 2>/dev/null); [ -n "$$hp" ] && break; \
+			kill -0 $$h 2>/dev/null || break; sleep 0.1; \
+		done; \
+		if [ -n "$$hp" ]; then \
+			echo "supervisor: not in the loop:$$outside. The handover $$hp waits for the end of the ops run, then starts the supervisor again in the loop. Log in $(SUPERVISOR_LOG)"; \
+		elif ! kill -0 $$h 2>/dev/null; then \
+			echo "supervisor: not in the loop:$$outside. The handover $$h ended. Log in $(SUPERVISOR_LOG)"; \
+		else echo "supervisor: not in the loop:$$outside. The handover has no pid file after $(SUPERVISOR_START_TIMEOUT) s. Log in $(SUPERVISOR_LOG)"; fi; \
 	fi; \
 fi
 endef
