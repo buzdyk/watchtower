@@ -3020,6 +3020,39 @@ export const MetricsPr = z.object({
   rework: MetricsRework,
 });
 
+// The agreement of Jev with the final decision (GET /metrics/jev). week: the Monday of the UTC week, as YYYY-MM-DD.
+// extraction: the hints of the extractions of the team that the user filed, dropped or fixed in the range, by the
+// week of decidedAt. Only the decisions of the user count (decidedBy user): an action of Jev, of the overseer, or a
+// leftover that the merge filed (ADR 0016) is not in it. Only the newest hint of the extraction counts, for any
+// question, so each extraction counts one time. hint: the action with the highest probability of the hint, not its
+// answer. final: drop for dropped, fix for fixed, and for filed the start after the filing (scope or dev), else file.
+// An unfiled or a fixing extraction, or one with no hint, is not in it.
+export const JevExtractionRow = z.object({
+  model: z.string(),
+  week: z.string(),
+  hint: ExtractionAction,
+  final: ExtractionAction,
+  count: z.number().int().min(1),
+});
+// The outcome of a handoff run: found when the slice grill of a full review found a blocker, the re-grills found a
+// blocker, or the proof showed a defect, else clean. ADR 0031: a full run with a slice-grill blocker is the proxy for a
+// blocker that a light review misses.
+export const JevOutcome = z.enum(["clean", "found"]);
+// handoff: the handoff runs of the watches of the team created in the range, by the week of createdAt, with the Jev
+// model of the shape and an outcome. Only a review that Jev picked counts: reviewReason jev or jev-unsure. A run with no
+// Jev answer (model null), with a review that a rule forced (size, review-path, hold-path), or with no outcome is not
+// in it. Only the size rule gives skim, so no row has the skim review.
+export const JevHandoffRow = z.object({
+  model: z.string(),
+  week: z.string(),
+  review: HandoffReview,
+  proof: HandoffProof,
+  outcome: JevOutcome,
+  count: z.number().int().min(1),
+});
+// The rows of each table: the newest week first, then by the other keys in their order.
+export const JevAgreement = z.object({ extraction: z.array(JevExtractionRow), handoff: z.array(JevHandoffRow) });
+
 // --- Errors ------------------------------------------------------------------
 
 export const ApiError = z.object({
@@ -3080,6 +3113,10 @@ export type MetricsQuery = z.input<typeof MetricsQuery>;
 export type MetricsRun = z.infer<typeof MetricsRun>;
 export type MetricsRework = z.infer<typeof MetricsRework>;
 export type MetricsPr = z.infer<typeof MetricsPr>;
+export type JevExtractionRow = z.infer<typeof JevExtractionRow>;
+export type JevOutcome = z.infer<typeof JevOutcome>;
+export type JevHandoffRow = z.infer<typeof JevHandoffRow>;
+export type JevAgreement = z.infer<typeof JevAgreement>;
 export type CreateWatch = z.input<typeof CreateWatch>;
 export type SetWatchPr = z.input<typeof SetWatchPr>;
 export type SetFullHandoff = z.input<typeof SetFullHandoff>;
