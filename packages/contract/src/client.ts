@@ -61,6 +61,19 @@ function readRun(json: unknown): s.Run | UnreadableRunError {
   return new UnreadableRunError(runId.success ? runId.data : null, json, parsed.error);
 }
 
+// The runs of the raw rows, each read with readRun: a row that does not parse goes into unreadable. Both keep the
+// order of the rows.
+function readRuns(rows: unknown[]): { runs: s.Run[]; unreadable: UnreadableRunError[] } {
+  const runs: s.Run[] = [];
+  const unreadable: UnreadableRunError[] = [];
+  for (const row of rows) {
+    const r = readRun(row);
+    if (r instanceof UnreadableRunError) unreadable.push(r);
+    else runs.push(r);
+  }
+  return { runs, unreadable };
+}
+
 function readRunOrThrow(json: unknown): s.Run {
   const r = readRun(json);
   if (r instanceof UnreadableRunError) throw r;
@@ -275,6 +288,14 @@ export function createClient(options: ClientOptions) {
       list: ({ issues = [], ...params }: { issue?: string; issues?: string[] } = {}) =>
         call("GET", `/watches${query({ ...params, issues: issues.join(",") || undefined })}`, z.array(s.Watch)),
       get: (watchId: string) => call("GET", `/watches/${id(watchId)}`, s.WatchWithRuns),
+      // The same watch, with its runs read one at a time: a run that does not parse goes into unreadable, and the
+      // other runs stay in watch.runs, in the order of the API. The other fields of the watch parse as in get. For a
+      // caller that must go on past a run that a newer contract wrote.
+      getReadable: async (watchId: string): Promise<{ watch: s.WatchWithRuns; unreadable: UnreadableRunError[] }> => {
+        const raw = s.WatchWithRuns.extend({ runs: z.array(z.unknown()) }).parse(await request("GET", `/watches/${id(watchId)}`));
+        const { runs, unreadable } = readRuns(raw.runs);
+        return { watch: { ...raw, runs }, unreadable };
+      },
       // The user ends the watch. 409 while a run of the watch is queued, running, waiting or interrupted, a
       // question of one of its runs is open (not of a stopped run), a review of one of its runs has an open
       // finding (not of a stopped reviewer run), a message waits for the agent, an answer waits for its run, or an extraction is unfiled. A chat does not wait for
@@ -420,14 +441,7 @@ export function createClient(options: ClientOptions) {
         params: s.RunListQuery = {},
       ): Promise<{ runs: s.Run[]; unreadable: UnreadableRunError[] }> => {
         const rows = z.array(z.unknown()).parse(await request("GET", `/runs${query(params)}`));
-        const runs: s.Run[] = [];
-        const unreadable: UnreadableRunError[] = [];
-        for (const row of rows) {
-          const r = readRun(row);
-          if (r instanceof UnreadableRunError) unreadable.push(r);
-          else runs.push(r);
-        }
-        return { runs, unreadable };
+        return readRuns(rows);
       },
       // UnreadableRunError when the run does not parse.
       get: async (runId: string): Promise<s.Run> => readRunOrThrow(await request("GET", `/runs/${id(runId)}`)),

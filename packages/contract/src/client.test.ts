@@ -545,6 +545,27 @@ describe("watches.list", () => {
   });
 });
 
+describe("watches.getReadable", () => {
+  const watch = { id: "w1", issue: "WT-12", team: "WT", createdAt: run.createdAt, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null, startedVia: null, fullHandoff: false, suggestions: [], messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, searches: [], usage: null };
+
+  it("gives a run of an unknown kind in unreadable, and the other runs in watch.runs in their order (WT-840)", async () => {
+    const runs = [run, { ...run, id: "run2", kind: "deploy" }, { ...run, id: "run3" }];
+    const c = client(200, { ...watch, runs });
+    const { watch: read, unreadable } = await c.api.watches.getReadable("w1");
+    expect(c.fetch.mock.calls[0]![0]).toBe("http://api/watches/w1");
+    expect(read).toEqual({ ...watch, runs: [run, { ...run, id: "run3" }] });
+    expect(unreadable).toHaveLength(1);
+    expect(unreadable[0]).toBeInstanceOf(UnreadableRunError);
+    expect(unreadable[0]!.runId).toBe("run2");
+    // get throws for the same watch.
+    await expect(client(200, { ...watch, runs }).api.watches.get("w1")).rejects.toThrow();
+  });
+
+  it("throws for a field of the watch that does not parse", async () => {
+    await expect(client(200, { ...watch, prUrl: 7, runs: [run] }).api.watches.getReadable("w1")).rejects.toThrow();
+  });
+});
+
 describe("watches.setFullHandoff", () => {
   it("posts the flag to /watches/:id/full-handoff and parses the watch", async () => {
     const watch = { id: "w1", issue: "WT-12", team: "WT", createdAt: run.createdAt, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null, startedVia: null, fullHandoff: true };
