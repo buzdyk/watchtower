@@ -45,7 +45,7 @@ const RUN_ENV: Record<string, string> = { WATCHTOWER_RUN: "1", CLAUDE_CODE_DISAB
 
 // kind: the kind of the run. Null: a run from before the kind was stored, with no secret.
 // runId: the run of the session. The env gets its marker (RUN_ID_ENV), and each process of the agent inherits
-// it, so the stop of the run finds and kills them (ProcessPort).
+// it, so the stop of the run and the end of each turn find and kill them (ProcessPort).
 export function sessionEnv(env: NodeJS.ProcessEnv, kind: RunKind | null, runId?: string): Record<string, string> {
   const given = (kind && SESSION_SECRETS[kind]) ?? [];
   const out: Record<string, string> = { ...RUN_ENV, ...(runId ? { [RUN_ID_ENV]: runId } : {}) };

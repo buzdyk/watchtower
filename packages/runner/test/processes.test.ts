@@ -49,9 +49,10 @@ describe.runIf(process.platform === "linux")("the /proc port", () => {
 
     const killed = await port.killRun(stopped);
 
-    expect(killed).toEqual({ killed: expect.arrayContaining(pids), left: [] });
+    // sh exited, so no sleep is a child of the test process: children is empty.
+    expect(killed).toEqual({ killed: expect.arrayContaining(pids), left: [], children: [] });
     expect(killed.killed).toHaveLength(2);
-    expect(await createProcessPort({ rounds: 1 }).killRun(stopped)).toEqual({ killed: [], left: [] });
+    expect(await createProcessPort({ rounds: 1 }).killRun(stopped)).toEqual({ killed: [], left: [], children: [] });
     expect(alive(kept.pid!)).toBe(true);
   });
 
@@ -62,6 +63,7 @@ describe.runIf(process.platform === "linux")("the /proc port", () => {
     const [pid] = await until(runId, 1);
     // A kill that does nothing: the process stays.
     const stubborn = createProcessPort({ kill: () => {}, rounds: 3, waitMs: 10 });
-    expect(await stubborn.killRun(runId)).toEqual({ killed: [pid], left: [pid] });
+    // The sleep is a child of the test process, as the Claude Code process of a turn is a child of the runner.
+    expect(await stubborn.killRun(runId)).toEqual({ killed: [pid], left: [pid], children: [pid] });
   });
 });

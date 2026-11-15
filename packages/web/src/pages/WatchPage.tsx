@@ -1535,7 +1535,7 @@ function entryKey(e: Entry): string {
   return e.kind === "message" ? e.message.id : e.question.id;
 }
 
-// A withdrawn message went to no agent: Back to unfiled withdrew it.
+// A withdrawn message went to no agent.
 function UserMessage({ text, createdAt, withdrawn = false }: { text: string; createdAt: string; withdrawn?: boolean }) {
   return (
     <article className={withdrawn ? "row message message-user message-withdrawn" : "row message message-user"} aria-label="Your message">

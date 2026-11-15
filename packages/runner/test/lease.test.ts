@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, ApiTimeoutError, type Client, type DiskSpace, type InProgressWatch, LEASE_TTL_MS, Run, RUN_TURN_OF_OTHER_RUNNER, UnreadableRunError } from "@watchtower/contract";
 import type { CheckoutPort, CheckoutUpdate } from "../src/checkout.ts";
 import type { ChangeStream, StreamEvent } from "../src/events.ts";
-import { createRunner, LEASE_LAPSED, LEASE_RENEW_MS, serveUntilStop } from "../src/runner.ts";
-import { deferred, fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, init, issue, MAIN_SHA, release, result, run, settled, type Script, wakeup, memoryBundleFs } from "./fakes.ts";
+import { ACTIVITY_FLUSH_MS, createRunner, LEASE_LAPSED, LEASE_RENEW_MS, serveUntilStop } from "../src/runner.ts";
+import { deferred, fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, init, issue, MAIN_SHA, release, result, run, settled, type Script, wakeup, memoryBundleFs, fakeProcesses } from "./fakes.ts";
 
 const A = { runner: "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01", pid: 101 };
 const B = { runner: "5d1f7c7e-8b0e-4f6e-b3a4-2d8f6a9c4b02", pid: 202 };
@@ -35,11 +35,14 @@ function runnerOn(
   const linear = fakeLinear();
   const github = fakeGitHub();
   const fq = fakeQuery(script);
+  const processes = fakeProcesses();
   const runner = createRunner({
+    processes,
     team: "WT",
     bundleFs: memoryBundleFs(),
     client,
     query: fq.query,
+    toolset: fq.toolset,
     linear,
     github,
     worktrees: fakeWorktrees(),
@@ -50,7 +53,7 @@ function runnerOn(
     ...ports,
     log: (line) => logs.push(line),
   });
-  return { runner, logs, linear, github, calls: fq.calls };
+  return { runner, logs, linear, github, processes, calls: fq.calls };
 }
 
 // A stream of GET /events that the test drives. It ends only when its signal aborts.
@@ -929,8 +932,9 @@ describe("the runner lease", () => {
   // time of its request, comes first. Another runner can take the lease only after the abort (WT-589).
   describe("the abort deadline", () => {
     // A on fake timers, with one turn in progress. heldAt: the time of the request of each take that held.
-    // down(true): each take times out.
-    async function servingTurn() {
+    // down(true): each take times out. ask: the turn calls ask_question before it waits for the abort. script: the
+    // query of the turn in place of the wait for the abort.
+    async function servingTurn({ ask = false, script }: { ask?: boolean; script?: Script } = {}) {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
       const { fake, client, lease } = fakeClient();
       const take = fake.runner.lease.getMockImplementation()!;
@@ -945,8 +949,9 @@ describe("the runner lease", () => {
       });
       fake.runs.claim.mockResolvedValueOnce(run());
       let aborted = 0;
-      const a = runnerOn(client, A, async function* ({ options }) {
+      const a = runnerOn(client, A, script ?? async function* ({ options, call }) {
         yield init("sdk-1");
+        if (ask) await call("ask_question", { question: "Which?", options: [{ key: "a", label: "A" }, { key: "b", label: "B" }], recommendation: "a" });
         await new Promise((_, reject) =>
           options.abortController!.signal.addEventListener("abort", () => {
             aborted += 1;
@@ -996,6 +1001,55 @@ describe("the runner lease", () => {
       await vi.advanceTimersByTimeAsync(LEASE_RENEW_MS);
       expect(s.fake.runs.claim.mock.calls.length).toBeGreaterThan(claims);
       expect(s.a.logs).toContain("lease: a renew holds the runner lease again. The runner claims and resumes runs again.");
+      await s.end();
+    });
+
+    // The end of the turn drops the error of the lapse after ask_question, and the run gets waiting. Another runner can
+    // hold the run, so the end of the turn kills no process of the run.
+    it("kills no process of the run at the end of a turn that the deadline aborted after ask_question", async () => {
+      const s = await servingTurn({ ask: true });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(s.fake.questions.create).toHaveBeenCalledOnce();
+      s.down(true);
+      await vi.advanceTimersByTimeAsync(LEASE_TTL_MS);
+      expect(s.aborted()).toBe(1);
+      await vi.waitFor(() => expect(s.fake.runs.update).toHaveBeenCalledWith("run1", expect.objectContaining({ status: "waiting" })));
+      expect(s.a.processes.killRun).not.toHaveBeenCalled();
+      await s.end();
+    });
+
+    // The controller of the turn leaves controllers before the wait for the activity posts, so a lapse during that
+    // wait does not abort the turn. Another runner can hold the run, so the end of the turn kills no process of the run.
+    it("kills no process of the run when the lease lapses during the wait for the activity posts", async () => {
+      const held = deferred();
+      const s = await servingTurn({
+        script: async function* ({ options }) {
+          yield init("sdk-1");
+          await held.promise;
+          const record = options.hooks!.Stop![0]!.hooks[0]!;
+          const signal = new AbortController().signal;
+          await record({ session_id: "sdk-1", transcript_path: "/t", cwd: "/repo", hook_event_name: "Stop", stop_hook_active: false } as never, undefined, { signal });
+          yield result();
+        },
+      });
+      // The API never answers the activity post, so the end of the turn waits ACTIVITY_FLUSH_MS.
+      s.fake.runs.addActivity.mockImplementation(() => new Promise(() => {}));
+      const last = s.heldAt.at(-1)!;
+      s.down(true);
+      // The query ends ACTIVITY_FLUSH_MS / 2 before the deadline: the lapse comes during the wait.
+      await vi.advanceTimersByTimeAsync(last + LEASE_TTL_MS - ACTIVITY_FLUSH_MS / 2 - Date.now());
+      held.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(s.fake.runs.addActivity).toHaveBeenCalled();
+      expect(s.fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: expect.any(String) }));
+
+      await vi.advanceTimersByTimeAsync(ACTIVITY_FLUSH_MS);
+      expect(s.a.logs).toContain(
+        "lease: no held renew of the runner lease for 60 s. The runner aborts its turns, and claims and resumes nothing until a renew holds the lease.",
+      );
+      await vi.waitFor(() => expect(s.fake.runs.update).toHaveBeenCalledWith("run1", expect.objectContaining({ status: expect.any(String) })));
+      expect(s.aborted()).toBe(0);
+      expect(s.a.processes.killRun).not.toHaveBeenCalled();
       await s.end();
     });
 

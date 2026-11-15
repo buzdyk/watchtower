@@ -30,6 +30,7 @@ import {
   TEST_LEASE,
   wakeup,
   watchWithRuns,
+  fakeProcesses,
 } from "./fakes.ts";
 
 // Each turn loads the bundle of the team of the runner into its session (ADR 0034, WT-790).
@@ -61,6 +62,7 @@ function setup({
   );
   const github = fakeGitHub(PR);
   const runner = createRunner({
+    processes: fakeProcesses(),
     team,
     bundleFs: fs,
     bundleRoot: ROOT,
@@ -555,7 +557,7 @@ describe("the clear of the bundle root", () => {
   function runnerWith(fs: ReturnType<typeof memoryBundleFs>, lease: { runner: string; pid: number }, script: Script) {
     const { fake, client, lease: apiLease } = fakeClient();
     const q = fakeQuery(script);
-    const runner = createRunner({ team: "WT", bundleFs: fs, bundleRoot: ROOT, lease, client, query: q.query, toolset: q.toolset, linear: fakeLinear(), github: fakeGitHub(), worktrees: fakeWorktrees(), pollMs: 5, log: () => {} });
+    const runner = createRunner({ team: "WT", processes: fakeProcesses(), bundleFs: fs, bundleRoot: ROOT, lease, client, query: q.query, toolset: q.toolset, linear: fakeLinear(), github: fakeGitHub(), worktrees: fakeWorktrees(), pollMs: 5, log: () => {} });
     return { fake, runner, apiLease, calls: q.calls };
   }
   async function serveUntil(runner: ReturnType<typeof createRunner>, done: () => void) {

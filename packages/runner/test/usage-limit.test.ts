@@ -24,6 +24,7 @@ import { assistant,
   claimReport,
   WT,
   memoryBundleFs,
+  fakeProcesses,
 } from "./fakes.ts";
 
 const PROMPT =
@@ -69,6 +70,7 @@ function setup(script: Script, store = createStore(), disk?: DiskPort) {
   const clock = store.clock;
   const github = fakeGitHub();
   const runner = createRunner({
+    processes: fakeProcesses(),
     team: "WT",
     bundleFs: memoryBundleFs(),
     lease: TEST_LEASE,

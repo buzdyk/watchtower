@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Client } from "@watchtower/contract";
 import type { GitHubPort } from "../src/github.ts";
-import type { LinearPort } from "../src/linear.ts";
+import { LinearLastingError, type LinearPort } from "../src/linear.ts";
 import { createWakeupActions, filingStatus } from "../src/wakeup-actions.ts";
 import { deferred, extraction, fakeGitHub, fakeLinear, wakeup } from "./fakes.ts";
 
@@ -66,6 +66,47 @@ describe("createWakeupActions", () => {
     // The first failure is at 0. A prune that lists the wakeup keeps it, so a try after fileGiveUpMs reports.
     actions.prune(new Set(["w1"]));
     tick(60_000);
+    actions.file(w);
+    await Promise.all(actions.tasks());
+    expect(client.extractions.fail).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts the give-up window again after the clock steps back past the first failed filing", async () => {
+    const linear = fakeLinear();
+    linear.createIssue.mockRejectedValue(new Error("Linear down"));
+    const { actions, client, tick } = actionsOf(linear);
+    const w = wakeup({ id: "w1", reason: "file-extraction", refId: "x1" });
+    tick(100_000);
+    actions.file(w);
+    await Promise.all(actions.tasks());
+    actions.prune(new Set(["w1"]));
+    // The clock steps back to 1_000, before the first failure at 100_000. The window starts again at 1_000.
+    tick(-99_000);
+    actions.file(w);
+    await Promise.all(actions.tasks());
+    expect(client.extractions.fail).not.toHaveBeenCalled();
+    tick(60_000 - 1);
+    actions.file(w);
+    await Promise.all(actions.tasks());
+    expect(client.extractions.fail).not.toHaveBeenCalled();
+    tick(1);
+    actions.file(w);
+    await Promise.all(actions.tasks());
+    expect(client.extractions.fail).toHaveBeenCalledTimes(1);
+  });
+
+  it("ends a filing at once on a lasting error after the clock steps back past the first failed filing", async () => {
+    const linear = fakeLinear();
+    linear.createIssue.mockRejectedValueOnce(new Error("Linear down"));
+    linear.createIssue.mockRejectedValueOnce(new LinearLastingError('Linear team WT has no status "Backlog".'));
+    const { actions, client, tick } = actionsOf(linear);
+    const w = wakeup({ id: "w1", reason: "file-extraction", refId: "x1" });
+    tick(100_000);
+    actions.file(w);
+    await Promise.all(actions.tasks());
+    expect(client.extractions.fail).not.toHaveBeenCalled();
+    actions.prune(new Set(["w1"]));
+    tick(-99_000);
     actions.file(w);
     await Promise.all(actions.tasks());
     expect(client.extractions.fail).toHaveBeenCalledTimes(1);

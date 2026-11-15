@@ -38,6 +38,7 @@ import { draft,
   wakeup,
   WT,
   memoryBundleFs,
+  fakeProcesses,
 } from "./fakes.ts";
 
 const MIN_FREE = 5 * GIB;
@@ -495,6 +496,7 @@ function setup(disks: DiskSpace[] | (() => Promise<DiskSpace[]>) | DiskPort) {
     check: vi.fn<DiskPort["check"]>(port.check),
   };
   const runner = createRunner({
+    processes: fakeProcesses(),
     team: "WT",
     bundleFs: memoryBundleFs(),
     lease: TEST_LEASE,
@@ -653,6 +655,28 @@ describe("the disks of the runner", () => {
     await runner.stop();
     expect(fake.disk.report).toHaveBeenCalledTimes(3);
     expect(fake.disk.report).toHaveBeenLastCalledWith({ minFree: MIN_FREE, disks: full, held: true }, WT);
+  });
+
+  it("reports the same state after the clock steps back past the last report", async () => {
+    const { fake, runner, clock } = setup(roomy);
+    clock.now = 100_000;
+    await runner.claim();
+    clock.now = 100_001;
+    await runner.claim();
+    expect(fake.disk.report).toHaveBeenCalledTimes(1);
+    clock.now = 1000;
+    await runner.claim();
+    await runner.stop();
+    expect(fake.disk.report).toHaveBeenCalledTimes(2);
+  });
+
+  it("reports the same state once when the clock does not move between two checks", async () => {
+    const { fake, runner, clock } = setup(roomy);
+    clock.now = 100_000;
+    await runner.claim();
+    await runner.claim();
+    await runner.stop();
+    expect(fake.disk.report).toHaveBeenCalledTimes(1);
   });
 
   it("logs the report error and goes on", async () => {
@@ -949,6 +973,20 @@ describe("the prune of the runner on a low docker disk", () => {
     await runner.claim();
     expect(p.prune).toHaveBeenCalledTimes(1);
     clock.now = 1000 + PRUNE_COOLDOWN_MS;
+    await runner.claim();
+    expect(p.prune).toHaveBeenCalledTimes(2);
+    await runner.stop();
+  });
+
+  it("starts a prune on a low docker disk after the clock steps back past the end of the last prune", async () => {
+    const p = pruning(() => full);
+    const { runner, clock, disk } = setup(p.port);
+    clock.now = 100_000;
+    await runner.claim();
+    p.settle({ exitCode: 0, output: "" });
+    await vi.waitFor(() => expect(disk.check).toHaveBeenCalledTimes(2));
+    expect(p.prune).toHaveBeenCalledTimes(1);
+    clock.now = 1000;
     await runner.claim();
     expect(p.prune).toHaveBeenCalledTimes(2);
     await runner.stop();
