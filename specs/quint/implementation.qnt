@@ -1,4 +1,4 @@
-// Segment 4: the implementation run. A dev run takes a Todo issue to a PR, or hands it back to Scoping.
+// Segment 4: the dev run. A dev run takes a Todo issue to a PR, or hands it back to Scoping.
 //
 // Models: the start of a dev run by the user or the overseer, the order of the dev runs (ADR 0018, ADR 0020), the
 // claim, the live status check, the hold and the stack, the hold check of the queue, the sync of the issue

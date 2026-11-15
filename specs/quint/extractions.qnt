@@ -12,7 +12,7 @@
 // Leaves out: the questions and the processes (segments 1 and 2): one runner, and a turn is a claim and an end. The
 // text, the team and the body of an extraction. Chats: a chat is no watch (ADR 0038). The handoff and merge runs, and
 // main that moves. A run whose start fails before it gets its worktree: the model gives a worktree, and an Agent SDK
-// session, to each implementation, handoff or merge run after its claim. The message that waits for a run with no
+// session, to each dev, handoff or merge run after its claim. The message that waits for a run with no
 // session. The window in which a turn has the lock of a Fix here wakeup and has no ack yet (withdrawFixMessage). The
 // retry of a link or a fix with the same issue or sha, and a second hint question. The window between the GitHub
 // read of fix_extraction and its api call: agentFixed is one step, so the model has no fix where GitHub says OPEN,
@@ -78,7 +78,7 @@ module extractions {
 
   def ext(e: int): Extraction = w.extractions.get(e)
 
-  // startRun in packages/runner/src/turns.ts stores the worktree of an implementation, handoff or merge run at its start. An
+  // startRun in packages/runner/src/turns.ts stores the worktree of a dev, handoff or merge run at its start. An
   // answer run also has a worktree, but it does not push (ADR 0025), so Fix here does not count it
   // (fixHereBlock in packages/api/src/routes/extractions.ts).
   pure def worktreeIn(x: World, r: int): bool =
