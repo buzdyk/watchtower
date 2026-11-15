@@ -20,7 +20,7 @@ The bundle of `WT` of the worktree stack comes from the primary api. The command
 - When the branch has diverged from `origin/<branch>`, or git refuses the fast-forward, the command warns and uses the local branch.
 - When the fast-forward fails, the command resets the worktree to the local branch. It removes the files that the merge added for the commits of origin, so that a `git add -A` in a run does not commit them. It does not remove a file through a symlink. The WARN line gives the reason of git, because the runner log keeps only the WARN lines.
 - When the branch is checked out in another worktree under `.worktrees/`, the command uses that worktree and changes nothing.
-- When that worktree has a making marker, a cut `make worktree` left it half-made. The command removes it, keeps the branch, and makes `.worktrees/<name>` on the branch. See [target-repo.md](target-repo.md).
+- When that worktree has a making marker and no `make worktree` makes it now, a cut `make worktree` left it half-made. The command removes it, keeps the branch, and makes `.worktrees/<name>` on the branch. When a `make worktree` makes it now, the command fails. See [target-repo.md](target-repo.md).
 - When the branch is checked out in the primary checkout or outside `.worktrees/`, the command fails.
 
 When an entry of `node_modules/.bin` at the root of the worktree or in a `packages/*` is not an executable file, the command lists it and fails. This check also applies to an existing worktree. Without it, a command in the worktree runs the bin of another checkout on PATH. To fix it, run `pnpm install --frozen-lockfile` in the worktree again.
