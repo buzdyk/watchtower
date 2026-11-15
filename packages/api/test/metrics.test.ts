@@ -7,6 +7,7 @@ import {
   drainedError,
   EXTRACTION_QUESTION,
   type ExtractionAction,
+  type ExtractionDecider,
   type ExtractionStatus,
   type FileThen,
   type HandoffOutcome,
@@ -234,16 +235,17 @@ const WEEK_2 = "2026-11-09";
 const sure = (top: ExtractionAction) => ({ file: 0.05, drop: 0.05, fix: 0.05, scope: 0.05, dev: 0.05, [top]: 0.8 });
 
 // An extraction of the run with a hint of Jev, then the final status at decidedAt. then: the start after a filing.
+// by: the decider, the user when not given.
 async function decided(
   client: Client,
   db: Db,
   runId: string,
   hint: { top: ExtractionAction; model?: string } | null,
-  final: { status: ExtractionStatus; at: string | null; then?: FileThen },
+  final: { status: ExtractionStatus; at: string | null; then?: FileThen; by?: ExtractionDecider },
 ) {
   const e = await client.extractions.record({ runId, title: "Retry the sync", body: "It stops.", team: "WT" });
   if (hint) await client.extractions.addHint(e.id, { question: EXTRACTION_QUESTION, model: hint.model ?? JEV, probabilities: sure(hint.top) });
-  await db.update(extractions).set({ status: final.status, decidedAt: final.at }).where(eq(extractions.id, e.id));
+  await db.update(extractions).set({ status: final.status, decidedAt: final.at, decidedBy: final.by ?? "user" }).where(eq(extractions.id, e.id));
   if (final.then) {
     const at = final.at ?? "2026-11-10T09:00:00.000Z";
     await db.insert(wakeups).values({ id: randomUUID(), runId, reason: "file-extraction", refId: e.id, createdAt: at, ackedAt: at, then: final.then });
@@ -311,6 +313,19 @@ describe("GET /metrics/jev", () => {
     await db.update(extractions).set({ team: "NS" }).where(eq(extractions.id, other.id));
     expect((await client.metrics.jev(range)).extraction).toEqual([]);
     expect((await client.metrics.jev({ ...range, team: "NS" })).extraction).toEqual([{ model: JEV, week: WEEK_2, hint: "drop", final: "drop", count: 1 }]);
+  });
+
+  it("leaves out a decision that the user did not make: an action of Jev, of the overseer, or a leftover of the merge", async () => {
+    const { client, db } = await setup({ extractionAuto: true });
+    const run = await agentRun(client, "WT-1");
+    // With auto, the api drops the extraction for the answer drop of the hint: a decision of Jev.
+    const auto = await client.extractions.record({ runId: run.id, title: "Retry the sync", body: "It stops.", team: "WT" });
+    await client.extractions.addHint(auto.id, { question: EXTRACTION_QUESTION, model: JEV, probabilities: { ...sure("drop"), drop: 0.97 } });
+    expect(await client.extractions.get(auto.id)).toMatchObject({ status: "dropped", decidedBy: "jev" });
+    await db.update(extractions).set({ decidedAt: "2026-11-10T09:00:00.000Z" }).where(eq(extractions.id, auto.id));
+    await decided(client, db, run.id, { top: "file" }, { status: "filed", at: "2026-11-10T09:00:00.000Z", by: "watchtower" });
+    await decided(client, db, run.id, { top: "drop" }, { status: "dropped", at: "2026-11-10T09:00:00.000Z", by: "overseer" });
+    expect((await client.metrics.jev(range)).extraction).toEqual([]);
   });
 
   it("counts each handoff run with a Jev answer and an outcome by model, week, review, proof and outcome", async () => {

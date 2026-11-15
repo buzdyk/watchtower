@@ -180,8 +180,8 @@ export function metricsRoutes(db: Api) {
       return c.json(list satisfies MetricsPr[]);
     })
     // The hints and the handoff shapes of Jev against the final decision, counted by Jev model and week. One query
-    // gives the hints of the decided extractions with the start of their filing, and one the handoff runs with a Jev
-    // answer and an outcome.
+    // gives the hints of the extractions that the user decided, with the start of their filing, and one the handoff
+    // runs with a Jev answer and an outcome.
     .get("/jev", async (c) => {
       const query = validate(MetricsQuery, c.req.query());
       const { from, to } = rangeOf(query);
@@ -196,6 +196,9 @@ export function metricsRoutes(db: Api) {
           and(
             eq(extractions.team, query.team),
             inArray(extractions.status, ["filed", "dropped", "fixed"]),
+            // Only the decisions of the user: not an action of Jev (WATCHTOWER_EXTRACTION_AUTO) or of the overseer, and
+            // not a leftover that the merge filed (ADR 0016).
+            eq(extractions.decidedBy, "user"),
             gte(extractions.decidedAt, from),
             lte(extractions.decidedAt, to),
           ),
