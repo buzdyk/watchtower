@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import type { Client } from "@watchtower/contract";
+import { CANCELED_BY_USER, type Client, isCanceled } from "@watchtower/contract";
 import { questions, wakeups } from "../src/db/schema.ts";
 import { asHandoff, decisionInput, findingInput, questionInput, reviewInput, setup, startRun } from "./helpers.ts";
 
@@ -105,9 +105,20 @@ describe("GET /chats", () => {
     await client.runs.update(first.run.id, { status: "done" });
     const facts = { titleSource: "prompt", titleRefreshing: false };
     expect(await client.chats.list()).toEqual([
-      { ...second.chat, ...facts, title: "Look into the logs", latestRun: { status: "queued" }, extractions: { filed: 0, total: 0 } },
-      { ...first.chat, ...facts, title: "Write an ADR", latestRun: { status: "done" }, extractions: { filed: 0, total: 1 } },
+      { ...second.chat, ...facts, title: "Look into the logs", latestRun: { status: "queued", stoppedAt: null, error: null }, extractions: { filed: 0, total: 0 } },
+      { ...first.chat, ...facts, title: "Write an ADR", latestRun: { status: "done", stoppedAt: null, error: null }, extractions: { filed: 0, total: 1 } },
     ]);
+  });
+
+  it("gives the stop and the cancel error in latestRun of a chat whose queued run the user canceled", async () => {
+    const { client } = await setup();
+    const { chat, run } = await client.chats.start({ prompt: "Look into the logs" });
+    const canceled = await client.runs.cancel(run.id);
+    const [item] = await client.chats.list();
+    expect(item!.id).toBe(chat.id);
+    expect(item!.latestRun).toEqual({ status: "failed", stoppedAt: canceled.stoppedAt, error: CANCELED_BY_USER });
+    expect(canceled.stoppedAt).not.toBeNull();
+    expect(isCanceled(item!.latestRun!)).toBe(true);
   });
 
   it("lists the closed chats with closed=true, and the open ones by default and with closed=false", async () => {

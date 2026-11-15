@@ -1309,10 +1309,11 @@ const ChatTitleFacts = {
   extractions: z.object({ filed: z.number().int().min(0), total: z.number().int().min(0) }),
 };
 
-// One item of GET /chats: the title facts, and latestRun: the status of the newest run, null with no run.
+// One item of GET /chats: the title facts, and latestRun: the status, the stop and the error of the newest run, null
+// with no run. isCanceled takes latestRun.
 export const ChatListItem = Chat.extend({
   ...ChatTitleFacts,
-  latestRun: z.object({ status: RunStatus }).nullable(),
+  latestRun: z.object({ status: RunStatus, stoppedAt: Timestamp.nullable(), error: z.string().nullable() }).nullable(),
 });
 
 // The query of GET /chats: the closed chats, or the open ones. Without it: the open ones.
