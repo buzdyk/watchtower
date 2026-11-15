@@ -1,6 +1,6 @@
 # 0020. The publish queues the dev runs
 
-[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves `dev_after_scoping` from `watchtower.yaml` to the runner settings of the team in the store.
+[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves `dev_after_scoping` to the runner settings of the team in the store.
 
 Status: accepted
 Date: 2026-10-31
@@ -16,8 +16,9 @@ time. When the runner queues them together, a child and its blocker run at the s
 
 ## Decision
 
-The runner setting `dev_after_scoping` in `watchtower.yaml` is the gate of the dev runs after scoping. Its
-values are `auto` and `manual`. The default is `manual`.
+The runner setting `dev_after_scoping` of the team in the store
+([ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md)) is the gate of the dev runs after scoping. Its values
+are `auto` and `manual`. The default is `manual`.
 
 - `manual`: the user starts each dev run, as in 0008.
 - `auto`: the publish queues a dev run for each published issue in Todo, after it ends the scoping run done.

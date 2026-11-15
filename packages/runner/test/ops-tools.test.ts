@@ -2562,7 +2562,7 @@ describe("spawnExec", () => {
 
   it("gives the exit code and the output of a command that ends before its timeout", async () => {
     const res = await spawnExec(process.execPath, ["-e", "console.log('ok'); process.exit(3)"], { cwd: process.cwd(), env: process.env, timeout: 10_000 });
-    expect(res).toEqual({ exitCode: 3, output: "ok\n" });
+    expect(res).toEqual({ exitCode: 3, output: "ok\n", stdout: "ok\n", stderr: "" });
   });
 
   it("keeps only the end of a long output, and all of it with whole, so that a long JSON still parses", async () => {

@@ -1,12 +1,12 @@
 # 0021. The runner merges a PR that passes the merge rule
 
-[ADR 0026](0026-the-runner-process-publishes-each-done-release-to-github-and-linear.md) adds the file of the publish check, `packages/runner/src/publish-check.ts`, to the default hold paths and to `merge_hold_paths` of `watchtower.yaml`: it writes to GitHub and Linear with the tokens of the runner process.
+[ADR 0026](0026-the-runner-process-publishes-each-done-release-to-github-and-linear.md) adds the file of the publish check, `packages/runner/src/publish-check.ts`, to the default hold paths: it writes to GitHub and Linear with the tokens of the runner process.
 
-[ADR 0027](0027-a-check-run-writes-to-one-test-pr-through-the-runner.md) makes the merge check hold the test PR of `release_test_pr`, also when the rule gives merge. It adds the file of the test tools, `packages/runner/src/test-tools.ts`, and the file of the PR URL match of the gate, `packages/runner/src/pr-url.ts`, to the default hold paths and to `merge_hold_paths` of `watchtower.yaml`: the test tools write to GitHub and to the live stack with the tokens of the runner process.
+[ADR 0027](0027-a-check-run-writes-to-one-test-pr-through-the-runner.md) makes the merge check hold the test PR of `release_test_pr`, also when the rule gives merge. It adds the file of the test tools, `packages/runner/src/test-tools.ts`, and the file of the PR URL match of the gate, `packages/runner/src/pr-url.ts`, to the default hold paths: the test tools write to GitHub and to the live stack with the tokens of the runner process.
 
-[ADR 0030](0030-a-search-session-reads-the-web-for-scoping-runs-and-chats.md) adds the file of the search session, `packages/runner/src/search.ts`, to the default hold paths and to `merge_hold_paths` of `watchtower.yaml`: it holds the limits of the search session.
+[ADR 0030](0030-a-search-session-reads-the-web-for-scoping-runs-and-chats.md) adds the file of the search session, `packages/runner/src/search.ts`, to the default hold paths: it holds the limits of the search session.
 
-[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves `auto_merge` and `merge_hold_paths` from `watchtower.yaml` to the runner settings of the team in the store. The default hold paths are the `merge_hold_paths` of `DEFAULT_TEAM_SETTINGS` in `packages/contract/src/settings.ts`, for a team with no settings version. The list loses `watchtower.yaml`. It gains the check files of the settings and of the bundles: `packages/runner/src/tools.ts`, `packages/runner/src/handoff-tools.ts`, `packages/runner/src/answer-tools.ts`, `packages/runner/src/issue-tools.ts`, `packages/runner/src/scoping-tools.ts`, `packages/runner/src/ops-tools.ts`, `packages/runner/src/mcp-servers.ts`, `packages/runner/src/run-env.ts`, `packages/contract/src/client.ts`, `packages/contract/src/settings.ts`, `packages/api/src/routes/settings.ts`, `packages/api/src/routes/bundles.ts`, `packages/api/src/bundle-seed.ts`, `packages/runner/src/bundle.ts`, `packages/runner/test/bundles.test.ts` and `packages/runner/test/settings.test.ts`.
+[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves `auto_merge` and `merge_hold_paths` to the runner settings of the team in the store, and adds the check files of the settings and of the bundles to the default hold paths.
 
 Status: accepted
 Date: 2026-10-31
@@ -59,15 +59,14 @@ No runner tool merges a PR. A handoff run gets `GH_TOKEN`
   when the rule gives `merge`, only at the head that it read. It uses its own GitHub token. A
   failed merge stores a hold with the error.
 - Agents never merge. No runner tool merges, and no run gets a merge tool.
-- `watchtower.yaml` sets the rule:
+- The runner settings of the team in the store set the rule
+  ([ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md)). The runner reads them
+  from the api, and a change applies to the next decision with no restart:
   - `auto_merge`: `never` or `rules`. The default is `never`. With `never`, the rule holds
     each PR that passes the other rows, with the reason "auto_merge is never".
-  - `merge_hold_paths`: the globs of the paths that a person merges. The default is
-    `docs/adrs/**`, `.github/**`, `.devcontainer/**`, `watchtower.yaml`,
-    `packages/api/migrations/**`, `packages/contract/src/merge.ts`, `packages/runner/src/gate.ts`,
-    `packages/runner/src/config.ts`, `packages/runner/src/merge-check.ts`,
-    `packages/runner/src/publish-check.ts`, `packages/runner/src/test-tools.ts`,
-    `packages/runner/src/pr-url.ts` and `packages/runner/src/search.ts`.
+  - `merge_hold_paths`: the globs of the paths that a person merges. The default is the
+    `merge_hold_paths` of `DEFAULT_TEAM_SETTINGS` in `packages/contract/src/settings.ts`
+    ([ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md), Hold paths row).
 - A change to the rows of the rule needs a change to this ADR.
 
 Rejected: a merge tool for the agent of a handoff run. The decision then comes from a model,
@@ -78,10 +77,12 @@ test must cover each row.
 
 ## Consequences
 
-- A PR that changes a ground rule, the CI, the devcontainer, the config of the runner, a
-  migration, the merge rule, the merge check or the push gate still goes to a person.
-- The default hold paths are paths of the watchtower repo. A runner with another target repo
-  sets `merge_hold_paths`: a list in the file replaces the default list.
+- A PR that changes a ground rule, the CI, the devcontainer, the settings load of the runner
+  (`packages/runner/src/config.ts`), a migration, the merge rule, the merge check or the push
+  gate still goes to a person while the `merge_hold_paths` of the team has a glob that matches
+  the path. A save of the settings does not check this.
+- The default hold paths are paths of the watchtower repo. A team with another target repo
+  sets `merge_hold_paths` in its settings: the list of the team replaces the default list.
 - With the default `auto_merge: never`, a person merges each PR, as before this ADR.
 - The watch page shows the verdict and its reasons, so a hold goes to the user.
 - The merged-PR check of [ADR 0016](0016-the-merge-of-a-pr-files-the-leftover-extractions.md)

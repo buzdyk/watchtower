@@ -6,7 +6,7 @@
 
 [ADR 0035](0035-pull-and-release-merge-origin-main-into-local-commits-and-push-main.md) changes the pull for a checkout with commits that `origin/main` does not have: the pull merges `origin/main` into them with `git merge --no-edit`, pushes `main`, then runs `make install`. `op_execute` does not refuse such a checkout. A merge in progress after a failed merge gets `git merge --abort`. The supervisor also restores the tracked files of a failed merge, and pauses `watchtower-api` and `watchtower-web` for the merge step.
 
-[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves the runner settings from `watchtower.yaml` to the store. The runner reads a change of the settings with no `runner` action.
+[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves the runner settings to the store. A change of the settings needs no `runner` action.
 
 WT-818 adds a drain before a restart of the runner. The go-on question of `runner`, `up` and `release` has three options: `go-on`, `drain` and `stop`. For `drain`, `op_execute` writes a drain record to the api before the command. The record is data in the api, not a signal to the runner process. It names the lease of the current runner. That runner claims no run and resumes no run until the record goes.
 
@@ -104,8 +104,10 @@ or has commits that `origin/main` does not have.
 action in an answer to a question of this ops run.
 
 An ops run does not start another action. A pull names the follow-up action from the files that it
-changed, and the user presses its button. A change to `watchtower.yaml` names `runner`: the runner
-reads it only at its start. `runner` and `up` name no follow-up. The restart of the supervisor is
+changed, and the user presses its button. A change to the runner settings of the team is not a
+pull: the runner reads the settings from the api, and a change applies to the next decision with
+no `runner` action ([ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md), Load
+row). `runner` and `up` name no follow-up. The restart of the supervisor is
 not an action: the supervisor does it after the run.
 
 Rejected:
@@ -144,7 +146,9 @@ Rejected:
   change to a `package.json`, the lockfile, `pnpm-workspace.yaml`, `drizzle/`,
   `packages/api/migrations/`, `compose.yaml` or a Dockerfile takes effect after the `up` action.
   The pull installs the dependencies of the runner, and they take effect after the `runner` or the
-  `up` action. A change to `watchtower.yaml` takes effect after the `runner` action. A change to
+  `up` action. A change to the runner settings of the team takes effect at the next decision of
+  the runner, with no action
+  ([ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md)). A change to
   the supervisor (`packages/runner/src`, `packages/contract`, `packages/runner/package.json`,
   `packages/runner/tsconfig.json`, `tsconfig.base.json`, `pnpm-lock.yaml`, `scripts/supervisor-loop`) takes effect after
   the run of the pull, when its `make install` exited 0: the supervisor exits with 75, and the loop

@@ -340,7 +340,7 @@ describe("the prune of createDisk", () => {
     disk.stop!();
     const result = await pruning;
     expect(Date.now() - started).toBeLessThan(1000);
-    expect(result).toEqual({ exitCode: 127, output: expect.stringContaining("The operation was aborted") });
+    expect(result).toEqual({ exitCode: 127, output: expect.stringContaining("The operation was aborted"), stdout: expect.any(String), stderr: expect.stringContaining("The operation was aborted") });
     // The shell of the recipe dies with make, and its child must not live on.
     await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: "ESRCH" })));
   });

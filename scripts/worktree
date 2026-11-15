@@ -88,11 +88,14 @@ check_bins() {
 reinstall_fix() { echo "Run pnpm install --frozen-lockfile in $1 again."; }
 
 # env_of <file> <key>: the value of the key in the file, empty when the file or the key is missing.
-# The rules are the rules of env_of in the Makefile. Keep the two the same: test/make.sh has the cases.
+# The rules are the rules of env_of in the Makefile and of envValue in packages/runner/src/dotenv.ts.
+# Keep the three the same: test/make.sh and packages/runner/test/dotenv.test.ts have the cases.
 env_of() {
-  # A file that is missing or not readable gives an empty value. Without `|| true`, a failure of
-  # the pipe under pipefail stops the caller under set -e.
-  { sed -n -E 's/^[[:space:]]*(export[[:space:]]+)?'"$2"'[[:space:]]*[=:][[:space:]]*//p' "$1" 2>/dev/null || true; } | tail -n 1 |
+  # A file that is missing or not readable gives an empty value: the status of the braces is the
+  # status of echo, so a failure of cat does not stop the caller under set -e and pipefail. The echo
+  # gives the input of sed a final newline: without it, an empty last KEY= with no final newline
+  # gives no line, and tail -n 1 takes the line before it.
+  { cat "$1" 2>/dev/null; echo; } | sed -n -E 's/^[[:space:]]*(export[[:space:]]+)?'"$2"'[[:space:]]*[=:][[:space:]]*//p' | tail -n 1 |
     sed -E "s/[[:space:]]+$//; /^[\"']/!s/ #.*//; s/[[:space:]]+$//; s/^\"([^\"]*)\".*|^'([^']*)'.*/\1\2/"
 }
 

@@ -346,9 +346,8 @@ export function createClaim({
       await reportClaim();
     }
     await claimRuns();
-    // The claims above can change the turns of the slots. The report shows them now, not at the next claim. A runner
-    // that lost the lease sends no report: the api does not check the lease, and the report of the holder stays.
-    if (!leaseGone()) await reportClaim();
+    // The claims above can change the turns of the slots. The report shows them now, not at the next claim.
+    await reportClaim();
   }
 
   // Claims runs into the free slots of maxRuns, then a forced run into the forced slot.
@@ -480,8 +479,10 @@ export function createClaim({
   // Tells the API the state of the claim, the pause at a usage limit and the turns of the slots, with the repo, the
   // contract version, the host and the code version of the runner, when the API does not have it yet. Each claim
   // sends the turns at its start and at its end, when they changed.
-  // A failed report logs, and the next claim tries again.
+  // A failed report logs, and the next claim tries again. A runner that lost the lease sends no report: the api does
+  // not check the lease, and the report of the holder stays. The state of the claim still changes.
   async function reportClaim(): Promise<void> {
+    if (leaseGone()) return;
     const claimStopReport = claimStop && {
       reason: claimStop.reason,
       since: new Date(claimStop.since).toISOString(),

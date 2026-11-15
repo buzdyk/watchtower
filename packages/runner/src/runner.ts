@@ -494,10 +494,11 @@ export function createRunner({
         void checkPublishes();
         stacksJob.kick();
         await leasing.renewDuring(async () => {
-          // At the signal, serve stops waiting for the poll, so a poll call that hangs does not hold the stop. The
-          // poll ends in the background and starts no work. The claim does not run.
-          const polled = poll(signal).catch((err) => log(`poll: ${err}`));
-          await abortable(polled, signal).catch(() => {});
+          // At the signal or a lost lease, serve stops waiting for the poll, so a poll call that hangs does not hold
+          // the stop. The poll ends in the background and starts no work. The claim does not run.
+          const pollSignal = AbortSignal.any([signal, leasing.lostSignal]);
+          const polled = poll(pollSignal).catch((err) => log(`poll: ${err}`));
+          await abortable(polled, pollSignal).catch(() => {});
           // The renews of the poll can fail, and then another runner can hold the lease: this runner does not
           // claim. The next tick renews the lease or stops this runner.
           if (!signal.aborted && !leasing.lost() && leasing.heldAge() < LEASE_CLAIM_AGE_MS) {
