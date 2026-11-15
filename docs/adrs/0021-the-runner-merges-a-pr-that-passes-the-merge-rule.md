@@ -77,8 +77,8 @@ test must cover each row.
 
 ## Consequences
 
-- A PR that changes a ground rule, the CI, the devcontainer, the config of the runner, a
-  migration, the merge rule, the merge check or the push gate still goes to a person.
+- A PR that changes a ground rule, the CI, the devcontainer, the settings load of the runner
+  (`packages/runner/src/config.ts`), a migration, the merge rule, the merge check or the push gate still goes to a person.
 - The default hold paths are paths of the watchtower repo. A team with another target repo
   sets `merge_hold_paths` in its settings: the list of the team replaces the default list.
 - With the default `auto_merge: never`, a person merges each PR, as before this ADR.

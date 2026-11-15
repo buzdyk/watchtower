@@ -6,7 +6,7 @@
 
 [ADR 0035](0035-pull-and-release-merge-origin-main-into-local-commits-and-push-main.md) changes the pull for a checkout with commits that `origin/main` does not have: the pull merges `origin/main` into them with `git merge --no-edit`, pushes `main`, then runs `make install`. `op_execute` does not refuse such a checkout. A merge in progress after a failed merge gets `git merge --abort`. The supervisor also restores the tracked files of a failed merge, and pauses `watchtower-api` and `watchtower-web` for the merge step.
 
-[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves the runner settings to the store, so a change of the settings names no follow-up action.
+[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves the runner settings to the store. A change of the settings needs no `runner` action.
 
 WT-818 adds a drain before a restart of the runner. The go-on question of `runner`, `up` and `release` has three options: `go-on`, `drain` and `stop`. For `drain`, `op_execute` writes a drain record to the api before the command. The record is data in the api, not a signal to the runner process. It names the lease of the current runner. That runner claims no run and resumes no run until the record goes.
 
