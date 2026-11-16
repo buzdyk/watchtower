@@ -1,4 +1,4 @@
-import { isClosed, type InProgressWatch, type Issue, type Run, type RunKind, type RunStatus, type Sighting, type SightingStatus } from "@watchtower/contract";
+import { isCanceled, isClosed, type InProgressWatch, type Issue, type Run, type RunKind, type RunStatus, type Sighting, type SightingStatus } from "@watchtower/contract";
 import map from "./processMap.json" with { type: "json" };
 
 // The status machines of the Quint specs, from specs/quint/process_map.qnt. The specs check fails when
@@ -124,6 +124,9 @@ export const kindName = (run: Pick<Run, "kind" | "branch">): string => {
   return kind ? KIND_NAMES[kind] : "run";
 };
 
+// The status of a run as a page shows it: canceled for a canceled run (isCanceled), else the status of the api.
+export const runStatusName = (run: Pick<Run, "status" | "stoppedAt" | "error">): string => (isCanceled(run) ? "canceled" : run.status);
+
 // The label of a watch: the key of its issue. A watch with no issue is an ops or a check watch (ADR 0038).
 const NO_ISSUE_LABELS: Partial<Record<RunKind, string>> = { ops: "Ops", check: "Check" };
 export const watchLabel = (watch: InProgressWatch): string =>
@@ -176,6 +179,7 @@ export function liveItems(machines: Machine[], { watches, issues, sightings }: P
         detail: kindName(run),
         to: `/watches/${encodeURIComponent(watch.id)}`,
         title: watchTitle(watch),
+        // The spec has no canceled state: a canceled run is failed with a stop, so it is in the state Failed.
         apiState: run.status,
         state: specState(runMachine, run.status),
         note: watch.openQuestions > 0 ? plural(watch.openQuestions, "question that waits", "questions that wait") : null,
@@ -231,7 +235,7 @@ export function liveItems(machines: Machine[], { watches, issues, sightings }: P
       {
         id: watch.id,
         label: watchLabel(watch),
-        detail: run ? `${kindName(run)} ${run.status}` : "no run",
+        detail: run ? `${kindName(run)} ${runStatusName(run)}` : "no run",
         to: `/watches/${encodeURIComponent(watch.id)}`,
         title: watchTitle(watch),
         apiState: pr,

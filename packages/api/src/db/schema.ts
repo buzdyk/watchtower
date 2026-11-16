@@ -65,6 +65,7 @@ import type {
   Triage,
   UsageSource,
   Verdict,
+  TurnEndStatus,
   WakeupReason,
 } from "@watchtower/contract";
 
@@ -516,6 +517,9 @@ export const runs = pgTable(
     // The bundle version that the turn loaded (ADR 0034). The claim sets it null. The change to running of a
     // turn sets it, or a write of the runner of the turn on the running run after a claim.
     bundleVersionId: text("bundle_version_id").references((): AnyPgColumn => bundleVersions.id),
+    // The settings version that the turn loaded (ADR 0036), with the same writes as bundleVersionId. Null: the turn
+    // used DEFAULT_TEAM_SETTINGS, or the run is from before the column.
+    settingsVersionId: text("settings_version_id").references((): AnyPgColumn => teamSettingsVersions.id),
     // The shape of a handoff run (Run.handoffShape). The runner sets it once. Null for the other kinds, and for a
     // run from before the column.
     handoffShape: jsonb("handoff_shape").$type<HandoffShape>(),
@@ -589,6 +593,35 @@ export const runUsage = pgTable(
     late: boolean("late").notNull().default(false),
   },
   (t) => [primaryKey({ columns: [t.runId, t.key, t.model] })],
+);
+
+// The turns of each run: one row for each claim and each change to running of the run that starts a turn (turns.ts),
+// not a chat turn. The next change of status ends the turn: endedAt and endStatus. The write of the change of status
+// writes the row in the same transaction. A run from before the table has no rows.
+export const runTurns = pgTable(
+  "run_turns",
+  {
+    seq,
+    runId: text("run_id")
+      .notNull()
+      .references(() => runs.id),
+    // 1 for the first turn of the run.
+    n: integer("n").notNull(),
+    // When the turn could start, not before the end of the turn before it. Turn 1: the createdAt of the run. A turn of a
+    // wakeup, also the claim of a run that a cut sent back to the queue: the createdAt of the wakeup, or its dueAt when
+    // later; for a turn of answers, of the latest answer. Else: the statusAt of the run before the turn.
+    queuedAt: timestamptz("queued_at").notNull(),
+    startedAt: timestamptz("started_at").notNull(),
+    endedAt: timestamptz("ended_at"),
+    endStatus: text("end_status").$type<TurnEndStatus>(),
+    // The reason of the wakeup that started the turn. Null for turn 1, and for a turn with no wakeup.
+    wakeupReason: text("wakeup_reason").$type<WakeupReason>(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.runId, t.n] }),
+    // At most one open turn for a run.
+    uniqueIndex("run_turns_open_unique").on(t.runId).where(sql`${t.endedAt} is null`),
+  ],
 );
 
 // A Linear document that a run created or updated. One row for each run and document. action is the action of the
@@ -941,11 +974,17 @@ export const runnerReport = pgTable("runner_report", {
   slotsMaxRuns: integer("slots_max_runs"),
   slotsActive: integer("slots_active"),
   slotsForced: integer("slots_forced"),
+  // The chat turns (WT-929). Null for a report from before them: it reads as 0.
+  slotsChats: integer("slots_chats"),
   // The host and the code version of the runner (ReportRunner.host, ReportRunner.code). Null when the runner did not
   // send them.
   host: text("host"),
   codeCommit: text("code_commit"),
   codeDigest: text("code_digest"),
+  // The open PRs of the team and the limit of max_open_prs (ReportRunner.openPrs). Null when the team has no limit,
+  // when the runner has no count yet, or when the runner did not send them.
+  openPrsCount: integer("open_prs_count"),
+  openPrsLimit: integer("open_prs_limit"),
   reportedAt: timestamptz("reported_at"),
   leaseRunner: text("lease_runner"),
   leasePid: integer("lease_pid"),
@@ -959,6 +998,23 @@ export const runnerReport = pgTable("runner_report", {
   drainSince: timestamptz("drain_since"),
   drainUntil: timestamptz("drain_until"),
 });
+
+// The log of the runner lease of each team: runner_report keeps only the last lease and heartbeat. The take of the
+// lease writes a row for a restart or after a heartbeat gap (see leaseLogRow). at is by the clock of the API.
+export const runnerLeaseLog = pgTable(
+  "runner_lease_log",
+  {
+    seq: bigint("seq", { mode: "number" }).generatedAlwaysAsIdentity().primaryKey(),
+    team: text("team").notNull(),
+    at: timestamptz("at").notNull(),
+    runner: text("runner").notNull(),
+    pid: integer("pid"),
+    restart: boolean("restart").notNull(),
+    // The last heartbeat before the take, when the take came after a gap. Null when no gap.
+    gapFrom: timestamptz("gap_from"),
+  },
+  (t) => [index("runner_lease_log_team_at_idx").on(t.team, t.at)],
+);
 
 // One row for each team: the last report of the supervisor of the team (ADR 0017, ADR 0033). No row before the first
 // report. A new report of the team replaces it.

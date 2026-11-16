@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { globRegex, type HandoffShape, REVIEW_PATHS_MAX, REVIEW_RANGE_FILES_MAX, type ReviewRange, type TeamSettings } from "@watchtower/contract";
-import type { BranchFile, HandoffAnswer, JevPort } from "./jev.ts";
+import { type BranchFile, type HandoffAnswer, type HandoffFile, type JevPort, lineTotals } from "./jev.ts";
 import { message } from "./errors.ts";
 import type { ExecFn } from "./worktree.ts";
 
@@ -83,13 +83,29 @@ const SAFE = {
   lightThreshold: null,
   skimMaxLines: null,
   reviewPaths: null,
+  codeLines: null,
+  testLines: null,
 } as const;
 
-// The size rule of ADR 0031: each file of the branch has line counts (no binary file), and the added and removed
-// lines are at most maxLines.
-export function smallBranch(files: BranchFile[], maxLines: number): boolean {
+// Each file of the branch, and whether its path matches one of the test globs (testPaths of the settings).
+export function markTests(files: BranchFile[], globs: string[]): HandoffFile[] {
+  const regexes = globs.map(globRegex);
+  return files.map((f) => ({ ...f, test: regexes.some((glob) => glob.test(f.path)) }));
+}
+
+// The added and removed lines of the code files and of the test files, as the shape records them.
+export type BranchLines = { code: number; test: number };
+export function branchLines(files: HandoffFile[]): BranchLines {
+  const { code, test } = lineTotals(files);
+  return { code: code.added + code.removed, test: test.added + test.removed };
+}
+
+// The size rule of ADR 0031: each code file of the branch has line counts (no binary file), and the added and removed
+// lines of the code files are at most maxLines. A test file does not count.
+export function smallBranch(files: HandoffFile[], maxLines: number): boolean {
   let lines = 0;
-  for (const { added, removed } of files) {
+  for (const { added, removed, test } of files) {
+    if (test) continue;
     if (added === null || removed === null) return false;
     lines += added + removed;
   }
@@ -100,26 +116,32 @@ export function smallBranch(files: BranchFile[], maxLines: number): boolean {
 // the call failed. small: the branch passes the size rule. reviewPaths: the paths of the branch that match a full
 // review path, sorted (reviewPathMatches). The size rule applies after rule 3, and only with output proof. Rule 4
 // applies last: with no answer, the pick ends at rule 2 and small and reviewPaths do not change the shape.
-// thresholds: only with an answer, and the shape records them, the limit and the review paths. range: the range of a
-// handoff run after a merge run, and the shape records it. The user override has no range.
+// thresholds: only with an answer, and the shape records them, the limit and the review paths. lines: the code lines
+// and the test lines of the files that the pick read, and the shape records them with an answer. range: the range of a
+// handoff run after a merge run, and the shape records it. The user override has no range. maxRounds: the
+// maxHandoffRounds of the settings, and each shape records it.
 export function pickShape({
   fullHandoff,
   answer,
   small = false,
   reviewPaths = [],
   thresholds,
+  lines = { code: 0, test: 0 },
   range,
+  maxRounds,
 }: {
   fullHandoff: boolean;
   answer: HandoffAnswer | null;
+  maxRounds: number;
   small?: boolean;
   reviewPaths?: string[];
   thresholds?: ShapeThresholds;
+  lines?: BranchLines;
   range?: ReviewRange;
 }): HandoffShape {
-  if (fullHandoff) return { ...SAFE, proofReason: "user", reviewReason: "user" };
+  if (fullHandoff) return { ...SAFE, proofReason: "user", reviewReason: "user", maxRounds };
   const ranged = range ? { range } : {};
-  if (!answer || !thresholds) return { ...SAFE, proofReason: "no-jev", reviewReason: "no-jev", ...ranged };
+  if (!answer || !thresholds) return { ...SAFE, proofReason: "no-jev", reviewReason: "no-jev", maxRounds, ...ranged };
   const { model, pOutput, pLight } = answer;
   const output = pOutput >= thresholds.output;
   const review =
@@ -140,6 +162,9 @@ export function pickShape({
     lightThreshold: thresholds.light,
     skimMaxLines: thresholds.skimMaxLines,
     reviewPaths: reviewPaths.slice(0, REVIEW_PATHS_MAX),
+    maxRounds,
+    codeLines: lines.code,
+    testLines: lines.test,
     ...ranged,
   };
 }
@@ -172,7 +197,9 @@ export type HandoffShapeInput = {
 export function createHandoffShape({
   jev,
   reviewPaths,
+  testPaths,
   thresholds,
+  maxRounds,
   lineCounts = branchLineCounts,
   rangeCounts = rangeLineCounts,
   log,
@@ -180,44 +207,64 @@ export function createHandoffShape({
   jev: JevPort | undefined;
   // full_review_paths of the settings of the team: each pick reads them.
   reviewPaths: () => string[];
+  // test_paths of the settings of the team: each pick reads them.
+  testPaths: () => string[];
   // outputProofThreshold, lightReviewThreshold and skimMaxLines of the settings of the team: each pick reads them.
   thresholds: () => ShapeThresholds;
+  // maxHandoffRounds of the settings of the team: each pick reads it, also for the safe shape.
+  maxRounds: () => number;
   lineCounts?: (worktree: string, at: string) => Promise<BranchRead>;
   rangeCounts?: (worktree: string, commits: string[]) => Promise<BranchRead>;
   log: (message: string) => void;
 }) {
   return async (runId: string, { fullHandoff, worktree, base, title, description, range }: HandoffShapeInput, signal?: AbortSignal): Promise<HandoffShape> => {
     // The user override: no git read and no Jev call.
-    if (fullHandoff) return pickShape({ fullHandoff, answer: null });
+    if (fullHandoff) return pickShape({ fullHandoff, answer: null, maxRounds: maxRounds() });
     // No token: the pick ends at rule 2, so the runner reads no branch files.
-    if (!jev) return pickShape({ fullHandoff, answer: null, range: range && { ...range, files: null } });
-    let files: BranchFile[];
-    let paths: string[];
+    if (!jev) return pickShape({ fullHandoff, answer: null, maxRounds: maxRounds(), range: range && { ...range, files: null } });
+    // The pick reads the settings once, before the first await: a version of the settings that comes during the git
+    // read or the Jev call does not mix with the version of the start of the pick.
+    const globs = { test: testPaths(), review: reviewPaths() };
+    const at = thresholds();
+    const cap = maxRounds();
+    let read: BranchRead;
     try {
-      ({ files, paths } = range ? await rangeCounts(worktree, range.commits) : await lineCounts(worktree, base));
+      read = await (range ? rangeCounts(worktree, range.commits) : lineCounts(worktree, base));
     } catch (err) {
       const what = range ? `the files of ${range.from.slice(0, 7)}..${range.to.slice(0, 7)}` : `the branch files against ${base}`;
       log(`run ${runId}: ${what}: ${message(err)}. The handoff gets the safe shape.`);
-      return pickShape({ fullHandoff, answer: null, range: range && { ...range, files: null } });
+      return pickShape({ fullHandoff, answer: null, maxRounds: cap, range: range && { ...range, files: null } });
     }
-    const read = range && { ...range, files: files.map((f) => f.path).slice(0, REVIEW_RANGE_FILES_MAX) };
+    const files = markTests(read.files, globs.test);
+    const { paths } = read;
+    const ranged = range && { ...range, files: files.map((f) => f.path).slice(0, REVIEW_RANGE_FILES_MAX) };
     let answer: HandoffAnswer;
     try {
       answer = await jev.handoff({ title, description, files, ...(range ? { afterMerge: true } : {}) }, signal);
     } catch (err) {
       if (signal?.aborted) throw err;
       log(`run ${runId}: jev handoff: ${message(err)}. The handoff gets the safe shape.`);
-      return pickShape({ fullHandoff, answer: null, range: read });
+      return pickShape({ fullHandoff, answer: null, maxRounds: cap, range: ranged });
     }
     // Rule 4 reads each path of the branch, also the paths that do not go to Jev.
-    const matched = reviewPathMatches([...files.map((f) => f.path), ...paths], reviewPaths());
-    const at = thresholds();
-    return pickShape({ fullHandoff, answer, small: smallBranch(files, at.skimMaxLines), reviewPaths: matched, thresholds: at, range: read });
+    const matched = reviewPathMatches([...files.map((f) => f.path), ...paths], globs.review);
+    return pickShape({
+      fullHandoff,
+      answer,
+      small: smallBranch(files, at.skimMaxLines),
+      reviewPaths: matched,
+      thresholds: at,
+      lines: branchLines(files),
+      range: ranged,
+      maxRounds: cap,
+    });
   };
 }
 
-// The pick of the shape with the settings of the team: rule 4 reads fullReviewPaths, and rule 3 and the size rule
-// read outputProofThreshold, lightReviewThreshold and skimMaxLines. Each pick reads the current settings.
+// The pick of the shape with the settings of the team: rule 4 reads fullReviewPaths, rule 3 and the size rule read
+// outputProofThreshold, lightReviewThreshold and skimMaxLines, the size rule and Jev read testPaths, and the shape
+// records maxHandoffRounds. Each pick reads the current settings once: settings gives one version, and the four reads
+// come with no await between them.
 export function teamHandoffShape({
   jev,
   settings,
@@ -234,10 +281,12 @@ export function teamHandoffShape({
   return createHandoffShape({
     jev,
     reviewPaths: () => settings().fullReviewPaths,
+    testPaths: () => settings().testPaths,
     thresholds: () => {
       const { outputProofThreshold, lightReviewThreshold, skimMaxLines } = settings();
       return { output: outputProofThreshold, light: lightReviewThreshold, skimMaxLines };
     },
+    maxRounds: () => settings().maxHandoffRounds,
     lineCounts,
     rangeCounts,
     log,

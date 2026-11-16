@@ -2,7 +2,12 @@ import {
   ApiRequestError,
   type ChangeTopic,
   DEFAULT_TEAM_SETTINGS,
+  MODEL_KINDS,
+  ModelKind,
   NO_SETTINGS_VERSION_ERROR,
+  type RunKind,
+  type RunModel,
+  type RunModels,
   type SettingsVersion,
   type TeamSettings,
 } from "@watchtower/contract";
@@ -23,19 +28,25 @@ const NAMES: Record<keyof TeamSettings, string> = {
   autoMerge: "auto_merge",
   mergeHoldPaths: "merge_hold_paths",
   fullReviewPaths: "full_review_paths",
+  testPaths: "test_paths",
   outputProofThreshold: "output_proof_threshold",
   lightReviewThreshold: "light_review_threshold",
   skimMaxLines: "skim_max_lines",
+  maxHandoffRounds: "max_handoff_rounds",
+  runModels: "run_models",
   releaseTestPr: "release_test_pr",
+  maxOpenPrs: "max_open_prs",
   maxRuns: "max_runs",
 };
 const KEYS = Object.keys(NAMES) as (keyof TeamSettings)[];
 
-// The settings that the runner uses. current gives the values for the next decision. refresh reads the settings
-// again and never throws: a failed read keeps the last values and logs the error. onChange calls the listener after
-// a refresh that changed a value.
+// The settings that the runner uses. current gives the values for the next decision, and versionId the id of their
+// settings version, null for the defaults of a team with no settings version. refresh reads the settings again and
+// never throws: a failed read keeps the last values and logs the error. onChange calls the listener after a refresh
+// that changed a value.
 export type RunnerSettings = {
   current: () => TeamSettings;
+  versionId: () => string | null;
   refresh: () => Promise<void>;
   onChange: (listener: (next: TeamSettings, prev: TeamSettings) => void) => void;
 };
@@ -45,7 +56,7 @@ export type RunnerSettings = {
 export function fixedSettings(over: { [K in keyof TeamSettings]?: TeamSettings[K] | undefined } = {}): RunnerSettings {
   const given = Object.fromEntries(Object.entries(over).filter(([, value]) => value !== undefined));
   const settings: TeamSettings = { ...DEFAULT_TEAM_SETTINGS, ...given };
-  return { current: () => settings, refresh: async () => {}, onChange: () => {} };
+  return { current: () => settings, versionId: () => null, refresh: async () => {}, onChange: () => {} };
 }
 
 // The --max-runs flag of serve as a number, or undefined with no flag. Throws on a flag that is not a whole number
@@ -69,8 +80,9 @@ export function createTeamSettings({
   log: (message: string) => void;
 }): RunnerSettings & { start: () => Promise<string[]> } {
   let settings: TeamSettings = withFlag(DEFAULT_TEAM_SETTINGS);
-  // The number of the version of settings, or null for DEFAULT_TEAM_SETTINGS.
+  // The number and the id of the version of settings, or null for DEFAULT_TEAM_SETTINGS.
   let version: number | null = null;
+  let versionId: string | null = null;
   const listeners: ((next: TeamSettings, prev: TeamSettings) => void)[] = [];
   // The read in progress, and whether a change came during it: the read that ends last is the newest.
   let reading: Promise<void> | null = null;
@@ -113,6 +125,7 @@ export function createTeamSettings({
     }
     const prev = settings;
     version = next?.number ?? null;
+    versionId = next?.id ?? null;
     settings = withFlag(next?.settings ?? DEFAULT_TEAM_SETTINGS);
     const changed = KEYS.filter((key) => show(key, prev) !== show(key, settings));
     for (const key of changed) log(`settings: ${line(key)}`);
@@ -125,10 +138,12 @@ export function createTeamSettings({
     async start() {
       const first = await fetchVersion();
       version = first?.number ?? null;
+      versionId = first?.id ?? null;
       settings = withFlag(first?.settings ?? DEFAULT_TEAM_SETTINGS);
       return KEYS.map(line);
     },
     current: () => settings,
+    versionId: () => versionId,
     refresh() {
       if (reading) {
         again = true;
@@ -156,7 +171,24 @@ export function createTeamSettings({
 // The value of the setting as the log gives it.
 function show(key: keyof TeamSettings, settings: TeamSettings): string {
   const value = settings[key];
-  if (key === "mergeHoldPaths" || key === "fullReviewPaths") return (value as string[]).length > 0 ? (value as string[]).join(", ") : "none";
+  if (key === "mergeHoldPaths" || key === "fullReviewPaths" || key === "testPaths") return (value as string[]).length > 0 ? (value as string[]).join(", ") : "none";
   if (key === "releaseTestPr") return value === null ? "none" : `#${value}`;
+  if (key === "maxOpenPrs") return value === null ? "no limit" : String(value);
+  if (key === "runModels") {
+    // In the order of MODEL_KINDS, not in the order of the store.
+    const entries = MODEL_KINDS.flatMap((kind) => (settings.runModels[kind] ? [[kind, settings.runModels[kind]] as const] : []));
+    return entries.length > 0 ? entries.map(([kind, m]) => `${kind} ${m.model ?? "default"}/${m.effort ?? "default"}`).join(", ") : "none";
+  }
   return String(value);
+}
+
+// The options of query() for the model and the effort of a run kind (run_models, ADR 0036). A kind with no entry, a
+// kind that is not a model kind (ops, review, a run with no kind), or a null field passes no option: the SDK default.
+export function modelOptions(runModels: RunModels, kind: RunKind | null): { model?: string; effort?: NonNullable<RunModel["effort"]> } {
+  const model = ModelKind.safeParse(kind);
+  const entry = model.success ? runModels[model.data] : undefined;
+  return {
+    ...(entry?.model ? { model: entry.model } : {}),
+    ...(entry?.effort ? { effort: entry.effort } : {}),
+  };
 }

@@ -853,6 +853,14 @@ const ShapeFields = z
     // The paths of the branch that matched the fullReviewPaths of the settings of the team at the pick (rule 4),
     // sorted, at most REVIEW_PATHS_MAX. [] when none matched. Null when no Jev answer.
     reviewPaths: z.array(z.string().min(1)).max(REVIEW_PATHS_MAX).nullable(),
+    // The maxHandoffRounds of the settings of the team at the pick: the most review rounds after the first review. The
+    // first message of the run gives it. Null only in a stored shape from before WT-921.
+    maxRounds: z.number().int().min(0).nullable(),
+    // The added and removed lines of the files that the pick read: of the files that match no testPaths glob of the
+    // settings of the team at the pick, and of the files that match one. A binary file has no lines. Null when no
+    // Jev answer.
+    codeLines: z.number().int().min(0).nullable(),
+    testLines: z.number().int().min(0).nullable(),
     // The range of a handoff run after a merge run (ADR 0031): the review and the pick read only the commits of the
     // range. No key: the review and the pick read the branch against its base.
     range: ReviewRange.optional(),
@@ -872,6 +880,9 @@ const ShapeFields = z
         if (shape[key] !== null) fail(key, "a shape with no Jev answer has no Jev model, no probabilities, no thresholds and no size limit");
       }
       if (shape.reviewPaths !== null) fail("reviewPaths", "a shape with no Jev answer has no review paths");
+      for (const key of ["codeLines", "testLines"] as const) {
+        if (shape[key] !== null) fail(key, "a shape with no Jev answer has no line counts");
+      }
       // The fullHandoff flag of the watch reviews the whole branch.
       if (shape.proofReason === "user" && shape.range !== undefined) fail("range", "the user override reviews the whole branch");
       return;
@@ -896,9 +907,11 @@ const ShapeFields = z
   });
 // The shape that the runner writes. Rule 3 also: jev needs a probability at or above the threshold of its axis, and
 // jev-unsure a probability below it. Rule 4: with a Jev answer, reviewPaths is a sorted list with no repeats, and
-// review-path is the review reason exactly when the list is not empty. hold-path is only for a stored shape.
+// review-path is the review reason exactly when the list is not empty. With a Jev answer, codeLines and testLines are
+// not null. hold-path is only for a stored shape.
 export const HandoffShape = ShapeFields.superRefine((shape, ctx) => {
   const fail = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
+  if (shape.maxRounds === null) fail("maxRounds", "the runner records the round cap of the settings in the shape");
   for (const key of ["proofReason", "reviewReason"] as const) {
     if (shape[key] === "hold-path") fail(key, "hold-path is only for a stored shape: rule 4 gives review-path");
   }
@@ -910,6 +923,9 @@ export const HandoffShape = ShapeFields.superRefine((shape, ctx) => {
       if ((shape.reviewReason === "review-path") !== (paths.length > 0)) {
         fail("reviewReason", "review-path is the review reason exactly when a path matched");
       }
+    }
+    for (const key of ["codeLines", "testLines"] as const) {
+      if (shape[key] === null) fail(key, "a shape with a Jev answer has the line counts");
     }
   }
   const axes = [
@@ -924,36 +940,45 @@ export const HandoffShape = ShapeFields.superRefine((shape, ctx) => {
 });
 // The shape of a stored run. A shape from before the thresholds or the size limit has no key for them: the read gives
 // OLD_SHAPE_THRESHOLD and OLD_SHAPE_SKIM_MAX_LINES with a Jev answer, and null with none. A shape from before WT-845
-// has no reviewPaths key: the read gives null. The read does not check rules 3 and 4, so that a stored shape does not
-// make its run unreadable. A write uses HandoffShape.
+// has no reviewPaths key, a shape from before WT-916 has no codeLines and no testLines key, and a shape from before
+// WT-921 has no maxRounds key: the read gives null. The read does not check rules 3 and 4, so that a stored shape does
+// not make its run unreadable. A write uses HandoffShape.
 export const StoredHandoffShape = z.preprocess((value) => {
   if (typeof value !== "object" || value === null) return value;
   const shape = value as Record<string, unknown>;
   const noJev = pickEnds.has(String(shape.proofReason)) || pickEnds.has(String(shape.reviewReason));
   const old = noJev ? null : OLD_SHAPE_THRESHOLD;
-  return { outputThreshold: old, lightThreshold: old, skimMaxLines: noJev ? null : OLD_SHAPE_SKIM_MAX_LINES, reviewPaths: null, ...shape };
+  return { outputThreshold: old, lightThreshold: old, skimMaxLines: noJev ? null : OLD_SHAPE_SKIM_MAX_LINES, reviewPaths: null, codeLines: null, testLines: null, maxRounds: null, ...shape };
 }, ShapeFields);
 
 // What the review and the proof of a handoff run found (ADR 0031), for the calibration of the thresholds. The round of
 // the run holds the findings of the reviewer's seat; this record holds only the counts that the round does not have.
 // The refine checks only the counts. The PATCH checks the nulls against the shape of the run.
-export const HandoffOutcome = z
-  .object({
-    // A full review: the blockers of step 1 after the merge of the reports. Null in a light or a skim review.
-    sliceBlocking: z.number().int().min(0).nullable(),
-    // A full review: the other findings of step 1 after the merge of the reports. Null in a light or a skim review.
-    sliceNonBlocking: z.number().int().min(0).nullable(),
-    // The new blockers that the re-grills of steps 3 to 6 found in the fixes, the sum of each pass.
-    regrillBlocking: z.number().int().min(0),
-    // The defects that the proof of step 5 showed.
-    proofDefects: z.number().int().min(0),
-    // Of proofDefects, the ones that only a screenshot or a video showed. Null when the proof took no shot.
-    shotOnlyDefects: z.number().int().min(0).nullable(),
-  })
-  .refine((o) => o.shotOnlyDefects === null || o.shotOnlyDefects <= o.proofDefects, {
-    message: "shotOnlyDefects is a part of proofDefects",
-    path: ["shotOnlyDefects"],
-  });
+const OutcomeFields = z.object({
+  // A full review: the blockers of step 1 after the merge of the reports. Null in a light or a skim review.
+  sliceBlocking: z.number().int().min(0).nullable(),
+  // A full review: the other findings of step 1 after the merge of the reports. Null in a light or a skim review.
+  sliceNonBlocking: z.number().int().min(0).nullable(),
+  // The new blockers that the re-grills of steps 3 to 6 found in the fixes, the sum of each pass.
+  regrillBlocking: z.number().int().min(0),
+  // The defects that the proof of step 5 showed.
+  proofDefects: z.number().int().min(0),
+  // Of proofDefects, the ones that only a screenshot or a video showed. Null when the proof took no shot.
+  shotOnlyDefects: z.number().int().min(0).nullable(),
+  // The review rounds that the run did after its first review: each fix of open blockers and re-grill of the fixes.
+  // The maxRounds of the shape caps it, plus the rounds that the user added at the cap.
+  rounds: z.number().int().min(0),
+});
+const shotsInProof = <T extends { shotOnlyDefects: number | null; proofDefects: number }>(o: T) =>
+  o.shotOnlyDefects === null || o.shotOnlyDefects <= o.proofDefects;
+const SHOTS_IN_PROOF = { message: "shotOnlyDefects is a part of proofDefects", path: ["shotOnlyDefects"] };
+export const HandoffOutcome = OutcomeFields.refine(shotsInProof, SHOTS_IN_PROOF);
+// The outcome of a stored run. An outcome from before WT-921 has no rounds key: the read gives null. A write uses
+// HandoffOutcome.
+export const StoredHandoffOutcome = z.preprocess(
+  (value) => (typeof value === "object" && value !== null ? { rounds: null, ...value } : value),
+  OutcomeFields.extend({ rounds: OutcomeFields.shape.rounds.nullable() }).refine(shotsInProof, SHOTS_IN_PROOF),
+);
 
 // A run is one agent conversation inside a watch, from the claim to its end, and each resume after it.
 // The web app creates it. The runner claims it, starts the agent and reports back on the run.
@@ -970,6 +995,9 @@ export const HandoffOutcome = z
 // it, when a release that brings the PR of a waiting check, or that starts after
 // its merge, becomes done. It only reads.
 export const RunKind = z.enum(["scoping", "dev", "review", "handoff", "merge", "answer", "chat", "ops", "check"]);
+// The reasoning effort of a run: the effort option of query() in the Agent SDK. The runModels of the team settings
+// give it for each kind.
+export const Effort = z.enum(["low", "medium", "high", "xhigh", "max"]);
 // The kinds that the web app, the CLI and the runner start in a watch. Not ops and not check: only the api makes
 // them. Not chat: a chat starts at POST /chats (ADR 0038).
 export const StartKind = z.enum(["scoping", "dev", "handoff", "merge", "answer"]);
@@ -1117,8 +1145,9 @@ export const Run = z.object({
   // True only for the dev run that Dev on a sighting starts (POST /sightings/:id/decision, action dev).
   // The runner then accepts the live status in SIGHTING_DEV_STATUSES also. False for each other run.
   fromSighting: z.boolean(),
-  // When the user or the overseer stopped the run (POST /runs/:id/stop), or the api stopped it (the issue left its
-  // team). A stopped run is failed, and no later write makes it active again. Null: no one stopped the run.
+  // When the user or the overseer stopped the run (POST /runs/:id/stop) or canceled it (POST /runs/:id/cancel), or the
+  // api stopped it (the issue left its team). A stopped run is failed, and no later write makes it active again. Null:
+  // no one stopped the run. A canceled run has the error CANCELED_BY_USER or CANCELED_BY_OVERSEER (isCanceled).
   stoppedAt: Timestamp.nullable(),
   // The bundle version that the turn of the run loaded (ADR 0034). The claim sets it null. The runner sets it
   // with the change to running of a turn, or alone on the running run of its turn after a claim. Null: the turn
@@ -1126,12 +1155,18 @@ export const Run = z.object({
   bundleVersionId: Id.nullable(),
   // The bundle and the number of bundleVersionId, for the watch page. Null when bundleVersionId is null.
   bundleVersion: z.object({ bundle: BundleName, number: z.number().int().min(1) }).nullable(),
+  // The version of the runner settings of the team that the turn of the run loaded (ADR 0036): it gives the model and
+  // the effort of the turn. The claim sets it null. The runner sets it as it sets bundleVersionId. Null: the turn
+  // loaded no settings version, so it used DEFAULT_TEAM_SETTINGS, or no turn recorded one.
+  settingsVersionId: Id.nullable(),
+  // The team and the number of settingsVersionId, for the run card. Null when settingsVersionId is null.
+  settingsVersion: z.object({ team: Team, number: z.number().int().min(1) }).nullable(),
   // The shape of a handoff run (ADR 0031). Null for a run that is not a handoff run, and null until the runner
   // picks the shape.
   handoffShape: StoredHandoffShape.nullable(),
   // What the review and the proof of a handoff run found (ADR 0031). Null for a run that is not a handoff run, and
   // null until the main agent records it in step 6.
-  handoffOutcome: HandoffOutcome.nullable(),
+  handoffOutcome: StoredHandoffOutcome.nullable(),
   // True after the handoff run handed its issue back to Scoping (ADR 0039). False for each other run.
   handedBack: z.boolean(),
   // The sums of the usage rows of the run. Null: the run has no usage row.
@@ -1289,10 +1324,11 @@ const ChatTitleFacts = {
   extractions: z.object({ filed: z.number().int().min(0), total: z.number().int().min(0) }),
 };
 
-// One item of GET /chats: the title facts, and latestRun: the status of the newest run, null with no run.
+// One item of GET /chats: the title facts, and latestRun: the status, the stop and the error of the newest run, null
+// with no run. isCanceled takes latestRun.
 export const ChatListItem = Chat.extend({
   ...ChatTitleFacts,
-  latestRun: z.object({ status: RunStatus }).nullable(),
+  latestRun: z.object({ status: RunStatus, stoppedAt: Timestamp.nullable(), error: z.string().nullable() }).nullable(),
 });
 
 // The query of GET /chats: the closed chats, or the open ones. Without it: the open ones.
@@ -1434,6 +1470,9 @@ export const UpdateRun = z
     // without it sets it null. Without a status, with runner: only on a running run, from the runner of its
     // turn, for the turn that a claim started. The API refuses a version that does not exist.
     bundleVersionId: Id.nullable(),
+    // The settings version that the turn loaded (ADR 0036), with the same rules as bundleVersionId: a change to running
+    // without it sets it null. The API refuses a version that does not exist.
+    settingsVersionId: Id.nullable(),
     // The process that sends the change: the runner of its lease, or the ID of the supervisor. A change to
     // running with it makes the turn of the run the turn of this process. A second runner that read the same
     // wakeup is not a retry: it gets 409 RUN_IS_RUNNING. A change to waiting, done or failed with it gets 409
@@ -1459,6 +1498,11 @@ export const UpdateRun = z
     (input) =>
       input.bundleVersionId === undefined || input.status === "running" || (input.status === undefined && input.runner !== undefined),
     { message: "bundleVersionId needs status running, or no status and a runner", path: ["bundleVersionId"] },
+  )
+  .refine(
+    (input) =>
+      input.settingsVersionId === undefined || input.status === "running" || (input.status === undefined && input.runner !== undefined),
+    { message: "settingsVersionId needs status running, or no status and a runner", path: ["settingsVersionId"] },
   );
 
 // The runner stopped before the turn of a running run ended. reason: why, for the error of the run.
@@ -1527,6 +1571,15 @@ export const HANDOFF_SHAPE_NOT_SET = "the run has no handoff shape";
 export const STOPPED_BY_USER = "Stopped by the user.";
 // The error of a run that the overseer stopped for itself (ADR 0040).
 export const STOPPED_BY_OVERSEER = "Stopped by the overseer.";
+// The error of a queued run that the user canceled (POST /runs/:id/cancel), also through the overseer on behalf of the
+// user (ADR 0040). A canceled run is a stopped run that never had a turn.
+export const CANCELED_BY_USER = "Canceled by the user.";
+// The error of a queued run that the overseer canceled for itself (ADR 0040).
+export const CANCELED_BY_OVERSEER = "Canceled by the overseer.";
+// True for a run that the user or the overseer canceled while it was queued: it is failed, stopped, and has a cancel
+// error.
+export const isCanceled = (run: { stoppedAt: string | null; error: string | null }) =>
+  run.stoppedAt !== null && (run.error === CANCELED_BY_USER || run.error === CANCELED_BY_OVERSEER);
 // The error of the active run of a watch whose issue left its team (ADR 0033): the issue moved to another team, or
 // Linear deleted it. The run stops as in a stop of the user, and the watch ends.
 export const ISSUE_LEFT_TEAM = "The issue left the team of the watch.";
@@ -1785,11 +1838,13 @@ export const UsageLimit = z.object({
   limit: z.string().min(1).nullable(),
 });
 
-// The agent turns of the runner. active counts the turns in the forced slot too, so it can be over maxRuns.
+// The agent turns of the runner. active counts the turns of the watch runs, also those in the forced slot, so it can be
+// over maxRuns. chats counts the turns of the chat runs (ADR 0038): they take no slot of maxRuns.
 export const RunnerSlots = z.object({
   maxRuns: z.number().int().min(0),
   active: z.number().int().min(0),
   forced: z.number().int().min(0),
+  chats: z.number().int().min(0).default(0),
 });
 
 // The code version of the runner: the 40-hex commit of its git checkout, and the 64-hex DIGEST of its runner package.
@@ -1798,6 +1853,21 @@ export const RunnerCode = z.object({
   commit: z.string().regex(/^[0-9a-f]{40}$/).nullable(),
   digest: z.string().regex(/^[0-9a-f]{64}$/).nullable(),
 });
+
+// The open PRs of the team, and the limit of max_open_prs. An open PR is a PR that is not merged and not closed, or
+// a dev run that runs or is interrupted and has no PR yet. At count >= limit, the runner claims no dev run that is not forced.
+export const OpenPrs = z.object({
+  count: z.number().int().min(0).max(INT4_MAX),
+  limit: z.number().int().min(1).max(INT4_MAX),
+});
+
+// True when the team is at its limit of open PRs: the claim skips each dev run that is not forced.
+export const atPrLimit = (open: { count: number; limit: number } | null | undefined): boolean =>
+  !!open && open.count >= open.limit;
+
+// Why a dev run waits at the limit, as the log of the runner and the web app give it: "3 open PRs, the limit is 3".
+export const prLimitReason = ({ count, limit }: { count: number; limit: number }): string =>
+  `${count} open ${count === 1 ? "PR" : "PRs"}, the limit is ${limit}`;
 
 export const ReportRunner = z.object({
   // Null when the runner claims runs.
@@ -1823,6 +1893,9 @@ export const ReportRunner = z.object({
   // The ID of the runner process (TakeLease.runner). The API rejects the report with 409 while another runner holds
   // a lease that did not expire. Null from a runner that does not send it: the API does not check the lease.
   runner: z.uuid().nullable().default(null),
+  // The open PRs of the team and the limit of max_open_prs. Null when the team has no limit, when the runner has no
+  // count yet, or from a runner that does not send it.
+  openPrs: OpenPrs.nullable().default(null),
 });
 
 // The API sets reportedAt with its own clock. The stored report does not keep the runner.
@@ -1832,6 +1905,13 @@ export const RunnerReport = ReportRunner.omit({ runner: true }).extend({ reporte
 // The holder renews it on each tick of its serve loop. A runner that a SIGKILL stopped holds it until
 // expiresAt (WT-436).
 export const LEASE_TTL_MS = 60_000;
+
+// The longest time between two renews of the lease that a runner holds. It is well below LEASE_TTL_MS, so that the
+// lease stays when some renews in a row fail or time out.
+export const LEASE_RENEW_MS = 10_000;
+
+// A time between two lease writes of the runner of a team above this is a gap of its heartbeat (Health).
+export const HEARTBEAT_GAP_MS = 3 * LEASE_RENEW_MS;
 
 export const TakeLease = z.object({
   // A new UUID for each runner process.
@@ -1875,6 +1955,28 @@ export const RunnerState = z.object({
   heartbeatAt: Timestamp.nullable().default(null),
 });
 
+// The query of GET /teams/:team/health. since: the start of the window of the restarts and the heartbeat gaps. The
+// api gives now - 24 h when the query has none.
+export const HealthQuery = z.object({ since: Timestamp.optional() });
+
+// The live state of the runner of a team (WT-957). slots: maxRuns and forced of the last runner report, else null, the
+// running and the queued runs by kind, and oldestQueuedAt: the oldest statusAt of a queued run that is not ops, that no
+// blocker holds and that waits for no check run, else null. failedLastHour: one group for each error, IDs, SHAs and
+// numbers as a placeholder, newest first. restarts and heartbeatGaps: since the start, newest first. A gap with to
+// null is open: the last heartbeat is more than HEARTBEAT_GAP_MS ago. It comes first, and it can start before since.
+export const Health = z.object({
+  slots: z.object({
+    maxRuns: z.number().int().nonnegative().nullable(),
+    forced: z.number().int().nonnegative().nullable(),
+    active: z.record(RunKind, z.number().int().nonnegative()),
+    queued: z.record(RunKind, z.number().int().nonnegative()),
+    oldestQueuedAt: Timestamp.nullable(),
+  }),
+  failedLastHour: z.array(z.object({ error: z.string(), count: z.number().int().positive(), runIds: z.array(Id) })),
+  restarts: z.array(z.object({ at: Timestamp, runner: z.string(), pid: z.number().int().nullable() })),
+  heartbeatGaps: z.array(z.object({ from: Timestamp, to: Timestamp.nullable() })),
+});
+
 // The contract version of GET /health: 64 hex characters.
 export const ContractVersion = z.string().regex(/^[0-9a-f]{64}$/, "a contract version: 64 hex characters");
 
@@ -1890,12 +1992,23 @@ export const RunnerPackageQuery = z.object({ contract: ContractVersion });
 // watches of the team, and their wakeups (ADR 0033). A file-extraction wakeup goes by the team of its extraction,
 // not of its watch. The query must have the team. forced: only a forced run (Run.forcedAt), for the forced slot of
 // the runner. Without it, the claim gives the forced runs first. GET /wakeups does not read it. The query string
-// carries it as forced=true.
+// carries it as forced=true. chat: only a run of kind chat (ADR 0038), for the chat claim of the runner: a chat run
+// takes no slot of maxRuns. Without it, the claim gives no chat run. GET /wakeups does not read it. The query string
+// carries it as chat=true.
 export const ClaimQuery = z.object({
   kind: z.literal("ops").optional(),
   runner: z.uuid().optional(),
   team: Team,
   forced: z
+    .union([z.literal(true), z.literal("true")])
+    .transform(() => true as const)
+    .optional(),
+  chat: z
+    .union([z.literal(true), z.literal("true")])
+    .transform(() => true as const)
+    .optional(),
+  // skipDev: no dev run that is not forced. The runner sends it while the team is at its limit of open PRs.
+  skipDev: z
     .union([z.literal(true), z.literal("true")])
     .transform(() => true as const)
     .optional(),
@@ -1952,6 +2065,17 @@ export const BundlePath = BundleText.min(1)
 // stays in the store: the runner and make skills skip it.
 export const BUNDLE_LOADED_DIRS = ["docs/skills/", "docs/agents/", "scripts/"] as const;
 
+// The name of each skill of the paths of a version: a directory of docs/skills/ with a SKILL.md
+// (docs/skills/<name>/SKILL.md), in the order of the names. The order of the paths puts grill-pr-review before
+// grill-pr, because "-" comes before "/".
+export const bundleSkills = (paths: string[]): string[] =>
+  paths
+    .flatMap((path) => {
+      const parts = path.split("/");
+      return parts.length === 4 && parts[0] === "docs" && parts[1] === "skills" && parts[3] === "SKILL.md" ? [parts[2]!] : [];
+    })
+    .toSorted();
+
 // executable: the file has the mode 755 when a run loads it, for example a script.
 export const BundleFile = z.object({ path: BundlePath, content: BundleText, executable: z.boolean() });
 
@@ -1974,8 +2098,16 @@ export const BundleVersion = z.object({
 
 export const BundleVersionSummary = BundleVersion.omit({ files: true });
 
-// current: the newest version, null for a bundle with no version. teams: the teams whose bundle it is.
-export const Bundle = z.object({ name: BundleName, current: BundleVersionSummary.nullable(), teams: z.array(Team) });
+// current: the newest version, null for a bundle with no version. files: the count of the files of current, 0 for a
+// bundle with no version. skills: the names of the skills of current (bundleSkills), in name order, none for a bundle
+// with no version. teams: the teams whose bundle it is.
+export const Bundle = z.object({
+  name: BundleName,
+  current: BundleVersionSummary.nullable(),
+  files: z.number().int().min(0),
+  skills: z.array(z.string()),
+  teams: z.array(Team),
+});
 
 export const CreateBundle = z.object({ name: BundleName });
 
@@ -2840,6 +2972,143 @@ export const FeedQuery = z.object({
 // the client reads the first page again.
 export const FeedPage = z.object({ events: z.array(FeedEvent), next: z.string().nullable() });
 
+// --- Metrics -----------------------------------------------------------------
+
+// The days of GET /metrics/prs with no from.
+export const METRICS_DEFAULT_DAYS = 30;
+
+// The query of GET /metrics/prs: the watches of the team with a prMergedAt from from to to, both included. from
+// defaults to to - METRICS_DEFAULT_DAYS days, to defaults to now.
+export const MetricsQuery = z
+  .object({ team: Team, from: Timestamp.optional(), to: Timestamp.optional() })
+  .refine((q) => q.from === undefined || q.to === undefined || Date.parse(q.from) <= Date.parse(q.to), {
+    message: "from is after to",
+    path: ["from"],
+  });
+
+// The status that ends a turn of a run.
+export const TurnEndStatus = z.enum(["waiting", "interrupted", "done", "failed"]);
+
+// A turn of a run: the claim or a change to running starts it, and the next change of status ends it. A chat turn on
+// the run (a chat-reply wakeup, or chatBefore with no wakeup) is not a turn. startedAt - queuedAt is the slot wait.
+// queuedAt: when the turn could start, not before the end of the turn before it. Turn 1: the createdAt of the run. A
+// turn of wakeups: the createdAt of the latest wakeup, or its dueAt when later. Else the statusAt before the turn.
+export const MetricsTurn = z.object({
+  n: z.number().int().min(1),
+  queuedAt: Timestamp,
+  startedAt: Timestamp,
+  // Null while the turn runs.
+  endedAt: Timestamp.nullable(),
+  endStatus: TurnEndStatus.nullable(),
+  // The reason of the wakeup that started the turn. Null for turn 1, and for a turn with no wakeup.
+  wakeupReason: WakeupReason.nullable(),
+});
+
+// A run of a merged PR. The times come from the columns of the run: claimedAt is the time of the first turn, and
+// endedAt is the statusAt of a done or failed run. resumed: the runner gave a turn wakeup to the agent after the claim
+// and before the end (the rule of the feed), so spanMs includes the waits between the turns and is an estimate.
+// turns: the turns of the run, in order. Null for a claimed run from before the turn log: such a run keeps the
+// estimate of spanMs.
+export const MetricsRun = z.object({
+  id: Id,
+  kind: RunKind,
+  status: RunStatus,
+  error: z.string().nullable(),
+  createdAt: Timestamp,
+  claimedAt: Timestamp.nullable(),
+  endedAt: Timestamp.nullable(),
+  // claimedAt - createdAt. Null with no claim.
+  slotWaitMs: z.number().int().nullable(),
+  // endedAt - claimedAt. Null with no claim or no end.
+  spanMs: z.number().int().nullable(),
+  resumed: z.boolean(),
+  bundleVersion: z.object({ bundle: BundleName, number: z.number().int().min(1) }).nullable(),
+  // The settings version that the turn of the run loaded (Run.settingsVersion). Null for a run from before it.
+  settingsVersion: z.object({ team: Team, number: z.number().int().min(1) }).nullable(),
+  // The runModels entry of the kind of the run in that version. A null model or effort: the run got the default of the
+  // SDK, also for a kind with no entry. Null when settingsVersion is null, and for a kind that is not a model kind (ops,
+  // review): such a run does not read run_models.
+  modelSetting: z.object({ model: z.string().nullable(), effort: Effort.nullable() }).nullable(),
+  // The distinct models of the usage rows of the run, in code point order. A model that is not the setting is for
+  // example the model of a subagent or of an internal call of the SDK.
+  usedModels: z.array(z.string()),
+  usage: UsageTotals.nullable(),
+  turns: z.array(MetricsTurn).nullable(),
+});
+
+const Count = z.number().int().min(0);
+
+// The rework of a merged PR (WT-956). rounds and blockingFindings: the reviews of the repo and the number of the PR, also
+// a review from before the current PR URL of the watch. The run counts are of the runs of the watch. questions: the
+// questions of the runs, not the rows of record_decision. notTaken: the answers whose option key is not the
+// recommendation, a free-text answer too, from the user or the overseer. An answer of the overseer on behalf of the user
+// counts in user (ADR 0040). An answer from watchtower, which closes the question of a failed run, is not in notTaken.
+export const MetricsRework = z.object({
+  rounds: Count,
+  blockingFindings: Count,
+  // The sums of handoffOutcome over the handoff runs that have one. Null when no handoff run of the PR has a handoffOutcome:
+  // a hand-back, a failed run and a run from before handoffOutcome record none, so the counts are not known.
+  regrillBlocking: Count.nullable(),
+  proofDefects: Count.nullable(),
+  handoffRuns: Count,
+  // The handoff runs with a handoffOutcome.
+  outcomes: Count,
+  mergeRuns: Count,
+  answerRuns: Count,
+  // The handoff runs with handedBack.
+  handBacks: Count,
+  // recorded: all the extractions of the watch.
+  extractions: z.object({ recorded: Count, filed: Count, dropped: Count, fixed: Count }),
+  questions: Count,
+  notTaken: z.object({ user: Count, overseer: Count }),
+});
+
+// A watch with a merged PR, and all its runs other than chat and other than a canceled run (isCanceled), oldest first.
+// createdAt: the time of the watch.
+export const MetricsPr = z.object({
+  watchId: Id,
+  issue: IssueKey.nullable(),
+  prUrl: z.string(),
+  createdAt: Timestamp,
+  prOpenedAt: Timestamp.nullable(),
+  mergedAt: Timestamp,
+  runs: z.array(MetricsRun),
+  rework: MetricsRework,
+});
+
+// The agreement of Jev with the final decision (GET /metrics/jev). week: the Monday of the UTC week, as YYYY-MM-DD.
+// extraction: the hints of the extractions of the team that the user filed, dropped or fixed in the range, by the
+// week of decidedAt. Only the decisions of the user count (decidedBy user): an action of Jev, of the overseer, or a
+// leftover that the merge filed (ADR 0016) is not in it. Only the newest hint of the extraction counts, for any
+// question, so each extraction counts one time. hint: the action with the highest probability of the hint, not its
+// answer. final: drop for dropped, fix for fixed, and for filed the start after the filing (scope or dev), else file.
+// An unfiled or a fixing extraction, or one with no hint, is not in it.
+export const JevExtractionRow = z.object({
+  model: z.string(),
+  week: z.string(),
+  hint: ExtractionAction,
+  final: ExtractionAction,
+  count: z.number().int().min(1),
+});
+// The outcome of a handoff run: found when the slice grill of a full review found a blocker, the re-grills found a
+// blocker, or the proof showed a defect, else clean. ADR 0031: a full run with a slice-grill blocker is the proxy for a
+// blocker that a light review misses.
+export const JevOutcome = z.enum(["clean", "found"]);
+// handoff: the handoff runs of the watches of the team created in the range, by the week of createdAt, with the Jev
+// model of the shape and an outcome. Only a review that Jev picked counts: reviewReason jev or jev-unsure. A run with no
+// Jev answer (model null), with a review that a rule forced (size, review-path, hold-path), or with no outcome is not
+// in it. Only the size rule gives skim, so no row has the skim review.
+export const JevHandoffRow = z.object({
+  model: z.string(),
+  week: z.string(),
+  review: HandoffReview,
+  proof: HandoffProof,
+  outcome: JevOutcome,
+  count: z.number().int().min(1),
+});
+// The rows of each table: the newest week first, then by the other keys in their order.
+export const JevAgreement = z.object({ extraction: z.array(JevExtractionRow), handoff: z.array(JevHandoffRow) });
+
 // --- Errors ------------------------------------------------------------------
 
 export const ApiError = z.object({
@@ -2896,6 +3165,17 @@ export type FeedEventKind = z.infer<typeof FeedEventKind>;
 export type FeedEvent = z.infer<typeof FeedEvent>;
 export type FeedQuery = z.input<typeof FeedQuery>;
 export type FeedPage = z.infer<typeof FeedPage>;
+export type MetricsQuery = z.input<typeof MetricsQuery>;
+export type Effort = z.infer<typeof Effort>;
+export type TurnEndStatus = z.infer<typeof TurnEndStatus>;
+export type MetricsTurn = z.infer<typeof MetricsTurn>;
+export type MetricsRun = z.infer<typeof MetricsRun>;
+export type MetricsRework = z.infer<typeof MetricsRework>;
+export type MetricsPr = z.infer<typeof MetricsPr>;
+export type JevExtractionRow = z.infer<typeof JevExtractionRow>;
+export type JevOutcome = z.infer<typeof JevOutcome>;
+export type JevHandoffRow = z.infer<typeof JevHandoffRow>;
+export type JevAgreement = z.infer<typeof JevAgreement>;
 export type CreateWatch = z.input<typeof CreateWatch>;
 export type SetWatchPr = z.input<typeof SetWatchPr>;
 export type SetFullHandoff = z.input<typeof SetFullHandoff>;
@@ -2943,6 +3223,7 @@ export type StartKind = z.infer<typeof StartKind>;
 export type OpsAction = z.infer<typeof OpsAction>;
 export type OpsFollowUp = z.infer<typeof OpsFollowUp>;
 export type ClaimQuery = z.input<typeof ClaimQuery>;
+export type OpenPrs = z.infer<typeof OpenPrs>;
 export type RunListQuery = z.input<typeof RunListQuery>;
 export type StartOps = z.input<typeof StartOps>;
 export type PutSupervisor = z.input<typeof PutSupervisor>;
@@ -2993,6 +3274,8 @@ export type RunnerSlots = z.infer<typeof RunnerSlots>;
 export type RunnerCode = z.infer<typeof RunnerCode>;
 export type RunnerReport = z.infer<typeof RunnerReport>;
 export type RunnerState = z.infer<typeof RunnerState>;
+export type Health = z.infer<typeof Health>;
+export type HealthQuery = z.infer<typeof HealthQuery>;
 export type TakeLease = z.infer<typeof TakeLease>;
 export type ReleaseLease = z.infer<typeof ReleaseLease>;
 export type RunnerLease = z.infer<typeof RunnerLease>;

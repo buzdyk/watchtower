@@ -27,6 +27,8 @@ const run = {
   stoppedAt: null,
   bundleVersionId: null,
   bundleVersion: null,
+  settingsVersionId: null,
+  settingsVersion: null,
   handoffShape: null,
   handoffOutcome: null,
   handedBack: false,
@@ -65,6 +67,9 @@ describe("runs.claim", () => {
     const forced = client(204);
     await forced.api.runs.claim({ runner: "6f1c2a52-0d5e-4a43-9b8e-3c1d7f0a2b11", team: "WT", forced: true });
     expect(forced.fetch.mock.calls[0]![0]).toBe("http://api/runs/claim?runner=6f1c2a52-0d5e-4a43-9b8e-3c1d7f0a2b11&team=WT&forced=true");
+    const chat = client(204);
+    await chat.api.runs.claim({ runner: "6f1c2a52-0d5e-4a43-9b8e-3c1d7f0a2b11", team: "WT", chat: true });
+    expect(chat.fetch.mock.calls[0]![0]).toBe("http://api/runs/claim?runner=6f1c2a52-0d5e-4a43-9b8e-3c1d7f0a2b11&team=WT&chat=true");
   });
 
   it("parses statusAt, and a run without a statusAt that is a time does not parse", async () => {
@@ -438,6 +443,20 @@ describe("runs.addUsage and usage.prs", () => {
     const { fetch, api } = client(200, [row]);
     expect(await api.usage.prs()).toEqual([row]);
     expect(fetch.mock.calls.map((c) => [c[0], c[1]?.method])).toEqual([["http://api/usage/prs", "GET"]]);
+  });
+
+  it("gets the merged PRs of the metrics with the team and the range in the query", async () => {
+    const { fetch, api } = client(200, []);
+    expect(await api.metrics.prs({ team: "WT", from: "2026-11-01T00:00:00.000Z" })).toEqual([]);
+    expect(fetch.mock.calls.map((c) => [c[0], c[1]?.method])).toEqual([
+      ["http://api/metrics/prs?team=WT&from=2026-11-01T00%3A00%3A00.000Z", "GET"],
+    ]);
+  });
+
+  it("gets the Jev agreement with the team and the range in the query", async () => {
+    const { fetch, api } = client(200, { extraction: [], handoff: [] });
+    expect(await api.metrics.jev({ team: "WT", to: "2026-11-15T00:00:00.000Z" })).toEqual({ extraction: [], handoff: [] });
+    expect(fetch.mock.calls.map((c) => [c[0], c[1]?.method])).toEqual([["http://api/metrics/jev?team=WT&to=2026-11-15T00%3A00%3A00.000Z", "GET"]]);
   });
 });
 

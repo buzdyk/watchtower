@@ -8,16 +8,19 @@ import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ApiRequestError,
+  CANCELED_BY_USER,
   STOPPED_BY_USER,
   ShapeReason as ShapeReasonSchema,
   type HandoffShape,
   type Run,
+  type RunnerState,
   type ShapeReason,
 } from "@watchtower/contract";
 import { ClientProvider } from "../client.tsx";
 import { Time } from "../components/Time.tsx";
 import { IssueTitlesProvider } from "../issueTitles.tsx";
-import { run, usage } from "../test/fixtures.ts";
+import { run, runnerState, usage } from "../test/fixtures.ts";
+import { RunnersProvider } from "../runners.tsx";
 import { fakeClient, setupUser } from "../test/render.tsx";
 import { mockClipboard } from "../test/clipboard.ts";
 import { formatRelative } from "../time.ts";
@@ -40,6 +43,26 @@ function card(r: Run, prUrl: string | null = null) {
   return screen.getByRole("article");
 }
 
+// The card in a RunnersProvider: the runner of each team of runners, from GET /runners.
+async function cardWithRunners(r: Run, runners: RunnerState[]) {
+  const client = fakeClient({ runners: async () => runners });
+  render(
+    <ClientProvider client={client}>
+      <RunnersProvider>
+        <IssueTitlesProvider>
+          <MemoryRouter>
+            <RunCard run={r} prUrl={null} />
+          </MemoryRouter>
+        </IssueTitlesProvider>
+      </RunnersProvider>
+    </ClientProvider>,
+  );
+  // The runners load after the first render.
+  await waitFor(() => expect(client.runners.list).toHaveBeenCalled());
+  await act(async () => {});
+  return screen.getByRole("article");
+}
+
 describe("handoff shape", () => {
   const shape = (overrides: Partial<HandoffShape> = {}): HandoffShape => ({
     proof: "shots",
@@ -53,11 +76,14 @@ describe("handoff shape", () => {
     lightThreshold: null,
     skimMaxLines: null,
     reviewPaths: null,
+    maxRounds: 2,
+    codeLines: null,
+    testLines: null,
     ...overrides,
   });
   const handoff = (handoffShape: HandoffShape | null) => card(run({ kind: "handoff", issue: "WT-1", handoffShape }));
 
-  const jev = { model: "jev-latest@1.14.0", pOutput: 0.91, pLight: 0.42, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] };
+  const jev = { model: "jev-latest@1.14.0", pOutput: 0.91, pLight: 0.42, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [], codeLines: 40, testLines: 0, maxRounds: 2 };
   const cases: { reason: ShapeReason; shape: HandoffShape; text: string[] }[] = [
     {
       reason: "jev",
@@ -100,7 +126,10 @@ describe("handoff shape", () => {
     {
       reason: "size",
       shape: shape({ ...jev, proof: "output", proofReason: "jev", review: "skim", reviewReason: "size" }),
-      text: ["Proof output, Jev was sure, 91% that output proof is enough", "Review skim, small PR, at most 50 lines, 42% that light review is enough"],
+      text: [
+        "Proof output, Jev was sure, 91% that output proof is enough",
+        "Review skim, small PR, 40 code lines (0 test lines), at most 50, 42% that light review is enough",
+      ],
     },
   ];
 
@@ -116,10 +145,21 @@ describe("handoff shape", () => {
   it("shows the skimMaxLines of the shape in the reason size", () => {
     for (const skimMaxLines of [120, 0]) {
       const row = handoff(shape({ ...jev, skimMaxLines, proof: "output", proofReason: "jev", review: "skim", reviewReason: "size" }));
-      expect(row).toHaveTextContent(`Review skim, small PR, at most ${skimMaxLines} lines, 42% that light review is enough`);
-      expect(row).not.toHaveTextContent("at most 50 lines");
+      expect(row).toHaveTextContent(`Review skim, small PR, 40 code lines (0 test lines), at most ${skimMaxLines}, 42% that light review is enough`);
+      expect(row).not.toHaveTextContent("at most 50,");
       cleanup();
     }
+  });
+
+  it("shows the code lines and the test lines of the shape in the reason size, and only the limit for a shape with no line counts", () => {
+    const skim = { ...jev, proof: "output", proofReason: "jev", review: "skim", reviewReason: "size" } as const;
+    const row = handoff(shape({ ...skim, codeLines: 40, testLines: 120 }));
+    expect(row).toHaveTextContent("Review skim, small PR, 40 code lines (120 test lines), at most 50, 42% that light review is enough");
+    cleanup();
+    // A shape from before WT-916 has no codeLines and no testLines.
+    const old = handoff(shape({ ...skim, codeLines: null, testLines: null }));
+    expect(old).toHaveTextContent("Review skim, small PR, at most 50 lines, 42% that light review is enough");
+    expect(old).not.toHaveTextContent("code lines");
   });
 
   it("shows no probability when Jev did not answer, and names the Jev model when it did", () => {
@@ -227,6 +267,48 @@ describe("run card", () => {
     expect(within(queued).getByText(/^Queued for 2m/)).toBeInTheDocument();
     expect(within(queued).getByRole("link", { name: "WT-1" })).toHaveAttribute("href", "/issues/WT-1");
     expect(within(queued).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/issues/WT-1"]);
+  });
+
+  // max_open_prs: the report of the runner of the team gives the open PRs and the limit.
+  describe("the limit of the open PRs", () => {
+    const report = (count: number, limit: number) => ({
+      claimStop: null, usageLimit: null, repo: null, contract: null, slots: null, host: null, code: null,
+      openPrs: { count, limit }, reportedAt: minutesAgo(0),
+    });
+    // A lease that a runner holds, and one that ended.
+    const held = { runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: new Date(Date.now() + 60_000).toISOString() };
+    const ended = { ...held, expiresAt: minutesAgo(1) };
+    const atLimit = [runnerState("WT", { report: report(2, 2), lease: held })];
+
+    it("shows why a queued dev run waits at the limit", async () => {
+      const queued = await cardWithRunners(run({ kind: "dev", issue: "WT-12" }), atLimit);
+      expect(queued).toHaveTextContent("Waiting for an open PR to merge or close: 2 open PRs, the limit is 2. A dev run that runs or is interrupted and has no PR yet counts as an open PR.");
+    });
+
+    it("shows nothing under the limit, for a forced or a held run, for another kind, or for another team", async () => {
+      const cases: [Run, RunnerState[]][] = [
+        [run({ kind: "dev", issue: "WT-12" }), [runnerState("WT", { report: report(1, 2), lease: held })]],
+        [run({ kind: "dev", issue: "WT-12", forcedAt: minutesAgo(1) }), atLimit],
+        [run({ kind: "dev", issue: "WT-12", heldBy: ["WT-7"] }), atLimit],
+        [run({ kind: "handoff", issue: "WT-12" }), atLimit],
+        [run({ kind: "dev", issue: "NS-12" }), atLimit],
+        [run({ kind: "dev", issue: "WT-12", status: "running" }), atLimit],
+      ];
+      for (const [r, runners] of cases) {
+        const article = await cardWithRunners(r, runners);
+        expect(article).not.toHaveTextContent("Waiting for an open PR");
+        cleanup();
+      }
+    });
+
+    // A released lease keeps the last report: the count is current only while a runner holds the lease.
+    it("shows nothing at the limit when no runner holds the lease", async () => {
+      for (const lease of [null, ended]) {
+        const article = await cardWithRunners(run({ kind: "dev", issue: "WT-12" }), [runnerState("WT", { report: report(2, 2), lease })]);
+        expect(article).not.toHaveTextContent("Waiting for an open PR");
+        cleanup();
+      }
+    });
   });
 
   it("shows the blockers that hold a queued dev run, each with its link", () => {
@@ -410,6 +492,16 @@ describe("run card", () => {
     const error = within(failed).getByText("worktree already exists");
     expect(error).toHaveClass("run-error");
     expect(error).not.toHaveClass("run-reason");
+  });
+
+  // A canceled run never had a turn: its error says who canceled it, so it shows muted like its neutral badge, not in the
+  // danger colour of an error.
+  it("shows the error of a canceled run muted, not as an error", () => {
+    const canceled = card(run({ id: "c", status: "failed", stoppedAt: "2026-10-20T10:01:00.000Z", error: CANCELED_BY_USER }));
+    expect(within(canceled).getByText("canceled")).toHaveClass("badge", "badge-canceled");
+    const reason = within(canceled).getByText(CANCELED_BY_USER);
+    expect(reason).toHaveClass("run-reason");
+    expect(reason).not.toHaveClass("run-error");
   });
 });
 
@@ -609,6 +701,17 @@ describe("run card stop", () => {
     expect(within(article).getByRole("button", { name: "Stop" })).toBeInTheDocument();
   });
 
+  it("moves the focus from Confirm of a cancel to Stop when a load shows the run running", async ({ signal }) => {
+    const user = setupUser(signal);
+    const r = run({ kind: "dev", status: "queued" });
+    const { article, rerender } = rerenderCard(r);
+    await user.click(within(article).getByRole("button", { name: "Cancel run" }));
+    expect(within(article).getByRole("button", { name: "Confirm" })).toHaveFocus();
+    rerender({ ...r, status: "running", claimedAt: r.createdAt });
+    expect(within(article).queryByRole("group")).not.toBeInTheDocument();
+    expect(within(article).getByRole("button", { name: "Stop" })).toHaveFocus();
+  });
+
   it("moves the focus from Confirm to the error line when a load shows the run failed", async ({ signal }) => {
     const user = setupUser(signal);
     const r = run({ kind: "dev", status: "running" });
@@ -661,6 +764,108 @@ describe("run card stop", () => {
     rerender({ ...r, status: "done" });
     rerender({ ...r, status: "running" });
     expect(within(article).queryByRole("alert")).not.toBeInTheDocument();
+  });
+});
+
+describe("run card cancel", () => {
+  afterEach(cleanup);
+
+  // The card as the watch page shows it: a cancel puts the canceled run in place of the run.
+  function StatefulCard({ initial }: { initial: Run }) {
+    const [r, setR] = useState(initial);
+    return <RunCard run={r} onStopped={setR} />;
+  }
+
+  function cancelCard(r: Run, cancelRun?: WebClient["runs"]["cancel"]) {
+    const client = fakeClient({ cancelRun });
+    render(
+      <ClientProvider client={client}>
+        <IssueTitlesProvider>
+          <MemoryRouter>
+            <StatefulCard initial={r} />
+          </MemoryRouter>
+        </IssueTitlesProvider>
+      </ClientProvider>,
+    );
+    return { client, article: screen.getByRole("article") };
+  }
+
+  it("shows Cancel on a queued run, and no Stop", () => {
+    const { article } = cancelCard(run({ kind: "handoff", status: "queued" }));
+    expect(within(article).getByRole("button", { name: "Cancel run" })).toBeInTheDocument();
+    expect(within(article).queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
+  });
+
+  it.each(["running", "waiting", "interrupted", "done", "failed"] as const)("shows no Cancel on a %s run", (status) => {
+    const { article } = cancelCard(run({ kind: "dev", status }));
+    expect(within(article).queryByRole("button", { name: "Cancel run" })).not.toBeInTheDocument();
+  });
+
+  it("shows no Cancel on a queued ops run", () => {
+    const { article } = cancelCard(run({ kind: "ops", status: "queued" }));
+    expect(within(article).queryByRole("button", { name: "Cancel run" })).not.toBeInTheDocument();
+  });
+
+  it("asks to confirm, and Keep sends no call", async ({ signal }) => {
+    const user = setupUser(signal);
+    const { client, article } = cancelCard(run({ kind: "dev", status: "queued" }));
+    await user.click(within(article).getByRole("button", { name: "Cancel run" }));
+    const group = within(article).getByRole("group", { name: "Cancel this queued run? It never starts." });
+    expect(within(group).getByRole("button", { name: "Confirm" })).toHaveFocus();
+    await user.click(within(group).getByRole("button", { name: "Keep" }));
+    expect(within(article).queryByRole("group")).not.toBeInTheDocument();
+    expect(within(article).getByRole("button", { name: "Cancel run" })).toHaveFocus();
+    expect(client.runs.cancel).not.toHaveBeenCalled();
+  });
+
+  it("cancels the run once on a confirm and shows it canceled, not failed", async ({ signal }) => {
+    const user = setupUser(signal);
+    const r = run({ id: "r1", kind: "handoff", status: "queued" });
+    const { client, article } = cancelCard(r, async () => ({ ...r, status: "failed", error: CANCELED_BY_USER, stoppedAt: r.updatedAt }));
+    await user.click(within(article).getByRole("button", { name: "Cancel run" }));
+    await user.click(within(article).getByRole("button", { name: "Confirm" }));
+    expect(await within(article).findByText("canceled")).toBeInTheDocument();
+    expect(within(article).queryByText("failed")).not.toBeInTheDocument();
+    expect(client.runs.cancel).toHaveBeenCalledOnce();
+    expect(client.runs.cancel).toHaveBeenCalledWith("r1");
+    expect(within(article).getByText("Canceled by the user.")).toBeInTheDocument();
+    expect(within(article).queryByRole("button", { name: "Cancel run" })).not.toBeInTheDocument();
+    expect(within(article).queryByRole("button", { name: "Start now" })).not.toBeInTheDocument();
+  });
+
+  it("shows the time in the queue of a canceled run, and no time of a failed run", () => {
+    const { article } = cancelCard(
+      run({
+        kind: "dev",
+        status: "failed",
+        error: CANCELED_BY_USER,
+        createdAt: "2026-10-20T10:00:00.000Z",
+        claimedAt: null,
+        stoppedAt: "2026-10-20T10:40:00.000Z",
+        statusAt: "2026-10-20T10:40:00.000Z",
+      }),
+    );
+    expect(within(article).getByText("Canceled after 40m 0s in the queue")).toBeInTheDocument();
+    expect(article).not.toHaveTextContent(/Failed after/);
+  });
+
+  it("shows a run that failed with no stop as failed, also with the text of a cancel", () => {
+    const { article } = cancelCard(run({ kind: "dev", status: "failed", error: CANCELED_BY_USER, stoppedAt: null }));
+    expect(within(article).getByText("failed")).toHaveClass("badge-failed");
+  });
+
+  it("shows the 409 of a claim that came first, and keeps the run", async ({ signal }) => {
+    const user = setupUser(signal);
+    const { article } = cancelCard(run({ kind: "dev", status: "queued" }), () =>
+      Promise.reject(new ApiRequestError(409, { error: "only a queued run can be canceled; the run is running" })),
+    );
+    await user.click(within(article).getByRole("button", { name: "Cancel run" }));
+    await user.click(within(article).getByRole("button", { name: "Confirm" }));
+    expect(await within(article).findByRole("alert")).toHaveTextContent(
+      "Could not cancel the run: only a queued run can be canceled; the run is running",
+    );
+    expect(within(article).getByText("queued")).toBeInTheDocument();
+    expect(within(article).getByRole("button", { name: "Cancel run" })).toHaveFocus();
   });
 });
 
@@ -772,6 +977,46 @@ describe("agent status card", () => {
     );
     expect(card()).toHaveTextContent(/Queued\. Waiting for the check run of release 1a2b3c4\.$/);
     expect(within(card()).getByRole("link", { name: "Open the watch of the check run" })).toHaveAttribute("href", "/watches/w0");
+  });
+
+  // max_open_prs: the Messages tab of a watch says why its queued dev run waits, as the run card does.
+  describe("at the limit of the open PRs", () => {
+    const report = { claimStop: null, usageLimit: null, repo: null, contract: null, slots: null, host: null, code: null, openPrs: { count: 2, limit: 2 }, reportedAt: minutesAgo(0) };
+    const held = { runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: new Date(Date.now() + 60_000).toISOString() };
+    const statusWith = async (r: Run, runners: RunnerState[]) => {
+      const client = fakeClient({ runners: async () => runners });
+      render(
+        <ClientProvider client={client}>
+          <RunnersProvider>
+            <AgentWorking run={r} />
+          </RunnersProvider>
+        </ClientProvider>,
+      );
+      await waitFor(() => expect(client.runners.list).toHaveBeenCalled());
+    };
+
+    it("says why a queued dev run waits", async () => {
+      await statusWith(run({ kind: "dev", issue: "WT-12" }), [runnerState("WT", { report, lease: held })]);
+      await waitFor(() =>
+        expect(card()).toHaveTextContent(
+          "Queued. Waiting for an open PR to merge or close: 2 open PRs, the limit is 2. A dev run that runs or is interrupted and has no PR yet counts as an open PR.",
+        ),
+      );
+      expect(card()).not.toHaveTextContent("No runner has claimed");
+    });
+
+    it("says that no runner has claimed the run when no runner holds the lease, or for a forced run", async () => {
+      const cases: [Run, RunnerState[]][] = [
+        [run({ kind: "dev", issue: "WT-12" }), [runnerState("WT", { report, lease: { ...held, expiresAt: minutesAgo(1) } })]],
+        [run({ kind: "dev", issue: "WT-12", forcedAt: minutesAgo(1) }), [runnerState("WT", { report, lease: held })]],
+      ];
+      for (const [r, runners] of cases) {
+        await statusWith(r, runners);
+        expect(card()).toHaveTextContent("Queued. No runner has claimed the run yet.");
+        expect(card()).not.toHaveTextContent("Waiting for an open PR");
+        cleanup();
+      }
+    });
   });
 
   it("says that the runner resumes an interrupted run", () => {

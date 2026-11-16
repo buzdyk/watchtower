@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as index from "./index.ts";
-import { DEFAULT_TEAM_SETTINGS, missingHoldPaths, REQUIRED_HOLD_PATHS, SettingsVersion, StoredTeamSettings, TeamSettings, WriteSettingsVersion } from "./settings.ts";
+import { globRegex } from "./merge.ts";
+import { DEFAULT_TEAM_SETTINGS, MODEL_KINDS, missingHoldPaths, REQUIRED_HOLD_PATHS, SettingsVersion, StoredTeamSettings, TeamSettings, WriteSettingsVersion } from "./settings.ts";
 
 describe("settings.ts", () => {
   // ADR 0036 names this file as the source of DEFAULT_TEAM_SETTINGS.
@@ -23,6 +24,19 @@ describe("settings.ts", () => {
     expect(Object.keys(StoredTeamSettings.shape)).toEqual(Object.keys(TeamSettings.shape));
     expect(WriteSettingsVersion.safeParse({ base: null, note: "", settings: missing }).success).toBe(false);
     expect(WriteSettingsVersion.safeParse({ base: null, note: "", settings: { ...DEFAULT_TEAM_SETTINGS, extra: 1 } }).success).toBe(false);
+  });
+
+  // max_open_prs: a version from before the key reads with the limit 4. Null is no limit.
+  it("reads a version with no maxOpenPrs key with 4, and a write takes null or a whole number of 1 or more", () => {
+    const { maxOpenPrs: _m, ...old } = DEFAULT_TEAM_SETTINGS;
+    expect(DEFAULT_TEAM_SETTINGS.maxOpenPrs).toBe(4);
+    expect(StoredTeamSettings.parse(old).maxOpenPrs).toBe(4);
+    expect(StoredTeamSettings.parse({ ...old, maxOpenPrs: null }).maxOpenPrs).toBeNull();
+    const write = (settings: unknown) => WriteSettingsVersion.safeParse({ base: null, note: "", settings }).success;
+    expect(write({ ...DEFAULT_TEAM_SETTINGS, maxOpenPrs: null })).toBe(true);
+    expect(write({ ...DEFAULT_TEAM_SETTINGS, maxOpenPrs: 1 })).toBe(true);
+    expect(write(old)).toBe(false);
+    for (const bad of [0, -1, 1.5, "2"]) expect(write({ ...DEFAULT_TEAM_SETTINGS, maxOpenPrs: bad })).toBe(false);
   });
 
   it("reads a version with no threshold key with 0.8, and a write needs each threshold from 0 to 1", () => {
@@ -68,6 +82,29 @@ describe("settings.ts", () => {
     }
   });
 
+  it("reads a version with no testPaths key with the default list, and a write needs a list of hold globs (WT-916)", () => {
+    const { testPaths: _t, ...old } = DEFAULT_TEAM_SETTINGS;
+    expect(DEFAULT_TEAM_SETTINGS.testPaths).toEqual(["**/test/**", "**/tests/**", "**/__tests__/**", "**/spec/**", "**/*.test.*", "**/*.spec.*", "**/*_test.*", "**/test_*.*"]);
+    expect(StoredTeamSettings.parse(old).testPaths).toEqual(DEFAULT_TEAM_SETTINGS.testPaths);
+    expect(StoredTeamSettings.parse(old).testPaths).not.toBe(DEFAULT_TEAM_SETTINGS.testPaths);
+    expect(StoredTeamSettings.parse({ ...old, testPaths: ["e2e/**"] }).testPaths).toEqual(["e2e/**"]);
+    const write = (settings: unknown) => WriteSettingsVersion.safeParse({ base: null, note: "", settings }).success;
+    expect(write({ ...DEFAULT_TEAM_SETTINGS, testPaths: [] })).toBe(true);
+    expect(write(old)).toBe(false);
+    for (const bad of [["/test/**"], ["{a,b}.test.ts"], "**/test/**", null]) {
+      expect(write({ ...DEFAULT_TEAM_SETTINGS, testPaths: bad }), JSON.stringify(bad)).toBe(false);
+    }
+  });
+
+  it("the default testPaths match the test files and not the code files, with globRegex as the pick matches them", () => {
+    const regexes = DEFAULT_TEAM_SETTINGS.testPaths.map(globRegex);
+    const test = (path: string) => regexes.some((re) => re.test(path));
+    for (const path of ["test/ci.sh", "packages/runner/test/x.ts", "src/a.test.ts", "tests/b.py", "pkg/c_test.go", "test_d.py"]) {
+      expect(test(path), path).toBe(true);
+    }
+    for (const path of ["src/testing/harness.ts", "packages/runner/src/handoff-shape.ts"]) expect(test(path), path).toBe(false);
+  });
+
   it("reads a version with no skimMaxLines key with 50, and a write needs a whole number of 0 or more", () => {
     const { skimMaxLines: _m, ...old } = DEFAULT_TEAM_SETTINGS;
     expect(DEFAULT_TEAM_SETTINGS.skimMaxLines).toBe(50);
@@ -80,6 +117,88 @@ describe("settings.ts", () => {
     for (const bad of [-1, 12.5, 2_147_483_648, "50", null]) {
       expect(write({ ...DEFAULT_TEAM_SETTINGS, skimMaxLines: bad }), String(bad)).toBe(false);
     }
+  });
+
+  it("reads a version with no maxHandoffRounds key with 2, and a write needs a whole number of 0 or more", () => {
+    const { maxHandoffRounds: _r, ...old } = DEFAULT_TEAM_SETTINGS;
+    expect(DEFAULT_TEAM_SETTINGS.maxHandoffRounds).toBe(2);
+    expect(StoredTeamSettings.parse(old).maxHandoffRounds).toBe(2);
+    expect(StoredTeamSettings.parse({ ...old, maxHandoffRounds: 5 }).maxHandoffRounds).toBe(5);
+    const write = (settings: unknown) => WriteSettingsVersion.safeParse({ base: null, note: "", settings }).success;
+    expect(write({ ...DEFAULT_TEAM_SETTINGS, maxHandoffRounds: 0 })).toBe(true);
+    expect(write(old)).toBe(false);
+    for (const bad of [-1, 1.5, 2_147_483_648, "2", null]) {
+      expect(write({ ...DEFAULT_TEAM_SETTINGS, maxHandoffRounds: bad }), String(bad)).toBe(false);
+    }
+  });
+
+  it("reads a version with no runModels key with {}, and a write needs a known kind, a model or null, and an Effort or null", () => {
+    const { runModels: _r, ...old } = DEFAULT_TEAM_SETTINGS;
+    expect(DEFAULT_TEAM_SETTINGS.runModels).toEqual({});
+    expect(StoredTeamSettings.parse(old).runModels).toEqual({});
+    expect(StoredTeamSettings.parse(old).runModels).not.toBe(DEFAULT_TEAM_SETTINGS.runModels);
+    const stored = { dev: { model: "claude-opus-5-5", effort: "high" } };
+    expect(StoredTeamSettings.parse({ ...old, runModels: stored }).runModels).toEqual(stored);
+    const write = (settings: unknown) => WriteSettingsVersion.safeParse({ base: null, note: "", settings }).success;
+    expect(write(old)).toBe(false);
+    expect(write({ ...DEFAULT_TEAM_SETTINGS, runModels: {} })).toBe(true);
+    expect(write({ ...DEFAULT_TEAM_SETTINGS, runModels: stored })).toBe(true);
+    expect(write({ ...DEFAULT_TEAM_SETTINGS, runModels: { scoping: { model: null, effort: "max" }, chat: { model: "claude-haiku-5-5", effort: null } } })).toBe(true);
+    for (const effort of ["low", "medium", "high", "xhigh", "max"]) {
+      expect(write({ ...DEFAULT_TEAM_SETTINGS, runModels: { dev: { model: null, effort } } }), effort).toBe(true);
+    }
+    for (const bad of [
+      { dev: { model: null, effort: "huge" } },
+      { dev: { model: null, effort: 3 } },
+      { dev: { model: "", effort: null } },
+      { dev: { model: "claude-opus-5-5" } },
+      { dev: { model: null, effort: null, extra: 1 } },
+      { nope: { model: null, effort: "low" } },
+      { dev: null },
+      [],
+      null,
+    ]) {
+      expect(write({ ...DEFAULT_TEAM_SETTINGS, runModels: bad }), JSON.stringify(bad)).toBe(false);
+    }
+  });
+
+  // WT-954: the model kinds are the kinds whose turns read run_models. The supervisor does not read run_models, and
+  // the runner does not start a review run.
+  it("a write refuses an entry of ops or review, and the index exports MODEL_KINDS", () => {
+    expect(MODEL_KINDS).toEqual(["scoping", "dev", "handoff", "merge", "answer", "chat", "check"]);
+    expect(index.MODEL_KINDS).toBe(MODEL_KINDS);
+    const write = (settings: unknown) => WriteSettingsVersion.safeParse({ base: null, note: "", settings });
+    for (const kind of ["ops", "review"]) {
+      const res = write({ ...DEFAULT_TEAM_SETTINGS, runModels: { [kind]: { model: "claude-haiku-5-5", effort: null } } });
+      expect(res.success, kind).toBe(false);
+      expect(res.error!.issues.map((i) => i.path.join("."))).toEqual(["settings.runModels"]);
+    }
+    for (const kind of MODEL_KINDS) {
+      expect(write({ ...DEFAULT_TEAM_SETTINGS, runModels: { [kind]: { model: "claude-haiku-5-5", effort: null } } }).success, kind).toBe(true);
+    }
+  });
+
+  // WT-954: an entry with no model and no effort is the same as no entry, so a write refuses it. A write trims the model.
+  it("a write refuses an entry with two nulls or a blank model, and trims the model", () => {
+    const write = (runModels: unknown) => WriteSettingsVersion.safeParse({ base: null, note: "", settings: { ...DEFAULT_TEAM_SETTINGS, runModels } });
+    expect(write({ dev: { model: null, effort: null } }).error!.issues.map((i) => i.path.join("."))).toEqual(["settings.runModels.dev"]);
+    expect(write({ dev: { model: "   ", effort: "low" } }).error!.issues.map((i) => i.path.join("."))).toEqual(["settings.runModels.dev.model"]);
+    expect(write({ dev: { model: " m ", effort: null } }).data!.settings.runModels).toEqual({ dev: { model: "m", effort: null } });
+  });
+
+  // ADR 0036, Read: a read drops a key that the schema does not name. In runModels, the read drops the entry of a kind
+  // that is not a model kind, and an entry that a write refuses, so an old version still reads.
+  it("a read drops a stored entry of an unknown kind, of ops, or with two nulls, and keeps the other entries", () => {
+    const dev = { model: "y", effort: null };
+    expect(StoredTeamSettings.parse({ runModels: { gone: { model: "x", effort: null }, dev } }).runModels).toEqual({ dev });
+    expect(
+      StoredTeamSettings.parse({
+        runModels: { ops: { model: "x", effort: null }, chat: { model: null, effort: null }, check: { model: "", effort: "low" }, merge: "x", dev },
+      }).runModels,
+    ).toEqual({ dev });
+    const version = { id: "v", team: "WT", number: 1, note: "", createdAt: "2026-11-14T00:00:00.000Z" };
+    expect(SettingsVersion.parse({ ...version, settings: { runModels: { review: { model: "x", effort: null }, dev } } }).settings.runModels).toEqual({ dev });
+    expect(StoredTeamSettings.safeParse({ runModels: null }).success).toBe(false);
   });
 
   it("REQUIRED_HOLD_PATHS is the default merge_hold_paths, and the index exports it", () => {

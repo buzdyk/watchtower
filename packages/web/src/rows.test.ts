@@ -166,11 +166,11 @@ describe("cards and the page", () => {
     expect(dark).not.toMatch(/--shadow:/);
   });
 
-  it("keeps a card only for the start form, the message form, the unsent notice and the suggestions group", () => {
+  it("keeps a card only for a bundle, the start form, the message form, the unsent notice and the suggestions group", () => {
     const cards = sources(resolve(import.meta.dirname))
       .flatMap((file) => cardClasses(readFileSync(file, "utf8")))
       .toSorted();
-    expect(cards).toEqual(["message-form", "message-unsent", "run-form", "suggestions"]);
+    expect(cards).toEqual(["bundle-card", "message-form", "message-unsent", "run-form", "suggestions"]);
   });
 
   it("caps prose at 75 characters, and lets the lists use the full width of the content area", () => {
@@ -179,5 +179,54 @@ describe("cards and the page", () => {
       expect(valueOf(selector, "max-width"), selector).toBe("75ch");
     }
     expect(valueOf(".content", "max-width")).toBeUndefined();
+  });
+});
+
+describe("sticky save bars", () => {
+  it("scrolls a field that gets the focus above each save bar that sticks to the bottom of the screen", () => {
+    const bars = [
+      ...new Set(
+        rules
+          .filter((r) => /(?:^|[^-])position:\s*sticky\s*(?:;|$)/.test(r.body) && /(?:^|[^-])bottom:\s*0\s*(?:;|$)/.test(r.body))
+          .flatMap((r) => r.selectors),
+      ),
+    ];
+    expect(bars.length).toBeGreaterThan(0);
+    for (const bar of bars) expect(valueOf(`html:has(${bar})`, "scroll-padding-bottom"), bar).toBeDefined();
+  });
+});
+
+describe("the bundle pages", () => {
+  it("the editor of a bundle has two columns on a wide screen and a sticky save bar", () => {
+    expect(css).toMatch(/\.bundle-save-bar\s*\{[^}]*position:\s*sticky[^}]*bottom:\s*0/);
+    expect(css).toMatch(/@media \(min-width: 900px\)\s*\{\s*\.bundle-editor\s*\{[^}]*grid-template-columns/);
+  });
+
+  it("the editor of a bundle has one column on a narrow screen", () => {
+    // The base rule starts at the start of a line: a rule in a media block has an indent.
+    const base = /^\.bundle-editor\s*\{([^}]*)\}/m.exec(css)?.[1];
+    expect(base).toBeDefined();
+    expect(base).not.toMatch(/grid-template-columns/);
+  });
+
+  it("the title Settings of a page of one bundle has the margin, the size and the weight of the h1 of the list", () => {
+    for (const property of ["margin", "font-size", "font-weight"]) {
+      expect(valueOf(".page .settings-title", property), property).toBeDefined();
+      expect(valueOf(".page .settings-title", property), property).toBe(valueOf(".page h1", property));
+    }
+  });
+
+  it("on a phone the open file of the editor stops below the sticky top bar after a scroll to it", () => {
+    // The top bar is sticky below 768px and is about 62px high: 4.5rem is 72px.
+    expect(css).toMatch(/\.topbar\s*\{[^}]*position:\s*sticky[^}]*top:\s*0/);
+    expect(css).toMatch(/@media \(max-width: 767px\)\s*\{\s*\.bundle-editor-main\s*\{[^}]*scroll-margin-top:\s*4\.5rem/);
+  });
+
+  it("a name of a skill on a bundle card does not wrap at its hyphen", () => {
+    expect(valueOf(".bundle-skill", "white-space")).toBe("nowrap");
+  });
+
+  it("a link that is the primary action has the look of a primary button", () => {
+    expect(css).toMatch(/button\.primary,\s*a\.primary\s*\{/);
   });
 });

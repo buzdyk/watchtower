@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { eq } from "drizzle-orm";
 import {
   HANDOFF_SHAPE_NOT_SET,
   type HandoffOutcome,
@@ -8,6 +9,7 @@ import {
   RUN_IS_STOPPED,
   RUN_TURN_OF_OTHER_RUNNER,
 } from "@watchtower/contract";
+import { runs } from "../src/db/schema.ts";
 import { setup } from "./helpers.ts";
 
 const RUNNER_A = "00000000-0000-4000-8000-00000000000a";
@@ -17,16 +19,16 @@ const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 
 type Client = Awaited<ReturnType<typeof setup>>["client"];
 
-const jev = { model: "jev-latest@1.14.0", pOutput: 0.92, pLight: 0.85, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] };
+const jev = { model: "jev-latest@1.14.0", pOutput: 0.92, pLight: 0.85, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [], codeLines: 40, testLines: 0, maxRounds: 2 };
 const shapes = {
-  shotsFull: { proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev", model: null, pOutput: null, pLight: null, outputThreshold: null, lightThreshold: null, skimMaxLines: null, reviewPaths: null },
+  shotsFull: { proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev", model: null, pOutput: null, pLight: null, outputThreshold: null, lightThreshold: null, skimMaxLines: null, reviewPaths: null, codeLines: null, testLines: null, maxRounds: 2 },
   outputLight: { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", ...jev },
   outputSkim: { proof: "output", proofReason: "jev", review: "skim", reviewReason: "size", ...jev, pLight: 0.5 },
 } satisfies Record<string, HandoffShape>;
 
 // The outcome of each shape: the slice counts only in a full review, a shot-only count only in a shots proof.
-const fullShots: HandoffOutcome = { sliceBlocking: 2, sliceNonBlocking: 4, regrillBlocking: 1, proofDefects: 2, shotOnlyDefects: 1 };
-const lightOutput: HandoffOutcome = { sliceBlocking: null, sliceNonBlocking: null, regrillBlocking: 0, proofDefects: 1, shotOnlyDefects: null };
+const fullShots: HandoffOutcome = { sliceBlocking: 2, sliceNonBlocking: 4, regrillBlocking: 1, proofDefects: 2, shotOnlyDefects: 1, rounds: 2 };
+const lightOutput: HandoffOutcome = { sliceBlocking: null, sliceNonBlocking: null, regrillBlocking: 0, proofDefects: 1, shotOnlyDefects: null, rounds: 0 };
 
 // A new handoff run that runner A claimed, with the shape that the runner picked.
 async function runningHandoff(client: Client, shape: HandoffShape | null = shapes.shotsFull, issue = "WT-1") {
@@ -58,6 +60,21 @@ describe("Run.handoffOutcome (ADR 0031)", () => {
     const run = await runningHandoff(client);
     const noShot = { ...fullShots, shotOnlyDefects: null };
     expect((await client.runs.update(run.id, { handoffOutcome: noShot })).handoffOutcome).toEqual(noShot);
+  });
+
+  // The rounds of the run after its first review (WT-921), for the compare of WT-877. An outcome from before has no
+  // rounds key: the reads give null. A write needs the rounds.
+  it("stores the rounds of the run, reads an outcome with no rounds key with null, and refuses a PATCH with no rounds", async () => {
+    const { call, client, db } = await setup();
+    const run = await runningHandoff(client);
+    const { rounds: _r, ...old } = fullShots;
+    for (const handoffOutcome of [old, { ...fullShots, rounds: null }, { ...fullShots, rounds: -1 }]) {
+      expect((await call("PATCH", `/runs/${run.id}`, { handoffOutcome })).status).toBe(400);
+    }
+    expect((await client.runs.update(run.id, { handoffOutcome: { ...fullShots, rounds: 5 }, runner: RUNNER_A })).handoffOutcome).toMatchObject({ rounds: 5 });
+    await db.update(runs).set({ handoffOutcome: old as HandoffOutcome }).where(eq(runs.id, run.id));
+    expect((await client.runs.get(run.id)).handoffOutcome).toEqual({ ...old, rounds: null });
+    expect((await call("GET", `/runs/${run.id}`)).body.handoffOutcome).toStrictEqual({ ...old, rounds: null });
   });
 
   it("replaces the stored outcome on a second call with 200", async () => {

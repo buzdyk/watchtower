@@ -1,8 +1,9 @@
 import { Hono } from "hono";
-import { and, asc, eq, isNotNull, type SQL, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull, type SQL, sql } from "drizzle-orm";
 import {
   DRAIN_MS,
   EndDrainQuery,
+  HEARTBEAT_GAP_MS,
   LEASE_TTL_MS,
   ReleaseLease,
   type RunnerDrain,
@@ -15,7 +16,7 @@ import {
   type Team,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
-import { runnerReport } from "../db/schema.ts";
+import { runnerLeaseLog, runnerReport } from "../db/schema.ts";
 import { HttpError, readBody, teamOf, validate } from "../http.ts";
 import { activeOpsRun } from "./runs.ts";
 
@@ -51,12 +52,41 @@ function stateOf(team: Team, row: typeof runnerReport.$inferSelect | undefined):
   const claimStop = reason !== null && since !== null && retryAt !== null ? { reason, since, retryAt } : null;
   const { usageLimitSince, usageLimitResetsAt: resetsAt, usageLimitType: limit } = row;
   const usageLimit = usageLimitSince !== null && resetsAt !== null ? { since: usageLimitSince, resetsAt, limit } : null;
-  const { slotsMaxRuns: maxRuns, slotsActive: active, slotsForced: forced } = row;
-  const slots = maxRuns !== null && active !== null && forced !== null ? { maxRuns, active, forced } : null;
+  const { slotsMaxRuns: maxRuns, slotsActive: active, slotsForced: forced, slotsChats: chats } = row;
+  const slots = maxRuns !== null && active !== null && forced !== null ? { maxRuns, active, forced, chats: chats ?? 0 } : null;
   // A code with both columns null reads as null: the code is unknown.
   const code = row.codeCommit !== null || row.codeDigest !== null ? { commit: row.codeCommit, digest: row.codeDigest } : null;
-  const report = { claimStop, usageLimit, repo, contract, slots, host, code, reportedAt } satisfies RunnerReport;
+  const { openPrsCount, openPrsLimit } = row;
+  const openPrs = openPrsCount !== null && openPrsLimit !== null ? { count: openPrsCount, limit: openPrsLimit } : null;
+  const report = { claimStop, usageLimit, repo, contract, slots, host, code, openPrs, reportedAt } satisfies RunnerReport;
   return { team, report, lease, drain, heartbeatAt };
+}
+
+// The lease log row for a take at at: a restart (the runner or pid differs from the last log row by seq, or from the
+// lease of runner_report when the team has no log row), or a take more than HEARTBEAT_GAP_MS after the last heartbeat.
+// Else null. It runs before the upsert, so it reads the heartbeat from before the take.
+async function leaseLogRow(tx: Store, team: Team, { runner, pid }: TakeLease, at: Date) {
+  const last = await first(
+    tx
+      .select({ runner: runnerLeaseLog.runner, pid: runnerLeaseLog.pid })
+      .from(runnerLeaseLog)
+      .where(eq(runnerLeaseLog.team, team))
+      .orderBy(desc(runnerLeaseLog.seq))
+      .limit(1),
+  );
+  const row = await first(
+    tx
+      .select({ heartbeatAt: runnerReport.heartbeatAt, ...leaseColumns })
+      .from(runnerReport)
+      .where(eq(runnerReport.team, team))
+      .limit(1),
+  );
+  const before = last ?? { runner: row?.leaseRunner ?? null, pid: row?.leasePid ?? null };
+  const restart = before.runner !== runner || before.pid !== pid;
+  const heartbeatAt = row?.heartbeatAt ?? null;
+  const gapFrom = heartbeatAt !== null && at.getTime() - Date.parse(heartbeatAt) > HEARTBEAT_GAP_MS ? heartbeatAt : null;
+  if (!restart && gapFrom === null) return null;
+  return { team, at: at.toISOString(), runner, pid, restart, gapFrom };
 }
 
 // The team has a runner report. A row that only the lease made is not a report.
@@ -109,7 +139,7 @@ export function runnerRoutes(db: Api) {
       // 409 with the holder. A report with no runner, from an older runner, has no check.
       .put("/", async (c) => {
         const team = teamOf(c);
-        const { claimStop, usageLimit, repo, contract, slots, host, code, runner } = await readBody(c, ReportRunner);
+        const { claimStop, usageLimit, repo, contract, slots, host, code, runner, openPrs } = await readBody(c, ReportRunner);
         const row = {
           claimStopReason: claimStop?.reason ?? null,
           claimStopSince: claimStop?.since ?? null,
@@ -122,9 +152,12 @@ export function runnerRoutes(db: Api) {
           slotsMaxRuns: slots?.maxRuns ?? null,
           slotsActive: slots?.active ?? null,
           slotsForced: slots?.forced ?? null,
+          slotsChats: slots?.chats ?? null,
           host,
           codeCommit: code?.commit ?? null,
           codeDigest: code?.digest ?? null,
+          openPrsCount: openPrs?.count ?? null,
+          openPrsLimit: openPrs?.limit ?? null,
         };
         // The lease can expire between the upsert and the check of the holder. Then the report runs again.
         for (;;) {
@@ -176,6 +209,8 @@ export function runnerRoutes(db: Api) {
             heartbeatAt: at.toISOString(),
           };
           const { taken, holder } = await db.write(async (tx) => {
+            // The log reads the heartbeat before the upsert, and writes only for a take that holds.
+            const log = await leaseLogRow(tx, team, { runner, pid }, at);
             const taken = await first(
               tx
                 .insert(runnerReport)
@@ -187,7 +222,10 @@ export function runnerRoutes(db: Api) {
                 })
                 .returning(leaseColumns),
             );
-            if (taken) return { taken, holder: undefined };
+            if (taken) {
+              if (log) await tx.insert(runnerLeaseLog).values(log);
+              return { taken, holder: undefined };
+            }
             return {
               taken,
               holder: await first(tx.select(leaseColumns).from(runnerReport).where(eq(runnerReport.team, team)).limit(1)),

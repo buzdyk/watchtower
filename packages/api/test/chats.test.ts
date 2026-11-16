@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import type { Client } from "@watchtower/contract";
+import { CANCELED_BY_USER, type Client, isCanceled } from "@watchtower/contract";
 import { questions, wakeups } from "../src/db/schema.ts";
-import { asHandoff, decisionInput, findingInput, questionInput, reviewInput, setup } from "./helpers.ts";
+import { asHandoff, decisionInput, findingInput, questionInput, reviewInput, setup, startRun } from "./helpers.ts";
 
 // A chat is its own entity, not a watch (ADR 0038). More than one chat can be open (ADR 0019).
 
@@ -105,9 +105,20 @@ describe("GET /chats", () => {
     await client.runs.update(first.run.id, { status: "done" });
     const facts = { titleSource: "prompt", titleRefreshing: false };
     expect(await client.chats.list()).toEqual([
-      { ...second.chat, ...facts, title: "Look into the logs", latestRun: { status: "queued" }, extractions: { filed: 0, total: 0 } },
-      { ...first.chat, ...facts, title: "Write an ADR", latestRun: { status: "done" }, extractions: { filed: 0, total: 1 } },
+      { ...second.chat, ...facts, title: "Look into the logs", latestRun: { status: "queued", stoppedAt: null, error: null }, extractions: { filed: 0, total: 0 } },
+      { ...first.chat, ...facts, title: "Write an ADR", latestRun: { status: "done", stoppedAt: null, error: null }, extractions: { filed: 0, total: 1 } },
     ]);
+  });
+
+  it("gives the stop and the cancel error in latestRun of a chat whose queued run the user canceled", async () => {
+    const { client } = await setup();
+    const { chat, run } = await client.chats.start({ prompt: "Look into the logs" });
+    const canceled = await client.runs.cancel(run.id);
+    const [item] = await client.chats.list();
+    expect(item!.id).toBe(chat.id);
+    expect(item!.latestRun).toEqual({ status: "failed", stoppedAt: canceled.stoppedAt, error: CANCELED_BY_USER });
+    expect(canceled.stoppedAt).not.toBeNull();
+    expect(isCanceled(item!.latestRun!)).toBe(true);
   });
 
   it("lists the closed chats with closed=true, and the open ones by default and with closed=false", async () => {
@@ -366,15 +377,41 @@ describe("a chat starts watches", () => {
   });
 });
 
+describe("POST /runs/claim and the chat runs", () => {
+  it("gives a claim with chat=true the oldest queued chat run of the team, and no other run", async () => {
+    const { call, client } = await setup();
+    const watchRun = await startRun(client, "WT-1");
+    expect(await client.runs.claim({ team: "WT", chat: true })).toBeNull();
+    const first = await client.chats.start({ prompt: "Look" });
+    const second = await client.chats.start({ prompt: "Look again" });
+    expect(await client.runs.claim({ team: "WT", chat: true })).toMatchObject({ id: first.run.id, status: "running" });
+    expect(await client.runs.claim({ team: "WT", chat: true })).toMatchObject({ id: second.run.id });
+    expect(await call("POST", "/runs/claim?team=WT&chat=true")).toEqual({ status: 204, body: null });
+    expect((await client.runs.get(watchRun.id)).status).toBe("queued");
+    expect((await call("POST", "/runs/claim?team=WT&chat=yes")).status).toBe(400);
+  });
+
+  it("gives no chat run to a claim of the runner without chat, also with forced=true", async () => {
+    const { client } = await setup();
+    const { run } = await client.chats.start({ prompt: "Look" });
+    await client.runs.startNow(run.id);
+    expect(await client.runs.claim({ team: "WT", forced: true })).toBeNull();
+    expect(await client.runs.claim({ team: "WT" })).toBeNull();
+    const watchRun = await startRun(client, "WT-1");
+    expect(await client.runs.claim({ team: "WT" })).toMatchObject({ id: watchRun.id });
+    expect((await client.runs.get(run.id)).status).toBe("queued");
+  });
+});
+
 describe("the runner of a team and the chats of the team", () => {
   it("claims the chat runs of the team, lists them by team and lists their wakeups", async () => {
     const { client } = await setup();
     await report(client, "NS");
     const ns = await client.chats.start({ prompt: "Look", team: "NS" });
     const wt = await client.chats.start({ prompt: "Look" });
-    expect(await client.runs.claim({ team: "WT" })).toMatchObject({ id: wt.run.id, chatId: wt.chat.id });
-    expect(await client.runs.claim({ team: "WT" })).toBeNull();
-    expect(await client.runs.claim({ team: "NS" })).toMatchObject({ id: ns.run.id });
+    expect(await client.runs.claim({ team: "WT", chat: true })).toMatchObject({ id: wt.run.id, chatId: wt.chat.id });
+    expect(await client.runs.claim({ team: "WT", chat: true })).toBeNull();
+    expect(await client.runs.claim({ team: "NS", chat: true })).toMatchObject({ id: ns.run.id });
     expect((await client.runs.list({ team: "NS" })).map((r) => r.id)).toEqual([ns.run.id]);
     expect((await client.runs.list({ team: "WT" })).map((r) => r.id)).toEqual([wt.run.id]);
     for (const { chat, run } of [ns, wt]) {

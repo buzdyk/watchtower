@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import {
   type Actor,
+  CANCELED_BY_OVERSEER,
+  CANCELED_BY_USER,
   createClient,
   EXTRACTION_QUESTION,
   FEED_PAGE_MAX,
@@ -197,6 +199,17 @@ describe.each(WRITERS)("the writes of table 2 with $name", ({ headers, actor, vi
     expect((await client.runs.get(run.id)).error).toBe(error);
     const event = (await feed(client)).find((e) => e.id === `run:${run.id}-failed`);
     expect(event).toMatchObject({ actor, via, kind: "run-failed", detail: error });
+  });
+
+  it("POST /runs/:id/cancel: run.error, and the actor, the via and the detail of run-failed", async () => {
+    const { app, client } = await setup();
+    const { run } = await client.watches.create({ issue: "WT-1" });
+    const canceled = await clientWith(app, headers).runs.cancel(run.id);
+    const error = actor === "overseer" ? CANCELED_BY_OVERSEER : CANCELED_BY_USER;
+    expect(canceled).toMatchObject({ status: "failed", error });
+    const event = (await feed(client)).find((e) => e.id === `run:${run.id}-failed`);
+    expect(event).toMatchObject({ actor, via, kind: "run-failed", text: "Scoping run canceled.", detail: error });
+    expect((await feed(client, "user")).some((e) => e.id === `run:${run.id}-failed`)).toBe(actor === "user");
   });
 });
 

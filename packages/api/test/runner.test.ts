@@ -13,7 +13,7 @@ const stopped = {
 };
 
 // A report with no repo, no contract, no slots, no host and no code, as an older runner sends.
-const none = { repo: null, contract: null, slots: null, host: null, code: null };
+const none = { repo: null, contract: null, slots: null, host: null, code: null, openPrs: null };
 
 const paused = {
   claimStop: null,
@@ -83,12 +83,24 @@ describe("runner", () => {
     expect(cleared.report).toEqual({ claimStop: null, usageLimit: null, ...none, reportedAt: expect.any(String) });
   });
 
+  it("stores the open PRs and the limit, and gives null for a report with none", async () => {
+    const { client, call } = await setup();
+    const openPrs = { count: 3, limit: 2 };
+    expect((await client.runner.report({ claimStop: null, usageLimit: null, openPrs }, { team: "WT" })).report).toMatchObject({ openPrs });
+    expect((await client.runner.get({ team: "WT" })).report?.openPrs).toEqual(openPrs);
+    expect((await client.runner.report({ claimStop: null, usageLimit: null }, { team: "WT" })).report?.openPrs).toBeNull();
+    expect((await call("PUT", "/runner?team=WT", { claimStop: null, usageLimit: null, openPrs: { count: 1, limit: 0 } })).status).toBe(400);
+  });
+
   it("stores the turns of the runner, and gives null slots for a report with none (WT-817)", async () => {
     const { call, client } = await setup();
-    const slots = { maxRuns: 5, active: 6, forced: 1 };
+    const slots = { maxRuns: 5, active: 6, forced: 1, chats: 2 };
     const state = await client.runner.report({ claimStop: null, usageLimit: null, slots }, { team: "WT" });
     expect(state.report).toMatchObject({ slots });
     expect((await client.runner.get({ team: "WT" })).report?.slots).toEqual(slots);
+    // A runner from before the chat turns sends no chats (WT-929): 0.
+    await call("PUT", "/runner?team=WT", { claimStop: null, usageLimit: null, slots: { maxRuns: 5, active: 4, forced: 0 } });
+    expect((await client.runner.get({ team: "WT" })).report?.slots).toEqual({ maxRuns: 5, active: 4, forced: 0, chats: 0 });
     expect((await client.runner.report({ claimStop: null, usageLimit: null }, { team: "WT" })).report?.slots).toBeNull();
     expect((await call("PUT", "/runner?team=WT", { claimStop: null, usageLimit: null, slots: { maxRuns: 5, active: -1, forced: 0 } })).status).toBe(400);
   });
@@ -410,7 +422,7 @@ describe("the runner of each team", () => {
   it("stores the repo and the contract of the report, and null when the report has none", async () => {
     const { client } = await setup();
     const sent = await client.runner.report({ ...stopped, repo, contract }, { team: "NS" });
-    expect(sent).toEqual({ team: "NS", report: { ...stopped, repo, contract, slots: null, host: null, code: null, reportedAt: expect.any(String) }, lease: null, drain: null, heartbeatAt: null });
+    expect(sent).toEqual({ team: "NS", report: { ...stopped, repo, contract, slots: null, host: null, code: null, openPrs: null, reportedAt: expect.any(String) }, lease: null, drain: null, heartbeatAt: null });
     expect(await client.runner.get({ team: "NS" })).toEqual(sent);
     expect((await client.runner.report(stopped, { team: "NS" })).report).toEqual({ ...stopped, ...none, reportedAt: expect.any(String) });
   });

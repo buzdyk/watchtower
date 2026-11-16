@@ -30,7 +30,7 @@ describe("layout", () => {
     expect(minor.join("")).not.toMatch(/opacity|(^|[^-])color:/m);
     const v = view(fakeClient());
     const side = v.getByRole("navigation", { name: "Main" });
-    for (const name of ["Ops", "Settings"]) {
+    for (const name of ["Ops", "Metrics", "Settings"]) {
       expect(within(side).getByRole("link", { name }).closest(".nav-minor")).not.toBeNull();
     }
   });
@@ -140,6 +140,7 @@ describe("layout", () => {
       "Handoff",
       "Chats",
       "Ops",
+      "Metrics",
       "Settings",
     ]);
     expect(within(side).getByText("Inbox").closest("a")).toBeNull();

@@ -138,12 +138,21 @@ describe("the search session", () => {
     expect(options.strictMcpConfig).toBe(true);
     expect(options.persistSession).toBe(false);
     expect(Object.keys(options.mcpServers!)).toEqual(["search"]);
-    expect(options.env).toEqual({ PATH: "/bin", HOME: "/home/greg", WATCHTOWER_RUN: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" });
+    expect(options.env).toEqual({ PATH: "/bin", HOME: "/home/greg", WATCHTOWER_RUN: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1", VITEST_MAX_WORKERS: "2" });
     expect(options.systemPrompt).toEqual(expect.any(String));
     // A new dir under the temp root, not in the repo, removed at the end.
     expect(relative(tempRoot, options.cwd!)).toMatch(/^watchtower-search-/);
     expect(relative(process.cwd(), options.cwd!).startsWith("..")).toBe(true);
     expect(existsSync(options.cwd!)).toBe(false);
+    // A run with no model and no effort: the session gets the SDK defaults.
+    expect("model" in options).toBe(false);
+    expect("effort" in options).toBe(false);
+  });
+
+  it("gets the model and the effort of the run (run_models)", async () => {
+    const { search, sessions } = harness(goodAgent, {}, { [DOCS]: html(DOCS_HTML) });
+    await search.ask({ ...RUN1, model: "claude-haiku-5-5", effort: "low" }, QUESTION);
+    expect(sessions[0]!).toMatchObject({ model: "claude-haiku-5-5", effort: "low" });
   });
 
   it("denies WebFetch, each other built-in tool and each tool of another server", async () => {

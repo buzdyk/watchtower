@@ -216,8 +216,8 @@ function ChatView({ chatId }: { chatId: string }) {
             onSent={sent}
           />
         )}
-        {/* Stop and Start now of the latest chat run, as icon buttons in the row of the agent status. After a stop, Close
-            gets the focus. */}
+        {/* Stop or Cancel, and Start now, of the latest chat run, as icon buttons in the row of the agent status. After a
+            stop or a cancel, Close gets the focus. */}
         {state.data && (
           <AgentWorking run={state.data.chat.runs.at(-1)} withWaiting>
             {latest && <StopRun key={latest.id} run={latest} onStopped={runStopped} errorLine={`${id}-close`} timeLine="page-title" inline />}

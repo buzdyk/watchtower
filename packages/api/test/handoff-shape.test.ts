@@ -36,6 +36,9 @@ const jevShape: HandoffShape = {
   lightThreshold: 0.85,
   skimMaxLines: 120,
   reviewPaths: [],
+  maxRounds: 3,
+  codeLines: 40,
+  testLines: 120,
 };
 
 const safeShape: HandoffShape = {
@@ -50,6 +53,9 @@ const safeShape: HandoffShape = {
   lightThreshold: null,
   skimMaxLines: null,
   reviewPaths: null,
+  maxRounds: 0,
+  codeLines: null,
+  testLines: null,
 };
 
 describe("Run.handoffShape", () => {
@@ -115,6 +121,33 @@ describe("Run.handoffShape", () => {
       expect((await client.runs.get(run.id)).handoffShape).toEqual({ ...old, reviewPaths: null });
       expect((await call("GET", `/runs/${run.id}`)).body.handoffShape).toStrictEqual({ ...old, reviewPaths: null });
     }
+  });
+
+  // A shape from before WT-921 has no maxRounds key. A shape with a cap keeps it, also a cap of 0.
+  it("reads a stored shape with no maxRounds key with null, and a stored cap as it is", async () => {
+    const { maxRounds: _r, ...oldJev } = jevShape;
+    const { maxRounds: _sr, ...oldSafe } = safeShape;
+    for (const [stored, read] of [
+      [oldJev, { ...oldJev, maxRounds: null }],
+      [oldSafe, { ...oldSafe, maxRounds: null }],
+      [safeShape, safeShape],
+    ] as const) {
+      const { call, client, db } = await setup();
+      const run = await runningHandoff(client);
+      await db.update(runs).set({ handoffShape: stored as HandoffShape }).where(eq(runs.id, run.id));
+      expect((await client.runs.get(run.id)).handoffShape).toEqual(read);
+      expect((await call("GET", `/runs/${run.id}`)).body.handoffShape).toStrictEqual(read);
+    }
+  });
+
+  it("a PATCH with a shape with no round cap gets 400", async () => {
+    const { call, client } = await setup();
+    const run = await runningHandoff(client);
+    const { maxRounds: _r, ...noCap } = jevShape;
+    for (const handoffShape of [noCap, { ...jevShape, maxRounds: null }, { ...jevShape, maxRounds: -1 }]) {
+      expect((await call("PATCH", `/runs/${run.id}`, { handoffShape })).status).toBe(400);
+    }
+    expect((await client.runs.get(run.id)).handoffShape).toBeNull();
   });
 
   it("a PATCH sets a shape with the reason review-path and its review paths", async () => {

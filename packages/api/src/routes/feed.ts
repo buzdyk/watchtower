@@ -2,6 +2,8 @@ import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { Hono } from "hono";
 import {
   type Actor,
+  CANCELED_BY_OVERSEER,
+  CANCELED_BY_USER,
   type FeedEvent,
   type FeedEventKind,
   type FeedPage,
@@ -48,7 +50,7 @@ const answer = (q: string) =>
   `NULLIF(concat_ws(': ', (SELECT o->>'label' FROM jsonb_array_elements(${q}.options) o WHERE o->>'key' = ${q}.answer_option_key LIMIT 1), NULLIF(${q}.answer_text, '')), '')`;
 
 // The wakeups that start a turn of their run.
-const TURN_REASONS = (
+export const TURN_REASONS = (
   ["question-answered", "review-answered", "review-disputed", "chat-reply", "runner-restarted", "usage-limit", "drained"] satisfies WakeupReason[]
 )
   .map((reason) => `'${reason}'`)
@@ -63,7 +65,7 @@ const UNION = `
 -- when the runner gave a wakeup of a turn to the agent, and that wakeup came after the claim and before the end.
 -- A chat turn that ends in its status before the turn sets status_at back to the end before the turn. Thus its wakeup
 -- is not before the end, and the event stays at that end. A run that has stopped_at stopped, and its actor is
--- stopped_by: the user or the overseer (POST /runs/:id/stop), or Watch Tower when the issue of the watch left its
+-- stopped_by: the user or the overseer (POST /runs/:id/stop or POST /runs/:id/cancel), or Watch Tower when the issue of the watch left its
 -- team (endWatchesOf). A stop from before stopped_by has the actor user.
 SELECT 'run:' || r.id || '-' || r.status AS id, 1 AS r, r.status_at AS at,
   CASE WHEN r.stopped_at IS NOT NULL THEN coalesce(r.stopped_by, 'user') ELSE 'agent' END AS actor,
@@ -274,6 +276,9 @@ function textOf(row: FeedRow, first: { kind: RunKind | null; opsAction: OpsActio
     case "run-done":
       return `${capital(kind)} run done${took}.`;
     case "run-failed":
+      // A run that the user or the overseer canceled while it was queued (POST /runs/:id/cancel): its actor is the
+      // writer of the cancel, and it has no claim, so no duration.
+      if (row.actor !== "agent" && (row.detail === CANCELED_BY_USER || row.detail === CANCELED_BY_OVERSEER)) return `${capital(kind)} run canceled.`;
       return `${capital(kind)} run failed${took}.`;
     case "watch-started":
       if (first?.kind === "ops" && first.opsAction) return `Started the ops action ${first.opsAction}.`;

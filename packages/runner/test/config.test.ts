@@ -2,6 +2,7 @@ import { ApiRequestError, DEFAULT_TEAM_SETTINGS, mergeVerdict, NO_SETTINGS_VERSI
 import { describe, expect, it, vi } from "vitest";
 import { createTeamSettings, fixedSettings, maxRunsFlag } from "../src/config.ts";
 import { teamHandoffShape } from "../src/handoff-shape.ts";
+import { handoffPrompt } from "../src/prompts.ts";
 import { deferred, settingsVersion as version } from "./fakes.ts";
 
 // The fake api of the settings: each read gives the next answer, and the last answer after that.
@@ -27,7 +28,7 @@ function holder(api: ReturnType<typeof fakeApi>, maxRuns?: number) {
 
 describe("the settings of the team", () => {
   it("at the start, uses the version of the team and gives each setting with store vN as its source", async () => {
-    const { settings } = holder(fakeApi(version(3, { mergeMain: "always", autoMerge: "rules", mergeHoldPaths: ["docs/**", "Makefile"], fullReviewPaths: ["src/gate.ts"], outputProofThreshold: 0.7, skimMaxLines: 120, releaseTestPr: 123, maxRuns: 3 })));
+    const { settings } = holder(fakeApi(version(3, { mergeMain: "always", autoMerge: "rules", mergeHoldPaths: ["docs/**", "Makefile"], fullReviewPaths: ["src/gate.ts"], outputProofThreshold: 0.7, skimMaxLines: 120, releaseTestPr: 123, maxRuns: 3, runModels: { chat: { model: null, effort: "low" }, dev: { model: "claude-opus-5-5", effort: "high" } } })));
     expect(await settings.start()).toEqual([
       "merge_main: always (store v3)",
       "handoff_after_dev: auto (store v3)",
@@ -35,10 +36,14 @@ describe("the settings of the team", () => {
       "auto_merge: rules (store v3)",
       "merge_hold_paths: docs/**, Makefile (store v3)",
       "full_review_paths: src/gate.ts (store v3)",
+      "test_paths: **/test/**, **/tests/**, **/__tests__/**, **/spec/**, **/*.test.*, **/*.spec.*, **/*_test.*, **/test_*.* (store v3)",
       "output_proof_threshold: 0.7 (store v3)",
       "light_review_threshold: 0.8 (store v3)",
       "skim_max_lines: 120 (store v3)",
+      "max_handoff_rounds: 2 (store v3)",
+      "run_models: dev claude-opus-5-5/high, chat default/low (store v3)",
       "release_test_pr: #123 (store v3)",
+      "max_open_prs: 4 (store v3)",
       "max_runs: 3 (store v3)",
     ]);
     expect(settings.current()).toMatchObject({ mergeMain: "always", autoMerge: "rules", releaseTestPr: 123, maxRuns: 3 });
@@ -53,10 +58,14 @@ describe("the settings of the team", () => {
       "auto_merge: never (default: no settings version)",
       `merge_hold_paths: ${DEFAULT_TEAM_SETTINGS.mergeHoldPaths.join(", ")} (default: no settings version)`,
       `full_review_paths: ${DEFAULT_TEAM_SETTINGS.fullReviewPaths.join(", ")} (default: no settings version)`,
+      `test_paths: ${DEFAULT_TEAM_SETTINGS.testPaths.join(", ")} (default: no settings version)`,
       "output_proof_threshold: 0.8 (default: no settings version)",
       "light_review_threshold: 0.8 (default: no settings version)",
       "skim_max_lines: 50 (default: no settings version)",
+      "max_handoff_rounds: 2 (default: no settings version)",
+      "run_models: none (default: no settings version)",
       "release_test_pr: none (default: no settings version)",
+      "max_open_prs: 4 (default: no settings version)",
       "max_runs: 5 (default: no settings version)",
     ]);
     expect(settings.current()).toEqual(DEFAULT_TEAM_SETTINGS);
@@ -71,6 +80,20 @@ describe("the settings of the team", () => {
   it("at the start, throws on a 404 that is not the 404 of no settings version, for example of an api with no settings route", async () => {
     const err = new ApiRequestError(404, { error: "not found" });
     await expect(holder(fakeApi(err)).settings.start()).rejects.toBe(err);
+  });
+
+  it("versionId gives the id of the version that the values come from: null for the defaults, the new id after a read, and the last id after a failed read", async () => {
+    const { settings } = holder(fakeApi(notFound(), version(1), version(2, { runModels: { dev: { model: null, effort: "max" } } }), new Error("down")));
+    await settings.start();
+    expect(settings.versionId()).toBeNull();
+    await settings.refresh();
+    expect(settings.versionId()).toBe(version(1).id);
+    await settings.refresh();
+    expect(settings.versionId()).toBe(version(2).id);
+    expect(settings.current().runModels).toEqual({ dev: { model: null, effort: "max" } });
+    await settings.refresh();
+    expect(settings.versionId()).toBe(version(2).id);
+    expect(fixedSettings().versionId()).toBeNull();
   });
 
   it("on a read again, keeps the values of the version and logs a failed read for the 404 of no settings version", async () => {
@@ -96,11 +119,36 @@ describe("the settings of the team", () => {
     expect(lines).toEqual(["settings: the read failed, so the runner keeps the values of store v2: not found"]);
   });
 
-  it("says none for an empty merge_hold_paths and an empty full_review_paths", async () => {
-    const { settings } = holder(fakeApi(version(1, { mergeHoldPaths: [], fullReviewPaths: [] })));
+  it("says none for an empty merge_hold_paths, an empty full_review_paths and an empty test_paths", async () => {
+    const { settings } = holder(fakeApi(version(1, { mergeHoldPaths: [], fullReviewPaths: [], testPaths: [] })));
     const lines = await settings.start();
     expect(lines).toContain("merge_hold_paths: none (store v1)");
     expect(lines).toContain("full_review_paths: none (store v1)");
+    expect(lines).toContain("test_paths: none (store v1)");
+  });
+
+  it("gives the test_paths of a new version to the next pick of a handoff shape: the count of the code lines and the size rule", async () => {
+    const api = fakeApi(version(1, {}), version(2, { testPaths: ["e2e/**"] }), version(3, { testPaths: ["docs/**"] }));
+    const { settings, lines } = holder(api);
+    await settings.start();
+    const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev@1", pOutput: 0.9, pLight: 0.5 })) };
+    const lineCounts = async () => ({
+      files: [
+        { path: "src/a.ts", added: 30, removed: 10 },
+        { path: "e2e/a.spec.ts", added: 120, removed: 0 },
+      ],
+      paths: ["src/a.ts", "e2e/a.spec.ts"],
+    });
+    const pick = teamHandoffShape({ jev, settings: settings.current, lineCounts, log: () => {} });
+    const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", title: "t", description: "d" };
+    // The default **/*.spec.* matches e2e/a.spec.ts.
+    expect(await pick("run1", input)).toMatchObject({ review: "skim", reviewReason: "size", codeLines: 40, testLines: 120 });
+    await settings.refresh();
+    expect(lines).toEqual(["settings: test_paths: e2e/** (store v2)"]);
+    expect(await pick("run2", input)).toMatchObject({ review: "skim", reviewReason: "size", codeLines: 40, testLines: 120 });
+    // No glob matches e2e/a.spec.ts: its lines count as code, over the limit of the size rule.
+    await settings.refresh();
+    expect(await pick("run3", input)).toMatchObject({ review: "full", reviewReason: "jev-unsure", codeLines: 160, testLines: 0 });
   });
 
   it("gives the full_review_paths of a new version to the next pick of a handoff shape, and logs it", async () => {
@@ -174,10 +222,35 @@ describe("the settings of the team", () => {
     const lineCounts = async () => ({ files: [{ path: "a.ts", added: 70, removed: 10 }], paths: ["a.ts"] });
     const pick = teamHandoffShape({ jev, settings: settings.current, lineCounts, log: () => {} });
     const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", title: "t", description: "d" };
-    expect(await pick("run1", input)).toMatchObject({ review: "full", reviewReason: "jev-unsure", skimMaxLines: 50, reviewPaths: [] });
+    expect(await pick("run1", input)).toMatchObject({ review: "full", reviewReason: "jev-unsure", skimMaxLines: 50, reviewPaths: [], codeLines: 80, testLines: 0 });
     await settings.refresh();
     expect(lines).toEqual(["settings: skim_max_lines: 80 (store v2)"]);
     expect(await pick("run2", input)).toMatchObject({ review: "skim", reviewReason: "size", skimMaxLines: 80 });
+  });
+
+  // WT-921: the shape records the round cap at the pick, and the first message of the run gives it.
+  it("gives the maxHandoffRounds of a new version to the shape and the instructions of the next handoff run", async () => {
+    const api = fakeApi(version(1), version(2, { maxHandoffRounds: 4 }));
+    const { settings, lines } = holder(api);
+    await settings.start();
+    const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev@1", pOutput: 0.9, pLight: 0.9 })) };
+    const lineCounts = async () => ({ files: [{ path: "a.ts", added: 70, removed: 10 }], paths: ["a.ts"] });
+    const pick = teamHandoffShape({ jev, settings: settings.current, lineCounts, log: () => {} });
+    const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", title: "t", description: "d" };
+    const before = await pick("run1", input);
+    expect(before).toMatchObject({ review: "light", maxRounds: 2 });
+    expect(handoffPrompt(42, { ...before, maxRounds: before.maxRounds! })).toContain("This run does at most 2 review rounds after the first review.");
+    await settings.refresh();
+    expect(lines).toEqual(["settings: max_handoff_rounds: 4 (store v2)"]);
+    const after = await pick("run2", input);
+    expect(after).toMatchObject({ review: "light", maxRounds: 4 });
+    const prompt = handoffPrompt(42, { ...after, maxRounds: after.maxRounds! });
+    expect(prompt).toContain("at most 4 review rounds after the first review. Do the steps below in order.");
+    expect(prompt).toContain("This run does at most 4 review rounds after the first review.");
+    expect(prompt).not.toMatch(/\b2 (review )?rounds\b/);
+    // The user override and the safe shape record the cap too.
+    expect(await pick("run3", { ...input, fullHandoff: true })).toMatchObject({ proofReason: "user", maxRounds: 4 });
+    expect(await teamHandoffShape({ jev: undefined, settings: settings.current, log: () => {} })("run4", input)).toMatchObject({ proofReason: "no-jev", maxRounds: 4 });
   });
 
   it("on a read again, logs one line for each changed setting with the new version, and calls the listeners", async () => {

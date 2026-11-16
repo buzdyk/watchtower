@@ -5,6 +5,8 @@ import { alias } from "drizzle-orm/pg-core";
 import { Hono } from "hono";
 import {
   ActivityListQuery,
+  CANCELED_BY_OVERSEER,
+  CANCELED_BY_USER,
   ClaimQuery,
   CreateActivity,
   CreateAgentMessage,
@@ -26,6 +28,7 @@ import {
   RUN_TURN_OF_OTHER_RUNNER,
   STOPPED_BY_OVERSEER,
   STOPPED_BY_USER,
+  StoredHandoffOutcome,
   StoredHandoffShape,
   UpdateRun,
   CreateUsage,
@@ -58,6 +61,7 @@ import {
   runnerReport,
   runStacks,
   runs,
+  teamSettingsVersions,
   wakeups,
   watches,
   worktreeName,
@@ -76,6 +80,7 @@ import { addReplyRound } from "./reply-rounds.ts";
 import { clearDrain } from "./runner.ts";
 import { listRunDocuments, putRunDocument } from "./run-documents.ts";
 import { insertUsage, runUsageSums, runUsageTotals, toUsage } from "./usage.ts";
+import { endTurn, startClaimTurn, startTurn } from "./turns.ts";
 import { addWakeup } from "./wakeups.ts";
 import {
   closeIfNoBlocker,
@@ -113,6 +118,26 @@ async function versionRef(store: Reader, id: string | null): Promise<VersionRef>
   );
   return row ?? null;
 }
+
+// The team and the number of the settings version of a run (Run.settingsVersion).
+type SettingsRef = Run["settingsVersion"];
+
+// The team and the number of the settings version with this id, or null for no id.
+async function settingsRef(store: Reader, id: string | null): Promise<SettingsRef> {
+  if (id === null) return null;
+  const row = await first(
+    store
+      .select({ team: teamSettingsVersions.team, number: teamSettingsVersions.number })
+      .from(teamSettingsVersions)
+      .where(eq(teamSettingsVersions.id, id))
+      .limit(1),
+  );
+  return row ?? null;
+}
+
+// The settings version with this id, or undefined.
+const findSettingsVersion = (store: Reader, id: string) =>
+  first(store.select({ id: teamSettingsVersions.id }).from(teamSettingsVersions).where(eq(teamSettingsVersions.id, id)).limit(1));
 
 // The condition of the update of a run on the status before: a change to running needs a run that is not
 // running, and a change to waiting needs a run that is running.
@@ -207,30 +232,32 @@ export type CheckWait = Run["waitsForCheck"];
 const isQueuedCheck = (run: { kind: RunRow["kind"]; status: RunRow["status"] }) => run.kind === "check" && run.status === "queued";
 
 // A run with the rows that toRun reads with it. usage: the sums of its usage rows. toRun gives null when queries is 0.
-export type RunRead = { run: RunRow; stack: StackRow | null; version: VersionRef; usage: UsageTotals | null };
+export type RunRead = { run: RunRow; stack: StackRow | null; version: VersionRef; settings: SettingsRef; usage: UsageTotals | null };
 
 // The run with its last stack report, or with null when the run has no report, with the bundle and the number
-// of its bundle version, and with the totals of its usage rows, or null when it has none.
+// of its bundle version, with the team and the number of its settings version, and with the totals of its usage rows, or null when it has none.
 // Only an ops run has a summary and a follow-up. An old row of another kind can have a summary: the API drops it.
 // Run does not show turnWakeupId and turnRunner: only the change to running and the runner checks read them.
 // Only a queued check run gets the wait, and not when the wait is the run itself: a claim can start the run between
 // the two reads.
 // The shape goes through StoredHandoffShape: a shape from before the thresholds gets its threshold keys. A shape that
-// does not parse gives 500.
+// does not parse gives 500. The outcome goes through StoredHandoffOutcome: an outcome from before WT-921 gets rounds null.
 // Run.chatBefore has only status and error: the two times of StoredChatBefore are for the change of status in the api.
 export function toRun(
-  { run: { turnWakeupId: _wakeup, turnRunner: _runner, stoppedBy: _by, stoppedVia: _via, handoffShape, chatBefore, ...rest }, stack, version, usage }: RunRead,
+  { run: { turnWakeupId: _wakeup, turnRunner: _runner, stoppedBy: _by, stoppedVia: _via, handoffShape, handoffOutcome, chatBefore, ...rest }, stack, version, settings, usage }: RunRead,
   wait: CheckWait,
 ): Run {
   const row = {
     ...rest,
     handoffShape: handoffShape === null ? null : StoredHandoffShape.parse(handoffShape),
+    handoffOutcome: handoffOutcome === null ? null : StoredHandoffOutcome.parse(handoffOutcome),
     chatBefore: chatBefore === null ? null : { status: chatBefore.status, error: chatBefore.error },
   };
   const kind = row.kind === "ops" ? row : { ...row, summary: null, opsFollowUp: null };
   const run = {
     ...kind,
     bundleVersion: version,
+    settingsVersion: settings,
     waitsForCheck: isQueuedCheck(row) && wait?.runId !== row.id ? wait : null,
     usage: toUsage(usage),
   };
@@ -297,7 +324,7 @@ async function isNewestRun(store: Reader, row: RunRow): Promise<boolean> {
 }
 
 // The runs, each with its last stack report when it is the newest run of its worktree, the bundle and number of its
-// bundle version and the sums of its usage rows in the same row. One join for each, so the count of runs has no limit.
+// bundle version, the team and number of its settings version and the sums of its usage rows in the same row. One join for each, so the count of runs has no limit.
 export const selectRuns = (store: Reader) => {
   const usage = runUsageSums(store);
   return store
@@ -305,6 +332,7 @@ export const selectRuns = (store: Reader) => {
       run: fields(runs),
       stack: runStacks,
       version: { bundle: bundleVersions.bundle, number: bundleVersions.number },
+      settings: { team: teamSettingsVersions.team, number: teamSettingsVersions.number },
       usage: {
         inputTokens: usage.inputTokens,
         outputTokens: usage.outputTokens,
@@ -317,6 +345,7 @@ export const selectRuns = (store: Reader) => {
     .from(runs)
     .leftJoin(runStacks, and(eq(runStacks.runId, runs.id), isNewestOfWorktree(store)))
     .leftJoin(bundleVersions, eq(bundleVersions.id, runs.bundleVersionId))
+    .leftJoin(teamSettingsVersions, eq(teamSettingsVersions.id, runs.settingsVersionId))
     .leftJoinLateral(usage, sql`true`);
 };
 
@@ -328,6 +357,7 @@ export const withStack = async (store: Reader, row: RunRow): Promise<Run> =>
         ? ((await first(store.select().from(runStacks).where(eq(runStacks.runId, row.id)).limit(1))) ?? null)
         : null,
       version: await versionRef(store, row.bundleVersionId),
+      settings: await settingsRef(store, row.settingsVersionId),
       usage: await runUsageTotals(store, row.id),
     },
     isQueuedCheck(row) ? await activeCheckRun(store) : null,
@@ -436,23 +466,25 @@ export async function insertRun(
     .insert(runs)
     .values({ id: randomUUID(), ...run, kind, prompt, baseSha, fromSighting, status: "queued", createdAt: at, updatedAt: at, statusAt: at })
     .returning(fields(runs));
-  // A new run has no stack report, no bundle version and no usage row.
-  return toRun({ run: row!, stack: null, version: null, usage: null }, null);
+  // A new run has no stack report, no bundle version, no settings version and no usage row.
+  return toRun({ run: row!, stack: null, version: null, settings: null, usage: null }, null);
 }
 
 // Stops the run with the error: the run fails and gets stoppedAt, the lock against each write that makes it active
 // again. Each pending wakeup of the run that starts a turn gets an ack with delivered false: no agent got it. A
 // chat-reply message goes to a later run of the watch, but a Fix here message that waits is withdrawn
 // (withdrawWaitingFixes). The wakeup of a turn that the agent started has an ack from the runner already, so the stop
-// does not change it. The runner gets a run-stopped wakeup.
-// by: who stopped it: the user or the overseer (POST /runs/:id/stop), or watchtower (endWatchesOf). Each stop has one.
+// does not change it. The runner gets a run-stopped wakeup. The stop clears heldBy: only a queued run is held.
+// by: who stopped it: the user or the overseer (POST /runs/:id/stop, POST /runs/:id/cancel), or watchtower
+// (endWatchesOf). Each stop has one.
 export async function stopRun(tx: Store, run: RunRow, error: string, by: { actor: Actor; via: Via }): Promise<RunRow> {
   const at = now();
   const [row] = await tx
     .update(runs)
-    .set({ status: "failed", error, stoppedAt: at, stoppedBy: by.actor, stoppedVia: by.via, turnWakeupId: null, forcedAt: null, updatedAt: at, statusAt: at })
+    .set({ status: "failed", error, stoppedAt: at, stoppedBy: by.actor, stoppedVia: by.via, turnWakeupId: null, forcedAt: null, heldBy: [], updatedAt: at, statusAt: at })
     .where(eq(runs.id, run.id))
     .returning(fields(runs));
+  await endTurn(tx, run.id, "failed", at);
   const acked = await tx
     .update(wakeups)
     .set({ ackedAt: at, delivered: false })
@@ -510,35 +542,46 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
     // its blockers: the claim skips it until the runner clears heldBy. A queued check run waits while another
     // check run is running, waiting or interrupted: the check runs share the one test watch (ADR 0027). The claim
     // gives the turn to the runner of the query. Only a run of a watch of the team of the query (ADR 0033). The claim
-    // clears the bundle version of an earlier turn: the runner of the turn sets the version that it loads with a write
-    // of bundleVersionId alone (ADR 0034). The forced runs go first, the oldest force first, then the other runs, the
-    // oldest first. forced: only a forced run, for the forced slot of the runner.
+    // clears the bundle version and the settings version of an earlier turn: the runner of the turn sets the versions
+    // that it loads with a write of bundleVersionId and settingsVersionId alone (ADR 0034, ADR 0036). The forced runs
+    // go first, the oldest force first, then the other runs, the oldest first. forced: only a forced run, for the forced
+    // slot of the runner. chat: only a chat run (ADR 0038), which takes no slot of the runner. Without chat, the claim
+    // gives no chat run. skipDev: no dev run that is not forced, while the team is at its limit of open PRs.
     .post("/claim", async (c) => {
-      const { kind, runner = null, team, forced } = validate(ClaimQuery, c.req.query());
+      const { kind, runner = null, team, forced, chat, skipDev } = validate(ClaimQuery, c.req.query());
       const run = await db.write(async (tx) => {
         const at = now();
         const checkBusy = await activeCheckRun(tx);
-        const oldest = tx
-          .select({ id: runs.id })
-          .from(runs)
-          .where(
-            and(
-              eq(runs.status, "queued"),
-              sql`${runs.heldBy} = '[]'::jsonb`,
-              ofClaimer(kind),
-              ofTeam(team),
-              checkBusy ? sql`${runs.kind} is distinct from 'check'` : undefined,
-              forced ? isNotNull(runs.forcedAt) : undefined,
-            ),
-          )
-          .orderBy(sql`${runs.forcedAt} asc nulls last`, asc(runs.createdAt), asc(runs.seq))
-          .limit(1);
+        const oldest = await first(
+          tx
+            .select({ id: runs.id, statusAt: runs.statusAt })
+            .from(runs)
+            .where(
+              and(
+                eq(runs.status, "queued"),
+                sql`${runs.heldBy} = '[]'::jsonb`,
+                ofClaimer(kind),
+                ofTeam(team),
+                checkBusy ? sql`${runs.kind} is distinct from 'check'` : undefined,
+                forced ? isNotNull(runs.forcedAt) : undefined,
+                chat ? eq(runs.kind, "chat") : sql`${runs.kind} is distinct from 'chat'`,
+                skipDev ? sql`(${runs.kind} is distinct from 'dev' or ${runs.forcedAt} is not null)` : undefined,
+              ),
+            )
+            .orderBy(sql`${runs.forcedAt} asc nulls last`, asc(runs.createdAt), asc(runs.seq))
+            .limit(1),
+        );
+        if (!oldest) return undefined;
         const [row] = await tx
           .update(runs)
-          .set({ status: "running", claimedAt: at, updatedAt: at, statusAt: at, turnWakeupId: null, turnRunner: runner, bundleVersionId: null })
-          .where(and(eq(runs.id, oldest), eq(runs.status, "queued")))
+          .set({ status: "running", claimedAt: at, updatedAt: at, statusAt: at, turnWakeupId: null, turnRunner: runner, bundleVersionId: null, settingsVersionId: null })
+          .where(and(eq(runs.id, oldest.id), eq(runs.status, "queued")))
           .returning(fields(runs));
-        return row && withStack(tx, row);
+        if (!row) return undefined;
+        // startClaimTurn reads the statusAt from before the claim: a later turn with no cut wakeup waits from the time the
+        // run went back to the queue.
+        await startClaimTurn(tx, { ...row, statusAt: oldest.statusAt }, at);
+        return withStack(tx, row);
       });
       if (!run) return c.body(null, 204);
       return c.json(run satisfies Run);
@@ -555,10 +598,14 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         if (input.bundleVersionId && !(await findBundleVersion(tx, input.bundleVersionId))) {
           throw new HttpError(400, { error: `bundle version ${input.bundleVersionId} not found` });
         }
-        // bundleVersionId without a status (ADR 0034): the turn that a claim started has no change to running, so
-        // the runner of the turn sets the version that it loaded with this write. Only on a running run, and only
-        // from the runner of its turn, so that another runner does not change the version of the turn.
-        if (input.bundleVersionId !== undefined && input.status === undefined) {
+        if (input.settingsVersionId && !(await findSettingsVersion(tx, input.settingsVersionId))) {
+          throw new HttpError(400, { error: `settings version ${input.settingsVersionId} not found` });
+        }
+        // bundleVersionId or settingsVersionId without a status (ADR 0034, ADR 0036): the turn that a claim started has
+        // no change to running, so the runner of the turn sets the versions that it loaded with this write. Only on a
+        // running run, and only from the runner of its turn, so that another runner does not change the versions of
+        // the turn.
+        if ((input.bundleVersionId !== undefined || input.settingsVersionId !== undefined) && input.status === undefined) {
           if (run.status !== "running") throw conflict(RUN_IS_NOT_RUNNING);
           requireTurnRunner(run, input.runner);
         }
@@ -666,12 +713,13 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         // and the heartbeat check of another runner must not find the new turn stale before its first beat.
         // It also sets chatBefore for the new turn, null when the input has none, so that the status of an
         // earlier chat turn does not stay. Only a change to running sets chatBefore. The change to running also
-        // sets bundleVersionId, null when the input has none.
+        // sets bundleVersionId and settingsVersionId, null when the input has none.
         // Only an ops run has a summary and a follow-up. The API drops them on the other kinds, as it drops each key
         // that it does not know.
         const {
           chatBefore = null,
           bundleVersionId,
+          settingsVersionId,
           summary,
           opsFollowUp,
           wakeupId: _wakeup,
@@ -695,10 +743,11 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         const stored = chatBefore && { status: chatBefore.status, error: chatBefore.error, turnAt: at, ...(kept && { statusAt: kept }) };
         const turn =
           input.status === "running"
-            ? { lastHeartbeatAt: at, chatBefore: stored, bundleVersionId: bundleVersionId ?? null }
-            : bundleVersionId !== undefined
-              ? { bundleVersionId }
-              : {};
+            ? { lastHeartbeatAt: at, chatBefore: stored, bundleVersionId: bundleVersionId ?? null, settingsVersionId: settingsVersionId ?? null }
+            : {
+                ...(bundleVersionId !== undefined ? { bundleVersionId } : {}),
+                ...(settingsVersionId !== undefined ? { settingsVersionId } : {}),
+              };
         // A change of status here sets turnWakeupId: that of a change to running, else null. A change to running
         // sets turnRunner, also without a wakeup, and a change to queued clears it. A change to waiting, done or
         // failed keeps turnRunner, so that a late end of an earlier turn of another runner gets 409.
@@ -733,6 +782,9 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         // size, so the read checks above stop a second change to running and a change to waiting of a run that
         // is not running. The WHERE is a second protection.
         if (!row) throw conflict(input.status === "waiting" ? RUN_IS_NOT_RUNNING : RUN_IS_RUNNING);
+        // The retry of a change to running returned above, so it starts no second turn.
+        if (input.status === "running") await startTurn(tx, run, at, wakeupId, chatBefore !== null);
+        else if (input.status) await endTurn(tx, run.id, input.status, at);
         if (closeQuestions !== undefined) await closeRunQuestions(tx, run.id, closeQuestions, at);
         // The agent of the run has its first Agent SDK session: it can resume. Each user message of the
         // watch that waits then gets a chat-reply wakeup for the run. The wakeups come before the end of an
@@ -768,6 +820,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
             .set({ status: "failed", error, forcedAt: null, updatedAt: at, statusAt: at })
             .where(eq(runs.id, run.id))
             .returning(fields(runs));
+          await endTurn(tx, run.id, "failed", at);
           // The open questions close in the same write, before the checks of Mark done of an ops watch.
           await closeRunQuestions(tx, run.id, `The run failed: ${error} No run reads this answer.`, at);
           if (!row!.sdkSessionId) await withdrawWaitingFixes(tx, row!);
@@ -786,6 +839,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
           .set({ status: "interrupted", error: reason, updatedAt: at, statusAt: at })
           .where(eq(runs.id, run.id))
           .returning(fields(runs));
+        await endTurn(tx, run.id, "interrupted", at);
         return withStack(tx, row!);
       });
       return c.json(row satisfies Run);
@@ -813,6 +867,19 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         if (publish) throw conflict("a publish of the draft waits for the runner");
         const writer = writerOf(c);
         const error = writer.actor === "overseer" ? STOPPED_BY_OVERSEER : STOPPED_BY_USER;
+        return withStack(tx, await stopRun(tx, run, error, writer));
+      });
+      return c.json(row satisfies Run);
+    })
+    // A cancel is a stop before the claim (stopRun). The global write lock (ADR 0014) orders it after a claim that came
+    // first: the run is then running, and the cancel gets 409. An ops run is the supervisor's: no cancel, as no stop.
+    .post("/:id/cancel", async (c) => {
+      const row = await db.write(async (tx) => {
+        const run = await requireRun(tx, c.req.param("id"));
+        if (run.kind === "ops") throw conflict("an ops run cannot be canceled");
+        if (run.status !== "queued") throw conflict(`only a queued run can be canceled; the run is ${run.status}`);
+        const writer = writerOf(c);
+        const error = writer.actor === "overseer" ? CANCELED_BY_OVERSEER : CANCELED_BY_USER;
         return withStack(tx, await stopRun(tx, run, error, writer));
       });
       return c.json(row satisfies Run);
