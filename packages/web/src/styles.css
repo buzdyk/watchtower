@@ -145,8 +145,7 @@ samp {
 time,
 table,
 .count,
-.run-time,
-.dashboard-count {
+.run-time {
   font-variant-numeric: tabular-nums;
 }
 
@@ -568,16 +567,32 @@ a {
 
 /* Pages */
 
-.dashboard li {
-  display: flex;
-  gap: var(--space-3);
-  align-items: baseline;
+/* The chart of the PRs merged per day on the dashboard: one hue, a recessive axis, the text in the gray ink. */
+.merged-chart {
+  margin: 0;
+  max-width: 48rem;
 }
 
-.dashboard-count {
-  color: var(--gray-11);
-  /* The error text next to the count wraps, the count does not. */
-  white-space: nowrap;
+.merged-chart-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.merged-chart-bar {
+  fill: var(--accent-fg);
+}
+
+.merged-chart-axis {
+  stroke: var(--gray-6);
+  stroke-width: 1;
+}
+
+.merged-chart-value,
+.merged-chart-tick {
+  fill: var(--gray-11);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
 }
 
 /* .settings-title: the title Settings above the tabs on a page of one bundle, with the look of the h1 of the list. */

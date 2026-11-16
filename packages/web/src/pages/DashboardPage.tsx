@@ -1,91 +1,112 @@
-import { Link } from "react-router";
-import { NewCount } from "../components/Announce.tsx";
-import { RunnerRows } from "../components/RunnerRow.tsx";
-import type { Live } from "../useLive.ts";
-import { useOpenAsks } from "../openAsks.tsx";
-import { useOpenQuestions } from "../openQuestions.tsx";
-import { useOpenSightings } from "../openSightings.tsx";
-import { useUnfiledExtractions } from "../unfiledExtractions.tsx";
+import { useClient } from "../client.tsx";
+import { MAIN_TEAM } from "../runners.tsx";
+import { useLive } from "../useLive.ts";
 
-// The start page: the count of the items of each inbox page that need the user, a link to Events, and the runner row of each team.
+// The days of the chart, today included.
+export const MERGED_DAYS = 30;
+
+// The start page: the PRs of the main team that merged on each of the last MERGED_DAYS days (UTC).
 export function DashboardPage() {
-  const sightings = useOpenSightings();
-  const questions = useOpenQuestions();
-  const extractions = useUnfiledExtractions();
-  const asks = useOpenAsks();
+  const client = useClient();
+  const days = lastDays(MERGED_DAYS, new Date());
+  const live = useLive(() =>
+    client.metrics.prs({ team: MAIN_TEAM, from: `${days[0]}T00:00:00.000Z`, to: `${days.at(-1)}T23:59:59.999Z` }),
+  );
+  const counts = days.map((day) => ({ day, count: live.data?.filter((pr) => pr.mergedAt.slice(0, 10) === day).length ?? 0 }));
   return (
     <section className="page" aria-labelledby="page-title">
       <h1 id="page-title" tabIndex={-1}>
         Dashboard
       </h1>
-      <NewCount list={sightings.data} one="sighting" many="sightings" />
-      <NewCount list={questions.data} one="question" many="questions" words={["question that waits", "questions that wait"]} />
-      <NewCount list={extractions.data} one="extraction" many="extractions" status="unfiled" />
-      <NewCount list={asks.data} one="ask" many="asks" />
-      <ul className="stack stack-loose dashboard">
-        <li>
-          <Link to="/inbox/routing">Routing</Link>
-          <OpenCount name="Routing" state={sightings} />
-        </li>
-        <li>
-          <Link to="/inbox/questions">Questions</Link>
-          <OpenCount name="Questions" state={questions} words={["that waits", "that wait"]} />
-        </li>
-        <li>
-          <Link to="/inbox/extractions">Extractions</Link>
-          <OpenCount name="Extractions" state={extractions} />
-        </li>
-        <li>
-          <Link to="/inbox/asks">Asks</Link>
-          <OpenCount name="Asks" state={asks} />
-        </li>
-        <li>
-          <Link to="/events">Events</Link>
-        </li>
-      </ul>
-      <RunnerRows />
+      <h2 id="merged-title">PRs merged per day</h2>
+      {live.error && !live.data ? (
+        <p className="state-error" role="alert">
+          Could not load the merged PRs.
+        </p>
+      ) : live.data ? (
+        <MergedChart counts={counts} />
+      ) : (
+        <p className="state-muted">Loading…</p>
+      )}
     </section>
   );
 }
 
-// The number of open items, or why it is not shown. The words after the number are for one item and for many:
-// "open" when not given. The error texts are the ones of PageBody, with no error message:
-// a failed first load alerts. The status is on the page before a refresh fails, so that a screen reader reads the
-// change. The live regions start with the name of the line, so that a screen reader says which count failed.
-function OpenCount({
-  name,
-  state: { data, error },
-  words = ["open", "open"],
-}: {
-  name: string;
-  state: Pick<Live<unknown[]>, "data" | "error">;
-  words?: [one: string, many: string];
-}) {
-  if (data) {
-    return (
-      <>
-        <span className="dashboard-count">
-          {" "}
-          {data.length} {words[data.length === 1 ? 0 : 1]}
-        </span>
-        {error && " "}
-        <span className="state-error" role="status">
-          {error && (
-            <>
-              <span className="visually-hidden">{name}: </span>Could not refresh. Showing the last data.
-            </>
-          )}
-        </span>
-      </>
-    );
-  }
-  if (error) {
-    return (
-      <span className="dashboard-count state-error" role="alert">
-        {" "}
-        <span className="visually-hidden">{name}: </span>Could not load.
-      </span>
-    );
-  }
-  return null;
+// The UTC days, as YYYY-MM-DD, of the n days that end with the day of now, oldest first.
+export function lastDays(n: number, now: Date): string[] {
+  const end = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  return Array.from({ length: n }, (_, i) => new Date(end - (n - 1 - i) * 86_400_000).toISOString().slice(0, 10));
+}
+
+// One bar for each day, in one hue. Each bar has a tooltip with its day and its count, and a table gives the same
+// numbers to a screen reader. The largest count and the count of today have a label on the bar.
+function MergedChart({ counts }: { counts: { day: string; count: number }[] }) {
+  const width = 640;
+  const height = 200;
+  const top = 18;
+  const bottom = 22;
+  const gap = 2;
+  const max = Math.max(1, ...counts.map((c) => c.count));
+  const slot = width / counts.length;
+  const bar = slot - gap;
+  const scale = (height - top - bottom) / max;
+  const peak = counts.findIndex((c) => c.count === max && max > 0);
+  const total = counts.reduce((sum, c) => sum + c.count, 0);
+  return (
+    <figure className="merged-chart">
+      <figcaption className="state-muted">
+        {total} in the last {counts.length} days
+      </figcaption>
+      <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-labelledby="merged-title" className="merged-chart-svg">
+        <line className="merged-chart-axis" x1={0} x2={width} y1={height - bottom} y2={height - bottom} />
+        {counts.map((c, i) => {
+          const h = c.count * scale;
+          const x = i * slot + gap / 2;
+          const y = height - bottom - h;
+          const label = i === peak || i === counts.length - 1;
+          return (
+            <g key={c.day}>
+              <title>{`${c.day}: ${c.count} merged`}</title>
+              {/* A hit target of the full height of the slot, so a short bar is easy to hover. */}
+              <rect x={i * slot} y={top} width={slot} height={height - top - bottom} fill="transparent" />
+              {h > 0 && <path className="merged-chart-bar" d={roundedTop(x, y, bar, h, Math.min(4, bar / 2, h))} />}
+              {label && c.count > 0 && (
+                <text className="merged-chart-value" x={x + bar / 2} y={y - 4} textAnchor="middle">
+                  {c.count}
+                </text>
+              )}
+            </g>
+          );
+        })}
+        <text className="merged-chart-tick" x={0} y={height - 6}>
+          {counts[0]!.day.slice(5)}
+        </text>
+        <text className="merged-chart-tick" x={width} y={height - 6} textAnchor="end">
+          today
+        </text>
+      </svg>
+      <table className="visually-hidden">
+        <caption>PRs merged per day</caption>
+        <thead>
+          <tr>
+            <th scope="col">Day</th>
+            <th scope="col">Merged</th>
+          </tr>
+        </thead>
+        <tbody>
+          {counts.map((c) => (
+            <tr key={c.day}>
+              <td>{c.day}</td>
+              <td>{c.count}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </figure>
+  );
+}
+
+// A bar with rounded top corners of radius r, on the baseline.
+function roundedTop(x: number, y: number, w: number, h: number, r: number): string {
+  return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`;
 }

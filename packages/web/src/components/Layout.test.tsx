@@ -311,8 +311,8 @@ describe("layout", () => {
     const v = view(fakeClient());
     const side = v.getByRole("navigation", { name: "Main" });
     const main = v.getByRole("main");
-    await waitFor(() => expect(within(main).getAllByText("0 open")).toHaveLength(3));
-    expect(within(main).getByText("0 that wait")).toBeInTheDocument();
+    // The chart of the dashboard loads with the counts of the nav.
+    expect(await within(main).findByText("0 in the last 30 days")).toBeInTheDocument();
     expect(within(side).getByRole("link", { name: "Questions" })).toBeInTheDocument();
     expect(within(side).getByRole("link", { name: "Extractions" })).toBeInTheDocument();
     expect(within(side).getByRole("link", { name: "Asks" })).toBeInTheDocument();
@@ -391,8 +391,7 @@ describe("layout", () => {
       const user = setupUser(signal);
       const v = view(fakeClient());
       const side = v.getByRole("navigation", { name: "Main" });
-      await waitFor(() => expect(within(v.getByRole("main")).getAllByText("0 open")).toHaveLength(3));
-      expect(within(v.getByRole("main")).getByText("0 that wait")).toBeInTheDocument();
+      expect(await within(v.getByRole("main")).findByText("0 in the last 30 days")).toBeInTheDocument();
       expect(routing(side)).toBeNull();
       await user.click(menuButton(v));
       expect(within(popup(v)!).getByRole("link", { name: "Questions" })).toBeInTheDocument();
@@ -402,8 +401,7 @@ describe("layout", () => {
     it("is not in the nav before the first load is done", async () => {
       const v = view(fakeClient({ sightings: () => new Promise(() => {}) }));
       const side = v.getByRole("navigation", { name: "Main" });
-      await waitFor(() => expect(within(v.getByRole("main")).getAllByText("0 open")).toHaveLength(2));
-      expect(within(v.getByRole("main")).getByText("0 that wait")).toBeInTheDocument();
+      expect(await within(v.getByRole("main")).findByText("0 in the last 30 days")).toBeInTheDocument();
       expect(routing(side)).toBeNull();
     });
 
@@ -482,16 +480,6 @@ describe("layout", () => {
       const v = view(fakeClient(), "/inbox/routing");
       expect(await v.findByRole("heading", { level: 1, name: "Routing" })).toBeInTheDocument();
       expect(await v.findByText("No open sightings.")).toBeInTheDocument();
-    });
-
-    it("leaves the Routing line on the dashboard, with its count, when it is not in the nav", async () => {
-      const v = view(fakeClient());
-      const side = v.getByRole("navigation", { name: "Main" });
-      const main = v.getByRole("main");
-      await waitFor(() => expect(within(main).getAllByText("0 open")).toHaveLength(3));
-      expect(within(main).getByText("0 that wait")).toBeInTheDocument();
-      expect(routing(side)).toBeNull();
-      expect(within(main).getByRole("link", { name: "Routing" }).closest("li")).toHaveTextContent("Routing 0 open");
     });
   });
 

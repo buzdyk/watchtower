@@ -86,7 +86,7 @@ const head = (r: HTMLElement) => r.querySelector(".runner-head")!;
 // The items of a card-meta line. The flex gap spaces them, so their text has no space between them.
 const parts = (line: Element | null) => [...line!.children].map((c) => c.textContent);
 
-describe.each(["/", "/ops"])("the runner rows on %s", (path) => {
+describe.each(["/ops"])("the runner rows on %s", (path) => {
   it("shows one row for each team, in the order of GET /runners, with the team, the repo, the lease, the version, the checkout and the disks", async () => {
     const client = fakeClient(twoTeams());
     const v = view(client, path);
@@ -258,7 +258,7 @@ describe.each(["/", "/ops"])("the runner rows on %s", (path) => {
 
 // The head of the runner row of WT-553: Online or Offline with the last heartbeat, the host and the code, and the running
 // runs of an online runner.
-describe.each(["/", "/ops"])("the heartbeat, the host, the code and the runs of a runner row on %s", (path) => {
+describe.each(["/ops"])("the heartbeat, the host, the code and the runs of a runner row on %s", (path) => {
   const commit = "0123456789abcdef0123456789abcdef01234567";
   const digest = "fedcba9876543210".repeat(4);
   const over = { runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: ago(3 * 60_000) };
