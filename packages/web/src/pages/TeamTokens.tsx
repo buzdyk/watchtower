@@ -1,14 +1,13 @@
 import { type FormEvent, useId, useState } from "react";
 import type { TeamToken, TeamTokenCreated } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
+import { errorText } from "../errorText.ts";
 import { CopyButton } from "../components/CopyButton.tsx";
 import { PageState } from "../components/PageBody.tsx";
 import { SettingsTabs } from "../components/SettingsTabs.tsx";
 import { Time } from "../components/Time.tsx";
 import { topicsOf } from "../topics.ts";
 import { useLive } from "../useLive.ts";
-
-const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 export const REVOKE_CONFIRM = "The runner with this token stops at its next call.";
 

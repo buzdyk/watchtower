@@ -118,7 +118,11 @@ describe("tokens page", () => {
   it("shows the error of a 400 under the form, and shows no box", async ({ signal }) => {
     const user = setupUser(signal);
     const createTeamToken = vi.fn(async () => {
-      throw new ApiRequestError(400, { error: "invalid body: repo" });
+      // The body of the 400 of the api for a repo with no owner.
+      throw new ApiRequestError(400, {
+        error: "validation failed",
+        issues: [{ path: "repo", message: "Invalid string: must match pattern /^[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+$/" }],
+      });
     });
     const v = view(fakeClient({ createTeamToken }), "/settings/tokens");
     const form = await main(v).findByRole("form", { name: "New token" });
@@ -126,7 +130,7 @@ describe("tokens page", () => {
     await user.type(within(form).getByRole("textbox", { name: "Repo" }), "nest-scout");
     await user.click(within(form).getByRole("button", { name: "Make token" }));
     const alert = await within(form).findByRole("alert");
-    expect(alert).toHaveTextContent(/^Could not make the token: .*invalid body: repo/);
+    expect(alert).toHaveTextContent(/^Could not make the token: repo: Invalid string/);
     // The values stay, so the user can fix them.
     expect(within(form).getByRole("textbox", { name: "Repo" })).toHaveValue("nest-scout");
     expect(main(v).queryByRole("region", { name: /^Token of/ })).toBeNull();

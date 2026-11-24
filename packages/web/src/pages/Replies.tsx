@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { ApiRequestError, type Reply, type ReplyRound, type ReplyRoundStatus } from "@watchtower/contract";
+import type { Reply, ReplyRound, ReplyRoundStatus } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
+import { errorText } from "../errorText.ts";
 import { CopyButton } from "../components/CopyButton.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 
@@ -233,11 +234,4 @@ function ReplyCard({ reply, pr, editable, editing, disabled, onEditing, onChange
       )}
     </article>
   );
-}
-
-function errorText(err: unknown): string {
-  if (err instanceof ApiRequestError && err.body?.issues?.length) {
-    return err.body.issues.map((i) => `${i.path}: ${i.message}`).join("; ");
-  }
-  return err instanceof Error ? err.message : String(err);
 }
