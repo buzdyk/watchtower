@@ -46,7 +46,7 @@ The api does not check the team of a run, a watch, a chat or a question that a r
 
 In the web app: Settings → Tokens (`/settings/tokens`), the third tab after Runner and Bundles. The web proxy sends the global token, so the routes of `/team-tokens` work from the page.
 
-- Give the team key and the repo (`owner/name`), then click Make token. The api checks both: the page shows a 400 under the form.
+- Give the team key and the repo (`owner/name`), then click Make token. The api checks the form of both, and the page shows its 400 under the form.
 - A box shows the token once, with a Copy button: "Copy it now. Watch Tower does not show it again." The box stays until the user closes it or leaves the page. A reload does not show it.
 - The list has one row for each token, newest first: the team, the repo, the time of the make, and the time of the revoke or a Revoke button.
 - Revoke asks first ("The runner with this token stops at its next call."), then sends `DELETE /team-tokens/:id`. The row shows the time of the revoke.
