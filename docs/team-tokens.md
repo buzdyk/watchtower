@@ -1,0 +1,54 @@
+# Team tokens
+
+The api issues a token for each team (WT-989, [ADR 0033](adrs/0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md), Tokens row). A team token carries the team key and the GitHub repo of the team. A request with a team token acts only for the team of its token. The global `WATCHTOWER_TOKEN` of the api stays as it is: the web proxy and the `WT` runner use it.
+
+## Format
+
+A team token is `wtp.<payload>.<secret>`.
+
+- `<payload>`: base64url, with no padding, of the JSON `{"v":1,"team":"NS","repo":"owner/name"}`. A runner reads the team and the repo from it with no call: `readTeamToken` of the contract (`packages/contract/src/team-token.ts`).
+- `<secret>`: 32 random bytes, base64url.
+
+The api stores only the sha256 of the whole token, in `team_tokens.token_hash`. A change of the payload gives another hash, so the api refuses the token. Only the answer of `POST /team-tokens` has the token. A lost token cannot be read again: revoke it and make a new one.
+
+## Routes
+
+| Route | Body | Answer |
+| -- | -- | -- |
+| `POST /team-tokens` | `TeamTokenCreate`: `{ team, repo }`, repo `owner/name` | 201 `TeamTokenCreated`: the row and the token |
+| `GET /team-tokens` | | 200 `TeamToken[]`, newest first, with no token |
+| `DELETE /team-tokens/:id` | | 200 `TeamToken` with `revokedAt`. A second DELETE gives the same row. 404 for an unknown ID |
+| `GET /token` | | 200 `TokenSelf`: the team and the repo of the token of the request |
+
+The client calls are `teamTokens.create`, `teamTokens.list`, `teamTokens.revoke` and `token.self`.
+
+## Auth
+
+| Request | Result |
+| -- | -- |
+| The global token, or no token when the api has none | as before, on each route |
+| A team token that is stored and not revoked | passes the auth, and the request has the team of the token |
+| A team token that is revoked, not stored, or with a changed payload | 401, also when the api has no global token |
+| A team token on a route that takes a team (`?team=` or the team in the body), with another team | 403 `the token is for team <T>` |
+| A team token on such a route with no team | the team of the token |
+| A team token on `/team-tokens` | 403: only the global token makes and revokes tokens |
+| `GET /token` with a team token | `{ team, repo }` of the token |
+| `GET /token` with the global token | `{ team: null, repo: null }` |
+| `GET /health` | no token, as before |
+
+A bearer value that starts with `wtp.` is a team token: the api looks up its hash. Any other value goes to the compare with the global token, in constant time.
+
+The routes that take a team are the routes of `TeamCalls` in `packages/runner/src/team.ts` (runner, supervisor, checkout, disk, stacks, the claim and the lists of the runs, wakeups, the issue sync, and the pending lists of the extractions and the chats), and `POST /watches` (the team of the issue), `POST /chats` and `POST /ops`. `tokenTeamOf` and `teamQuery` of `packages/api/src/http.ts` do the check.
+
+The api does not check the team of a run, a watch, a chat or a question that a route reads by its ID, for example `POST /runs/:id/...`, or of a route with the team in its path (`/teams/:team/...`).
+
+## Make a token
+
+With the global token:
+
+```sh
+curl -sS -X POST "$API/team-tokens" -H "authorization: Bearer $WATCHTOWER_TOKEN" \
+  -H 'content-type: application/json' -d '{"team":"NS","repo":"buzdyk/nest-scout"}'
+```
+
+The answer has the token. The runner of a project uses it as its `WATCHTOWER_TOKEN` after WT-988.
