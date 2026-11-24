@@ -36,9 +36,12 @@ app stay in the watchtower devcontainer. The template of a project devcontainer 
 | -- | -- |
 | `GH_TOKEN` | A GitHub token for the repo of the project only. |
 | `LINEAR_TOKEN` | A Linear API key for the team of the project only. |
-| `WATCHTOWER_TOKEN` | The `WATCHTOWER_TOKEN` of the `.env` of the watchtower devcontainer. Empty when the api has no token. |
-| `WATCHTOWER_TEAM` | The key of the Linear team, for example `NS`. |
-| `WATCHTOWER_REPO` | `/workspace/repos/<name>`. |
+| `WATCHTOWER_TOKEN` | A team token of the team of the project ([team-tokens.md](team-tokens.md)), or the `WATCHTOWER_TOKEN` of the `.env` of the watchtower devcontainer. Empty when the api has no token. |
+| `WATCHTOWER_TEAM` | The key of the Linear team, for example `NS`. With a team token, it is optional: the runner and the supervisor read the team from the token. When it is set, it must be the team of the token. |
+| `WATCHTOWER_REPO` | `/workspace/repos/<name>`. With a team token, it is optional: the runner then uses the clone in `$WATCHTOWER_HOME/repos/<name>`, and clones the repo of the token there at its start ([runner.md](runner.md#the-team-and-the-repo-of-a-team-token)). |
+
+With a team token, `.env` needs only `WATCHTOWER_TOKEN` of the Watch Tower keys: `containerEnv` gives
+`WATCHTOWER_API_URL`. The template sets `WATCHTOWER_WORKSPACE` to `/workspace`, so `.data/` stays there.
 
 Rebuild the container after a change of `.env`.
 
