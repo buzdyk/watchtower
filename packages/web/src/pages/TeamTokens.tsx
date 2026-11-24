@@ -146,7 +146,11 @@ function MadeToken({ token, onClose, onFocusIn }: { token: TeamTokenCreated; onC
       className="token-made"
       aria-labelledby="token-made"
       onFocus={() => onFocusIn(true)}
-      onBlur={(e) => onFocusIn(e.currentTarget.contains(e.relatedTarget))}
+      // A browser can blur the focused element with no target when the box goes away: only a move to an element
+      // outside the box clears the flag.
+      onBlur={(e) => {
+        if (e.relatedTarget !== null && !e.currentTarget.contains(e.relatedTarget)) onFocusIn(false);
+      }}
     >
       <h2 id="token-made" className="section-title" tabIndex={-1} ref={heading}>
         Token of {token.team} for {token.repo}

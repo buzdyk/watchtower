@@ -1,4 +1,4 @@
-import { act, cleanup, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, type TeamToken, type TeamTokenCreate } from "@watchtower/contract";
 import { mockClipboard } from "../test/clipboard.ts";
@@ -184,6 +184,46 @@ describe("tokens page", () => {
     await act(async () => changes.change("team_tokens"));
     await waitFor(() => expect(main(v).queryByRole("region", { name: /^Token of/ })).toBeNull());
     expect(main(v).getByRole("heading", { level: 2, name: "New token" })).toHaveFocus();
+  });
+
+  it("a blur with no target as the box goes away keeps the focus move to the heading of the form", async ({ signal }) => {
+    const user = setupUser(signal);
+    const tokens = store();
+    const v = view(fakeClient(tokens), "/settings/tokens");
+    const form = await main(v).findByRole("form", { name: "New token" });
+    await user.type(within(form).getByRole("textbox", { name: "Team key" }), "NS");
+    await user.type(within(form).getByRole("textbox", { name: "Repo" }), "buzdyk/nest-scout");
+    await user.click(within(form).getByRole("button", { name: "Make token" }));
+    const box = await main(v).findByRole("region", { name: "Token of NS for buzdyk/nest-scout" });
+    const copy = within(box).getByRole("button", { name: "Copy token" });
+    act(() => copy.focus());
+    await tokens.revokeTeamToken(made.id);
+    // A real browser blurs the removed Copy button with no target.
+    fireEvent.blur(copy, { relatedTarget: null });
+    await act(async () => changes.change("team_tokens"));
+    await waitFor(() => expect(main(v).queryByRole("region", { name: /^Token of/ })).toBeNull());
+    expect(main(v).getByRole("heading", { level: 2, name: "New token" })).toHaveFocus();
+  });
+
+  it("a move of the focus out of the box clears the flag, so a later hide of the box moves no focus", async ({ signal }) => {
+    const user = setupUser(signal);
+    const tokens = store();
+    const v = view(fakeClient(tokens), "/settings/tokens");
+    const form = await main(v).findByRole("form", { name: "New token" });
+    const team = within(form).getByRole("textbox", { name: "Team key" });
+    await user.type(team, "NS");
+    await user.type(within(form).getByRole("textbox", { name: "Repo" }), "buzdyk/nest-scout");
+    await user.click(within(form).getByRole("button", { name: "Make token" }));
+    const box = await main(v).findByRole("region", { name: "Token of NS for buzdyk/nest-scout" });
+    act(() => within(box).getByRole("button", { name: "Copy token" }).focus());
+    // The focus goes to the form, then to no element.
+    act(() => team.focus());
+    act(() => team.blur());
+    expect(document.activeElement).toBe(document.body);
+    await tokens.revokeTeamToken(made.id);
+    await act(async () => changes.change("team_tokens"));
+    await waitFor(() => expect(main(v).queryByRole("region", { name: /^Token of/ })).toBeNull());
+    expect(document.activeElement).toBe(document.body);
   });
 
   it("shows the error of a 400 under the form, and shows no box", async ({ signal }) => {
