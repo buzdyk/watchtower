@@ -74,6 +74,7 @@ cat >"$tmp/tsx" <<'EOF'
 #!/bin/sh
 echo $$ >>"$STUB/pids"
 echo "tsx $* cwd $(pwd) workspace $WATCHTOWER_WORKSPACE team $WATCHTOWER_TEAM mark ${WATCHTOWER_BIN_PACKAGE-unset}" >>"$STUB/calls"
+echo "$2 WATCHTOWER_API_URL=${WATCHTOWER_API_URL-unset}" >>"$STUB/api-urls"
 if [ "$2" = supervise ]; then
   code=$(head -1 "$STUB/supervise-codes" 2>/dev/null)
   sed -i 1d "$STUB/supervise-codes" 2>/dev/null
@@ -242,7 +243,7 @@ check "runner kills a runner that does not stop after SIGTERM" '[ $rc -ne 124 ] 
 out=$(WATCHTOWER_RUN=1 w runner 2>&1); rc=$?
 check "runner fails with WATCHTOWER_RUN and leaves the runner alive" '[ $rc -eq 1 ] && alive "$(pid_of runner)"'
 
-# With no WATCHTOWER_WORKSPACE, the workspace is WATCHTOWER_HOME (WT-990): .data/ is there, and the runner gets it.
+# With no WATCHTOWER_WORKSPACE, the workspace is WATCHTOWER_HOME: .data/ is there, and the runner gets it.
 : >"$tmp/calls"
 out=$(env -u WATCHTOWER_WORKSPACE timeout 10 "$repo/packages/runner/bin/watchtower" runner 2>&1); rc=$?
 home_runner=$(cat "$tmp/home/.data/runner.pid" 2>/dev/null)
@@ -252,6 +253,16 @@ check "with no WATCHTOWER_WORKSPACE, the runner gets WATCHTOWER_HOME as its work
   'until_ "grep -qxF \"tsx src/cli.ts serve cwd $a2/packages/runner workspace $tmp/home team NS mark unset\" \"$tmp/calls\""'
 kill -KILL "-$home_runner" 2>/dev/null
 until_ "! alive $home_runner"
+
+# With no WATCHTOWER_API_URL, the runner and the supervisor get the default api of the bin, not the default of the cli.
+: >"$tmp/api-urls"
+printf '1\n' >"$tmp/supervise-codes"
+out=$(env -u WATCHTOWER_API_URL timeout 10 "$repo/packages/runner/bin/watchtower" runner 2>&1); rc=$?
+check "with no WATCHTOWER_API_URL, runner gives the runner http://watchtower:8100" \
+  '[ $rc -eq 0 ] && until_ "grep -qxF \"serve WATCHTOWER_API_URL=http://watchtower:8100\" \"$tmp/api-urls\""'
+env -u WATCHTOWER_API_URL timeout 10 "$repo/packages/runner/bin/watchtower" supervise >/dev/null 2>&1
+check "with no WATCHTOWER_API_URL, supervise gives the supervisor http://watchtower:8100" \
+  'grep -qxF "supervise WATCHTOWER_API_URL=http://watchtower:8100" "$tmp/api-urls"'
 
 # --- supervisor ----------------------------------------------------------------------------------------------------
 : >"$tmp/calls"

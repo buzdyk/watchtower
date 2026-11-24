@@ -14,6 +14,7 @@
 #
 # Settings, from the env:
 #   WATCHTOWER_API_URL    The api. Default http://watchtower:8100: the watchtower devcontainer on the shared network.
+#                         The runner and the supervisor get it.
 #   WATCHTOWER_TOKEN      The token of the api. With a team token, the runner and the supervisor read the team and the
 #                         repo from it (docs/team-tokens.md).
 #   WATCHTOWER_HOME       The packages, the current link and the clones of the repos of the team tokens. Default
@@ -214,7 +215,7 @@ start_runner() {
   stop_runner
   mkdir -p "$data"
   pkg=$(readlink -f "$current")
-  detach "$runner_pid" "$runner_log" env -C "$pkg/packages/runner" WATCHTOWER_WORKSPACE="$ws" \
+  detach "$runner_pid" "$runner_log" env -C "$pkg/packages/runner" WATCHTOWER_WORKSPACE="$ws" WATCHTOWER_API_URL="$api" \
     node_modules/.bin/tsx src/cli.ts serve
   [ -s "$runner_pid" ] || fail "runner: no pid in $runner_pid. See $runner_log."
   echo "watchtower: runner: $(cat "$runner_pid"), package $pkg, log in $runner_log"
@@ -270,7 +271,7 @@ case "$cmd" in
   supervise)
     require_package
     pkg=$(readlink -f "$current")
-    exec env -C "$pkg/packages/runner" WATCHTOWER_WORKSPACE="$ws" node_modules/.bin/tsx src/cli.ts supervise
+    exec env -C "$pkg/packages/runner" WATCHTOWER_WORKSPACE="$ws" WATCHTOWER_API_URL="$api" node_modules/.bin/tsx src/cli.ts supervise
     ;;
   prune) exec "$current/packages/runner/bin/prune" "$@" ;;
   *)
