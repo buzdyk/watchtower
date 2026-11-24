@@ -51,7 +51,7 @@ describe("tokens page", () => {
     expect(await main(v).findByText("No tokens yet.")).toBeInTheDocument();
   });
 
-  it("lists the tokens newest first: team, repo, made at, and Revoked at or a Revoke button", async () => {
+  it("lists the tokens in the order of the api: team, repo, made at, and Revoked at or a Revoke button", async () => {
     const old = teamToken({ id: "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e", team: "AB", repo: "o/a", createdAt: "2026-11-01T10:00:00.000Z", revokedAt: "2026-11-02T10:00:00.000Z" });
     const v = view(fakeClient({ teamTokens: async () => [teamToken(), old] }), "/settings/tokens");
     const table = await main(v).findByRole("table", { name: "Tokens" });
@@ -62,6 +62,27 @@ describe("tokens page", () => {
     expect(within(rows[0]!).getByRole("button", { name: "Revoke the token of NS for buzdyk/nest-scout" })).toHaveTextContent("Revoke");
     expect(within(rows[1]!).queryByRole("button")).toBeNull();
     expect(within(rows[1]!).getAllByRole("time").map((t) => t.getAttribute("dateTime"))).toEqual([old.createdAt, old.revokedAt]);
+  });
+
+  it("a revoke and a make in a list of two keep the list newest first", async ({ signal }) => {
+    const user = setupUser(signal);
+    const newer = teamToken({ id: "2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f", team: "AB", repo: "o/a", createdAt: "2026-11-22T10:00:00.000Z" });
+    const v = view(fakeClient(store([newer, teamToken()])), "/settings/tokens");
+    expect((await rowsOf(v)).map((r) => r[0])).toEqual(["AB", "NS"]);
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    await user.click(main(v).getByRole("button", { name: "Revoke the token of NS for buzdyk/nest-scout" }));
+    await waitFor(async () => expect((await rowsOf(v)).map((r) => r[1])).toEqual(["o/a", "buzdyk/nest-scout"]));
+    expect((await rowsOf(v))[1]![3]).not.toBe("Revoke");
+    const form = main(v).getByRole("form", { name: "New token" });
+    await user.type(within(form).getByRole("textbox", { name: "Team key" }), "NS");
+    await user.type(within(form).getByRole("textbox", { name: "Repo" }), "buzdyk/nest-scout");
+    await user.click(within(form).getByRole("button", { name: "Make token" }));
+    await main(v).findByRole("region", { name: "Token of NS for buzdyk/nest-scout" });
+    expect((await rowsOf(v)).map((r) => [r[0], r[3]])).toEqual([
+      ["NS", "Revoke"],
+      ["AB", "Revoke"],
+      ["NS", expect.not.stringMatching(/^Revoke$/)],
+    ]);
   });
 
   it("makes a token: the box shows it once with Copy, a load on a change keeps it, and leaving the page or a reload drops it", async ({ signal }) => {
