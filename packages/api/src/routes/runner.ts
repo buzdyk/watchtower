@@ -17,7 +17,7 @@ import {
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { runnerLeaseLog, runnerReport } from "../db/schema.ts";
-import { HttpError, readBody, teamOf, validate } from "../http.ts";
+import { HttpError, readBody, teamOf, teamQuery, validate } from "../http.ts";
 import { activeOpsRun } from "./runs.ts";
 
 type LeaseRow = { leaseRunner: string | null; leasePid: number | null; leaseExpiresAt: string | null };
@@ -272,7 +272,7 @@ export function runnerRoutes(db: Api) {
       // an older drain does not remove the record of a newer drain. With no since, any record goes. 204 also when no
       // record goes: then the write changes no row and sends no event.
       .delete("/drain", async (c) => {
-        const { team, since } = validate(EndDrainQuery, c.req.query());
+        const { team, since } = validate(EndDrainQuery, teamQuery(c));
         const ofSince = since === undefined ? undefined : eq(runnerReport.drainSince, since);
         await db.write((tx) => clearDrain(tx, and(eq(runnerReport.team, team), ofSince)));
         return c.body(null, 204);

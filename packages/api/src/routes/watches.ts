@@ -52,7 +52,7 @@ import {
   watchFields,
   watches,
 } from "../db/schema.ts";
-import { conflict, notFound, now, readBody, teamOfKey, validate } from "../http.ts";
+import { conflict, notFound, now, readBody, teamOfKey, tokenTeamOf, validate } from "../http.ts";
 import { startedBy, writerOf } from "../writer.ts";
 import { ACTIVITY_RETENTION_DAYS, listWatchActivity } from "./activity.ts";
 import { listAsks } from "./asks.ts";
@@ -547,6 +547,8 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
     // Starts the watch and its first run in one transaction.
     .post("/", async (c) => {
       const input = await readBody(c, CreateWatch);
+      // The team of a watch is the team of its issue: a team token starts a watch of its team only (WT-989).
+      tokenTeamOf(c, teamOfKey(input.issue));
       const started = await db.write(async (tx) => {
         if (input.kind === "dev" && input.issue) await requireDevStatus(tx, input.issue);
         return startWatch(tx, { ...input, ...startedBy(input.startedBy, writerOf(c)), fromSighting: false });

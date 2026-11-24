@@ -30,7 +30,7 @@ import {
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { chats, extractionHints, extractions, fields, issues, messages, type Row, runs, sightings, wakeups, watches } from "../db/schema.ts";
-import { conflict, HttpError, notFound, now, readBody, uniqueConflict, validate } from "../http.ts";
+import { conflict, HttpError, notFound, now, readBody, teamQuery, uniqueConflict, validate } from "../http.ts";
 import { writerOf } from "../writer.ts";
 import { chatAbout } from "./chats.ts";
 import { addUserMessage, giveBackMessage, laterReader, latestRun } from "./messages.ts";
@@ -524,7 +524,7 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
     // hint for the question. Oldest first. The runner of the team of the extraction makes its hint (ADR 0033). A
     // closed chat keeps its unfiled extractions, so they get hints too.
     .get("/hints/pending", async (c) => {
-      const { question, team } = validate(PendingQuery, c.req.query());
+      const { question, team } = validate(PendingQuery, teamQuery(c));
       const rows = await db
         .select(fields(extractions))
         .from(extractions)

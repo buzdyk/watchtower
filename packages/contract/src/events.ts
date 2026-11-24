@@ -42,6 +42,7 @@ export const CHANGE_TOPICS = [
   "supervisor_report",
   "team_bundles",
   "team_settings_versions",
+  "team_tokens",
   "wakeups",
   "watches",
 ] as const;
