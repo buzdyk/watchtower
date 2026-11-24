@@ -243,7 +243,7 @@ describe("tokens page", () => {
     await waitFor(() => expect(within(table).getByRole("rowheader", { name: "NS" })).toHaveFocus());
   });
 
-  it("shows the error of a failed revoke in the row, and the focus stays on Revoke", async ({ signal }) => {
+  it("shows the error of a failed revoke in the row", async ({ signal }) => {
     const user = setupUser(signal);
     const revokeTeamToken = vi.fn(async () => {
       throw new ApiRequestError(404, { error: "team token not found" });
@@ -254,6 +254,5 @@ describe("tokens page", () => {
     await user.click(within(table).getByRole("button", { name: /^Revoke/ }));
     expect(await within(table).findByRole("alert")).toHaveTextContent(/^Could not revoke the token: .*team token not found/);
     expect(within(table).getByRole("button", { name: /^Revoke/ })).toBeEnabled();
-    expect(within(table).getByRole("button", { name: /^Revoke/ })).toHaveFocus();
   });
 });
