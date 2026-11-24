@@ -68,4 +68,4 @@ When the stack of the primary checkout runs, its web app holds port 4800, and `p
 
 ## API token
 
-The API token is optional. Without `WATCHTOWER_TOKEN`, the API accepts each request, and access depends on who can reach port 4800 (the devcontainer and the tailnet). To turn auth on, set `WATCHTOWER_TOKEN` in `.env`. The API, the web app proxy and the runner then use the same token.
+The API token is optional. Without `WATCHTOWER_TOKEN`, the API accepts each request that has no team token, and access depends on who can reach port 4800 (the devcontainer and the tailnet). A team token that the store does not have, or that is revoked, gets 401 ([Team tokens](team-tokens.md)). To turn auth on, set `WATCHTOWER_TOKEN` in `.env`. The API, the web app proxy and the runner then use the same token.

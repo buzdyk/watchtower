@@ -1,6 +1,6 @@
 # Team tokens
 
-The api issues a token for each team (WT-989, [ADR 0033](adrs/0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md), Tokens row). A team token carries the team key and the GitHub repo of the team. A request with a team token acts only for the team of its token. The global `WATCHTOWER_TOKEN` of the api stays as it is: the web proxy and the `WT` runner use it.
+The api issues a token for each team (WT-989, [ADR 0033](adrs/0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md), Tokens row). A team token carries the team key and the GitHub repo of the team. A request with a team token acts only for the team of its token. The web proxy and the `WT` runner use the global `WATCHTOWER_TOKEN` of the api.
 
 ## Format
 
@@ -26,21 +26,21 @@ The client calls are `teamTokens.create`, `teamTokens.list`, `teamTokens.revoke`
 
 | Request | Result |
 | -- | -- |
-| The global token, or no token when the api has none | as before, on each route |
+| The global token, or no token when the api has none | passes the auth on each route |
 | A team token that is stored and not revoked | passes the auth, and the request has the team of the token |
 | A team token that is revoked, not stored, or with a changed payload | 401, also when the api has no global token |
-| A team token on a route that takes a team (`?team=` or the team in the body), with another team | 403 `the token is for team <T>` |
+| A team token on a route of the list below (`?team=` or the team in the body), with another team | 403 `the token is for team <T>` |
 | A team token on such a route with no team | the team of the token |
 | A team token on `/team-tokens` | 403: only the global token makes and revokes tokens |
 | `GET /token` with a team token | `{ team, repo }` of the token |
 | `GET /token` with the global token | `{ team: null, repo: null }` |
-| `GET /health` | no token, as before |
+| `GET /health` | no token |
 
 A bearer value that starts with `wtp.` is a team token: the api looks up its hash. Any other value goes to the compare with the global token, in constant time.
 
-The routes that take a team are the routes of `TeamCalls` in `packages/runner/src/team.ts` (runner, supervisor, checkout, disk, stacks, the claim and the lists of the runs, wakeups, the issue sync, and the pending lists of the extractions and the chats), and `POST /watches` (the team of the issue), `POST /chats` and `POST /ops`. `tokenTeamOf` and `teamQuery` of `packages/api/src/http.ts` do the check.
+The routes that take a team are the routes of `TeamCalls` in `packages/runner/src/team.ts` (runner, supervisor, checkout, disk, stacks, the claim and the lists of the runs, wakeups, the issue sync, and the pending lists of the extractions and the chats), and `POST /watches` (the team of the issue), `POST /chats`, `POST /ops` and `GET /ops`. `tokenTeamOf` and `teamQuery` of `packages/api/src/http.ts` do the check.
 
-The api does not check the team of a run, a watch, a chat or a question that a route reads by its ID, for example `POST /runs/:id/...`, or of a route with the team in its path (`/teams/:team/...`).
+The api does not check the team of a run, a watch, a chat or a question that a route reads by its ID, for example `POST /runs/:id/...`, or of a route with the team in its path (`/teams/:team/...`). The api also does not check the team on `GET /metrics/*`, on `PUT /issues`, or on the lists with no team filter.
 
 ## Make a token
 
