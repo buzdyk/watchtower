@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readTeamToken } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { teamTokens } from "../src/db/schema.ts";
-import { setup } from "./helpers.ts";
+import { agentRun, setup } from "./helpers.ts";
 
 // A store and a token of team NS, made with the global token.
 async function withToken(options: Parameters<typeof setup>[0] = {}) {
@@ -69,6 +69,13 @@ describe("team tokens", () => {
     expect((await call("GET", "/runs", undefined, token)).status).toBe(200);
   });
 
+  it("lists only the runs of the team of the token on GET /runs with no team", async () => {
+    const { call, client, token } = await withToken();
+    const run = await agentRun(client, "WT-1");
+    expect(await call("GET", "/runs", undefined, token)).toEqual({ status: 200, body: [] });
+    expect((await call("GET", "/runs")).body.map((r: { id: string }) => r.id)).toEqual([run.id]);
+  });
+
   it("refuses a revoked token, a token that is not stored, and a token with a changed payload", async () => {
     const { call, made, token } = await withToken();
     const [, , secret] = token.split(".");
@@ -82,10 +89,18 @@ describe("team tokens", () => {
     expect(await call("POST", "/runs/claim?team=NS", undefined, token)).toEqual(unauthorized);
   });
 
-  it("refuses a token that is not stored also when the api has no global token", async () => {
+  it("refuses a revoked token, a token that is not stored, and a token with a changed payload, also when the api has no global token", async () => {
     const { call, made, token } = await withToken({ token: "" });
+    const unauthorized = { status: 401, body: { error: "unauthorized" } };
+    const [, , secret] = token.split(".");
+    const payload = Buffer.from(JSON.stringify({ v: 1, team: "WT", repo: "buzdyk/nest-scout" })).toString("base64url");
+    expect(await call("GET", "/token", undefined, `wtp.${payload}.${secret}`)).toEqual(unauthorized);
+    const other = (await setup({ token: "" })).call;
+    const stranger = (await other("POST", "/team-tokens", { team: "NS", repo: "buzdyk/nest-scout" }, null)).body.token;
+    expect(await call("GET", "/token", undefined, stranger)).toEqual(unauthorized);
+    expect((await call("GET", "/token", undefined, token)).status).toBe(200);
     await call("DELETE", `/team-tokens/${made.id}`, undefined, null);
-    expect((await call("GET", "/token", undefined, token)).status).toBe(401);
+    expect(await call("GET", "/token", undefined, token)).toEqual(unauthorized);
   });
 
   it("gives 403 on a route of another team, for a team in the query and in the body", async () => {
@@ -117,6 +132,7 @@ describe("team tokens", () => {
       ["POST", "/watches", { issue: "WT-1" }],
       ["POST", "/chats", { prompt: "Look", team: "WT" }],
       ["POST", "/ops", { action: "runner", team: "WT" }],
+      ["GET", "/ops?team=WT"],
     ] as const) {
       expect([method, path, await call(method, path, body, token)]).toEqual([method, path, forTeam("NS")]);
     }
@@ -125,7 +141,8 @@ describe("team tokens", () => {
   it("gives the team of the token to a route that takes a team, when the request has none", async () => {
     const { call, token } = await withToken();
     expect((await call("PUT", "/runner", { claimStop: null, usageLimit: null }, token)).status).toBe(200);
-    expect((await call("GET", "/runner?team=WT")).body).toEqual((await call("GET", "/runner?team=WT")).body);
+    expect((await call("GET", "/runner?team=WT")).body.report).toBeNull();
+    expect((await call("GET", "/runner?team=NS")).body.report).not.toBeNull();
     expect(await call("GET", "/runner", undefined, token)).toEqual(await call("GET", "/runner?team=NS"));
     expect((await call("GET", "/runner")).status).toBe(400);
     expect((await call("POST", "/runs/claim", undefined, token)).status).toBe(204);
