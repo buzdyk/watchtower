@@ -1,0 +1,177 @@
+import { act, cleanup, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiRequestError, type TeamToken, type TeamTokenCreate } from "@watchtower/contract";
+import { mockClipboard } from "../test/clipboard.ts";
+import { teamToken } from "../test/fixtures.ts";
+import { changes, fakeClient, setupUser, view, type View } from "../test/render.tsx";
+import { REVOKE_CONFIRM } from "./TeamTokens.tsx";
+
+const main = (v: View) => within(v.getByRole("main"));
+const TOKEN = "wtp.eyJ2IjoxLCJ0ZWFtIjoiTlMiLCJyZXBvIjoiYnV6ZHlrL25lc3Qtc2NvdXQifQ.c2VjcmV0";
+const made = { ...teamToken({ id: "0a7b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", createdAt: "2026-11-24T09:00:00.000Z" }), token: TOKEN };
+
+// A store of the tokens: the make adds a row, the revoke sets revokedAt, the list gives the rows newest first.
+function store(rows: TeamToken[] = []) {
+  let list = [...rows];
+  return {
+    teamTokens: vi.fn(async () => list.map((t) => ({ ...t }))),
+    createTeamToken: vi.fn(async (_input: TeamTokenCreate) => {
+      const { token: _, ...row } = made;
+      list = [row, ...list];
+      return made;
+    }),
+    revokeTeamToken: vi.fn(async (id: string) => {
+      list = list.map((t) => (t.id === id ? { ...t, revokedAt: t.revokedAt ?? "2026-11-24T10:00:00.000Z" } : t));
+      return list.find((t) => t.id === id)!;
+    }),
+  };
+}
+
+const rowsOf = async (v: View) => {
+  const table = await main(v).findByRole("table", { name: "Tokens" });
+  return within(table)
+    .getAllByRole("row")
+    .slice(1)
+    .map((r) => [...r.querySelectorAll("th, td")].map((c) => c.textContent));
+};
+
+afterEach(() => vi.restoreAllMocks());
+
+describe("tokens page", () => {
+  it("is the Tokens tab of the settings, after Runner and Bundles", async () => {
+    const v = view(fakeClient(), "/settings/tokens");
+    expect(await main(v).findByRole("heading", { level: 1, name: "Settings" })).toBeInTheDocument();
+    const tabs = within(main(v).getByRole("navigation", { name: "Settings" })).getAllByRole("link");
+    expect(tabs.map((t) => [t.textContent, t.getAttribute("href"), t.getAttribute("aria-current")])).toEqual([
+      ["Runner", "/settings", null],
+      ["Bundles", "/settings/bundles", null],
+      ["Tokens", "/settings/tokens", "page"],
+    ]);
+    expect(within(v.getByRole("navigation", { name: "Main" })).getByRole("link", { name: "Settings" })).toHaveAttribute("aria-current", "page");
+    expect(await main(v).findByText("No tokens yet.")).toBeInTheDocument();
+  });
+
+  it("lists the tokens newest first: team, repo, made at, and Revoked at or a Revoke button", async () => {
+    const old = teamToken({ id: "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e", team: "AB", repo: "o/a", createdAt: "2026-11-01T10:00:00.000Z", revokedAt: "2026-11-02T10:00:00.000Z" });
+    const v = view(fakeClient({ teamTokens: async () => [teamToken(), old] }), "/settings/tokens");
+    const table = await main(v).findByRole("table", { name: "Tokens" });
+    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Team", "Repo", "Made", "Revoked"]);
+    const rows = within(table).getAllByRole("row").slice(1);
+    expect(rows.map((r) => within(r).getByRole("rowheader").textContent)).toEqual(["NS", "AB"]);
+    expect(within(rows[0]!).getByRole("time")).toHaveAttribute("dateTime", teamToken().createdAt);
+    expect(within(rows[0]!).getByRole("button", { name: "Revoke the token of NS for buzdyk/nest-scout" })).toHaveTextContent("Revoke");
+    expect(within(rows[1]!).queryByRole("button")).toBeNull();
+    expect(within(rows[1]!).getAllByRole("time").map((t) => t.getAttribute("dateTime"))).toEqual([old.createdAt, old.revokedAt]);
+  });
+
+  it("makes a token: the box shows it once with Copy, a reload keeps it, and leaving the page or a new load drops it", async ({ signal }) => {
+    const user = setupUser(signal);
+    const writeText = mockClipboard();
+    const tokens = store();
+    const client = fakeClient(tokens);
+    const v = view(client, "/settings/tokens");
+    await main(v).findByText("No tokens yet.");
+    const form = main(v).getByRole("form", { name: "New token" });
+    const make = within(form).getByRole("button", { name: "Make token" });
+    expect(make).toBeDisabled();
+    await user.type(within(form).getByRole("textbox", { name: "Team key" }), "NS");
+    await user.type(within(form).getByRole("textbox", { name: "Repo" }), " buzdyk/nest-scout ");
+    await user.click(make);
+    expect(tokens.createTeamToken).toHaveBeenCalledWith({ team: "NS", repo: "buzdyk/nest-scout" });
+    const box = await main(v).findByRole("region", { name: "Token of NS for buzdyk/nest-scout" });
+    expect(within(box).getByText(TOKEN)).toBeInTheDocument();
+    expect(box).toHaveTextContent("Copy it now. Watch Tower does not show it again.");
+    await user.click(within(box).getByRole("button", { name: "Copy token" }));
+    expect(writeText).toHaveBeenCalledWith(TOKEN);
+    // The form is empty for the next token, and the list has the row with no token.
+    expect(within(form).getByRole("textbox", { name: "Team key" })).toHaveValue("");
+    expect(await rowsOf(v)).toEqual([["NS", "buzdyk/nest-scout", expect.any(String), "Revoke"]]);
+    // A load of the list on a change keeps the box.
+    await act(async () => changes.change("team_tokens"));
+    await waitFor(() => expect(tokens.teamTokens).toHaveBeenCalledTimes(2));
+    expect(main(v).getByRole("region", { name: "Token of NS for buzdyk/nest-scout" })).toBeInTheDocument();
+    // Another tab, then back: the box is gone.
+    await user.click(within(main(v).getByRole("navigation", { name: "Settings" })).getByRole("link", { name: "Bundles" }));
+    await user.click(within(main(v).getByRole("navigation", { name: "Settings" })).getByRole("link", { name: "Tokens" }));
+    expect(await rowsOf(v)).toEqual([["NS", "buzdyk/nest-scout", expect.any(String), "Revoke"]]);
+    expect(main(v).queryByText(TOKEN)).toBeNull();
+    // A reload of the page: the list has the row, and no token.
+    cleanup();
+    const again = view(client, "/settings/tokens");
+    expect(await rowsOf(again)).toHaveLength(1);
+    expect(main(again).queryByText(TOKEN)).toBeNull();
+    expect(main(again).queryByRole("region", { name: /^Token of/ })).toBeNull();
+  });
+
+  it("Close drops the box", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(fakeClient(store()), "/settings/tokens");
+    const form = await main(v).findByRole("form", { name: "New token" });
+    await user.type(within(form).getByRole("textbox", { name: "Team key" }), "NS");
+    await user.type(within(form).getByRole("textbox", { name: "Repo" }), "buzdyk/nest-scout");
+    await user.click(within(form).getByRole("button", { name: "Make token" }));
+    const box = await main(v).findByRole("region", { name: "Token of NS for buzdyk/nest-scout" });
+    await user.click(within(box).getByRole("button", { name: "Close" }));
+    expect(main(v).queryByText(TOKEN)).toBeNull();
+  });
+
+  it("shows the error of a 400 under the form, and shows no box", async ({ signal }) => {
+    const user = setupUser(signal);
+    const createTeamToken = vi.fn(async () => {
+      throw new ApiRequestError(400, { error: "invalid body: repo" });
+    });
+    const v = view(fakeClient({ createTeamToken }), "/settings/tokens");
+    const form = await main(v).findByRole("form", { name: "New token" });
+    await user.type(within(form).getByRole("textbox", { name: "Team key" }), "NS");
+    await user.type(within(form).getByRole("textbox", { name: "Repo" }), "nest-scout");
+    await user.click(within(form).getByRole("button", { name: "Make token" }));
+    const alert = await within(form).findByRole("alert");
+    expect(alert).toHaveTextContent(/^Could not make the token: .*invalid body: repo/);
+    // The values stay, so the user can fix them.
+    expect(within(form).getByRole("textbox", { name: "Repo" })).toHaveValue("nest-scout");
+    expect(main(v).queryByRole("region", { name: /^Token of/ })).toBeNull();
+  });
+
+  it("takes WT too", async ({ signal }) => {
+    const user = setupUser(signal);
+    const createTeamToken = vi.fn(async (input: TeamTokenCreate) => ({ ...made, ...input }));
+    const v = view(fakeClient({ createTeamToken }), "/settings/tokens");
+    const form = await main(v).findByRole("form", { name: "New token" });
+    await user.type(within(form).getByRole("textbox", { name: "Team key" }), "WT");
+    await user.type(within(form).getByRole("textbox", { name: "Repo" }), "buzdyk/watchtower");
+    await user.click(within(form).getByRole("button", { name: "Make token" }));
+    expect(await main(v).findByRole("region", { name: "Token of WT for buzdyk/watchtower" })).toBeInTheDocument();
+  });
+
+  it("Revoke asks first; a cancel sends nothing, an OK sends DELETE and the row shows Revoked at", async ({ signal }) => {
+    const user = setupUser(signal);
+    const tokens = store([teamToken()]);
+    const v = view(fakeClient(tokens), "/settings/tokens");
+    const table = await main(v).findByRole("table", { name: "Tokens" });
+    const revoke = within(table).getByRole("button", { name: /^Revoke/ });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    await user.click(revoke);
+    expect(confirm).toHaveBeenCalledWith(REVOKE_CONFIRM);
+    expect(REVOKE_CONFIRM).toBe("The runner with this token stops at its next call.");
+    expect(tokens.revokeTeamToken).not.toHaveBeenCalled();
+    confirm.mockReturnValue(true);
+    await user.click(revoke);
+    expect(tokens.revokeTeamToken).toHaveBeenCalledWith(teamToken().id);
+    await waitFor(() => expect(within(table).queryByRole("button", { name: /^Revoke/ })).toBeNull());
+    const row = within(table).getAllByRole("row")[1]!;
+    expect(within(row).getAllByRole("time").map((t) => t.getAttribute("dateTime"))).toEqual([teamToken().createdAt, "2026-11-24T10:00:00.000Z"]);
+  });
+
+  it("shows the error of a failed revoke in the row", async ({ signal }) => {
+    const user = setupUser(signal);
+    const revokeTeamToken = vi.fn(async () => {
+      throw new ApiRequestError(404, { error: "team token not found" });
+    });
+    const v = view(fakeClient({ teamTokens: async () => [teamToken()], revokeTeamToken }), "/settings/tokens");
+    const table = await main(v).findByRole("table", { name: "Tokens" });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    await user.click(within(table).getByRole("button", { name: /^Revoke/ }));
+    expect(await within(table).findByRole("alert")).toHaveTextContent(/^Could not revoke the token: .*team token not found/);
+    expect(within(table).getByRole("button", { name: /^Revoke/ })).toBeEnabled();
+  });
+});

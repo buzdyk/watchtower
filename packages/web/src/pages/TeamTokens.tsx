@@ -1,0 +1,203 @@
+import { type FormEvent, useId, useState } from "react";
+import type { TeamToken, TeamTokenCreated } from "@watchtower/contract";
+import { useClient } from "../client.tsx";
+import { CopyButton } from "../components/CopyButton.tsx";
+import { PageState } from "../components/PageBody.tsx";
+import { SettingsTabs } from "../components/SettingsTabs.tsx";
+import { Time } from "../components/Time.tsx";
+import { topicsOf } from "../topics.ts";
+import { useLive } from "../useLive.ts";
+
+const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+export const REVOKE_CONFIRM = "The runner with this token stops at its next call.";
+
+// The team tokens (docs/team-tokens.md): a form that makes a token, the new token once, and the list with Revoke. Only
+// the answer of the make has the token. The page keeps it in its state only, so a reload or another page drops it.
+export function TeamTokensPage() {
+  const client = useClient();
+  const state = useLive(() => client.teamTokens.list(), topicsOf("teamTokens"));
+  const [made, setMade] = useState<TeamTokenCreated | null>(null);
+  // The row goes into the list before the next load, with no token.
+  const put = ({ token: _, ...row }: TeamToken & { token?: string }) =>
+    state.update((list) => [row, ...list.filter((t) => t.id !== row.id)].toSorted((a, b) => b.createdAt.localeCompare(a.createdAt)));
+  return (
+    <section className="page" aria-labelledby="page-title">
+      <h1 id="page-title" tabIndex={-1}>
+        Settings
+      </h1>
+      <SettingsTabs current="tokens" />
+      <NewToken
+        onMade={(created) => {
+          setMade(created);
+          put(created);
+        }}
+      />
+      {made && <MadeToken token={made} onClose={() => setMade(null)} />}
+      <section className="bundle-section" aria-labelledby="token-list">
+        <h2 id="token-list" className="section-title">
+          Tokens
+        </h2>
+        <PageState state={state} empty="No tokens yet.">
+          {(list) => <TokenTable tokens={list} onRevoked={put} />}
+        </PageState>
+      </section>
+    </section>
+  );
+}
+
+// POST /team-tokens. The api checks the team and the repo: its 400 shows under the form.
+function NewToken({ onMade }: { onMade: (created: TeamTokenCreated) => void }) {
+  const client = useClient();
+  const id = useId();
+  const [team, setTeam] = useState("");
+  const [repo, setRepo] = useState("");
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setSending(true);
+    setError(null);
+    try {
+      onMade(await client.teamTokens.create({ team: team.trim(), repo: repo.trim() }));
+      setTeam("");
+      setRepo("");
+    } catch (err) {
+      setError(`Could not make the token: ${errorText(err)}`);
+    } finally {
+      setSending(false);
+    }
+  };
+  return (
+    <section className="bundle-section" aria-labelledby="token-new">
+      <h2 id="token-new" className="section-title">
+        New token
+      </h2>
+      <form className="watch-fields" aria-labelledby="token-new" onSubmit={submit} noValidate>
+        <div className="field">
+          <label htmlFor={`${id}-team`}>Team key</label>
+          <input
+            id={`${id}-team`}
+            className="mono"
+            value={team}
+            onChange={(e) => setTeam(e.target.value)}
+            placeholder="NS"
+            autoComplete="off"
+            spellCheck={false}
+            disabled={sending}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor={`${id}-repo`}>Repo</label>
+          <input
+            id={`${id}-repo`}
+            className="mono"
+            value={repo}
+            onChange={(e) => setRepo(e.target.value)}
+            placeholder="owner/name"
+            autoComplete="off"
+            spellCheck={false}
+            disabled={sending}
+          />
+        </div>
+        {error && (
+          <p className="state-error" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="actions">
+          <button type="submit" className="primary" disabled={sending || team.trim() === "" || repo.trim() === ""}>
+            {sending ? "Making…" : "Make token"}
+          </button>
+        </div>
+      </form>
+    </section>
+  );
+}
+
+// The token of the last make, with a Copy button. It stays until the user closes it or leaves the page.
+function MadeToken({ token, onClose }: { token: TeamTokenCreated; onClose: () => void }) {
+  return (
+    <section className="token-made" aria-labelledby="token-made">
+      <h2 id="token-made" className="section-title">
+        Token of {token.team} for {token.repo}
+      </h2>
+      <p className="token-value">
+        <code>{token.token}</code>
+        <CopyButton text={token.token} label="Copy token" />
+      </p>
+      <p className="card-meta">Copy it now. Watch Tower does not show it again.</p>
+      <p className="actions">
+        <button type="button" className="secondary" onClick={onClose}>
+          Close
+        </button>
+      </p>
+    </section>
+  );
+}
+
+function TokenTable({ tokens, onRevoked }: { tokens: TeamToken[]; onRevoked: (token: TeamToken) => void }) {
+  return (
+    <div className="token-table">
+      <table className="bundle-teams" aria-labelledby="token-list">
+        <thead>
+          <tr>
+            <th scope="col">Team</th>
+            <th scope="col">Repo</th>
+            <th scope="col">Made</th>
+            <th scope="col">Revoked</th>
+          </tr>
+        </thead>
+        <tbody>
+          {tokens.map((token) => (
+            <TokenRow key={token.id} token={token} onRevoked={onRevoked} />
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// Revoke asks first, then sends DELETE /team-tokens/:id.
+function TokenRow({ token, onRevoked }: { token: TeamToken; onRevoked: (token: TeamToken) => void }) {
+  const client = useClient();
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const revoke = async () => {
+    if (!window.confirm(REVOKE_CONFIRM)) return;
+    setSending(true);
+    setError(null);
+    try {
+      onRevoked(await client.teamTokens.revoke(token.id));
+    } catch (err) {
+      setError(`Could not revoke the token: ${errorText(err)}`);
+    } finally {
+      setSending(false);
+    }
+  };
+  return (
+    <tr>
+      <th scope="row">{token.team}</th>
+      <td className="mono">{token.repo}</td>
+      <td>
+        <Time at={token.createdAt} />
+      </td>
+      <td>
+        {token.revokedAt ? (
+          <Time at={token.revokedAt} />
+        ) : (
+          <>
+            <button type="button" className="secondary" onClick={revoke} disabled={sending} aria-label={`Revoke the token of ${token.team} for ${token.repo}`}>
+              {sending ? "Revoking…" : "Revoke"}
+            </button>
+            {error && (
+              <p className="state-error" role="alert">
+                {error}
+              </p>
+            )}
+          </>
+        )}
+      </td>
+    </tr>
+  );
+}

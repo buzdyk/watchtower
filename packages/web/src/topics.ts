@@ -54,6 +54,7 @@ export const READS = {
   bundleVersions: ["bundle_versions"],
   // The runner settings of a team (ADR 0036). A version does not change, so one version needs no topic.
   settings: ["team_settings_versions"],
+  teamTokens: ["team_tokens"],
 } as const satisfies Record<string, readonly ChangeTopic[]>;
 
 // The topics of a view with these reads.

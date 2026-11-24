@@ -36,6 +36,8 @@ export type WebClient = {
     version: Client["teams"]["settingsVersion"];
     write: SettingsWriter["write"];
   };
+  // The team tokens (docs/team-tokens.md). The proxy sends the global token, so the routes work from the web app.
+  teamTokens: Client["teamTokens"];
   feed: Client["feed"];
   metrics: Pick<Client["metrics"], "prs" | "jev">;
 };
