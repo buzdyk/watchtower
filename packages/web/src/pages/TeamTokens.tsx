@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { TeamToken, TeamTokenCreated } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
@@ -23,6 +23,15 @@ export function TeamTokensPage() {
     state.update((list) => [row, ...list.filter((t) => t.id !== row.id)].toSorted((a, b) => b.createdAt.localeCompare(a.createdAt)));
   // A revoked token is of no use: after a revoke here or in another tab, the box does not offer it.
   const shown = made && !state.data?.some((t) => t.id === made.id && t.revokedAt) ? made : null;
+  // True while the focus is in the box. When the list hides the box, the focus goes with it to no element: then the
+  // heading of the form gets it.
+  const boxFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (shown || !boxFocus.current) return;
+    boxFocus.current = false;
+    const active = document.activeElement;
+    if (active === null || active === document.body) document.getElementById("token-new")?.focus();
+  }, [shown]);
   return (
     <section className="page" aria-labelledby="page-title">
       <h1 id="page-title" tabIndex={-1}>
@@ -38,6 +47,7 @@ export function TeamTokensPage() {
       {shown && (
         <MadeToken
           token={shown}
+          onFocusIn={(inside) => (boxFocus.current = inside)}
           onClose={() => {
             setMade(null);
             // The Close button goes away with the box. The heading of the form gets the focus.
@@ -127,12 +137,17 @@ function NewToken({ onMade }: { onMade: (created: TeamTokenCreated) => void }) {
 }
 
 // The token of the last make, with a Copy button. It stays until the user closes it or leaves the page.
-function MadeToken({ token, onClose }: { token: TeamTokenCreated; onClose: () => void }) {
+function MadeToken({ token, onClose, onFocusIn }: { token: TeamTokenCreated; onClose: () => void; onFocusIn: (inside: boolean) => void }) {
   // The heading of the box gets the focus after each make, so a screen reader reads the new token next.
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), [token.id]);
   return (
-    <section className="token-made" aria-labelledby="token-made">
+    <section
+      className="token-made"
+      aria-labelledby="token-made"
+      onFocus={() => onFocusIn(true)}
+      onBlur={(e) => onFocusIn(e.currentTarget.contains(e.relatedTarget))}
+    >
       <h2 id="token-made" className="section-title" tabIndex={-1} ref={heading}>
         Token of {token.team} for {token.repo}
       </h2>
