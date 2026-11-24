@@ -538,7 +538,7 @@ describe("repoRoot", () => {
     expect(exec).not.toHaveBeenCalled();
   });
 
-  // WT-990: the clone of the repo of the team token in WATCHTOWER_HOME, when WATCHTOWER_REPO is not set.
+  // The clone of the repo of the team token in WATCHTOWER_HOME, when WATCHTOWER_REPO is not set.
   it("is $WATCHTOWER_HOME/repos/<name> of the repo of a team token, and WATCHTOWER_REPO still wins", async () => {
     const exec = vi.fn<ExecFn>();
     const WATCHTOWER_TOKEN = makeTeamToken({ team: "NS", repo: "buzdyk/nest-scout" });

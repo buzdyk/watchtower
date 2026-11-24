@@ -4,12 +4,16 @@ import { TOKEN_ENV, tokenPayload } from "./token.ts";
 // The Linear team of the runner and of the supervisor (ADR 0033). Only this module reads it.
 export const TEAM_ENV = "WATCHTOWER_TEAM";
 
-// The team of WATCHTOWER_TEAM, else the team of the team token of WATCHTOWER_TOKEN (WT-990). Throws when neither
+// The team of WATCHTOWER_TEAM, else the team of the team token of WATCHTOWER_TOKEN. Throws when neither
 // gives one, or on a value that is not a team key of the contract: a runner of no team, or of a wrong one, must not
 // claim the runs of another team.
 export function teamFromEnv(env: NodeJS.ProcessEnv): Team {
   const team = teamIfSet(env);
-  if (team === undefined) throw new Error(`${TEAM_ENV} is not set. Set it to the key of the Linear team of the runner, for example WT.`);
+  if (team === undefined) {
+    throw new Error(
+      `${TEAM_ENV} is not set, and ${TOKEN_ENV} is not a team token. Set ${TEAM_ENV} to the key of the Linear team of the runner, for example WT.`,
+    );
+  }
   return team;
 }
 
