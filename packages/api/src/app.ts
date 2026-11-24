@@ -28,7 +28,7 @@ import { replyRoundRoutes, replyRoutes } from "./routes/reply-rounds.ts";
 import { reviewRoutes } from "./routes/reviews.ts";
 import { runRoutes } from "./routes/runs.ts";
 import { runnerRoutes, runnersRoutes } from "./routes/runner.ts";
-import { packageDigest, RUNNER_PACKAGE_DIR, runnerPackageRoutes } from "./routes/runner-package.ts";
+import { packageDigest, RUNNER_PACKAGE_DIR, runnerBinRoutes, runnerPackageRoutes } from "./routes/runner-package.ts";
 import { searchRoutes } from "./routes/searches.ts";
 import { sightingRoutes } from "./routes/sightings.ts";
 import { usageRoutes } from "./routes/usage.ts";
@@ -42,7 +42,8 @@ import { writerHeaders } from "./writer.ts";
 // in after that deletes the row.
 // changes: the feed of GET /events. eventPingMs: the interval of its ping event.
 // extractionAuto: the API does the action of the answer of each hint for EXTRACTION_QUESTION (WATCHTOWER_EXTRACTION_AUTO).
-// runnerPackageDir: the directory of the runner package of GET /runner-package and of the digest of GET /health.
+// runnerPackageDir: the directory of the runner package of GET /runner-package, of its bin of GET /runner-bin and of the
+// digest of GET /health.
 // Default RUNNER_PACKAGE_DIR.
 export type AppOptions = {
   db: Db;
@@ -105,6 +106,7 @@ export function createApp({ db: store, changes, token, activityRetentionDays, ev
   app.route("/runner/chat-titles", chatTitleRoutes(db));
   app.route("/runners", runnersRoutes(db));
   app.route("/runner-package", runnerPackageRoutes({ contract: CONTRACT_VERSION, dir: runnerPackageDir }));
+  app.route("/runner-bin", runnerBinRoutes({ contract: CONTRACT_VERSION, dir: runnerPackageDir }));
   app.route("/ops", opsRoutes(db));
   app.route("/releases", releaseRoutes(db));
   app.route("/supervisor", supervisorRoutes(db));
