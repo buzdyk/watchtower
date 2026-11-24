@@ -81,7 +81,7 @@ supervisor do not get it. So a `watchtower runner` of the supervisor also hands 
 
 | Key | Value |
 | -- | -- |
-| `WATCHTOWER_API_URL` | The api. Default `http://watchtower:8100`. |
+| `WATCHTOWER_API_URL` | The api. Default `http://watchtower:8100`. The runner and the supervisor get the same value. |
 | `WATCHTOWER_TOKEN` | The token of the api. With a team token ([team-tokens.md](team-tokens.md)), the runner and the supervisor read the team and the repo from it, and need no `WATCHTOWER_TEAM` and no `WATCHTOWER_REPO` ([runner.md](runner.md#the-team-and-the-repo-of-a-team-token)). |
 | `WATCHTOWER_HOME` | The packages, the `current` link and the clones of the repos of the team tokens (`repos/<name>`). Default `$HOME/.watchtower`. |
 | `WATCHTOWER_WORKSPACE` | The checkout of the runner and the supervisor, with `.data/`. Default `$WATCHTOWER_HOME`. |
