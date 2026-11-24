@@ -100,6 +100,8 @@ describe("tokens page", () => {
     await user.click(make);
     expect(tokens.createTeamToken).toHaveBeenCalledWith({ team: "NS", repo: "buzdyk/nest-scout" });
     const box = await main(v).findByRole("region", { name: "Token of NS for buzdyk/nest-scout" });
+    // The heading of the box has the focus, so a screen reader reads the token next.
+    expect(within(box).getByRole("heading", { level: 2 })).toHaveFocus();
     expect(within(box).getByText(TOKEN)).toBeInTheDocument();
     expect(box).toHaveTextContent("Copy it now. Watch Tower does not show it again.");
     await user.click(within(box).getByRole("button", { name: "Copy token" }));
@@ -124,7 +126,7 @@ describe("tokens page", () => {
     expect(main(again).queryByRole("region", { name: /^Token of/ })).toBeNull();
   });
 
-  it("Close drops the box", async ({ signal }) => {
+  it("Close drops the box, and the heading of the form gets the focus", async ({ signal }) => {
     const user = setupUser(signal);
     const v = view(fakeClient(store()), "/settings/tokens");
     const form = await main(v).findByRole("form", { name: "New token" });
@@ -134,6 +136,7 @@ describe("tokens page", () => {
     const box = await main(v).findByRole("region", { name: "Token of NS for buzdyk/nest-scout" });
     await user.click(within(box).getByRole("button", { name: "Close" }));
     expect(main(v).queryByText(TOKEN)).toBeNull();
+    expect(main(v).getByRole("heading", { level: 2, name: "New token" })).toHaveFocus();
   });
 
   it("a revoke of the made token drops the box", async ({ signal }) => {
@@ -198,7 +201,7 @@ describe("tokens page", () => {
     expect(await main(v).findByRole("region", { name: "Token of WT for buzdyk/watchtower" })).toBeInTheDocument();
   });
 
-  it("Revoke asks first; a cancel sends nothing, an OK sends DELETE and the row shows Revoked at", async ({ signal }) => {
+  it("Revoke asks first; a cancel sends nothing, an OK sends DELETE, the row shows Revoked at and its team gets the focus", async ({ signal }) => {
     const user = setupUser(signal);
     const tokens = store([teamToken()]);
     const v = view(fakeClient(tokens), "/settings/tokens");
@@ -214,10 +217,11 @@ describe("tokens page", () => {
     expect(tokens.revokeTeamToken).toHaveBeenCalledWith(teamToken().id);
     await waitFor(() => expect(within(table).queryByRole("button", { name: /^Revoke/ })).toBeNull());
     const row = within(table).getAllByRole("row")[1]!;
+    expect(within(row).getByRole("rowheader", { name: "NS" })).toHaveFocus();
     expect(within(row).getAllByRole("time").map((t) => t.getAttribute("dateTime"))).toEqual([teamToken().createdAt, "2026-11-24T10:00:00.000Z"]);
   });
 
-  it("shows the error of a failed revoke in the row", async ({ signal }) => {
+  it("shows the error of a failed revoke in the row, and the focus stays on Revoke", async ({ signal }) => {
     const user = setupUser(signal);
     const revokeTeamToken = vi.fn(async () => {
       throw new ApiRequestError(404, { error: "team token not found" });
@@ -228,5 +232,6 @@ describe("tokens page", () => {
     await user.click(within(table).getByRole("button", { name: /^Revoke/ }));
     expect(await within(table).findByRole("alert")).toHaveTextContent(/^Could not revoke the token: .*team token not found/);
     expect(within(table).getByRole("button", { name: /^Revoke/ })).toBeEnabled();
+    expect(within(table).getByRole("button", { name: /^Revoke/ })).toHaveFocus();
   });
 });

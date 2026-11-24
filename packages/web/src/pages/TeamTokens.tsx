@@ -1,4 +1,5 @@
-import { type FormEvent, useId, useState } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { TeamToken, TeamTokenCreated } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { errorText } from "../errorText.ts";
@@ -34,7 +35,16 @@ export function TeamTokensPage() {
           put(created);
         }}
       />
-      {shown && <MadeToken token={shown} onClose={() => setMade(null)} />}
+      {shown && (
+        <MadeToken
+          token={shown}
+          onClose={() => {
+            setMade(null);
+            // The Close button goes away with the box. The heading of the form gets the focus.
+            document.getElementById("token-new")?.focus();
+          }}
+        />
+      )}
       <section className="bundle-section" aria-labelledby="token-list">
         <h2 id="token-list" className="section-title">
           Tokens
@@ -71,7 +81,7 @@ function NewToken({ onMade }: { onMade: (created: TeamTokenCreated) => void }) {
   };
   return (
     <section className="bundle-section" aria-labelledby="token-new">
-      <h2 id="token-new" className="section-title">
+      <h2 id="token-new" className="section-title" tabIndex={-1}>
         New token
       </h2>
       <form className="watch-fields" aria-labelledby="token-new" onSubmit={submit} noValidate>
@@ -118,9 +128,12 @@ function NewToken({ onMade }: { onMade: (created: TeamTokenCreated) => void }) {
 
 // The token of the last make, with a Copy button. It stays until the user closes it or leaves the page.
 function MadeToken({ token, onClose }: { token: TeamTokenCreated; onClose: () => void }) {
+  // The heading of the box gets the focus after each make, so a screen reader reads the new token next.
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => heading.current?.focus(), [token.id]);
   return (
     <section className="token-made" aria-labelledby="token-made">
-      <h2 id="token-made" className="section-title">
+      <h2 id="token-made" className="section-title" tabIndex={-1} ref={heading}>
         Token of {token.team} for {token.repo}
       </h2>
       <p className="token-value">
@@ -164,21 +177,41 @@ function TokenRow({ token, onRevoked }: { token: TeamToken; onRevoked: (token: T
   const client = useClient();
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const rowHeader = useRef<HTMLTableCellElement>(null);
+  // The focus moves only from the button or from no element, not from an element of the user.
+  const hasFocus = () => {
+    const active = document.activeElement;
+    return button.current !== null && (active === button.current || active === null || active === document.body);
+  };
   const revoke = async () => {
     if (!window.confirm(REVOKE_CONFIRM)) return;
     setSending(true);
     setError(null);
     try {
-      onRevoked(await client.teamTokens.revoke(token.id));
+      const revoked = await client.teamTokens.revoke(token.id);
+      const focused = hasFocus();
+      // The Revoke button goes away. The team of the row gets the focus.
+      flushSync(() => {
+        onRevoked(revoked);
+        setSending(false);
+      });
+      if (focused) rowHeader.current?.focus();
     } catch (err) {
-      setError(`Could not revoke the token: ${errorText(err)}`);
-    } finally {
-      setSending(false);
+      const focused = hasFocus();
+      flushSync(() => {
+        setError(`Could not revoke the token: ${errorText(err)}`);
+        setSending(false);
+      });
+      // The disabled button lost the focus. The focus goes back to it.
+      if (focused) button.current?.focus();
     }
   };
   return (
     <tr>
-      <th scope="row">{token.team}</th>
+      <th scope="row" tabIndex={-1} ref={rowHeader}>
+        {token.team}
+      </th>
       <td className="mono">{token.repo}</td>
       <td>
         <Time at={token.createdAt} />
@@ -188,7 +221,7 @@ function TokenRow({ token, onRevoked }: { token: TeamToken; onRevoked: (token: T
           <Time at={token.revokedAt} />
         ) : (
           <>
-            <button type="button" className="secondary" onClick={revoke} disabled={sending} aria-label={`Revoke the token of ${token.team} for ${token.repo}`}>
+            <button ref={button} type="button" className="secondary" onClick={revoke} disabled={sending} aria-label={`Revoke the token of ${token.team} for ${token.repo}`}>
               {sending ? "Revoking…" : "Revoke"}
             </button>
             {error && (
