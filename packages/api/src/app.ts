@@ -67,7 +67,7 @@ export function createApp({ db: store, changes, token, activityRetentionDays, ev
     const digest = await packageDigest(runnerPackageDir, CONTRACT_VERSION);
     return c.json({ ok: true, contract: CONTRACT_VERSION, ...(digest ? { digest } : {}) });
   });
-  // A team token passes when the store has it, and acts only for its team (WT-989). The global token passes as before.
+  // A team token passes when the store has it, and acts only for its team.
   app.use("*", bearerAuth(db, token));
   // Postgres does not store the character U+0000, so a path or query parameter with it gets a 400 and not a 500.
   // The URL parser writes U+0000 in the path as %00. The check reads the raw path, so a bad % escape cannot throw.

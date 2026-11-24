@@ -5,7 +5,7 @@ import type { MiddlewareHandler } from "hono";
 import { first, type Reader } from "./db/index.ts";
 import { teamTokens } from "./db/schema.ts";
 
-// The team and the repo of the team token of the request (WT-989). Not set for the global token, or for no token.
+// The team and the repo of the team token of the request. Not set for the global token, or for no token.
 export type TokenTeam = { team: Team; repo: string };
 
 declare module "hono" {
@@ -23,7 +23,7 @@ const unauthorized = { error: "unauthorized" } as const;
 
 // A bearer team token (wtp.<payload>.<secret>) passes when the store has its hash and no revokedAt, and the request
 // gets the team of the token in tokenTeam. Another team token gets 401. Any other request compares with the global
-// token in constant time, as before. With no global token, the api accepts each request that is not a team token.
+// token in constant time. With no global token, the api accepts each request that is not a team token.
 export function bearerAuth(db: Reader, token: string | undefined): MiddlewareHandler {
   const expected = token ? digest(`Bearer ${token}`) : undefined;
   return async (c, next) => {

@@ -1184,7 +1184,7 @@ export const teamSettingsVersions = pgTable(
   (t) => [uniqueIndex("team_settings_versions_team_number_unique").on(t.team, t.number)],
 );
 
-// The team tokens (WT-989): a token of a team acts only for its team. The store keeps only the sha256 of the whole
+// The team tokens: a token of a team acts only for its team. The store keeps only the sha256 of the whole
 // token (tokenHash, hex), never the token. revokedAt: a revoked token gets 401.
 export const teamTokens = pgTable("team_tokens", {
   seq,

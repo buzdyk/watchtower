@@ -1595,7 +1595,7 @@ export const TeamQuery = z.object({ team: Team });
 
 // --- Team tokens -----------------------------------------------------------
 
-// A team token acts only for its team (WT-989, docs/team-tokens.md). Only the global token makes and revokes them.
+// A team token acts only for its team (docs/team-tokens.md). Only the global token makes and revokes them.
 export const TeamTokenRepo = z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/);
 export const TeamTokenCreate = z.object({ team: Team, repo: TeamTokenRepo });
 export const TeamToken = z.object({

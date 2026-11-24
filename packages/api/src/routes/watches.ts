@@ -547,7 +547,7 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
     // Starts the watch and its first run in one transaction.
     .post("/", async (c) => {
       const input = await readBody(c, CreateWatch);
-      // The team of a watch is the team of its issue: a team token starts a watch of its team only (WT-989).
+      // The team of a watch is the team of its issue: a team token starts a watch of its team only.
       tokenTeamOf(c, teamOfKey(input.issue));
       const started = await db.write(async (tx) => {
         if (input.kind === "dev" && input.issue) await requireDevStatus(tx, input.issue);

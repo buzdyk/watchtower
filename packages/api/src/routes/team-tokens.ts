@@ -9,7 +9,7 @@ import { forbidden, notFound, now, readBody } from "../http.ts";
 
 const tokenFields = (({ tokenHash: _, ...rest }) => rest)(fields(teamTokens));
 
-// The team tokens (WT-989, docs/team-tokens.md). Only the global token makes, lists and revokes them: a team token gets
+// The team tokens (docs/team-tokens.md). Only the global token makes, lists and revokes them: a team token gets
 // 403. The store keeps the sha256 of each token, and only the answer of the create has the token.
 export function teamTokenRoutes(db: Api) {
   return new Hono()

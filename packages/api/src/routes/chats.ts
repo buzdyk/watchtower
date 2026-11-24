@@ -429,7 +429,7 @@ export function chatRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION
     // Starts the chat and its first run in one transaction.
     .post("/", async (c) => {
       const input = await readBody(c, CreateChat);
-      // A team token starts a chat of its team only (WT-989).
+      // A team token starts a chat of its team only.
       const team = tokenTeamOf(c, input.team);
       const started = await db.write((tx) => startChat(tx, { ...input, team, ...startedBy(input.startedBy, writerOf(c)) }));
       return c.json(started satisfies StartedChat, 201);

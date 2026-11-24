@@ -780,7 +780,7 @@ export function createClient(options: ClientOptions) {
       published: (root: string, input: s.FinishPublish) =>
         call("POST", `/drafts/${id(root)}/publish/done`, s.ScopingDraft, input),
     },
-    // The team tokens (WT-989). Only the global token makes, lists and revokes them: a team token gets 403.
+    // The team tokens. Only the global token makes, lists and revokes them: a team token gets 403.
     teamTokens: {
       // The answer is the only one with the token: the api keeps only its sha256.
       create: (input: s.TeamTokenCreate) => call("POST", "/team-tokens", s.TeamTokenCreated, input),

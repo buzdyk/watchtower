@@ -120,7 +120,7 @@ export async function readExactBody<T>(c: Context, schema: Schema<T>): Promise<T
 
 export const now = () => new Date().toISOString();
 
-// The team of a route that takes a team, against the team token of the request (WT-989). With a team token: 403 for
+// The team of a route that takes a team, against the team token of the request. With a team token: 403 for
 // another team, and the team of the token for no team. With the global token: the team as it is.
 export function tokenTeamOf<T extends string | undefined>(c: Context, team: T): T | Team {
   const token = c.get("tokenTeam");
