@@ -21,6 +21,7 @@ import { stackReportFromEnv } from "./stack-report.ts";
 import { stackSweepFromEnv } from "./stacks.ts";
 import { patientClient, readPackageDigest, superviseFromEnv, WAIT_OPS_IDLE_MS, waitOpsIdle } from "./supervisor.ts";
 import { teamClient, teamFromEnv, teamIfSet } from "./team.ts";
+import { checkToken, ensureTokenClone } from "./token.ts";
 import { createWorktrees, repoRoot } from "./worktree.ts";
 
 const usage = `Usage:
@@ -30,7 +31,7 @@ const usage = `Usage:
   cli drain
   cli run [WT-12] [--kind scoping|dev|handoff|merge|answer|chat] [--prompt "text"]
   A run without an issue starts a chat (POST /chats), in the team of WATCHTOWER_TEAM when it is set.
-  serve works for the team of WATCHTOWER_TEAM, for example WT.`;
+  serve works for the team of WATCHTOWER_TEAM, for example WT, else for the team of the team token of WATCHTOWER_TOKEN.`;
 
 const api = {
   baseUrl: process.env.WATCHTOWER_API_URL ?? "http://localhost:8100",
@@ -111,6 +112,12 @@ async function serve(): Promise<void> {
   } catch (err) {
     fail((err as Error).message);
   }
+  // A team token must pass GET /token, with the team and the repo of its payload (WT-990).
+  try {
+    await checkToken(process.env, client);
+  } catch (err) {
+    fail((err as Error).message);
+  }
 
   let maxRuns: number | undefined;
   try {
@@ -132,6 +139,14 @@ async function serve(): Promise<void> {
   }
   console.error(`team: ${team}. Each turn loads the instruction bundle of this team.`);
 
+  // With a team token and no WATCHTOWER_REPO, the repo is the clone of the repo of the token in WATCHTOWER_HOME. The
+  // start makes the clone when it is not there.
+  try {
+    const cloned = await ensureTokenClone(process.env);
+    if (cloned) console.error(cloned);
+  } catch (err) {
+    fail((err as Error).message);
+  }
   const repo = await repoRoot();
   // One line: the stack mode of the target repo, or the error of its Makefile (docs/target-repo.md).
   console.error(await targetRepoLine(repo));

@@ -1,4 +1,4 @@
-import type { Client } from "@watchtower/contract";
+import { type Client, makeTeamToken } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
 import { isChecksTeam, teamClient, teamFromEnv, teamIfSet } from "../src/team.ts";
 import { fakeClient } from "./fakes.ts";
@@ -23,6 +23,32 @@ describe("teamIfSet", () => {
     expect(teamIfSet({})).toBeUndefined();
     expect(teamIfSet({ WATCHTOWER_TEAM: "NS" })).toBe("NS");
     expect(() => teamIfSet({ WATCHTOWER_TEAM: "ns" })).toThrow("WATCHTOWER_TEAM must be the key");
+  });
+});
+
+// With a team token in WATCHTOWER_TOKEN, the team key is optional (WT-990).
+describe("the team of a team token", () => {
+  const token = makeTeamToken({ team: "NS", repo: "buzdyk/nest-scout" });
+
+  it("is the team when WATCHTOWER_TEAM is not set or empty", () => {
+    expect(teamFromEnv({ WATCHTOWER_TOKEN: token })).toBe("NS");
+    expect(teamFromEnv({ WATCHTOWER_TOKEN: token, WATCHTOWER_TEAM: "" })).toBe("NS");
+    expect(teamIfSet({ WATCHTOWER_TOKEN: token })).toBe("NS");
+  });
+
+  it("keeps a WATCHTOWER_TEAM that is the team of the token", () => {
+    expect(teamFromEnv({ WATCHTOWER_TOKEN: token, WATCHTOWER_TEAM: "NS" })).toBe("NS");
+  });
+
+  it("throws one line that names both teams when WATCHTOWER_TEAM is another team", () => {
+    expect(() => teamFromEnv({ WATCHTOWER_TOKEN: token, WATCHTOWER_TEAM: "WT" })).toThrow(
+      "WATCHTOWER_TEAM is WT, but WATCHTOWER_TOKEN is a team token of team NS.",
+    );
+  });
+
+  it("is not read from the global token", () => {
+    expect(teamIfSet({ WATCHTOWER_TOKEN: "global-secret" })).toBeUndefined();
+    expect(teamFromEnv({ WATCHTOWER_TOKEN: "global-secret", WATCHTOWER_TEAM: "WT" })).toBe("WT");
   });
 });
 

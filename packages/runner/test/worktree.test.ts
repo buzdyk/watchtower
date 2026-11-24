@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { makeTeamToken } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
 import { createWorktrees, repoRoot, type ExecFn, WORKTREE_KILL_GRACE_MS, WORKTREE_TIMEOUT_MS } from "../src/worktree.ts";
 import { readMakeTargets } from "../src/makefile.ts";
@@ -534,6 +535,16 @@ describe("repoRoot", () => {
   it("uses WATCHTOWER_REPO when it is set", async () => {
     const exec = vi.fn<ExecFn>();
     expect(await repoRoot(exec, { WATCHTOWER_REPO: "/srv/other" })).toBe("/srv/other");
+    expect(exec).not.toHaveBeenCalled();
+  });
+
+  // WT-990: the clone of the repo of the team token in WATCHTOWER_HOME, when WATCHTOWER_REPO is not set.
+  it("is $WATCHTOWER_HOME/repos/<name> of the repo of a team token, and WATCHTOWER_REPO still wins", async () => {
+    const exec = vi.fn<ExecFn>();
+    const WATCHTOWER_TOKEN = makeTeamToken({ team: "NS", repo: "buzdyk/nest-scout" });
+    expect(await repoRoot(exec, { WATCHTOWER_TOKEN, WATCHTOWER_HOME: "/srv/wt" })).toBe("/srv/wt/repos/nest-scout");
+    expect(await repoRoot(exec, { WATCHTOWER_TOKEN, HOME: "/home/dev" })).toBe("/home/dev/.watchtower/repos/nest-scout");
+    expect(await repoRoot(exec, { WATCHTOWER_TOKEN, WATCHTOWER_REPO: "/srv/other" })).toBe("/srv/other");
     expect(exec).not.toHaveBeenCalled();
   });
 });

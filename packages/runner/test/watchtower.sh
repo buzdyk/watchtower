@@ -229,7 +229,7 @@ check "runner returns while the runner runs: the runner does not hold the stdout
 check "runner writes the pid of the runner to .data/runner.pid" '[[ $out == *"runner: $new, package $a2, log in $tmp/ws/.data/runner.log"* ]]'
 check "runner stops the runner before it" '[ -n "$old" ] && [ "$old" != "$new" ] && until_ "! alive $old"'
 check "the runner leads its own session" '[ "$(ps -o sid= -p "$new" | tr -d " ")" = "$new" ]'
-check "the runner runs serve in the current package, with the workspace as its checkout and the env of the caller" \
+check "the runner runs serve in the current package, with the WATCHTOWER_WORKSPACE that is set as its checkout and the env of the caller" \
   'until_ "grep -qxF \"tsx src/cli.ts serve cwd $a2/packages/runner workspace $tmp/ws team NS mark unset\" \"$tmp/calls\""'
 
 touch "$tmp/ignore-term"
@@ -241,6 +241,17 @@ check "runner kills a runner that does not stop after SIGTERM" '[ $rc -ne 124 ] 
 
 out=$(WATCHTOWER_RUN=1 w runner 2>&1); rc=$?
 check "runner fails with WATCHTOWER_RUN and leaves the runner alive" '[ $rc -eq 1 ] && alive "$(pid_of runner)"'
+
+# With no WATCHTOWER_WORKSPACE, the workspace is WATCHTOWER_HOME (WT-990): .data/ is there, and the runner gets it.
+: >"$tmp/calls"
+out=$(env -u WATCHTOWER_WORKSPACE timeout 10 "$repo/packages/runner/bin/watchtower" runner 2>&1); rc=$?
+home_runner=$(cat "$tmp/home/.data/runner.pid" 2>/dev/null)
+check "with no WATCHTOWER_WORKSPACE, runner keeps .data/ in WATCHTOWER_HOME" \
+  '[ $rc -eq 0 ] && alive "$home_runner" && [[ $out == *"log in $tmp/home/.data/runner.log"* ]]'
+check "with no WATCHTOWER_WORKSPACE, the runner gets WATCHTOWER_HOME as its workspace" \
+  'until_ "grep -qxF \"tsx src/cli.ts serve cwd $a2/packages/runner workspace $tmp/home team NS mark unset\" \"$tmp/calls\""'
+kill -KILL "-$home_runner" 2>/dev/null
+until_ "! alive $home_runner"
 
 # --- supervisor ----------------------------------------------------------------------------------------------------
 : >"$tmp/calls"

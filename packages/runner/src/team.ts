@@ -1,22 +1,29 @@
 import { type Client, Team } from "@watchtower/contract";
+import { TOKEN_ENV, tokenPayload } from "./token.ts";
 
 // The Linear team of the runner and of the supervisor (ADR 0033). Only this module reads it.
 export const TEAM_ENV = "WATCHTOWER_TEAM";
 
-// The team of WATCHTOWER_TEAM. Throws when it is not set, or is not a team key of the contract: a runner of no
-// team, or of a wrong one, must not claim the runs of another team.
+// The team of WATCHTOWER_TEAM, else the team of the team token of WATCHTOWER_TOKEN (WT-990). Throws when neither
+// gives one, or on a value that is not a team key of the contract: a runner of no team, or of a wrong one, must not
+// claim the runs of another team.
 export function teamFromEnv(env: NodeJS.ProcessEnv): Team {
   const team = teamIfSet(env);
   if (team === undefined) throw new Error(`${TEAM_ENV} is not set. Set it to the key of the Linear team of the runner, for example WT.`);
   return team;
 }
 
-// The team of WATCHTOWER_TEAM, or undefined when it is not set or empty. Throws on a value that is not a team key.
+// The team of WATCHTOWER_TEAM, else the team of the team token of WATCHTOWER_TOKEN, else undefined. An empty value is
+// not set. Throws on a value that is not a team key, and when WATCHTOWER_TEAM is not the team of the team token.
 export function teamIfSet(env: NodeJS.ProcessEnv): Team | undefined {
   const value = env[TEAM_ENV];
-  if (!value) return undefined;
+  const token = tokenPayload(env);
+  if (!value) return token?.team;
   const team = Team.safeParse(value);
   if (!team.success) throw new Error(`${TEAM_ENV} must be the key of a Linear team, such as WT, not ${JSON.stringify(value)}.`);
+  if (token && token.team !== team.data) {
+    throw new Error(`${TEAM_ENV} is ${team.data}, but ${TOKEN_ENV} is a team token of team ${token.team}.`);
+  }
   return team.data;
 }
 
