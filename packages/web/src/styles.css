@@ -2420,7 +2420,6 @@ a.secondary {
 
 /* Tokens */
 
-/* The new token: the whole token breaks at any character, so it does not widen the page. */
 .token-made {
   padding: var(--space-4) var(--space-5);
   margin-top: var(--space-5);
@@ -2441,6 +2440,7 @@ a.secondary {
   margin: 0 0 var(--space-2);
 }
 
+/* The token breaks at any character, so it does not widen the page. */
 .token-value code {
   min-width: 0;
   overflow-wrap: anywhere;

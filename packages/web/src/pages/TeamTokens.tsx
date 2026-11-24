@@ -172,7 +172,6 @@ function TokenTable({ tokens, onRevoked }: { tokens: TeamToken[]; onRevoked: (to
   );
 }
 
-// Revoke asks first, then sends DELETE /team-tokens/:id.
 function TokenRow({ token, onRevoked }: { token: TeamToken; onRevoked: (token: TeamToken) => void }) {
   const client = useClient();
   const [sending, setSending] = useState(false);
