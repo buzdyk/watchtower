@@ -87,7 +87,7 @@ export async function repoRoot(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<string> {
   if (env.WATCHTOWER_REPO) return env.WATCHTOWER_REPO;
-  // A team token gives the clone of its repo in WATCHTOWER_HOME (WT-990). ensureTokenClone makes it at the start of serve.
+  // A team token gives the clone of its repo in WATCHTOWER_HOME. Throws when WATCHTOWER_HOME is not absolute.
   const token = tokenPayload(env);
   if (token) return tokenRepoPath(env, token.repo);
   const { stdout } = await exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {

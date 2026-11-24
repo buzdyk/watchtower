@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ApiRequestError, makeTeamToken } from "@watchtower/contract";
+import { ApiRequestError, makeTeamToken, TokenSelf } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { checkToken, ensureTokenClone, tokenPayload, tokenRepoPath } from "../src/token.ts";
+import { checkToken, ensureTokenClone, tokenPayload, tokenRepoPath, watchtowerHome } from "../src/token.ts";
 import type { ExecFn } from "../src/worktree.ts";
 
 const token = makeTeamToken({ team: "NS", repo: "buzdyk/nest-scout" });
@@ -14,6 +14,21 @@ describe("tokenPayload", () => {
     expect(tokenPayload({ WATCHTOWER_TOKEN: "global-secret" })).toBeUndefined();
     expect(tokenPayload({ WATCHTOWER_TOKEN: "" })).toBeUndefined();
     expect(tokenPayload({})).toBeUndefined();
+  });
+});
+
+describe("watchtowerHome", () => {
+  it("is WATCHTOWER_HOME, else $HOME/.watchtower", () => {
+    expect(watchtowerHome({ WATCHTOWER_HOME: "/srv/wt", HOME: "/h" })).toBe("/srv/wt");
+    expect(watchtowerHome({ HOME: "/h" })).toBe("/h/.watchtower");
+  });
+
+  it("throws when the path is not absolute: no HOME, an empty HOME, a relative HOME or WATCHTOWER_HOME", () => {
+    const noHome = "WATCHTOWER_HOME is not set and HOME is not an absolute path.";
+    expect(() => watchtowerHome({ HOME: "" })).toThrow(noHome);
+    expect(() => watchtowerHome({})).toThrow(noHome);
+    expect(() => watchtowerHome({ HOME: "home/dev" })).toThrow(noHome);
+    expect(() => watchtowerHome({ WATCHTOWER_HOME: "wt", HOME: "/h" })).toThrow("WATCHTOWER_HOME is not an absolute path.");
   });
 });
 
@@ -39,23 +54,87 @@ describe("ensureTokenClone", () => {
     for (const dir of homes.splice(0)) rmSync(dir, { recursive: true, force: true });
   });
 
+  // A fake gh repo clone: makes the .git of the clone at its last argument.
+  const ghClone = (fail?: { stderr: string }) =>
+    vi.fn<ExecFn>(async (_file, args) => {
+      mkdirSync(join(args.at(-1)!, ".git"), { recursive: true });
+      if (fail) throw Object.assign(new Error("Command failed: gh repo clone"), fail);
+      return { stdout: "", stderr: "" };
+    });
+
   it("clones the repo of the token with gh when the path has no clone, with the env of the runner", async () => {
     const dir = home();
     const env = { WATCHTOWER_TOKEN: token, WATCHTOWER_HOME: dir, GH_TOKEN: "gh" };
-    const exec = vi.fn<ExecFn>(async () => ({ stdout: "", stderr: "" }));
+    const exec = ghClone();
     expect(await ensureTokenClone(env, exec)).toBe(`clone: buzdyk/nest-scout in ${dir}/repos/nest-scout`);
     expect(exec).toHaveBeenCalledOnce();
     const [file, args, options] = exec.mock.calls[0]!;
-    expect([file, args]).toEqual(["gh", ["repo", "clone", "buzdyk/nest-scout", `${dir}/repos/nest-scout`]]);
+    expect([file, args.slice(0, 3)]).toEqual(["gh", ["repo", "clone", "buzdyk/nest-scout"]]);
     expect(options.env.GH_TOKEN).toBe("gh");
   });
 
-  it("does not clone when the path has a clone", async () => {
+  it("clones into a temporary directory next to the path, and the path has the clone only after gh exits 0", async () => {
+    const dir = home();
+    const final = `${dir}/repos/nest-scout`;
+    let atCall: boolean | undefined;
+    const exec = vi.fn<ExecFn>(async (_file, args) => {
+      atCall = existsSync(final);
+      mkdirSync(join(args.at(-1)!, ".git"), { recursive: true });
+      return { stdout: "", stderr: "" };
+    });
+    await ensureTokenClone({ WATCHTOWER_TOKEN: token, WATCHTOWER_HOME: dir }, exec);
+    const target = exec.mock.calls[0]![1].at(-1)!;
+    expect(target).not.toBe(final);
+    expect(target.startsWith(`${dir}/repos/`)).toBe(true);
+    expect(atCall).toBe(false);
+    expect(existsSync(join(final, ".git"))).toBe(true);
+    expect(readdirSync(`${dir}/repos`)).toEqual(["nest-scout"]);
+  });
+
+  it("leaves no clone at the path and no temporary directory when the clone fails partway", async () => {
+    const dir = home();
+    const exec = ghClone({ stderr: "Cloning into 'x'...\nerror: RPC failed\n" });
+    await expect(ensureTokenClone({ WATCHTOWER_TOKEN: token, WATCHTOWER_HOME: dir }, exec)).rejects.toThrow("failed: error: RPC failed");
+    expect(existsSync(`${dir}/repos/nest-scout/.git`)).toBe(false);
+    expect(readdirSync(`${dir}/repos`)).toEqual([]);
+  });
+
+  it("removes the temporary directory of an earlier clone that stopped partway before a new clone", async () => {
+    const dir = home();
+    mkdirSync(`${dir}/repos/.nest-scout.clone-1/.git`, { recursive: true });
+    mkdirSync(`${dir}/repos/other`, { recursive: true });
+    await ensureTokenClone({ WATCHTOWER_TOKEN: token, WATCHTOWER_HOME: dir }, ghClone());
+    expect(readdirSync(`${dir}/repos`).sort()).toEqual(["nest-scout", "other"]);
+  });
+
+  // A fake git remote get-url origin with the URL.
+  const origin = (url: string) =>
+    vi.fn<ExecFn>(async (file, args) => {
+      if (file !== "git" || args.join(" ") !== "remote get-url origin") throw new Error(`unexpected ${file} ${args.join(" ")}`);
+      return { stdout: `${url}\n`, stderr: "" };
+    });
+
+  it("does not clone when the path has a clone of the repo of the token, with the origin in any case", async () => {
     const dir = home();
     mkdirSync(join(dir, "repos/nest-scout/.git"), { recursive: true });
-    const exec = vi.fn<ExecFn>();
-    expect(await ensureTokenClone({ WATCHTOWER_TOKEN: token, WATCHTOWER_HOME: dir }, exec)).toBeUndefined();
-    expect(exec).not.toHaveBeenCalled();
+    for (const url of ["https://github.com/buzdyk/nest-scout.git", "git@github.com:Buzdyk/Nest-Scout.git"]) {
+      const exec = origin(url);
+      expect(await ensureTokenClone({ WATCHTOWER_TOKEN: token, WATCHTOWER_HOME: dir }, exec)).toBeUndefined();
+      expect(exec).toHaveBeenCalledOnce();
+      expect(exec.mock.calls[0]![2].cwd).toBe(`${dir}/repos/nest-scout`);
+    }
+  });
+
+  it("stops the start when the clone at the path has the origin of another repo", async () => {
+    const dir = home();
+    mkdirSync(join(dir, "repos/nest-scout/.git"), { recursive: true });
+    const exec = origin("https://x-access-token:secret@github.com/other/nest-scout.git");
+    const failed = ensureTokenClone({ WATCHTOWER_TOKEN: token, WATCHTOWER_HOME: dir }, exec);
+    await expect(failed).rejects.toThrow(
+      `clone: the clone at ${dir}/repos/nest-scout has the origin other/nest-scout, not the repo buzdyk/nest-scout of WATCHTOWER_TOKEN.`,
+    );
+    await expect(failed).rejects.not.toThrow("secret");
+    expect(exec.mock.calls.map(([file]) => file)).toEqual(["git"]);
   });
 
   it("does not clone with WATCHTOWER_REPO set, with the global token, or with no token", async () => {
@@ -82,6 +161,18 @@ describe("ensureTokenClone", () => {
     );
     await expect(failed).rejects.toThrow(/^[^\n]+$/);
   });
+
+  it("keeps the fatal: line of git, not the last line of gh, when the clone fails", async () => {
+    const dir = home();
+    const exec = vi.fn<ExecFn>(async () => {
+      throw Object.assign(new Error("Command failed: gh repo clone"), {
+        stderr: "Cloning into 'x'...\nfatal: destination path 'x' already exists and is not an empty directory.\nfailed to run git: exit status 128\n",
+      });
+    });
+    await expect(ensureTokenClone({ WATCHTOWER_TOKEN: token, WATCHTOWER_HOME: dir }, exec)).rejects.toThrow(
+      "failed: fatal: destination path 'x' already exists and is not an empty directory.",
+    );
+  });
 });
 
 describe("checkToken", () => {
@@ -106,6 +197,11 @@ describe("checkToken", () => {
     await expect(checkToken({ WATCHTOWER_TOKEN: token }, client(async () => ({ team: "NS", repo: "buzdyk/other" })))).rejects.toThrow(
       "not team NS and repo buzdyk/nest-scout of its payload.",
     );
+  });
+
+  it("names a parse failure of the answer of GET /token in one line", async () => {
+    const api = client(async () => TokenSelf.parse({}));
+    await expect(checkToken({ WATCHTOWER_TOKEN: token }, api)).rejects.toThrow("GET /token failed: the answer does not parse.");
   });
 
   it("makes no call with the global token or no token", async () => {

@@ -1,13 +1,14 @@
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { ApiRequestError, type Client, readTeamToken, type Team } from "@watchtower/contract";
+import { z } from "zod";
+import { githubRepo } from "./ops.ts";
 import type { ExecFn } from "./worktree.ts";
 
 // The team token of WATCHTOWER_TOKEN (WT-989, docs/team-tokens.md). Only this module reads its payload. With a team
-// token, the runner, the supervisor and the bin need no other Watch Tower key than WATCHTOWER_API_URL: the team and the
-// repo come from the token, and the clone of the repo is in WATCHTOWER_HOME (WT-990).
+// token, the team and the repo come from the token, and the clone of the repo is in WATCHTOWER_HOME.
 export const TOKEN_ENV = "WATCHTOWER_TOKEN";
 
 // The team and the repo (owner/name) of the payload of the team token of WATCHTOWER_TOKEN. Undefined when the token is
@@ -17,9 +18,15 @@ export function tokenPayload(env: NodeJS.ProcessEnv): { team: Team; repo: string
   return token ? readTeamToken(token) : undefined;
 }
 
-// The packages of the bin and the clones of the team tokens: WATCHTOWER_HOME, by default $HOME/.watchtower.
+// The packages of the bin and the clones of the team tokens: WATCHTOWER_HOME, by default $HOME/.watchtower. Throws
+// when the path is not absolute: a relative path is relative to the cwd of the process, not to a fixed directory.
 export function watchtowerHome(env: NodeJS.ProcessEnv): string {
-  return env.WATCHTOWER_HOME || join(env.HOME ?? "", ".watchtower");
+  if (env.WATCHTOWER_HOME) {
+    if (!isAbsolute(env.WATCHTOWER_HOME)) throw new Error("WATCHTOWER_HOME is not an absolute path.");
+    return env.WATCHTOWER_HOME;
+  }
+  if (!env.HOME || !isAbsolute(env.HOME)) throw new Error("WATCHTOWER_HOME is not set and HOME is not an absolute path.");
+  return join(env.HOME, ".watchtower");
 }
 
 // The path of the clone of the repo of a team token: $WATCHTOWER_HOME/repos/<name of the repo>.
@@ -35,21 +42,49 @@ const execFileAsync: ExecFn = (file, args, options) => promisify(execFile)(file,
 const CLONE_TIMEOUT_MS = 10 * 60_000;
 
 // The clone of the repo of the team token when WATCHTOWER_REPO is not set and the path has no clone: gh repo clone,
-// with the GH_TOKEN of the env. Gives the line for the log, or undefined when there is nothing to do. Throws with one
-// line when the clone fails.
+// with the GH_TOKEN of the env. gh clones into a temporary directory next to the path, and the rename to the path comes
+// only after gh exits 0, so a clone that stops partway leaves no clone at the path. Gives the line for the log, or
+// undefined when there is nothing to do. Throws with one line when the clone fails, and when the clone at the path has
+// the origin of another repo.
 export async function ensureTokenClone(env: NodeJS.ProcessEnv, exec: ExecFn = execFileAsync): Promise<string | undefined> {
   if (env.WATCHTOWER_REPO) return undefined;
   const payload = tokenPayload(env);
   if (!payload) return undefined;
   const path = tokenRepoPath(env, payload.repo);
-  if (existsSync(join(path, ".git"))) return undefined;
+  if (existsSync(join(path, ".git"))) {
+    await checkCloneOrigin(path, payload.repo, env, exec);
+    return undefined;
+  }
+  const repos = dirname(path);
+  const prefix = `.${basename(path)}.clone-`;
+  const temp = join(repos, `${prefix}${process.pid}`);
   try {
-    mkdirSync(join(watchtowerHome(env), "repos"), { recursive: true });
-    await exec("gh", ["repo", "clone", payload.repo, path], { cwd: watchtowerHome(env), env, timeout: CLONE_TIMEOUT_MS });
+    mkdirSync(repos, { recursive: true });
+    // The temporary directories of a clone that stopped partway.
+    for (const entry of readdirSync(repos)) {
+      if (entry.startsWith(prefix)) rmSync(join(repos, entry), { recursive: true, force: true });
+    }
+    await exec("gh", ["repo", "clone", payload.repo, temp], { cwd: repos, env, timeout: CLONE_TIMEOUT_MS });
+    renameSync(temp, path);
   } catch (err) {
+    rmSync(temp, { recursive: true, force: true });
     throw new Error(`clone: gh repo clone ${payload.repo} ${path} failed: ${oneLine(err)}`);
   }
   return `clone: ${payload.repo} in ${path}`;
+}
+
+// Throws with one line when the origin of the clone at path is not the GitHub repo (owner/name) of the token. The
+// compare ignores the case, as GitHub does. The line never has the origin URL: it can hold a token.
+async function checkCloneOrigin(path: string, repo: string, env: NodeJS.ProcessEnv, exec: ExecFn): Promise<void> {
+  let origin: string | null;
+  try {
+    origin = githubRepo((await exec("git", ["remote", "get-url", "origin"], { cwd: path, env })).stdout);
+  } catch (err) {
+    throw new Error(`clone: the clone at ${path} has no origin that git can read (${oneLine(err)}), not the repo ${repo} of ${TOKEN_ENV}.`);
+  }
+  if (origin?.toLowerCase() !== repo.toLowerCase()) {
+    throw new Error(`clone: the clone at ${path} has the origin ${origin ?? "that is not on GitHub"}, not the repo ${repo} of ${TOKEN_ENV}.`);
+  }
 }
 
 // GET /token at the start of the runner, with a team token. A 401 stops the start, and so do a team or a repo of the
@@ -62,7 +97,7 @@ export async function checkToken(env: NodeJS.ProcessEnv, client: Pick<Client, "t
     self = await client.token.self();
   } catch (err) {
     if (err instanceof ApiRequestError && err.status === 401) throw new Error(`the api refuses ${TOKEN_ENV}.`);
-    throw new Error(`GET /token failed: ${oneLine(err)}`);
+    throw new Error(`GET /token failed: ${err instanceof z.ZodError ? "the answer does not parse." : oneLine(err)}`);
   }
   if (self.team !== payload.team || self.repo?.toLowerCase() !== payload.repo.toLowerCase()) {
     throw new Error(
@@ -71,8 +106,17 @@ export async function checkToken(env: NodeJS.ProcessEnv, client: Pick<Client, "t
   }
 }
 
+// One line of an error. With stderr: the last line of git that starts with fatal: or error:, else the last line, but
+// not the line "failed to run git: ..." that gh adds after the error of git. With no stderr: the first line of the
+// message.
 function oneLine(err: unknown): string {
   const e = err as { stderr?: string; message?: string };
-  const text = (e.stderr?.trim() || e.message || String(err)).split("\n").filter(Boolean);
-  return text.at(-1) ?? String(err);
+  const stderr = (e.stderr ?? "").split("\n").map((l) => l.trim()).filter(Boolean);
+  if (stderr.length > 0) {
+    const git = stderr.findLast((l) => l.startsWith("fatal:") || l.startsWith("error:"));
+    if (git) return git;
+    const lines = stderr.at(-1)!.startsWith("failed to run git:") && stderr.length > 1 ? stderr.slice(0, -1) : stderr;
+    return lines.at(-1)!;
+  }
+  return (e.message ?? String(err)).split("\n").find((l) => l.trim()) ?? String(err);
 }
