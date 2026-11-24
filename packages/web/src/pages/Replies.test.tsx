@@ -214,4 +214,20 @@ describe("replies panel", () => {
     await user.click(panel.getByRole("button", { name: "Send" }));
     expect(await panel.findByRole("alert")).toHaveTextContent("Could not send the replies: No reply to send.");
   });
+
+  it("shows each issue of a 400 as path: message", async ({ signal }) => {
+    const { user, panel } = await show(signal, replyRound(), {
+      sendReplyRound: async () => {
+        throw new ApiRequestError(400, {
+          error: "validation failed",
+          issues: [
+            { path: "id", message: "Invalid UUID" },
+            { path: "force", message: "Expected boolean" },
+          ],
+        });
+      },
+    });
+    await user.click(panel.getByRole("button", { name: "Send" }));
+    expect(await panel.findByRole("alert")).toHaveTextContent("Could not send the replies: id: Invalid UUID; force: Expected boolean");
+  });
 });
