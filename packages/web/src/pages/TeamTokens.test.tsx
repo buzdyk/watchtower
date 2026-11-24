@@ -221,6 +221,28 @@ describe("tokens page", () => {
     expect(within(row).getAllByRole("time").map((t) => t.getAttribute("dateTime"))).toEqual([teamToken().createdAt, "2026-11-24T10:00:00.000Z"]);
   });
 
+  it("a revoke whose list load lands before the answer still gives the focus to the team of the row", async ({ signal }) => {
+    const user = setupUser(signal);
+    const tokens = store([teamToken()]);
+    let answer = () => {};
+    const sent = new Promise<void>((resolve) => (answer = resolve));
+    const revokeTeamToken = vi.fn(async (id: string) => {
+      const row = await tokens.revokeTeamToken(id);
+      await sent;
+      return row;
+    });
+    const v = view(fakeClient({ ...tokens, revokeTeamToken }), "/settings/tokens");
+    const table = await main(v).findByRole("table", { name: "Tokens" });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    await user.click(within(table).getByRole("button", { name: /^Revoke/ }));
+    // The change of the revoke comes first: the load takes the Revoke button away, and the focus is on no element.
+    await act(async () => changes.change("team_tokens"));
+    await waitFor(() => expect(within(table).queryByRole("button", { name: /^Revoke/ })).toBeNull());
+    expect(document.activeElement).toBe(document.body);
+    await act(async () => answer());
+    await waitFor(() => expect(within(table).getByRole("rowheader", { name: "NS" })).toHaveFocus());
+  });
+
   it("shows the error of a failed revoke in the row, and the focus stays on Revoke", async ({ signal }) => {
     const user = setupUser(signal);
     const revokeTeamToken = vi.fn(async () => {

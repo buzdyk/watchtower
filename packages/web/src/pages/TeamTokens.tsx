@@ -178,10 +178,12 @@ function TokenRow({ token, onRevoked }: { token: TeamToken; onRevoked: (token: T
   const [error, setError] = useState<string | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   const rowHeader = useRef<HTMLTableCellElement>(null);
-  // The focus moves only from the button or from no element, not from an element of the user.
+  // The focus moves only from the button or from no element, not from an element of the user. After the user leaves
+  // the page, the ref of the row header is null, so no focus moves on the next page.
+  // A load of the list can land before the answer and take the button away: then the focus is on no element.
   const hasFocus = () => {
     const active = document.activeElement;
-    return button.current !== null && (active === button.current || active === null || active === document.body);
+    return active === null || active === document.body || active === button.current;
   };
   const revoke = async () => {
     if (!window.confirm(REVOKE_CONFIRM)) return;
