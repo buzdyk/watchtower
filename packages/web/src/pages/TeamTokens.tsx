@@ -20,6 +20,8 @@ export function TeamTokensPage() {
   // The row goes into the list before the next load, with no token.
   const put = ({ token: _, ...row }: TeamToken & { token?: string }) =>
     state.update((list) => [row, ...list.filter((t) => t.id !== row.id)].toSorted((a, b) => b.createdAt.localeCompare(a.createdAt)));
+  // A revoked token is of no use: after a revoke here or in another tab, the box does not offer it.
+  const shown = made && !state.data?.some((t) => t.id === made.id && t.revokedAt) ? made : null;
   return (
     <section className="page" aria-labelledby="page-title">
       <h1 id="page-title" tabIndex={-1}>
@@ -32,7 +34,7 @@ export function TeamTokensPage() {
           put(created);
         }}
       />
-      {made && <MadeToken token={made} onClose={() => setMade(null)} />}
+      {shown && <MadeToken token={shown} onClose={() => setMade(null)} />}
       <section className="bundle-section" aria-labelledby="token-list">
         <h2 id="token-list" className="section-title">
           Tokens

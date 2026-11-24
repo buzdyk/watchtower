@@ -115,6 +115,36 @@ describe("tokens page", () => {
     expect(main(v).queryByText(TOKEN)).toBeNull();
   });
 
+  it("a revoke of the made token drops the box", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(fakeClient(store()), "/settings/tokens");
+    const form = await main(v).findByRole("form", { name: "New token" });
+    await user.type(within(form).getByRole("textbox", { name: "Team key" }), "NS");
+    await user.type(within(form).getByRole("textbox", { name: "Repo" }), "buzdyk/nest-scout");
+    await user.click(within(form).getByRole("button", { name: "Make token" }));
+    await main(v).findByRole("region", { name: "Token of NS for buzdyk/nest-scout" });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    await user.click(main(v).getByRole("button", { name: "Revoke the token of NS for buzdyk/nest-scout" }));
+    await waitFor(() => expect(main(v).queryByRole("region", { name: /^Token of/ })).toBeNull());
+    expect(main(v).queryByText(TOKEN)).toBeNull();
+  });
+
+  it("a load of the list that brings the revoke of the made token drops the box", async ({ signal }) => {
+    const user = setupUser(signal);
+    const tokens = store();
+    const v = view(fakeClient(tokens), "/settings/tokens");
+    const form = await main(v).findByRole("form", { name: "New token" });
+    await user.type(within(form).getByRole("textbox", { name: "Team key" }), "NS");
+    await user.type(within(form).getByRole("textbox", { name: "Repo" }), "buzdyk/nest-scout");
+    await user.click(within(form).getByRole("button", { name: "Make token" }));
+    await main(v).findByRole("region", { name: "Token of NS for buzdyk/nest-scout" });
+    // Another tab revokes the token, and the change loads the list again.
+    await tokens.revokeTeamToken(made.id);
+    await act(async () => changes.change("team_tokens"));
+    await waitFor(() => expect(main(v).queryByRole("region", { name: /^Token of/ })).toBeNull());
+    expect(main(v).queryByText(TOKEN)).toBeNull();
+  });
+
   it("shows the error of a 400 under the form, and shows no box", async ({ signal }) => {
     const user = setupUser(signal);
     const createTeamToken = vi.fn(async () => {
