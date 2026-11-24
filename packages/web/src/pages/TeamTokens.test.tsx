@@ -64,7 +64,7 @@ describe("tokens page", () => {
     expect(within(rows[1]!).getAllByRole("time").map((t) => t.getAttribute("dateTime"))).toEqual([old.createdAt, old.revokedAt]);
   });
 
-  it("makes a token: the box shows it once with Copy, a reload keeps it, and leaving the page or a new load drops it", async ({ signal }) => {
+  it("makes a token: the box shows it once with Copy, a load on a change keeps it, and leaving the page or a reload drops it", async ({ signal }) => {
     const user = setupUser(signal);
     const writeText = mockClipboard();
     const tokens = store();
