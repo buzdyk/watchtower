@@ -2459,6 +2459,20 @@ a.secondary {
   margin: var(--space-1) 0 0;
 }
 
+/* The repo can break at any character, so that the table fits a narrow screen. */
+.token-table td.mono {
+  overflow-wrap: anywhere;
+}
+
+/* A hidden line with the text of the pending Revoke button (TeamTokens.tsx) gives the button the same width in both states. */
+.token-revoke::after {
+  display: block;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  content: "Revoking…";
+}
+
 /* The editor: the files at the left and the open file at the right on a wide screen, one column on a narrow one. */
 .bundle-editor {
   display: grid;
