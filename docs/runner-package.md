@@ -95,13 +95,15 @@ supervisor do not get it. So a `watchtower runner` of the supervisor also hands 
 | Key | Value |
 | -- | -- |
 | `WATCHTOWER_API_URL` | The api. Default `http://watchtower:8100`. The runner and the supervisor get the same value. |
-| `WATCHTOWER_TOKEN` | The token of the api. With a team token ([team-tokens.md](team-tokens.md)), the runner and the supervisor read the team and the repo from it, and need no `WATCHTOWER_TEAM` and no `WATCHTOWER_REPO` ([runner.md](runner.md#the-team-and-the-repo-of-a-team-token)). |
+| `WATCHTOWER_TOKEN` | The token of the api. With a team token ([team-tokens.md](team-tokens.md)), the runner and the supervisor read the team from it, and the repo from the `origin` of `WATCHTOWER_CHECKOUT`. They need no `WATCHTOWER_TEAM` and no `WATCHTOWER_REPO` ([runner.md](runner.md#the-team-and-the-repo-with-a-team-token)). |
 | `WATCHTOWER_HOME` | The packages, the `current` link and the clones of the repos of the team tokens (`repos/<name>`). Default `$HOME/.watchtower`. |
+| `WATCHTOWER_CHECKOUT` | The checkout of the project. Default: the top of the git checkout of the cwd of the bin, when the cwd is in one. The bin exports it, so the runner, the supervisor and each later call of the bin get it. With a team token and no `WATCHTOWER_REPO`, the runner clones the GitHub repo of its `origin`. |
 | `WATCHTOWER_WORKSPACE` | The checkout of the runner and the supervisor, with `.data/`. Default `$WATCHTOWER_HOME`. |
 | `WATCHTOWER_STOP_WAIT`, `WATCHTOWER_API_WAIT`, `WATCHTOWER_INSTALL_WAIT` | The waits of the stop of the runner (30 s), of `start` for the api (60 s) and of an install for another install (600 s). |
 
-So with a team token, the bin needs only `WATCHTOWER_API_URL` and `WATCHTOWER_TOKEN` of the Watch Tower keys, and
-`GH_TOKEN` for the clone, with `gh` on the `PATH`. The clone has the credential helper of `gh` in its local config, so
+So with a team token, the bin needs only `WATCHTOWER_API_URL` and `WATCHTOWER_TOKEN` of the Watch Tower keys, a start
+in a git checkout of the project (`watchtower start` from the checkout, or `WATCHTOWER_CHECKOUT`), and `GH_TOKEN` for the
+clone, with `gh` on the `PATH`. The clone has the credential helper of `gh` in its local config, so
 the host needs no `gh auth setup-git`.
 
 ### An install is atomic

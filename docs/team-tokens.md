@@ -1,12 +1,12 @@
 # Team tokens
 
-The api issues a token for each team (WT-989, [ADR 0033](adrs/0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md), Tokens row). A team token carries the team key and the GitHub repo of the team. A request with a team token acts only for the team of its token. The web proxy and the `WT` runner use the global `WATCHTOWER_TOKEN` of the api.
+The api issues a token for each team (WT-989, [ADR 0033](adrs/0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md), Tokens row). A team token carries only the team key. The runner reads the GitHub repo from the `origin` of the checkout of the project that it starts in ([runner.md](runner.md#the-team-and-the-repo-with-a-team-token)). A request with a team token acts only for the team of its token. The web proxy and the `WT` runner use the global `WATCHTOWER_TOKEN` of the api.
 
 ## Format
 
 A team token is `wtp.<payload>.<secret>`.
 
-- `<payload>`: base64url, with no padding, of the JSON `{"v":1,"team":"NS","repo":"owner/name"}`. A runner reads the team and the repo from it with no call: `readTeamToken` of the contract (`packages/contract/src/team-token.ts`).
+- `<payload>`: base64url, with no padding, of the JSON `{"v":1,"team":"NS"}`. A runner reads the team from it with no call: `readTeamToken` of the contract (`packages/contract/src/team-token.ts`). A token from before the team-only tokens also has `"repo":"owner/name"` in its payload. It still passes, and the runner ignores its repo.
 - `<secret>`: 32 random bytes, base64url.
 
 The api stores only the sha256 of the whole token, in `team_tokens.token_hash`. A change of the payload gives another hash, so the api refuses the token. Only the answer of `POST /team-tokens` has the token. A lost token cannot be read again: revoke it and make a new one.
@@ -15,10 +15,10 @@ The api stores only the sha256 of the whole token, in `team_tokens.token_hash`. 
 
 | Route | Body | Answer |
 | -- | -- | -- |
-| `POST /team-tokens` | `TeamTokenCreate`: `{ team, repo }`, repo `owner/name` | 201 `TeamTokenCreated`: the row and the token |
-| `GET /team-tokens` | | 200 `TeamToken[]`, newest first, with no token |
+| `POST /team-tokens` | `TeamTokenCreate`: `{ team }`. The api drops a `repo` of an older client | 201 `TeamTokenCreated`: the row and the token. `repo` is null |
+| `GET /team-tokens` | | 200 `TeamToken[]`, newest first, with no token. `repo` is null, except for a token from before the team-only tokens |
 | `DELETE /team-tokens/:id` | | 200 `TeamToken` with `revokedAt`. A second DELETE gives the same row. 404 for an unknown ID |
-| `GET /token` | | 200 `TokenSelf`: the team and the repo of the token of the request |
+| `GET /token` | | 200 `TokenSelf`: the team of the token of the request |
 
 The client calls are `teamTokens.create`, `teamTokens.list`, `teamTokens.revoke` and `token.self`.
 
