@@ -216,6 +216,22 @@ describe("ops page", () => {
     expect(client.ops.start).toHaveBeenCalledWith({ action: "up", team: "WT" });
   });
 
+  // A stop of the drain ends the release failed before its follow-up: the checkout keeps the pull (WT-997).
+  it("shows the Follow-up button of a release that a person stopped", async ({ signal }) => {
+    const user = setupUser(signal);
+    const release = op({ opsAction: "release", status: "failed", summary: "Stopped by the user.", opsFollowUp: "up" });
+    const client = fakeClient({
+      ops: async () => ops({ last: { runner: null, pull: null, up: null, release } }),
+      startOps: async () => ({ started: true, run: op({ id: "op2", opsAction: "up", status: "queued" }) }),
+    });
+    const v = view(client, "/ops");
+    await releaseButton(v);
+    const button = within(card(v, "Release")).getByRole("button", { name: "Follow-up: Docker up" });
+    expect(button).toBeEnabled();
+    await user.click(button);
+    expect(client.ops.start).toHaveBeenCalledWith({ action: "up", team: "WT" });
+  });
+
   it("does not name the follow-up when an op of the follow-up started after the last op", async () => {
     const pull = op({ opsFollowUp: "up", createdAt: "2026-10-20T10:00:00.000Z" });
     const up = op({ id: "op2", opsAction: "up", createdAt: "2026-10-20T10:05:00.000Z" });
