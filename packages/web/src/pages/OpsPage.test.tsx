@@ -1084,7 +1084,7 @@ describe("ops page", () => {
       expect(within(region).queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
     });
 
-    it("stops the drain of the op on a press of Stop: the line says so, has no button, and the tab panel gets the focus", async ({ signal }) => {
+    it("stops the drain of the op on a press of Stop: the line says so, keeps Force, and the tab panel gets the focus", async ({ signal }) => {
       const user = setupUser(signal);
       const first = drain();
       let state: RunnerDrain | null = first;
@@ -1102,7 +1102,7 @@ describe("ops page", () => {
       expect(within(region).getByRole("button", { name: "Stop" })).toBeDisabled();
       await act(async () => resolve());
       expect(await within(region).findByText("Stopped. The op ends with no restart.")).toBeInTheDocument();
-      expect(within(region).queryByRole("button")).not.toBeInTheDocument();
+      expect(within(region).getAllByRole("button").map((b) => b.textContent)).toEqual(["Force"]);
       expect(c.runners.endDrain).not.toHaveBeenCalled();
       expect(document.activeElement).toBe(within(page(v)).getByRole("tabpanel", { name: "Commands" }));
       expect(announcement(v)).toHaveTextContent("The drain stopped. The op ends with no restart.");
@@ -1113,6 +1113,30 @@ describe("ops page", () => {
       state = null;
       await act(async () => changes.change("runner_report"));
       await vi.waitFor(() => expect(within(page(v)).queryByText("Drain before a restart of the runner")).not.toBeInTheDocument());
+    });
+
+    // The op can fail to remove a stopped record: Force then removes it, so that the runner does not wait until until.
+    it("shows Force and no Stop for a drain with stopAt", async () => {
+      const v = view(client(() => drain({ stopAt: new Date().toISOString() })), COMMANDS);
+      const region = await line(v);
+      expect(within(region).getByText("Stopped. The op ends with no restart.")).toBeInTheDocument();
+      expect(within(region).getByRole("button", { name: "Force" })).toBeEnabled();
+      expect(within(region).queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
+      // The line of a record that is already stopped says nothing.
+      expect(announcement(v)).toHaveTextContent("");
+    });
+
+    it("gives the focus to the tab panel and says the stop when a stop from another tab arrives with the focus on Stop", async () => {
+      const first = drain();
+      let state: RunnerDrain | null = first;
+      const v = view(client(() => state), COMMANDS);
+      within(await line(v)).getByRole("button", { name: "Stop" }).focus();
+      state = { ...first, stopAt: new Date().toISOString() };
+      await act(async () => changes.change("runner_report"));
+      expect(await within(await line(v)).findByText("Stopped. The op ends with no restart.")).toBeInTheDocument();
+      expect(within(await line(v)).queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
+      expect(document.activeElement).toBe(within(page(v)).getByRole("tabpanel", { name: "Commands" }));
+      expect(announcement(v)).toHaveTextContent("The drain stopped. The op ends with no restart.");
     });
 
     it("keeps the line with the error and the focus on Stop when the stop fails", async ({ signal }) => {

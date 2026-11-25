@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { Link, useSearchParams } from "react-router";
 import {
@@ -355,8 +355,8 @@ function OpsTeam({ team }: { team: string }) {
 // The drain before a restart of the runner (WT-818): the ops run that drains, the running runs of the team, and the
 // time left. Force removes the drain record, and the restart runs at once. Stop, only for the drain of an op, sets
 // stopAt of the record: the drain of the op ends, and the op ends failed with no restart (WT-997). After Stop, the
-// line says so and has no button until the op removes the record. The ops runs of the team are not in the list: the
-// drain does not wait for them.
+// line says so and keeps Force: when the op does not remove the record, Force removes it, and the runner does not wait
+// until until. The ops runs of the team are not in the list: the drain does not wait for them.
 function DrainLine({
   team,
   drain,
@@ -387,6 +387,13 @@ function DrainLine({
       if (el?.contains(document.activeElement) || (pending.current && lost)) el?.closest<HTMLElement>("[role=tabpanel]")?.focus();
     };
   }, []);
+  // A stop, also from another tab, is said once: the line of a record that is already stopped says nothing.
+  const stopSaid = useRef(drain.stopAt !== null);
+  useEffect(() => {
+    if (drain.stopAt === null || stopSaid.current) return;
+    stopSaid.current = true;
+    announce("The drain stopped. The op ends with no restart.");
+  }, [drain.stopAt, announce]);
   const client = useClient();
   const { live } = useRunners();
   const now = useNow();
@@ -435,15 +442,14 @@ function DrainLine({
     try {
       const stopped = await client.runners.stopDrain({ team, since: drain.since });
       pending.current = false;
-      // The line shows the stop now, not at the load of the change event. It has no button then, so the focus goes to
-      // the tab panel.
+      // The line shows the stop now, not at the load of the change event. Stop goes then, so the focus goes to the tab
+      // panel. The line says the stop when its stopAt changes.
       flushSync(() => {
         setBusy(false);
         live.update((list) => list.map((r) => (r.team === team && r.drain?.since === drain.since ? { ...r, drain: stopped } : r)));
       });
-      if (mounted.current) {
-        if (document.activeElement === null || document.activeElement === document.body) section.current?.closest<HTMLElement>("[role=tabpanel]")?.focus();
-        announce("The drain stopped. The op ends with no restart.");
+      if (mounted.current && (document.activeElement === null || document.activeElement === document.body)) {
+        section.current?.closest<HTMLElement>("[role=tabpanel]")?.focus();
       }
     } catch (err) {
       pending.current = false;
@@ -495,22 +501,31 @@ function DrainLine({
           {error}
         </p>
       )}
-      {drain.stopAt ? (
-        <p>Stopped. The op ends with no restart.</p>
-      ) : (
-        <div className="actions">
-          <button ref={button} type="button" className="primary" disabled={busy} onClick={() => void force()}>
-            Force
-          </button>
-          {/* A drain of make runner or make up in a console reads no stop (409). */}
-          {drain.opsRunId !== null && (
-            <button ref={stopButton} type="button" disabled={busy} onClick={() => void stop()}>
-              Stop
-            </button>
-          )}
-        </div>
-      )}
+      {drain.stopAt && <p>Stopped. The op ends with no restart.</p>}
+      <div className="actions">
+        <button ref={button} type="button" className="primary" disabled={busy} onClick={() => void force()}>
+          Force
+        </button>
+        {/* A drain of make runner or make up in a console reads no stop (409). A stopped drain has no second stop. */}
+        {drain.opsRunId !== null && !drain.stopAt && <StopButton ref={stopButton} disabled={busy} onClick={() => void stop()} />}
+      </div>
     </section>
+  );
+}
+
+// The Stop button of the drain line. When it goes with the focus on it, for example after a stop from another tab, the
+// tab panel of the line gets the focus. The button is still in the page when this cleanup runs.
+function StopButton({ ref, disabled, onClick }: { ref: RefObject<HTMLButtonElement | null>; disabled: boolean; onClick: () => void }) {
+  useLayoutEffect(() => {
+    const el = ref.current;
+    return () => {
+      if (el && document.activeElement === el) el.closest<HTMLElement>("[role=tabpanel]")?.focus();
+    };
+  }, [ref]);
+  return (
+    <button ref={ref} type="button" disabled={disabled} onClick={onClick}>
+      Stop
+    </button>
   );
 }
 
