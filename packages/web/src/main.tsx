@@ -13,19 +13,19 @@ import "@fontsource-variable/jetbrains-mono";
 import "@fontsource-variable/jetbrains-mono/wght-italic.css";
 import "./styles.css";
 
-const api = createClient({ baseUrl: "/api" });
+const api = createClient({ baseUrl: "/_api" });
 // The web app is the only place that writes a bundle or the settings of a team, so its client joins their reads and
 // their writes.
 const client = {
   ...api,
   runners: { list: api.runner.list, endDrain: api.runner.endDrain, stopDrain: api.runner.stopDrain },
   teamHealth: api.teams.health,
-  bundles: { ...api.bundles, ...createBundleWriter({ baseUrl: "/api" }) },
+  bundles: { ...api.bundles, ...createBundleWriter({ baseUrl: "/_api" }) },
   settings: {
     current: api.teams.settings,
     versions: api.teams.settingsVersions,
     version: api.teams.settingsVersion,
-    write: createSettingsWriter({ baseUrl: "/api" }).write,
+    write: createSettingsWriter({ baseUrl: "/_api" }).write,
   },
 };
 // The views load again on the changes of the store, from one stream for all the tabs.
