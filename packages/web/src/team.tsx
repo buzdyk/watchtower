@@ -60,11 +60,13 @@ export function switchPath(pathname: string, to: Team): string {
 }
 
 // The last team of the browser, or WT when there is none. A last team that is not in the teams of GET /runners after
-// its load, or after a failed load, gives WT. Null while the load runs and the teams do not have the last team yet.
+// its load gives WT. Null while the load runs and the teams do not have the last team yet. After a failed first load,
+// the teams are not known, so the last team stays.
 export function useLastTeam(): Team | null {
   const { live } = useRunners();
   const teams = useTeams();
   const last = readLastTeam();
   if (!last || teams.includes(last)) return last ?? MAIN_TEAM;
-  return !live.data && live.error === undefined ? null : MAIN_TEAM;
+  if (live.data) return MAIN_TEAM;
+  return live.error === undefined ? null : last;
 }

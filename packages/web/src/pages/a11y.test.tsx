@@ -519,9 +519,17 @@ it("the settings form with a glob that is not valid, a 400 and a 409 has no axe 
   await checkA11y();
 });
 
+// The page of a team that is not WT after a failed first load of GET /runners: the team is not known, so the page
+// shows the error.
+it("the page of a team after a failed load of the teams has no axe violations, its headings have no gaps, each item of a stack is a row and no paragraph holds a block", async () => {
+  renderApp(fakeClient({ ...states.data, runners: down }), "/ns/inbox/questions");
+  await within(main()).findByText(/^Could not load the teams: /);
+  await checkA11y();
+});
+
 // The page list of the tests above has a page for each route of the app. A route that only redirects needs no
-// check: its element is Navigate, or a component that only gives a Navigate. TeamRoute and TeamShell only hold the
-// routes of a team. The route "*" needs a path that no other route has.
+// check: its element is Navigate, or a component that gives a Navigate after a load. TeamRoute and TeamShell hold the
+// routes of a team: the test above checks the error of TeamRoute. The route "*" needs a path that no other route has.
 type AppRoute = { path: string; element: string };
 const REDIRECTS = ["Navigate", "TeamNavigate", "ToLastTeam", "OldSettings", "OldBundles", "ToItemTeam", "ToIssueTeam", "TeamRoute", "TeamShell"];
 const pattern = (route: string) => new RegExp(`^${route.replace(/:[^/]+/g, "[^/]+").replace(/\*$/, ".+")}$`);

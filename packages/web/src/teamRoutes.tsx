@@ -4,21 +4,25 @@ import { matchPath, Navigate, Outlet, useLocation, useParams } from "react-route
 import { useClient } from "./client.tsx";
 import { Layout } from "./components/Layout.tsx";
 import { NotFoundPage } from "./pages/NotFoundPage.tsx";
-import { MAIN_TEAM, useRunners, useTeams } from "./runners.tsx";
+import { MAIN_TEAM, useRunners, useTeams, useTeamsFailed } from "./runners.tsx";
 import { isItemPath, issuePath, TeamContext, teamPath, useLastTeam, useTeam, writeLastTeam } from "./team.tsx";
 import { useLive } from "./useLive.ts";
 
-// The team of the first segment of the path: a team of GET /runners, or the team of the page of an item. A watch of a
-// team with no runner report has no other page, so the page of an item shows under any team. The page goes to the
-// team of the item when the team of the URL is not the team of the item. Null for another path.
-function useTeamOfPath(): { team: Team | null; known: boolean } {
+// The team of the first segment of the path, the lowercase key: a team of GET /runners, or any team on the page of an
+// item. A watch of a team with no runner report has no other page. team is null for another path.
+// After a failed first load of GET /runners, the teams are not known: unknown is true for a team that is not WT, and
+// team is that team, so the nav of the page has it.
+function useTeamOfPath(): { team: Team | null; known: boolean; unknown: boolean } {
   const { pathname } = useLocation();
   const teams = useTeams();
+  const failed = useTeamsFailed();
   const segment = matchPath("/:team/*", pathname)?.params.team ?? "";
   const team = segment.toUpperCase();
   const lower = segment === segment.toLowerCase() && TeamSchema.safeParse(team).success;
   const known = lower && teams.includes(team);
-  return { team: known || (lower && isItemPath(pathname)) ? team : null, known };
+  const item = lower && isItemPath(pathname);
+  const unknown = lower && !known && !item && failed;
+  return { team: known || item || unknown ? team : null, known, unknown };
 }
 
 // The shell of each page: the team of the path, else the last team, and the nav of that team. The old URLs with no
@@ -34,15 +38,27 @@ export function TeamShell() {
 }
 
 // The routes under /:team. A team that is not in the teams after the load of GET /runners shows the not found page.
-// Before the load, the web app knows only WT, so the page of another team waits for the load. Each page of a team of
-// GET /runners writes the team to the last team of the browser.
+// Before the load, the web app knows only WT, so the page of another team waits for the load. After a failed first
+// load, the page of another team shows the error, and shows the page after a later load that has the team. Each page
+// of a team of GET /runners writes the team to the last team of the browser after a load of the teams, not before it
+// and not after a failed first load.
 export function TeamRoute() {
-  const { team, known } = useTeamOfPath();
+  const { team, known, unknown } = useTeamOfPath();
   const { live } = useRunners();
+  const loaded = live.data !== undefined;
   const segment = useParams().team ?? "";
   useEffect(() => {
-    if (known && team) writeLastTeam(team);
-  }, [known, team]);
+    if (known && loaded && team) writeLastTeam(team);
+  }, [known, loaded, team]);
+  if (unknown)
+    return (
+      <section className="page">
+        <h1>{team}</h1>
+        <p className="state state-error" role="alert">
+          Could not load the teams: {live.error?.message}
+        </p>
+      </section>
+    );
   if (team) return <Outlet />;
   const lower = segment === segment.toLowerCase() && TeamSchema.safeParse(segment.toUpperCase()).success;
   return !live.data && live.error === undefined && lower ? <Loading /> : <NotFoundPage />;

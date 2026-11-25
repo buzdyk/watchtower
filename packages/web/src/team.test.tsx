@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router";
 import { describe, expect, it } from "vitest";
 import { App } from "./App.tsx";
@@ -205,6 +205,33 @@ describe("a team that is not in the teams of GET /runners", () => {
     expect(screen.queryByRole("heading", { name: "Page not found" })).not.toBeInTheDocument();
     load([runnerState("NS"), runnerState("WT")]);
     expect(await screen.findByRole("heading", { level: 1, name: "Questions" })).toBeInTheDocument();
+  });
+});
+
+describe("a failed load of GET /runners", () => {
+  it("a failed load of GET /runners keeps the last team", async () => {
+    localStorage.setItem(LAST_TEAM_KEY, "NS");
+    const down = { runners: () => Promise.reject(new Error("the api is down")) };
+    const { at } = renderAt("/", down);
+    await expectAt(at, "/ns");
+    const inbox = renderAt("/inbox/questions", down);
+    await expectAt(inbox.at, "/ns/inbox/questions");
+    // A page of WT shows, but it does not write the last team while the teams are not known.
+    renderAt("/wt/ops", down);
+    expect(await screen.findAllByRole("heading", { level: 1, name: "Ops" })).not.toHaveLength(0);
+    expect(localStorage.getItem(LAST_TEAM_KEY)).toBe("NS");
+  });
+
+  it("a failed load of GET /runners does not say not found", async () => {
+    let runners = (): Promise<ReturnType<typeof runnerState>[]> => Promise.reject(new Error("the api is down"));
+    renderAt("/ns/inbox/questions", { runners: () => runners() });
+    expect(await within(screen.getByRole("main")).findByRole("alert")).toHaveTextContent("Could not load the teams: the api is down");
+    expect(screen.queryByRole("heading", { name: "Page not found" })).not.toBeInTheDocument();
+    expect(switcher()).toHaveValue("NS");
+    runners = async () => [runnerState("NS"), runnerState("WT")];
+    await act(async () => changes.ready());
+    expect(await screen.findByRole("heading", { level: 1, name: "Questions" })).toBeInTheDocument();
+    await waitFor(() => expect(localStorage.getItem(LAST_TEAM_KEY)).toBe("NS"));
   });
 });
 
