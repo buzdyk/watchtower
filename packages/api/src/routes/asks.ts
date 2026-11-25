@@ -47,7 +47,7 @@ async function closeAsk(store: Store, id: string, status: "done" | "dismissed"):
 
 export function askRoutes(db: Api) {
   return new Hono()
-    // The asks of all the watches, or of the watches and the chats of the team of the query (AskListQuery). Newest first.
+    // The asks of all the teams, or of the team of the query (AskListQuery). Newest first.
     .get("/", async (c) => {
       const { status, team } = validate(AskListQuery, c.req.query());
       const rows = await selectAsks(db)

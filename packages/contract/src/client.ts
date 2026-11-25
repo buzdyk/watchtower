@@ -364,7 +364,7 @@ export function createClient(options: ClientOptions) {
         call("GET", `/watches/${id(watchId)}/reply-rounds`, z.array(s.ReplyRound)),
     },
     asks: {
-      // The asks of all the watches. Newest first.
+      // The asks, of all the teams or of the team (AskListQuery). Newest first.
       list: (params: { status?: s.AskStatus; team?: s.Team } = {}) => call("GET", `/asks${query(params)}`, z.array(s.Ask)),
       // One ask. 404 for an unknown ID.
       get: (askId: string) => call("GET", `/asks/${id(askId)}`, s.Ask),

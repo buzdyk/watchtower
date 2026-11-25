@@ -4,8 +4,8 @@ import { describe, expect, it } from "vitest";
 import { questions, releases, sightings, watches } from "../src/db/schema.ts";
 import { agentRun, issueInput, questionInput, setup } from "./helpers.ts";
 
-// The team filter of each list endpoint (WT-998): with a team, only the items of that team. The store has items of WT
-// and of NS. Each test also reads the list with no team: it has the items of both teams.
+// The team filter of each list endpoint (WT-998): with a team, only the items of that team. With no team, the items
+// of all the teams. The store has items of WT and of NS.
 
 const AT = "2026-10-01T00:00:00.000Z";
 
