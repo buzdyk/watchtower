@@ -774,6 +774,11 @@ a {
   margin-bottom: var(--space-4);
 }
 
+/* On a narrow screen, See Runners goes to the next line in one piece. */
+.ops-runner-warn a {
+  white-space: nowrap;
+}
+
 /* The empty status of the runner warning line takes no space. */
 .ops-runner-warn-none {
   margin: 0;

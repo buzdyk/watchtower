@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, render, within } from "@testing-library/react";
 import {
   type CheckoutReport,
@@ -1989,6 +1991,12 @@ describe("the Runners tab and the runner warning line", () => {
     await vi.waitFor(() => expect(status).toHaveTextContent(/^Runner of WT: offline\.$/));
     expect(status).toBeInTheDocument();
     expect(within(page(v)).getByRole("link", { name: "See Runners" })).toBeInTheDocument();
+  });
+
+  // jsdom does not apply the style sheet, so the test reads the rule: on a narrow screen, the link does not break.
+  it("keeps See Runners on one line", () => {
+    const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
+    expect(css).toMatch(/\.ops-runner-warn a \{[^}]*white-space: nowrap;/);
   });
 
   it("names the team of the page in the line, and keeps the team in the link", async () => {
