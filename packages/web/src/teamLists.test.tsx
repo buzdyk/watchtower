@@ -70,18 +70,18 @@ const events: (FeedEvent & { team: T })[] = [
 ];
 
 // The store of the api: the fake gives the rows of the team of each list query.
-const store = () =>
-  fakeClient({
-    runners: async () => [runnerState("WT"), runnerState("NS")],
-    sightings: async () => sightings,
-    open: async () => questions,
-    allExtractions: async () => extractions,
-    allAsks: async () => asks,
-    inProgress: async () => watches,
-    chats: async (params) => (params?.closed ? [] : chats),
-    done: async () => done,
-    feed: async (params) => ({ events: events.filter((e) => params?.team === undefined || e.team === params.team), next: null }),
-  });
+const STORE: Parameters<typeof fakeClient>[0] = {
+  runners: async () => [runnerState("WT"), runnerState("NS")],
+  sightings: async () => sightings,
+  open: async () => questions,
+  allExtractions: async () => extractions,
+  allAsks: async () => asks,
+  inProgress: async () => watches,
+  chats: async (params) => (params?.closed ? [] : chats),
+  done: async () => done,
+  feed: async (params) => ({ events: events.filter((e) => params?.team === undefined || e.team === params.team), next: null }),
+};
+const store = () => fakeClient(STORE);
 
 const main = (v: View) => within(v.getByRole("main"));
 
@@ -112,15 +112,37 @@ describe("the nav counts", () => {
     }
   });
 
+  // Before the first load of GET /runners, the nav of /ns/... has the team of the path, not the last team.
+  it("load the counts of NS on /ns/inbox/questions while the runners load, with WT as the last team", async () => {
+    localStorage.setItem("watchtower.team", "WT");
+    const client = fakeClient({ ...STORE, runners: () => new Promise(() => {}) });
+    const v = view(client, "/ns/inbox/questions");
+    expect(await main(v).findByText("Loading…")).toBeInTheDocument();
+    await waitFor(() => expect(client.questions.list).toHaveBeenCalledWith({ waits: true, team: "NS" }));
+    for (const list of [client.sightings.list, client.questions.list, client.extractions.list, client.asks.list, client.inProgress.list, client.chats.list]) {
+      expect(list).not.toHaveBeenCalledWith(expect.objectContaining({ team: "WT" }));
+    }
+  });
+
   it("load the counts of the new team after a switch, and do not show the counts of the old team", async ({ signal }) => {
     const user = setupUser(signal);
     const client = store();
+    // The loads of the questions of NS wait for the test, so the nav shows the switch before they end.
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const load = client.questions.list.getMockImplementation()!;
+    client.questions.list.mockImplementation(async (params) => {
+      if (params?.team === "NS") await gate;
+      return load(params);
+    });
     const v = view(client, "/wt/inbox/questions");
     const side = within(v.getByRole("navigation", { name: "Main" }));
     expect(await side.findByRole("link", { name: /^Questions\s*1\s*that waits$/ })).toBeInTheDocument();
     const aside = within(v.getByRole("complementary"));
     await user.click(aside.getByRole("button", { name: /^Team of the pages/ }));
     await user.click(await within(aside.getByRole("list", { name: "Teams" })).findByRole("link", { name: "NS" }));
+    expect(side.getByRole("link", { name: "Questions" })).toBeInTheDocument();
+    release();
     expect(await side.findByRole("link", { name: /^Questions\s*2\s*that wait$/ })).toBeInTheDocument();
     expect(await main(v).findByRole("article", { name: "NS question?" })).toBeInTheDocument();
     expect(main(v).queryByRole("article", { name: "WT question?" })).not.toBeInTheDocument();
