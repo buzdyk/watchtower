@@ -85,9 +85,24 @@ supervisor do not get it. So a `watchtower runner` of the supervisor also hands 
 | `watchtower supervise` | The supervisor in the foreground. The loop runs it. |
 | `watchtower prune` | The docker prune of the package. |
 
-`.data/` is in `WATCHTOWER_WORKSPACE` (default `/workspace`), not in the package. The runner and the supervisor get
+`.data/` is in `WATCHTOWER_WORKSPACE`, not in the package. When `WATCHTOWER_WORKSPACE` is not set, the bin uses
+`$WATCHTOWER_HOME`. A project devcontainer of the template sets it to `/workspace`. The runner and the supervisor get
 `WATCHTOWER_WORKSPACE`, and use it as their checkout (`cliCheckout`). The runner reads its settings from the api
 ([ADR 0036](adrs/0036-the-store-holds-the-runner-settings-of-each-team.md)).
+
+### The env of the bin
+
+| Key | Value |
+| -- | -- |
+| `WATCHTOWER_API_URL` | The api. Default `http://watchtower:8100`. The runner and the supervisor get the same value. |
+| `WATCHTOWER_TOKEN` | The token of the api. With a team token ([team-tokens.md](team-tokens.md)), the runner and the supervisor read the team and the repo from it, and need no `WATCHTOWER_TEAM` and no `WATCHTOWER_REPO` ([runner.md](runner.md#the-team-and-the-repo-of-a-team-token)). |
+| `WATCHTOWER_HOME` | The packages, the `current` link and the clones of the repos of the team tokens (`repos/<name>`). Default `$HOME/.watchtower`. |
+| `WATCHTOWER_WORKSPACE` | The checkout of the runner and the supervisor, with `.data/`. Default `$WATCHTOWER_HOME`. |
+| `WATCHTOWER_STOP_WAIT`, `WATCHTOWER_API_WAIT`, `WATCHTOWER_INSTALL_WAIT` | The waits of the stop of the runner (30 s), of `start` for the api (60 s) and of an install for another install (600 s). |
+
+So with a team token, the bin needs only `WATCHTOWER_API_URL` and `WATCHTOWER_TOKEN` of the Watch Tower keys, and
+`GH_TOKEN` for the clone, with `gh` on the `PATH`. The clone has the credential helper of `gh` in its local config, so
+the host needs no `gh auth setup-git`.
 
 ### An install is atomic
 
