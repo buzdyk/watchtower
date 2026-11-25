@@ -46,10 +46,14 @@ describe("layout", () => {
     expect(css).toMatch(/\.sidebar\s*\{[^}]*height:\s*100vh;[^}]*overflow-y:\s*auto;/);
     // The nav has no start button, so it has no rules for one.
     expect(css).not.toMatch(/\.nav-add|\.nav-link-row/);
-    // The New chat card of the Chats page is a target of at least 2rem high, more than the 24px minimum of WCAG 2.5.8.
+    // The start card is a target of at least 2rem high, more than the 24px minimum of WCAG 2.5.8.
     const height = rule(".start-card")?.match(/min-height:\s*([\d.]+)rem;/);
     expect(Number(height?.[1])).toBeGreaterThanOrEqual(2);
     expect(rule(".start-card")).toMatch(/border:\s*1px dashed /);
+    // A disabled start card keeps its color on hover and shows that it is disabled.
+    expect(css).toMatch(/\.start-card:hover:not\(:disabled\),/);
+    expect(css).not.toMatch(/\.start-card:hover\s*[,{]/);
+    expect(rule(".start-card:disabled")).toMatch(/cursor:\s*not-allowed;[^}]*opacity:\s*0\.5;/);
     // The icon buttons of the rows are a target of 24px, the minimum of WCAG 2.5.8.
     expect(rule("button.icon-button")).toMatch(/min-width:\s*24px;[^}]*min-height:\s*24px;/);
     // The Close or Open button of a chat page keeps its height when the error line beside it wraps.
