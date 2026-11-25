@@ -66,9 +66,11 @@ function setup({
     if (files instanceof Error) throw files;
     return { files, paths: files.map((f) => f.path) };
   });
+  // The read of the own changes of a range: the same files.
+  const rangeCounts = vi.fn(async (_worktree: string, _commits: string[]) => lineCounts());
   const lines: string[] = [];
-  const pick = createHandoffShape({ jev: jev ? port : undefined, reviewPaths, testPaths, thresholds, maxRounds, lineCounts, log: (m) => lines.push(m) });
-  return { pick, port, lineCounts, lines };
+  const pick = createHandoffShape({ jev: jev ? port : undefined, reviewPaths, testPaths, thresholds, maxRounds, lineCounts, rangeCounts, log: (m) => lines.push(m) });
+  return { pick, port, lineCounts, rangeCounts, lines };
 }
 
 const jevAnswer = (pOutput: number, pLight: number): HandoffAnswer => ({ model: "jev-latest@1.14.0", pOutput, pLight });
@@ -914,8 +916,8 @@ describe("the range of a handoff run after a merge run", () => {
     // The state of Jev says that the run reviews again only the changes of the merge.
     expect(handoffState({ ...ISSUE, files: [], afterMerge: true })).toContain(AFTER_MERGE_STATE);
     expect(handoffState({ ...ISSUE, files: [] })).not.toContain(AFTER_MERGE_STATE);
-    // feat.ts and other.ts are not in the range, so no full review path matches.
-    expect(shape).toMatchObject({ review: "skim", reviewReason: "size", reviewPaths: [], range: { ...range, files: ["a.ts"] } });
+    // feat.ts and other.ts are not in the range, so no full review path matches: the merge rule gives skim.
+    expect(shape).toMatchObject({ review: "skim", reviewReason: "merge", reviewPaths: [], range: { ...range, files: ["a.ts"] } });
     expect(HandoffShape.safeParse(shape).success).toBe(true);
   });
 
@@ -934,5 +936,111 @@ describe("the range of a handoff run after a merge run", () => {
     const range = { from: "a".repeat(40), to: "b".repeat(40), commits: ["b".repeat(40)], files: null };
     expect(pickShape({ fullHandoff: true, answer: null, maxRounds: 2, range }).range).toBeUndefined();
     expect(HandoffShape.safeParse({ ...pickShape({ fullHandoff: true, answer: null, maxRounds: 2 }), range }).success).toBe(false);
+  });
+});
+
+// The handoff after a merge run gets the skim review with the reason merge (WT-1012): the rows of its Contract table.
+describe("the merge rule of the pick of the shape", () => {
+  const RANGE = { from: "a".repeat(40), to: "b".repeat(40), commits: ["b".repeat(40)] };
+  const ranged = { ...input, range: RANGE };
+  const read = { ...RANGE, files: FILES.map((f) => f.path) };
+  // 15 code lines and 40 code lines: FILES with no test globs is 55 lines, over the limit of the size rule.
+  const lines = { codeLines: 55, testLines: 0 };
+  const noJevKeys = { model: null, pOutput: null, pLight: null, outputThreshold: null, lightThreshold: null, skimMaxLines: null };
+
+  it("watch.fullHandoff: shots and full with the reason user, no range, no git read and no Jev call", async () => {
+    const { pick, port, rangeCounts } = setup();
+    const shape = await pick("run1", { ...ranged, fullHandoff: true });
+    expect(shape).toMatchObject({ proof: "shots", proofReason: "user", review: "full", reviewReason: "user" });
+    expect("range" in shape).toBe(false);
+    expect(rangeCounts).not.toHaveBeenCalled();
+    expect(port.handoff).not.toHaveBeenCalled();
+  });
+
+  it("no range: the shape rules of today, also the size rule", async () => {
+    const { pick, rangeCounts } = setup({ files: [{ path: "a.ts", added: 5, removed: 0 }], answer: jevAnswer(0.9, 0.1) });
+    expect(await pick("run1", input)).toMatchObject({ review: "skim", reviewReason: "size" });
+    expect(rangeCounts).not.toHaveBeenCalled();
+    const noToken = setup({ jev: false });
+    expect(await noToken.pick("run1", input)).toMatchObject({ proofReason: "no-jev", reviewReason: "no-jev", reviewPaths: null });
+    expect(noToken.lineCounts).not.toHaveBeenCalled();
+  });
+
+  it("the read of the range files fails: shots and full with the reason no-jev, and no files in the range", async () => {
+    for (const jev of [true, false]) {
+      const { pick, port, lines: log } = setup({ jev, files: new Error("git show failed") });
+      const shape = await pick("run1", ranged);
+      expect(shape).toEqual({ proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev", ...noJevKeys, reviewPaths: null, codeLines: null, testLines: null, maxRounds: 2, range: { ...RANGE, files: null } });
+      expect(port.handoff).not.toHaveBeenCalled();
+      expect(log).toEqual([`run run1: the files of aaaaaaa..bbbbbbb: git show failed. The handoff gets the safe shape.`]);
+      expect(HandoffShape.safeParse(shape).success).toBe(true);
+    }
+  });
+
+  it("a range file matches a full review path and Jev answers: the proof of rule 3, and full with the reason review-path", async () => {
+    const { pick } = setup({ reviewPaths: () => ["packages/runner/src/**"], answer: jevAnswer(0.9, 0.95) });
+    const shape = await pick("run1", ranged);
+    expect(shape).toMatchObject({ proof: "output", proofReason: "jev", review: "full", reviewReason: "review-path", reviewPaths: ["packages/runner/src/claim.ts"], range: read });
+    expect(HandoffShape.safeParse(shape).success).toBe(true);
+  });
+
+  it("a range file matches a full review path with no Jev answer: shots with the reason no-jev, and full with the reason review-path", async () => {
+    for (const arrange of [{ jev: false }, { answer: new Error("jev down") }]) {
+      const { pick, rangeCounts } = setup({ ...arrange, reviewPaths: () => ["packages/runner/src/**"] });
+      const shape = await pick("run1", ranged);
+      expect(shape).toEqual({
+        proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "review-path", ...noJevKeys,
+        reviewPaths: ["packages/runner/src/claim.ts"], ...lines, maxRounds: 2, range: read,
+      });
+      expect(rangeCounts).toHaveBeenCalledWith("/wt", RANGE.commits);
+      expect(HandoffShape.safeParse(shape).success).toBe(true);
+    }
+  });
+
+  it("no JEV_API_TOKEN: the runner reads the range files, and the shape is shots with the reason no-jev and skim with the reason merge", async () => {
+    const { pick, port, rangeCounts, lineCounts } = setup({ jev: false });
+    const shape = await pick("run1", ranged);
+    expect(shape).toEqual({ proof: "shots", proofReason: "no-jev", review: "skim", reviewReason: "merge", ...noJevKeys, reviewPaths: [], ...lines, maxRounds: 2, range: read });
+    expect(rangeCounts).toHaveBeenCalledWith("/wt", RANGE.commits);
+    expect(lineCounts).toHaveBeenCalledTimes(1);
+    expect(port.handoff).not.toHaveBeenCalled();
+    expect(HandoffShape.safeParse(shape).success).toBe(true);
+  });
+
+  it("the Jev call fails: one log line, shots with the reason no-jev, and skim with the reason merge", async () => {
+    const { pick, lines: log } = setup({ answer: new Error("jev down") });
+    const shape = await pick("run1", ranged);
+    expect(shape).toEqual({ proof: "shots", proofReason: "no-jev", review: "skim", reviewReason: "merge", ...noJevKeys, reviewPaths: [], ...lines, maxRounds: 2, range: read });
+    expect(log).toEqual(["run run1: jev handoff: jev down. The handoff gets the shots proof."]);
+    expect(HandoffShape.safeParse(shape).success).toBe(true);
+  });
+
+  it("Jev answers: the proof of rule 3, and skim with the reason merge whatever pLight, skimMaxLines and the line counts", async () => {
+    for (const [pOutput, proof, proofReason] of [[0.9, "output", "jev"], [0.1, "shots", "jev-unsure"]] as const) {
+      for (const pLight of [0, 0.5, 1]) {
+        for (const skimMaxLines of [0, 50, 1000]) {
+          const { pick, port } = setup({ answer: jevAnswer(pOutput, pLight), thresholds: () => ({ ...THRESHOLDS, skimMaxLines }) });
+          const shape = await pick("run1", ranged);
+          expect(shape).toEqual({
+            proof, proofReason, review: "skim", reviewReason: "merge", model: "jev-latest@1.14.0", pOutput, pLight,
+            outputThreshold: THRESHOLDS.output, lightThreshold: THRESHOLDS.light, skimMaxLines, reviewPaths: [], ...lines, maxRounds: 2, range: read,
+          });
+          expect(port.handoff).toHaveBeenCalledWith(expect.objectContaining({ afterMerge: true }), undefined);
+          expect(HandoffShape.safeParse(shape).success).toBe(true);
+        }
+      }
+    }
+  });
+
+  it("pickShape: a range with no files read and no answer is the safe shape; a range with files read and no answer takes the merge rule", () => {
+    expect(pickShape({ fullHandoff: false, answer: null, maxRounds: 2, range: { ...RANGE, files: null } })).toMatchObject({ proofReason: "no-jev", reviewReason: "no-jev", reviewPaths: null });
+    expect(pickShape({ fullHandoff: false, answer: null, maxRounds: 2, range: { ...RANGE, files: [] }, lines: { code: 3, test: 1 } })).toMatchObject({
+      proofReason: "no-jev", review: "skim", reviewReason: "merge", reviewPaths: [], codeLines: 3, testLines: 1,
+    });
+    // No range: rule 2 ends the pick, also with a matched path.
+    expect(pickShape({ fullHandoff: false, answer: null, maxRounds: 2, reviewPaths: ["a.ts"] })).toMatchObject({ reviewReason: "no-jev", reviewPaths: null });
+    expect(pickShape({ fullHandoff: false, answer: jevAnswer(0.9, 0.1), small: true, thresholds: THRESHOLDS, maxRounds: 2, range: { ...RANGE, files: [] } })).toMatchObject({
+      review: "skim", reviewReason: "merge",
+    });
   });
 });

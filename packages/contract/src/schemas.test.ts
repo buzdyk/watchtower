@@ -985,7 +985,7 @@ describe("handoff shapes", () => {
     });
 
     it("refuses skim with any other reason", () => {
-      for (const reviewReason of ["jev", "jev-unsure", "review-path", "hold-path", "user", "no-jev"]) {
+      for (const reviewReason of ["jev", "jev-unsure", "review-path", "hold-path", "user", "no-jev", "merge"]) {
         expect(HandoffShape.safeParse({ ...skim, reviewReason }).success, reviewReason).toBe(false);
       }
       expect(HandoffShape.safeParse({ ...noJev, review: "skim", reviewReason: "size" }).success).toBe(false);
@@ -1001,6 +1001,79 @@ describe("handoff shapes", () => {
       for (const review of ["light", "full"]) {
         expect(HandoffShape.safeParse({ ...skim, review }).success, review).toBe(false);
       }
+    });
+  });
+
+  // The merge rule (WT-1012): a handoff run with a range gets skim with the reason merge, with either proof, with a Jev
+  // answer or with none.
+  describe("the merge rule", () => {
+    const range = { from: "a".repeat(40), to: "b".repeat(40), commits: ["b".repeat(40)], files: ["a.ts", "packages/runner/src/gate.ts"] };
+    const merge = { ...shape, review: "skim", reviewReason: "merge", reviewPaths: [], range };
+    const unsure = { ...merge, proof: "shots", proofReason: "jev-unsure", outputThreshold: 0.95 };
+    const noAnswer = { ...noJev, review: "skim", reviewReason: "merge", reviewPaths: [], codeLines: 10, testLines: 0, range };
+    const pathNoAnswer = { ...noAnswer, review: "full", reviewReason: "review-path", reviewPaths: ["packages/runner/src/gate.ts"] };
+
+    it("takes each shape of the table of WT-1012", () => {
+      for (const ok of [
+        // Rule 1 and the read of the range that fails: as before.
+        { ...noJev, proofReason: "user", reviewReason: "user" },
+        { ...noJev, range: { ...range, files: null } },
+        // Rule 4 with a Jev answer, and with none.
+        { ...shape, range },
+        pathNoAnswer,
+        // No Jev answer: shots with no-jev, skim with merge.
+        noAnswer,
+        // A Jev answer: output with jev or shots with jev-unsure, skim with merge at any pLight and size.
+        merge,
+        unsure,
+        { ...merge, pLight: 0, codeLines: 5000, skimMaxLines: 0 },
+      ]) {
+        expect(HandoffShape.safeParse(ok).success, JSON.stringify(ok)).toBe(true);
+        expect(StoredHandoffShape.safeParse(ok).success, JSON.stringify(ok)).toBe(true);
+      }
+    });
+
+    it("refuses merge with no range, merge with a review that is not skim, and merge on the proof axis", () => {
+      for (const bad of [
+        (({ range: _, ...rest }) => rest)(merge),
+        (({ range: _, ...rest }) => rest)(noAnswer),
+        { ...merge, review: "light" },
+        { ...merge, review: "full" },
+        { ...noAnswer, review: "full" },
+        { ...merge, proofReason: "merge" },
+        { ...merge, proof: "shots", proofReason: "merge" },
+        { ...noAnswer, proofReason: "merge" },
+      ]) {
+        expect(HandoffShape.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+        expect(StoredHandoffShape.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+      }
+    });
+
+    it("refuses no-jev on the proof with a review reason other than merge, review-path or no-jev, and a no-jev proof that is not safe or not read", () => {
+      for (const bad of [
+        { ...noAnswer, review: "light", reviewReason: "jev" },
+        { ...noAnswer, review: "skim", reviewReason: "size" },
+        { ...noAnswer, proof: "output" },
+        { ...noAnswer, model: "jev-latest@1.14.0" },
+        { ...noAnswer, skimMaxLines: 50 },
+        { ...noAnswer, reviewPaths: null },
+        { ...noAnswer, codeLines: null },
+        { ...noAnswer, range: { ...range, files: null } },
+        // review-path exactly when a path matched.
+        { ...noAnswer, reviewPaths: ["a.ts"] },
+        { ...pathNoAnswer, reviewPaths: [] },
+        { ...pathNoAnswer, reviewPaths: ["b.ts", "a.ts"] },
+        { ...noAnswer, proofReason: "user" },
+      ]) {
+        expect(HandoffShape.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+      }
+    });
+
+    it("still reads a stored shape with the reason size, also with a range", () => {
+      const skim = { ...shape, review: "skim", reviewReason: "size", reviewPaths: [] };
+      expect(StoredHandoffShape.parse(skim)).toEqual(skim);
+      expect(StoredHandoffShape.parse({ ...skim, range })).toEqual({ ...skim, range });
+      expect(Run.shape.handoffShape.parse(skim)).toEqual(skim);
     });
   });
 

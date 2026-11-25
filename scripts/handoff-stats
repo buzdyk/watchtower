@@ -42,7 +42,8 @@
 //   light      the runs with a light review and an outcome.
 //   light-regrill  of them, the runs whose outcome has a re-grill blocker.
 //   light-answers  of them, the runs with an answer run, by the rule of the answers column.
-//   skim       the runs with a skim review and an outcome. The size rule picks skim at any pLight.
+//   skim       the runs with a skim review and an outcome. The size rule picks skim at any pLight, and so does the
+//              merge rule for a run with a range: its bucket has +range.
 //   skim-regrill  of them, the runs whose outcome has a re-grill blocker.
 //   skim-answers  of them, the runs with an answer run, by the rule of the answers column.
 //   no-outcome  the runs of the bucket with no handoffOutcome: the run ended with no call of record_handoff_outcome.
@@ -57,8 +58,9 @@
 //
 // With --buckets, two more tables show what gives the full review (WT-845). The review reasons table gives the count of
 // the counted handoff runs for each reviewReason of their shape, in name order: review-path is rule 4, which reads the
-// full review paths, and hold-path is rule 4 of a shape from before WT-845, which read the merge hold paths. A run with
-// a range counts in a row of its own, for example jev+range. The review paths table gives, for each path in the
+// full review paths, hold-path is rule 4 of a shape from before WT-845, which read the merge hold paths, and merge is
+// the skim of a handoff run after a merge run (WT-1012), always merge+range. A run with a range counts in a row of its
+// own, for example jev+range. The review paths table gives, for each path in the
 // reviewPaths of a shape, the count of the runs that it matched, the most first. A run can match more than one path.
 //
 // A watch can get a new PR. The api gives only the time that the watch got its last PR (prOpenedAt). A handoff and an

@@ -135,6 +135,19 @@ describe("handoff shape", () => {
         "Review skim, small PR, 40 code lines (0 test lines), at most 50, 42% that light review is enough",
       ],
     },
+    // A skim after a merge run (WT-1012), with no Jev answer: the proof is shots with no-jev.
+    {
+      reason: "merge",
+      shape: shape({
+        review: "skim",
+        reviewReason: "merge",
+        reviewPaths: [],
+        codeLines: 12,
+        testLines: 0,
+        range: { from: "a".repeat(40), to: "b".repeat(40), commits: ["b".repeat(40)], files: ["a.ts"] },
+      }),
+      text: ["Proof shots, no Jev answer", "Review skim, after a merge run", "Range aaaaaaa..bbbbbbb, 1 own commit"],
+    },
   ];
 
   it("has a case for each reason", () => {
@@ -144,6 +157,13 @@ describe("handoff shape", () => {
   it.for(cases)("shows the reason $reason", ({ shape: s, text }) => {
     const row = handoff(s);
     for (const t of text) expect(row).toHaveTextContent(t);
+  });
+
+  it("shows the reason merge for a skim after a merge run with a Jev answer, with the probability of Jev", () => {
+    const range = { from: "a".repeat(40), to: "b".repeat(40), commits: ["b".repeat(40)], files: ["a.ts"] };
+    const row = handoff(shape({ ...jev, proof: "output", proofReason: "jev", review: "skim", reviewReason: "merge", range }));
+    expect(row).toHaveTextContent("Proof output, Jev was sure, 91% that output proof is enough");
+    expect(row).toHaveTextContent("Review skim, after a merge run, 42% that light review is enough");
   });
 
   it("shows the skimMaxLines of the shape in the reason size", () => {

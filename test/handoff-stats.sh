@@ -40,6 +40,12 @@ const reviewPath = (reviewPaths) => ({
   proof: "output", proofReason: "jev", review: "full", reviewReason: "review-path", ...jev(0.3, 0.3),
   outputThreshold: 0.3, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths, codeLines: 20, testLines: 10, maxRounds: 2,
 });
+// The merge rule gives skim with the reason merge to a run with a range, at any pLight (WT-1012).
+const merge = {
+  proof: "output", proofReason: "jev", review: "skim", reviewReason: "merge", ...jev(0.9, 0.2),
+  outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [], codeLines: 400, testLines: 0, maxRounds: 2,
+  range: { from: "a".repeat(40), to: "b".repeat(40), commits: ["b".repeat(40)], files: ["src/a.ts"] },
+};
 // The outcome of a run (ADR 0031): the slice counts only in a full review, a shot-only count only in a shots proof.
 // With no rounds argument, an outcome from before WT-921, with no rounds key.
 const outcome = (sliceBlocking, sliceNonBlocking, regrillBlocking, proofDefects, shotOnlyDefects, rounds) =>
@@ -109,6 +115,16 @@ const baseRuns = [
     // outcome. Both matched tools.ts, and h21 also gate.ts.
     run("h21", "w16", "handoff", at(5, 10), { handoffShape: reviewPath(["packages/runner/src/gate.ts", "packages/runner/src/tools.ts"]) }),
     run("h22", "w17", "handoff", at(5, 10), { handoffShape: reviewPath(["packages/runner/src/tools.ts"]) }),
+    // Two skim runs after a merge run with the reason merge (WT-1012): h23 with a Jev answer at a low pLight, in the
+    // buckets +range, and h24 with no Jev answer, in no bucket.
+    run("h23", "w18", "handoff", at(5, 10), { handoffShape: merge, handoffOutcome: outcome(null, null, 1, 0, null, 0) }),
+    run("h24", "w19", "handoff", at(5, 10), {
+      handoffShape: {
+        ...merge, proof: "shots", proofReason: "no-jev", model: null, pOutput: null, pLight: null,
+        outputThreshold: null, lightThreshold: null, skimMaxLines: null,
+      },
+      handoffOutcome: outcome(null, null, 0, 0, 0, 0),
+    }),
   ] : []),
 ];
 // With the second argument shapes (WT-877), only these runs. The PRs of the watches are in the git fixture of the test:
@@ -237,6 +253,8 @@ const watches = {
   w15: { id: "w15", prOpenedAt: null, prMergedAt: null },
   w16: { id: "w16", prOpenedAt: null, prMergedAt: null },
   w17: { id: "w17", prOpenedAt: null, prMergedAt: null },
+  w18: { id: "w18", prOpenedAt: null, prMergedAt: null },
+  w19: { id: "w19", prOpenedAt: null, prMergedAt: null },
 };
 const merged = (id, number) =>
   ({ id, prUrl: `https://github.com/o/watchtower/pull/${number}`, prOpenedAt: at(5, 0), prMergedAt: at(6, 0) });
@@ -506,6 +524,7 @@ check "--buckets exits 0" '[ $rc -eq 0 ]'
 check "--buckets keeps the table of the shapes" '[ "$(row shots/full)" = "shots/full 2 2.00 2.0 2.0 1 1 2" ]'
 check "the pLight table: a bucket of 0.05 for each pLight, full, light and skim runs, the slice, re-grill and seat blockers, the answer runs and no outcome; a run with no outcome only in no-outcome" \
   '[ "$(table "pLight buckets")" = "pLight full full-slice full-regrill full-seat light light-regrill light-answers skim skim-regrill skim-answers no-outcome
+0.20-0.25+range 0 0 0 0 0 0 0 1 1 0 0
 0.30-0.35 0 0 0 0 0 0 0 0 0 0 2
 0.55-0.60 0 0 0 0 0 0 0 2 1 1 0
 0.60-0.65 1 0 1 0 0 0 0 0 0 0 0
@@ -517,14 +536,16 @@ check "the pOutput table: shots runs with a shot, shot-only defects, output runs
 0.50-0.55 1 1 0 0 0
 0.85-0.90 1 0 0 0 0
 0.90-0.95 0 0 4 1 3
+0.90-0.95+range 0 0 1 0 0
 0.95-1.00 0 0 1 0 0" ]'
 check "a run with a null probability or no shape is in no bucket, and a note gives the count" \
-  '[[ $out == *"5 handoff run(s) with no shape or with a null probability: in no bucket."* ]]'
-check "the review reasons table: the count of the runs for each review reason, in name order, with review-path and the hold-path of a stored shape" \
+  '[[ $out == *"6 handoff run(s) with no shape or with a null probability: in no bucket."* ]]'
+check "the review reasons table: the count of the runs for each review reason, in name order, with review-path, the merge+range of a skim after a merge run and the hold-path of a stored shape" \
   '[ "$(table "Review reasons")" = "reviewReason handoffs
 hold-path 2
 jev 5
 jev-unsure 1
+merge+range 2
 review-path 2
 size 2
 user 1" ]'
