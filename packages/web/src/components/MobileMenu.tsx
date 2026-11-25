@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useLocation } from "react-router";
 import { NavLinks } from "./NavLinks.tsx";
 import { TeamSwitcher } from "./TeamSwitcher.tsx";
 
@@ -13,6 +14,13 @@ export function MobileMenu() {
     setOpen(false);
     buttonRef.current?.focus();
   }, []);
+
+  // A change of the page closes the menu, also from a link outside it: the app name in the menu bar, with Enter.
+  // Each navigation has a new key, also to the same page.
+  const { key } = useLocation();
+  useEffect(() => {
+    setOpen(false);
+  }, [key]);
 
   useEffect(() => {
     if (!open) return;

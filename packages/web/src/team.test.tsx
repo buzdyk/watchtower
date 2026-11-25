@@ -296,7 +296,7 @@ describe("a failed load of GET /runners", () => {
     await waitFor(() => expect(failed).toBe(true));
     await act(async () => {});
     expectTeam("NS");
-    expect(side().getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/ns/dashboard");
+    expect(side().getByRole("link", { name: "Watch Tower, Dashboard" })).toHaveAttribute("href", "/ns/dashboard");
   });
 
   it("the nav of an old URL of an item has the last team while the item loads", async () => {
@@ -314,7 +314,7 @@ describe("a failed load of GET /runners", () => {
     await act(async () => {});
     expect(at.path).toBe("/watches/w1");
     expectTeam("NS");
-    expect(side().getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/ns/dashboard");
+    expect(side().getByRole("link", { name: "Watch Tower, Dashboard" })).toHaveAttribute("href", "/ns/dashboard");
   });
 });
 
@@ -334,7 +334,7 @@ describe("a link to an item", () => {
     await expectAt(at, "/ns/watches/w2");
     expect(await screen.findByRole("heading", { level: 1, name: /NS-3/ })).toBeInTheDocument();
     expectTeam("NS");
-    expect(side().getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/ns/dashboard");
+    expect(side().getByRole("link", { name: "Watch Tower, Dashboard" })).toHaveAttribute("href", "/ns/dashboard");
     expect(localStorage.getItem(LAST_TEAM_KEY)).toBe("NS");
   });
 });
@@ -493,27 +493,28 @@ describe("the last team of the browser", () => {
 });
 
 describe("the Dashboard of a team", () => {
-  it("/wt/dashboard shows the Dashboard of WT, and its nav link is current only on that path", async () => {
+  it("/wt/dashboard shows the Dashboard of WT, and the app name link is current only on that path", async () => {
     const { at } = renderAt("/wt/dashboard");
     expect(await screen.findByRole("heading", { level: 1, name: "Dashboard" })).toBeInTheDocument();
     expect(at.path).toBe("/wt/dashboard");
-    const dashboard = side().getByRole("link", { name: "Dashboard" });
+    const dashboard = side().getByRole("link", { name: "Watch Tower, Dashboard" });
     expect(dashboard).toHaveAttribute("href", "/wt/dashboard");
     expect(dashboard).toHaveAttribute("aria-current", "page");
   });
 
-  it("the Dashboard link is not current on another page of the team", async () => {
+  it("the app name link is not current on another page of the team", async () => {
     renderAt("/wt/inbox/questions");
     await screen.findByRole("heading", { level: 1, name: "Questions" });
-    expect(side().getByRole("link", { name: "Dashboard" })).not.toHaveAttribute("aria-current");
+    expect(side().getByRole("link", { name: "Watch Tower, Dashboard" })).not.toHaveAttribute("aria-current");
   });
 
-  it("the Dashboard link of the mobile menu goes to /<team>/dashboard", async ({ signal }) => {
-    const user = setupUser(signal);
+  it("the app name link of the mobile menu bar goes to /<team>/dashboard", async () => {
     renderAt("/ns/ops");
-    await user.click(screen.getByRole("button", { name: "Menu" }));
-    const popup = within(document.getElementById("nav-popup")!);
-    await waitFor(() => expect(popup.getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/ns/dashboard"));
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole("link", { name: "Watch Tower, Dashboard" }).find((l) => l.closest(".topbar") !== null),
+      ).toHaveAttribute("href", "/ns/dashboard"),
+    );
   });
 
   it("/wt goes to /wt/dashboard with the query and the hash, and replaces the entry", async () => {
@@ -555,7 +556,7 @@ describe("the Dashboard of a team", () => {
       const { at } = renderAt("/ops/dashboard", withOps());
       expect(await screen.findByRole("heading", { level: 1, name: "Dashboard" })).toBeInTheDocument();
       await waitFor(() => expectTeam("OPS"));
-      expect(side().getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/ops/dashboard");
+      expect(side().getByRole("link", { name: "Watch Tower, Dashboard" })).toHaveAttribute("href", "/ops/dashboard");
       expect(side().getByRole("link", { name: /^Questions/ })).toHaveAttribute("href", "/ops/inbox/questions");
       expect(at.path).toBe("/ops/dashboard");
       await waitFor(() => expect(localStorage.getItem(LAST_TEAM_KEY)).toBe("OPS"));
