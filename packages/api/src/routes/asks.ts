@@ -1,17 +1,15 @@
 import { randomUUID } from "node:crypto";
-import { asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import { Hono } from "hono";
-import { Ask, type ChatOfItem, RecordAsk } from "@watchtower/contract";
+import { Ask, AskListQuery, type ChatOfItem, RecordAsk } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { asks, chats, fields, issues, runs, watches } from "../db/schema.ts";
 import { conflict, notFound, now, readBody, validate } from "../http.ts";
 import { writerOf } from "../writer.ts";
 import { chatAbout, ownerTeam } from "./chats.ts";
-import { requireWatchRun } from "./owner.ts";
+import { ownedByTeam, requireWatchRun } from "./owner.ts";
 import { requireRun } from "./runs.ts";
 import { requireNotDone, requireWatch } from "./watches.ts";
-
-const ListQuery = Ask.pick({ status: true }).partial();
 
 // Each read of an ask names the watch that asked: the issue of the watch, its title from the synced issues and the
 // kind of the run. An ask of a chat, a record from before ADR 0038, has no issue. And the chat that Chat started about
@@ -49,11 +47,11 @@ async function closeAsk(store: Store, id: string, status: "done" | "dismissed"):
 
 export function askRoutes(db: Api) {
   return new Hono()
-    // The asks of all the watches. Newest first.
+    // The asks of all the watches, or of the watches and the chats of the team of the query (AskListQuery). Newest first.
     .get("/", async (c) => {
-      const { status } = validate(ListQuery, c.req.query());
+      const { status, team } = validate(AskListQuery, c.req.query());
       const rows = await selectAsks(db)
-        .where(status ? eq(asks.status, status) : undefined)
+        .where(and(status ? eq(asks.status, status) : undefined, team ? ownedByTeam(runs, team) : undefined))
         .orderBy(desc(asks.createdAt), desc(asks.seq));
       return c.json(rows satisfies Ask[]);
     })

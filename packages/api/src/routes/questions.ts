@@ -1,27 +1,35 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
-import { AnswerQuestion, CreateQuestion, Question, QuestionsQuery, RecordDecision, UpdateQuestion } from "@watchtower/contract";
+import { AnswerQuestion, CreateQuestion, Question, QuestionsQuery, RecordDecision, type Team, UpdateQuestion } from "@watchtower/contract";
 import { type Api, first, type Reader } from "../db/index.ts";
-import { fields, questions, type Row as StoredRow, runs, watches } from "../db/schema.ts";
+import { chats, fields, questions, type Row as StoredRow, runs, watches } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
 import { writerOf } from "../writer.ts";
-import { requireWatchRun } from "./owner.ts";
+import { ownedByTeam, requireWatchRun } from "./owner.ts";
 import { questionWaits } from "./question-waits.ts";
 import { requireNotStopped, requireRun } from "./runs.ts";
 import { addWakeup } from "./wakeups.ts";
 import { reopenForRun, requireWatch } from "./watches.ts";
 
 // The watch or the chat comes from the run: a question in a watch without an issue links to its watch. A question of
-// a chat is a record from before ADR 0038. waits comes from the run and the watch (questionWaits).
-type Row = StoredRow<typeof questions> & { watchId: string | null; chatId: string | null; waits: boolean };
+// a chat is a record from before ADR 0038. waits comes from the run and the watch (questionWaits). The team is the team
+// of the watch or of the chat of the run.
+type Row = StoredRow<typeof questions> & { watchId: string | null; chatId: string | null; team: Team; waits: boolean };
 
 const selectQuestions = (store: Reader) =>
   store
-    .select({ ...fields(questions), watchId: runs.watchId, chatId: runs.chatId, waits: questionWaits })
+    .select({
+      ...fields(questions),
+      watchId: runs.watchId,
+      chatId: runs.chatId,
+      team: sql<Team>`coalesce(${watches.team}, ${chats.team})`,
+      waits: questionWaits,
+    })
     .from(questions)
     .innerJoin(runs, eq(runs.id, questions.runId))
-    .leftJoin(watches, eq(watches.id, runs.watchId));
+    .leftJoin(watches, eq(watches.id, runs.watchId))
+    .leftJoin(chats, eq(chats.id, runs.chatId));
 
 function toQuestion({ answerOptionKey, answerText, answeredBy, answeredVia, answeredAt, toolCallId: _t, ...row }: Row): Question {
   const answer =
@@ -98,13 +106,13 @@ export function questionRoutes(db: Api) {
             answeredAt: at,
             createdAt: at,
           })
-          .returning(fields(questions));
-        return { row: { ...inserted!, watchId: run.watchId, chatId: null, waits: false }, repeat: false };
+          .returning({ id: questions.id });
+        return { row: await requireQuestion(tx, inserted!.id), repeat: false };
       });
       return c.json(toQuestion(row), repeat ? 200 : 201);
     })
     .get("/", async (c) => {
-      const { status, issue, runId, waits } = validate(QuestionsQuery, c.req.query());
+      const { status, issue, runId, waits, team } = validate(QuestionsQuery, c.req.query());
       const rows = await selectQuestions(db)
         .where(
           and(
@@ -112,6 +120,7 @@ export function questionRoutes(db: Api) {
             issue ? eq(questions.issue, issue) : undefined,
             runId ? eq(questions.runId, runId) : undefined,
             waits ? questionWaits : undefined,
+            team ? ownedByTeam(runs, team) : undefined,
           ),
         )
         .orderBy(desc(questions.createdAt), desc(questions.seq));
@@ -124,7 +133,7 @@ export function questionRoutes(db: Api) {
       const row = await db.write(async (tx) => {
         const question = await requireQuestion(tx, c.req.param("id"));
         const [row] = await tx.update(questions).set({ adr }).where(eq(questions.id, question.id)).returning(fields(questions));
-        return { ...row!, watchId: question.watchId, chatId: question.chatId, waits: question.waits };
+        return { ...row!, watchId: question.watchId, chatId: question.chatId, team: question.team, waits: question.waits };
       });
       return c.json(toQuestion(row));
     })
@@ -160,7 +169,7 @@ export function questionRoutes(db: Api) {
         // An answer to a question that does not wait (questionWaits, read in this transaction) resumes no run: its
         // run stopped, its watch is done, or it is of a chat.
         if (question.waits) await addWakeup(tx, { reason: "question-answered", runId: question.runId, refId: question.id });
-        return { ...updated!, watchId: question.watchId, chatId: question.chatId, waits: false };
+        return { ...updated!, watchId: question.watchId, chatId: question.chatId, team: question.team, waits: false };
       });
       return c.json(toQuestion(row));
     });

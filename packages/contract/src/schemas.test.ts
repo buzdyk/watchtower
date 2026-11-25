@@ -196,11 +196,20 @@ describe("Question", () => {
     options: question.options.map((o) => ({ ...o, description: null })),
     context: "",
     status: "open",
+    team: "WT",
     waits: true,
     answer: null,
     adr: null,
     createdAt: "2026-10-20T10:00:00.000Z",
   };
+
+  // The team of the watch or the chat of the run: the switcher counts the open questions of each team from one list.
+  it("has a team", () => {
+    expect(Question.safeParse({ ...stored, team: "NS" }).success).toBe(true);
+    expect(Question.safeParse({ ...stored, team: "ns" }).success).toBe(false);
+    const { team: _t, ...old } = stored;
+    expect(Question.safeParse(old).success).toBe(false);
+  });
 
   // A Question with no waits does not parse: the client does not guess the value.
   it("has waits", () => {

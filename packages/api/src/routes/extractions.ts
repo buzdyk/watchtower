@@ -507,12 +507,18 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
     // The extractions of all the watches, in pages: see ExtractionListQuery. The page reads one row more than
     // the limit, to know if a next page comes.
     .get("/", async (c) => {
-      const { status, limit, cursor } = validate(ExtractionListQuery, c.req.query());
+      const { status, limit, cursor, team } = validate(ExtractionListQuery, c.req.query());
       const from = cursor === undefined ? undefined : decodeCursor(cursor);
       const query = db
         .select({ ...fields(extractions), seq: extractions.seq })
         .from(extractions)
-        .where(and(status ? inArray(extractions.status, status) : undefined, from ? after(from) : undefined))
+        .where(
+          and(
+            status ? inArray(extractions.status, status) : undefined,
+            from ? after(from) : undefined,
+            team ? eq(extractions.team, team) : undefined,
+          ),
+        )
         .orderBy(asc(rank), desc(sortTime), desc(extractions.seq));
       const rows = limit === undefined ? await query : await query.limit(limit + 1);
       const page = limit === undefined ? rows : rows.slice(0, limit);

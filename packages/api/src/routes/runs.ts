@@ -74,7 +74,7 @@ import { endChecks } from "./checks.ts";
 import { requireChat, requireChatOpen } from "./chats.ts";
 import { withdrawWaitingFixes } from "./extractions.ts";
 import { giveBackMessage, insertMessage, wakeForWaitingMessages } from "./messages.ts";
-import { byOwner, ownerOf, requireWatchRun } from "./owner.ts";
+import { byOwner, ownedByTeam, ownerOf, requireWatchRun } from "./owner.ts";
 import { failRunningRelease, finishRelease } from "./releases.ts";
 import { addReplyRound } from "./reply-rounds.ts";
 import { clearDrain } from "./runner.ts";
@@ -417,8 +417,7 @@ export const ofClaimer = (kind: "ops" | undefined) =>
   kind === "ops" ? eq(runs.kind, "ops") : sql`${runs.kind} is distinct from 'ops'`;
 
 // The runs of the watches and of the chats of the team (ADR 0033, ADR 0038).
-export const ofTeam = (team: Team) =>
-  sql`(exists (select 1 from ${watches} where ${watches.id} = ${runs.watchId} and ${watches.team} = ${team}) or exists (select 1 from ${chats} where ${chats.id} = ${runs.chatId} and ${chats.team} = ${team}))`;
+export const ofTeam = (team: Team) => ownedByTeam(runs, team);
 
 // The active ops run of the team, other than exceptId, or undefined. At most one ops run of each team is active at a
 // time (ADR 0017, ADR 0033). Each ops run has its own watch and no issue, so requireNoActiveRun does not see the other

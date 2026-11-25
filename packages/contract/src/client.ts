@@ -224,8 +224,8 @@ export function createClient(options: ClientOptions) {
       create: (input: s.CreateQuestion) => call("POST", "/questions", s.Question, input),
       // A decision the agent took without asking: an answered question, with no wakeup.
       record: (input: s.RecordDecision) => call("POST", "/questions/decisions", s.Question, input),
-      // waits: only the questions that wait (Question.waits).
-      list: ({ waits, ...params }: { status?: s.QuestionStatus; issue?: string; runId?: string; waits?: true } = {}) =>
+      // waits: only the questions that wait (Question.waits). team: only the questions of the team (TeamFilter).
+      list: ({ waits, ...params }: { status?: s.QuestionStatus; issue?: string; runId?: string; waits?: true; team?: s.Team } = {}) =>
         call("GET", `/questions${query({ ...params, waits: waits && "true" })}`, z.array(s.Question)),
       get: (questionId: string) => call("GET", `/questions/${id(questionId)}`, s.Question),
       answer: (questionId: string, input: s.AnswerQuestion) =>
@@ -255,8 +255,8 @@ export function createClient(options: ClientOptions) {
       // Starts the chat and its first run, a queued chat run. 400 for a team other than WT with no runner report.
       start: (input: s.CreateChat, options?: RequestOptions) => call("POST", "/chats", s.StartedChat, input, options),
       // The open chats, or the closed ones with closed true. Newest first.
-      list: (params: { closed?: boolean } = {}) =>
-        call("GET", `/chats${query({ closed: params.closed === undefined ? undefined : String(params.closed) })}`, z.array(s.ChatListItem)),
+      list: ({ closed, team }: { closed?: boolean; team?: s.Team } = {}) =>
+        call("GET", `/chats${query({ closed: closed === undefined ? undefined : String(closed), team })}`, z.array(s.ChatListItem)),
       get: (chatId: string) => call("GET", `/chats/${id(chatId)}`, s.ChatWithRuns),
       // The messages of the chat: the messages of the user and of all its runs. Oldest first.
       messages: (chatId: string) => call("GET", `/chats/${id(chatId)}/messages`, z.array(s.Message)),
@@ -296,7 +296,7 @@ export function createClient(options: ClientOptions) {
         call("POST", "/watches", s.StartedWatch, input, options),
       // Newest first.
       // See WatchListQuery. An empty issues sends no filter, so the api gives all the watches.
-      list: ({ issues = [], ...params }: { issue?: string; issues?: string[] } = {}) =>
+      list: ({ issues = [], ...params }: { issue?: string; issues?: string[]; team?: s.Team } = {}) =>
         call("GET", `/watches${query({ ...params, issues: issues.join(",") || undefined })}`, z.array(s.Watch)),
       get: (watchId: string) => call("GET", `/watches/${id(watchId)}`, s.WatchWithRuns),
       // The same watch, with its runs read one at a time: a run that does not parse goes into unreadable, and the
@@ -365,7 +365,7 @@ export function createClient(options: ClientOptions) {
     },
     asks: {
       // The asks of all the watches. Newest first.
-      list: (params: { status?: s.AskStatus } = {}) => call("GET", `/asks${query(params)}`, z.array(s.Ask)),
+      list: (params: { status?: s.AskStatus; team?: s.Team } = {}) => call("GET", `/asks${query(params)}`, z.array(s.Ask)),
       // One ask. 404 for an unknown ID.
       get: (askId: string) => call("GET", `/asks/${id(askId)}`, s.Ask),
       // An open ask on the watch of the run.
@@ -398,12 +398,13 @@ export function createClient(options: ClientOptions) {
     },
     // A page of the events feed: the open questions first, then the events, newest first. Its next is the before of
     // the page after it.
-    feed: (params: { before?: string; limit?: number; actor?: s.Actor } = {}) => call("GET", `/feed${query(params)}`, s.FeedPage),
+    feed: (params: { before?: string; limit?: number; actor?: s.Actor; team?: s.Team } = {}) =>
+      call("GET", `/feed${query(params)}`, s.FeedPage),
     extractions: {
       // The extractions of all the watches, in the order of ExtractionListQuery. With a limit, a page of at most
       // limit rows. Its next is the cursor of the page after it. An empty status sends no status, as no status
       // does: the api gives all statuses.
-      list: ({ status = [], ...params }: { status?: s.ExtractionStatus[]; limit?: number; cursor?: string } = {}) =>
+      list: ({ status = [], ...params }: { status?: s.ExtractionStatus[]; limit?: number; cursor?: string; team?: s.Team } = {}) =>
         call("GET", `/extractions${query({ ...params, status: status.join(",") || undefined })}`, s.ExtractionPage),
       // An unfiled extraction on the watch of the run.
       record: (input: s.RecordExtraction) => call("POST", "/extractions", s.Extraction, input),
@@ -592,7 +593,7 @@ export function createClient(options: ClientOptions) {
       // for a key with no row.
       remove: (keys: string[]) => call("POST", "/issues/remove", z.array(s.IssueKey), keys),
       // See IssueListQuery. An empty keys sends no filter, so the api gives all the rows.
-      list: ({ keys = [], ...params }: { status?: string; keys?: string[] } = {}) =>
+      list: ({ keys = [], ...params }: { status?: string; keys?: string[]; team?: s.Team } = {}) =>
         call("GET", `/issues${query({ ...params, keys: keys.join(",") || undefined })}`, z.array(s.Issue)),
       // Only the key and the title of each synced issue, in the order of list.
       titles: () => call("GET", "/issues/titles", z.array(s.IssueTitle)),
@@ -736,15 +737,15 @@ export function createClient(options: ClientOptions) {
     },
     inProgress: {
       // The watches that are not done, newest first, with the facts that the list shows.
-      list: () => call("GET", "/in-progress", z.array(s.InProgressWatch)),
+      list: (params: s.InProgressQuery = {}) => call("GET", `/in-progress${query(params)}`, z.array(s.InProgressWatch)),
     },
     done: {
       // The done watches and the closed issues without a watch, newest first. At most limit rows.
-      list: (params: { limit?: number } = {}) => call("GET", `/done${query(params)}`, z.array(s.DoneRow)),
+      list: (params: { limit?: number; team?: s.Team } = {}) => call("GET", `/done${query(params)}`, z.array(s.DoneRow)),
     },
     sightings: {
       // Newest first.
-      list: (params: { status?: s.SightingStatus } = {}) =>
+      list: (params: { status?: s.SightingStatus; team?: s.Team } = {}) =>
         call("GET", `/sightings${query(params)}`, z.array(s.Sighting)),
       // Dismisses the sighting, or starts a watch on its issue.
       decide: (sightingId: string, input: s.DecideSighting) =>

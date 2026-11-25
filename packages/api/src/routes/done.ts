@@ -5,6 +5,7 @@ import type { Api } from "../db/index.ts";
 import { fields, issues, releases, runs, watchFields, watches } from "../db/schema.ts";
 import { doneHowSql } from "../done-how.ts";
 import { validate } from "../http.ts";
+import { keyOfTeam } from "./owner.ts";
 
 // An issue in a closed status can have no closedAt. It then sorts by its updatedAt.
 const issueClosedAt = sql<string>`coalesce(${issues.closedAt}, ${issues.updatedAt})`;
@@ -14,14 +15,14 @@ const at = (row: DoneRow) => (row.kind === "watch" ? (row.watch.doneAt ?? "") : 
 export function doneRoutes(db: Api) {
   // The done watches, and the closed issues that have no watch, newest first: a watch by its doneAt,
   // an issue by its closedAt. Each read takes limit rows at most, so the merge of the two is right
-  // for the first limit rows.
+  // for the first limit rows. team: the watches of the team, and the issues with the key prefix of the team.
   return new Hono().get("/", async (c) => {
-    const { limit } = validate(DoneQuery, c.req.query());
+    const { limit, team } = validate(DoneQuery, c.req.query());
     // The limit newest done watches. The joins and the counts below read the facts of only these watches.
     const picked = db
       .select({ id: watches.id })
       .from(watches)
-      .where(isNotNull(watches.doneAt))
+      .where(and(isNotNull(watches.doneAt), team ? eq(watches.team, team) : undefined))
       .orderBy(desc(watches.doneAt), desc(watches.seq))
       .limit(limit)
       .as("picked");
@@ -67,7 +68,13 @@ export function doneRoutes(db: Api) {
         updatedAt: issues.updatedAt,
       })
       .from(issues)
-      .where(and(or(isNotNull(issues.closedAt), inArray(issues.status, CLOSED_STATUSES)), notInArray(issues.key, watched)))
+      .where(
+        and(
+          or(isNotNull(issues.closedAt), inArray(issues.status, CLOSED_STATUSES)),
+          notInArray(issues.key, watched),
+          team ? keyOfTeam(issues.key, team) : undefined,
+        ),
+      )
       .orderBy(desc(issueClosedAt), desc(issues.key))
       .limit(limit);
     const rows: DoneRow[] = [
