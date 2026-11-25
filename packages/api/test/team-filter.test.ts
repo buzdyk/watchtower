@@ -197,7 +197,8 @@ const LISTS = ["/sightings", "/questions", "/extractions", "/asks", "/in-progres
 describe("a list endpoint with a team", () => {
   it.each(LISTS)("%s gives 200 and an empty list for a team with no item", async (path) => {
     const { call, client, db, wtRun, nsRun } = await twoTeams();
-    // An item of WT and of NS in each list.
+    // An item of WT and of NS in each list. The store has no feed event with no watch and no chat: such an event is
+    // in each team, also in QA.
     for (const run of [wtRun, nsRun]) {
       const team = run === wtRun ? "WT" : "NS";
       await client.questions.create(questionInput(run.id));
