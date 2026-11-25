@@ -21,9 +21,21 @@ describe("settings.ts", () => {
       autoMerge: "rules",
     });
     expect(StoredTeamSettings.parse({}).mergeHoldPaths).not.toBe(DEFAULT_TEAM_SETTINGS.mergeHoldPaths);
-    expect(Object.keys(StoredTeamSettings.shape)).toEqual(Object.keys(TeamSettings.shape));
+    expect(Object.keys(StoredTeamSettings.out.shape)).toEqual(Object.keys(TeamSettings.shape));
     expect(WriteSettingsVersion.safeParse({ base: null, note: "", settings: missing }).success).toBe(false);
     expect(WriteSettingsVersion.safeParse({ base: null, note: "", settings: { ...DEFAULT_TEAM_SETTINGS, extra: 1 } }).success).toBe(false);
+  });
+
+  // WT-926: a version from before releaseCheckWrites has releaseTestPr. A number there turned the test tools on.
+  it("reads a version with releaseTestPr and no releaseCheckWrites as on for a number and off for null, and drops releaseTestPr", () => {
+    const { releaseCheckWrites: _, ...old } = DEFAULT_TEAM_SETTINGS;
+    expect(StoredTeamSettings.parse({ ...old, releaseTestPr: 469 })).toEqual({ ...DEFAULT_TEAM_SETTINGS, releaseCheckWrites: true });
+    expect(StoredTeamSettings.parse({ ...old, releaseTestPr: null })).toEqual({ ...DEFAULT_TEAM_SETTINGS, releaseCheckWrites: false });
+    expect(StoredTeamSettings.parse({ releaseTestPr: 469 }).releaseCheckWrites).toBe(true);
+    expect(StoredTeamSettings.parse({}).releaseCheckWrites).toBe(false);
+    expect(StoredTeamSettings.parse({ releaseTestPr: 469, releaseCheckWrites: false }).releaseCheckWrites).toBe(false);
+    expect(StoredTeamSettings.parse({ releaseTestPr: null, releaseCheckWrites: true }).releaseCheckWrites).toBe(true);
+    expect(StoredTeamSettings.safeParse({ releaseTestPr: 469, releaseCheckWrites: "yes" }).success).toBe(false);
   });
 
   // max_open_prs: a version from before the key reads with the limit 4. Null is no limit.
@@ -68,6 +80,7 @@ describe("settings.ts", () => {
       "packages/runner/src/scoping-tools.ts",
       "packages/runner/src/ops-tools.ts",
       "packages/runner/src/test-tools.ts",
+      "packages/runner/src/test-pr.ts",
       "packages/runner/src/pr-url.ts",
     ]);
     expect(StoredTeamSettings.parse(old).fullReviewPaths).toEqual(DEFAULT_TEAM_SETTINGS.fullReviewPaths);

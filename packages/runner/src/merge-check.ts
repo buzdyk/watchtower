@@ -5,6 +5,7 @@ import {
   type MergeInput,
   mergeVerdict,
   type MergeVerdict,
+  RELEASE_TEST_BRANCH,
   type Review,
   type Run,
   samePr,
@@ -12,8 +13,8 @@ import {
 } from "@watchtower/contract";
 import { type GitHubPort, HeadMovedError, type PrMergeInput } from "./github.ts";
 import { ACTIVE } from "./order.ts";
-import { isTestPrUrl } from "./pr-url.ts";
-import { type CurrentPrRepo, type RunnerRepos, staleReason, type TargetPass, targetPrRepo, withPrRepo } from "./repos.ts";
+import { prOf } from "./pr-url.ts";
+import { type CurrentPrRepo, type RunnerRepos, staleReason, type TargetPass, targetPrRepo } from "./repos.ts";
 
 // The merge check (ADR 0021): for each open watch with a PR that is not merged and no active run, the runner gathers
 // the input of the merge rule, stores the verdict on the watch and merges on merge. A closed PR gets a hold. Agents
@@ -26,7 +27,6 @@ export function createMergeCheck({
   root,
   autoMerge,
   holdPaths,
-  testPr = () => null,
   repos,
   fetchOrigin,
   stopped,
@@ -38,12 +38,9 @@ export function createMergeCheck({
   github: GitHubPort;
   // The checkout that gh runs in.
   root: string;
-  // auto_merge, merge_hold_paths and release_test_pr of the settings of the team: each check of a watch reads them.
+  // auto_merge and merge_hold_paths of the settings of the team: each check of a watch reads them.
   autoMerge: () => AutoMerge;
   holdPaths: () => string[];
-  // The test PR of release_test_pr (ADR 0027), with its owner/repo in lower case, or null for the number only. The
-  // check holds it: a check run starts handoff runs on it, and a merge changes the base.
-  testPr?: () => { pr: number; repo: string | null } | null;
   // The repo of root: target() is its owner/repo in lower case, or null when the runner cannot read it. git reads the
   // commits after the round in root, so the check reads them only for a PR of this repo. Each pass reads the target
   // once, after its list (targetPrRepo). Without it, or with a null target, each PR is of root, as in baseOf of
@@ -98,9 +95,9 @@ export function createMergeCheck({
     // The hold of a failed merge is for an open PR. A closed PR gets the hold of the rule, also at the same head.
     if (pr.state !== "OPEN" || failedMerges.get(w.id)?.headSha !== pr.headSha) failedMerges.delete(w.id);
     const failed = failedMerges.get(w.id);
-    // The repo of the PR by its current name (WT-691), read once for the gate of the test PR and for the commits after
-    // the round, and compared with the read of the target in the pass. A URL with an old name of the target is of the
-    // target. A failed read logs, and the PR holds. A stale PR holds: it can be the test PR after a rename (WT-900).
+    // The repo of the PR by its current name (WT-691), read once for the commits after the round, and compared with the
+    // read of the target in the pass. A URL with an old name of the target is of the target. A failed read logs, and the
+    // PR holds. A stale PR holds (WT-900).
     let repoNow: RepoNow;
     let nameError: string | null = null;
     try {
@@ -110,21 +107,15 @@ export function createMergeCheck({
       nameError = `the runner cannot read the current name of the repo of ${prUrl}: ${err instanceof Error ? err.message : String(err)}`;
       log(`merge verdict ${name}: ${nameError}`);
     }
-    // The test PR of release_test_pr gets a hold, also when the rule gives merge (ADR 0027). The gate compares the
-    // current name, so a URL with an old name of the target is the test PR. testPr gives the last target of the runner,
-    // and another pass can read a new name of the target during this pass. So the gate holds the PR when its repo is
-    // that target or the target of the read of this pass. Without one of the two, the gate holds each PR with the
-    // number of the test PR: the PR can be of another repo, so the reason does not say that it is the test PR.
-    const test = testPr();
-    const gateUrl = repoNow.current?.repo ? withPrRepo(prUrl, repoNow.current.repo) : prUrl;
-    const testRepos = test ? [test.repo, repoNow.target].filter((repo) => isTestPrUrl(gateUrl, test.pr, repo)) : [];
     const rule = async (): Promise<MergeVerdict> => {
       const v = await ruleVerdict(w, prUrl, name, pr, nameError === null ? repoNow : undefined);
       return nameError !== null && v.decision === "merge" ? { decision: "hold", reasons: [nameError] } : v;
     };
+    // A PR of the branch of the test PR gets a hold, also when the rule gives merge (ADR 0027): a check run starts
+    // handoff runs on it, and a merge changes the base. The branch decides, in any repo: a hold is the safe side.
     const verdict =
-      test && testRepos.length > 0
-        ? { decision: "hold" as const, reasons: [testHold({ pr: test.pr, repo: testRepos.find((repo) => repo !== null) ?? null })] }
+      pr.headBranch === RELEASE_TEST_BRANCH
+        ? { decision: "hold" as const, reasons: [testHold(prUrl)] }
       : repoNow.stale
         ? { decision: "hold" as const, reasons: [staleReason(prUrl, repoNow.stale)] }
       : failed
@@ -240,9 +231,8 @@ function sameVerdict(stored: InProgressWatch["mergeVerdict"], verdict: MergeVerd
   );
 }
 
-// The reason of the hold of the test PR (ADR 0027).
-function testHold({ pr, repo }: { pr: number; repo: string | null }): string {
-  return repo === null
-    ? `the runner cannot read the target repo, so it does not merge a PR with the number of the test PR #${pr} of release_test_pr (ADR 0027)`
-    : `PR #${pr} is the test PR of release_test_pr: the runner does not merge it (ADR 0027)`;
+// The reason of the hold of the test PR (ADR 0027). The text names the branch as it is, so that test/oversee.sh finds the
+// reason that the overseer skill quotes.
+function testHold(prUrl: string): string {
+  return `PR #${prOf(prUrl).pr} is a test PR of the release checks, on the branch watchtower/release-checks: the runner does not merge it (ADR 0027)`;
 }

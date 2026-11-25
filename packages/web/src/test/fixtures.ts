@@ -350,6 +350,7 @@ export function inProgressWatch(overrides: Partial<InProgressWatch> = {}): InPro
     runCount: 1,
     doneRuns: 0,
     latestRun: run(),
+    branch: null,
     openQuestions: 0,
     unfiledExtractions: 0,
     messageWaits: false,

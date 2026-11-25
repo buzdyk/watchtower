@@ -69,8 +69,8 @@ export type ToolContext = {
   // The teams of GET /runners (ADR 0033). record_extraction takes only them. With no team, it takes any team key,
   // and the API checks it.
   teams?: readonly Team[];
-  // The test PR of release_test_pr: a check run also gets the test tools, which write only to it and its watch
-  // (ADR 0027). Another run ignores it.
+  // The test PR, the open PR of RELEASE_TEST_BRANCH: with release_check_writes, a check run also gets the test tools,
+  // which write only to it and its watch (ADR 0027). Another run ignores it.
   test?: Omit<TestToolContext, "client">;
   // search_web: the fence with the findings of a search session (ADR 0030). Only a scoping run and a chat get the
   // tool, also when the context of another run has `search`. signal: the abort of the turn or of the tool call.
@@ -304,7 +304,7 @@ export function createToolset(context: ToolContext): Toolset {
   }
 
   // A check run does the checks of a live release (ADR 0024). It gets no other watchtower tool, but the test tools of
-  // the test PR when release_test_pr is set (ADR 0027).
+  // the test PR when release_check_writes is on (ADR 0027).
   if (kind === "check") {
     const tools = [
       askQuestionTool(client, runId, () => (asked = true)),

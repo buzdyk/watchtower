@@ -1,13 +1,13 @@
 import { execFile, spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { readFileSync, readlinkSync } from "node:fs";
+import { mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { DRAIN_MS, drainedError } from "@watchtower/contract";
+import { DRAIN_MS, drainedError, makeTeamToken, NO_SETTINGS_VERSION_ERROR } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cliCheckout } from "../src/cli-checkout.ts";
 import { PRUNE_SCRIPT } from "../src/disk.ts";
@@ -131,7 +131,7 @@ function serve(env: Record<string, string>, args: string[] = []): Promise<unknow
   return exec("node_modules/.bin/tsx", ["src/cli.ts", "serve", ...args], {
     cwd: dir,
     timeout: childMs,
-    env: { ...process.env, WATCHTOWER_API_URL: "http://127.0.0.1:1", WATCHTOWER_TEAM: "WT", ...env },
+    env: { ...process.env, WATCHTOWER_API_URL: "http://127.0.0.1:1", WATCHTOWER_TEAM: "WT", WATCHTOWER_TOKEN: "", ...env },
   }).catch((e: { code?: number; stderr?: string }) => e);
 }
 
@@ -155,7 +155,7 @@ describe("cli serve", () => {
 
   // ADR 0033: a runner with no team, or a bad one, takes no lease. The api is a fake that counts the requests.
   it.each([
-    ["", "WATCHTOWER_TEAM is not set. Set it to the key of the Linear team of the runner, for example WT.\n"],
+    ["", "WATCHTOWER_TEAM is not set, and WATCHTOWER_TOKEN is not a team token. Set WATCHTOWER_TEAM to the key of the Linear team of the runner, for example WT.\n"],
     ["wt", 'WATCHTOWER_TEAM must be the key of a Linear team, such as WT, not "wt".\n'],
     ["W-T", 'WATCHTOWER_TEAM must be the key of a Linear team, such as WT, not "W-T".\n'],
   ])("fails with WATCHTOWER_TEAM %j, says why and sends no request to the api", async (team, stderr) => {
@@ -196,6 +196,131 @@ describe("cli serve", () => {
     }
     expect(requests).toContain("GET /teams/WT/settings");
     expect(requests.filter((r) => r.includes("/runner/lease"))).toEqual([]);
+  }, 60_000);
+
+  // With a team token, the start checks GET /token before the settings and the lease.
+  it("fails on a 401 of GET /token with a team token, says why in one line and asks for no settings and no lease", async () => {
+    const requests: string[] = [];
+    const server = createServer((req, res) => {
+      requests.push(`${req.method} ${req.url}`);
+      res.writeHead(req.url === "/token" ? 401 : 200, { "content-type": "application/json" });
+      res.end(JSON.stringify(req.url === "/token" ? { error: "unauthorized" } : {}));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    try {
+      expect(
+        await serve({
+          WATCHTOWER_RUN: "",
+          LINEAR_TOKEN: "x",
+          WATCHTOWER_TEAM: "",
+          WATCHTOWER_TOKEN: makeTeamToken({ team: "NS", repo: "buzdyk/nest-scout" }),
+          WATCHTOWER_API_URL: `http://127.0.0.1:${port}`,
+        }),
+      ).toMatchObject({ code: 1, stderr: "the api refuses WATCHTOWER_TOKEN.\n" });
+    } finally {
+      server.close();
+    }
+    expect(requests).toEqual(["GET /token"]);
+  }, 60_000);
+
+  it("fails with a WATCHTOWER_TEAM that is not the team of the team token, names both teams and sends no request", async () => {
+    let requests = 0;
+    const server = createServer((_req, res) => {
+      requests++;
+      res.end("{}");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    try {
+      expect(
+        await serve({
+          WATCHTOWER_RUN: "",
+          LINEAR_TOKEN: "x",
+          WATCHTOWER_TEAM: "WT",
+          WATCHTOWER_TOKEN: makeTeamToken({ team: "NS", repo: "buzdyk/nest-scout" }),
+          WATCHTOWER_API_URL: `http://127.0.0.1:${port}`,
+        }),
+      ).toMatchObject({ code: 1, stderr: "WATCHTOWER_TEAM is WT, but WATCHTOWER_TOKEN is a team token of team NS.\n" });
+    } finally {
+      server.close();
+    }
+    expect(requests).toBe(0);
+  }, 60_000);
+
+  // With a team token and no WATCHTOWER_REPO, the start clones the repo of the token. A failed clone stops the start
+  // before the lease. The stub gh exits 1.
+  it("fails when the clone of the repo of the team token fails, says why in one line and does not ask for the lease", async () => {
+    const requests: string[] = [];
+    const server = createServer((req, res) => {
+      requests.push(`${req.method} ${req.url}`);
+      const [status, body] =
+        req.url === "/token"
+          ? [200, { team: "NS", repo: "buzdyk/nest-scout" }]
+          : req.url === "/teams/NS/settings"
+            ? [404, { error: NO_SETTINGS_VERSION_ERROR }]
+            : [200, {}];
+      res.writeHead(status, { "content-type": "application/json" });
+      res.end(JSON.stringify(body));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    const home = mkdtempSync(join(tmpdir(), "wt-home-"));
+    const bin = mkdtempSync(join(tmpdir(), "wt-gh-"));
+    writeFileSync(join(bin, "gh"), '#!/bin/sh\necho "gh: no access to the repo" >&2\nexit 1\n', { mode: 0o755 });
+    try {
+      const failed = await serve({
+        WATCHTOWER_RUN: "",
+        LINEAR_TOKEN: "x",
+        WATCHTOWER_TEAM: "",
+        WATCHTOWER_REPO: "",
+        WATCHTOWER_HOME: home,
+        WATCHTOWER_TOKEN: makeTeamToken({ team: "NS", repo: "buzdyk/nest-scout" }),
+        WATCHTOWER_API_URL: `http://127.0.0.1:${port}`,
+        PATH: `${bin}:${process.env.PATH}`,
+      });
+      expect(failed).toMatchObject({ code: 1 });
+      const stderr = (failed as { stderr: string }).stderr;
+      expect(stderr).toContain(`clone: gh repo clone buzdyk/nest-scout ${home}/repos/nest-scout failed: gh: no access to the repo\n`);
+      expect(stderr.trimEnd().split("\n").at(-1)).toMatch(/^clone: gh repo clone /);
+    } finally {
+      server.close();
+      rmSync(home, { recursive: true, force: true });
+      rmSync(bin, { recursive: true, force: true });
+    }
+    expect(requests).toContain("GET /token");
+    expect(requests.filter((r) => r.includes("/runner/lease"))).toEqual([]);
+  }, 60_000);
+
+  it("fails in one line with a team token, no WATCHTOWER_REPO, no WATCHTOWER_HOME and an empty HOME", async () => {
+    const server = createServer((req, res) => {
+      const [status, body] =
+        req.url === "/token"
+          ? [200, { team: "NS", repo: "buzdyk/nest-scout" }]
+          : req.url === "/teams/NS/settings"
+            ? [404, { error: NO_SETTINGS_VERSION_ERROR }]
+            : [200, {}];
+      res.writeHead(status, { "content-type": "application/json" });
+      res.end(JSON.stringify(body));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    try {
+      const failed = await serve({
+        WATCHTOWER_RUN: "",
+        LINEAR_TOKEN: "x",
+        WATCHTOWER_TEAM: "",
+        WATCHTOWER_REPO: "",
+        WATCHTOWER_HOME: "",
+        HOME: "",
+        WATCHTOWER_TOKEN: makeTeamToken({ team: "NS", repo: "buzdyk/nest-scout" }),
+        WATCHTOWER_API_URL: `http://127.0.0.1:${port}`,
+      });
+      expect(failed).toMatchObject({ code: 1 });
+      expect((failed as { stderr: string }).stderr).toMatch(/\nWATCHTOWER_HOME is not set and HOME is not an absolute path\.\n$/);
+    } finally {
+      server.close();
+    }
   }, 60_000);
 
   it("fails on --max-runs 0", async () => {
@@ -407,7 +532,7 @@ function supervise(env: Record<string, string | undefined>): Promise<{ code: num
       cwd: tmpdir(),
       detached: true,
       stdio: ["ignore", "ignore", "pipe"],
-      env: { ...process.env, WATCHTOWER_API_URL: "http://127.0.0.1:1", WATCHTOWER_TEAM: "WT", ...env },
+      env: { ...process.env, WATCHTOWER_API_URL: "http://127.0.0.1:1", WATCHTOWER_TEAM: "WT", WATCHTOWER_TOKEN: "", ...env },
     },
   );
   const pid = child.pid!;
@@ -511,12 +636,26 @@ describe("cli supervise", () => {
     }
   }, 120_000);
 
+  // The supervisor reads the team of a team token, as serve does.
+  it("has the team of the team token in the start line when WATCHTOWER_TEAM is not set", async () => {
+    const { code, stderr } = await supervise({ WATCHTOWER_RUN: "", WATCHTOWER_TEAM: "", WATCHTOWER_TOKEN: makeTeamToken({ team: "NS", repo: "buzdyk/nest-scout" }) });
+    expect(code).toBeNull();
+    expect(stderr).toContain("supervisor: team NS, pid ");
+  }, 60_000);
+
+  it("exits 1 and names both teams when WATCHTOWER_TEAM is not the team of the team token", async () => {
+    expect(await supervise({ WATCHTOWER_RUN: "", WATCHTOWER_TEAM: "WT", WATCHTOWER_TOKEN: makeTeamToken({ team: "NS", repo: "buzdyk/nest-scout" }) })).toEqual({
+      code: 1,
+      stderr: "supervise: WATCHTOWER_TEAM is WT, but WATCHTOWER_TOKEN is a team token of team NS.\n",
+    });
+  }, 60_000);
+
   // As serve, the supervisor has no default team (teamFromEnv). An empty value is not set.
   it("exits 1 with the reason when WATCHTOWER_TEAM is not set or empty", async () => {
     for (const team of [undefined, ""]) {
       expect(await supervise({ WATCHTOWER_RUN: "", WATCHTOWER_TEAM: team })).toEqual({
         code: 1,
-        stderr: "supervise: WATCHTOWER_TEAM is not set. Set it to the key of the Linear team of the runner, for example WT.\n",
+        stderr: "supervise: WATCHTOWER_TEAM is not set, and WATCHTOWER_TOKEN is not a team token. Set WATCHTOWER_TEAM to the key of the Linear team of the runner, for example WT.\n",
       });
     }
   }, 120_000);
@@ -807,7 +946,7 @@ describe("cli drain", () => {
       }),
     ).rejects.toMatchObject({
       code: 1,
-      stderr: "drain: WATCHTOWER_TEAM is not set. Set it to the key of the Linear team of the runner, for example WT.\n",
+      stderr: "drain: WATCHTOWER_TEAM is not set, and WATCHTOWER_TOKEN is not a team token. Set WATCHTOWER_TEAM to the key of the Linear team of the runner, for example WT.\n",
     });
   }, 60_000);
 });

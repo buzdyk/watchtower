@@ -34,8 +34,10 @@ supervisor of the devcontainer install that package with no ops action.
 the pack. A failed pack of `make install` or `make up` only warns. So the `pull` and `release` ops actions of `WT`,
 with their `make install`, publish the package of the new contract. `make runner-package` runs only the pack.
 
-The file name is the map: `<contract>.<digest>.tgz` is the package of `<contract>`, with the digest `<digest>`. The pack
-writes a temp file, then renames it, and removes the other packages. A failed pack removes its temp file. One pack runs
+The file name is the map: `<contract>.<digest>.tgz` is the package of `<contract>`, with the digest `<digest>`. Next to
+it, `<contract>.<digest>.watchtower` is a copy of `bin/watchtower` of the package, mode 0755. The pack writes each file
+to a temp file, then renames it: first the bin, then the package, so a package never has no bin. Then it removes the
+other packages and their bins. A failed pack removes its temp file. One pack runs
 at a time: a pack takes the lock `.data/runner-package/.lock` before it reads the files, up to `RUNNER_PACKAGE_WAIT`
 seconds (600). So a pack of older files that ends last does not remove the package of newer files.
 
@@ -51,6 +53,17 @@ a pack, the api serves the newer one. The api serves only the package of its own
 | Another contract | 404 |
 | The contract of the api, and no file: `make install` did not pack it yet | 404 |
 | No contract, or not 64 lowercase hex characters | 400 |
+| No token, when the api has a token | 401 |
+
+`GET /runner-bin` of the api serves the bin of the newest package of its contract in one call, as
+`text/x-shellscript`, with `cache-control: no-store` and the digest of the package as its `ETag`. So a project can tell
+a bin of an older package. It needs the token, as `GET /runner-package`. `HEAD` gives the same headers with no body:
+
+| Case | Answer |
+| -- | -- |
+| The api has a package of its contract, and the bin of that package | 200, the bin |
+| The api has no package of its contract | 404, `no package of contract <c>: run make install in the checkout of the api` |
+| The api has a package of its contract with no bin next to it: a pack from before `GET /runner-bin` | 404, the same text |
 | No token, when the api has a token | 401 |
 
 A project devcontainer reaches the api over the shared Docker network, at `http://watchtower:8100`, with the shared
@@ -72,9 +85,24 @@ supervisor do not get it. So a `watchtower runner` of the supervisor also hands 
 | `watchtower supervise` | The supervisor in the foreground. The loop runs it. |
 | `watchtower prune` | The docker prune of the package. |
 
-`.data/` is in `WATCHTOWER_WORKSPACE` (default `/workspace`), not in the package. The runner and the supervisor get
+`.data/` is in `WATCHTOWER_WORKSPACE`, not in the package. When `WATCHTOWER_WORKSPACE` is not set, the bin uses
+`$WATCHTOWER_HOME`. A project devcontainer of the template sets it to `/workspace`. The runner and the supervisor get
 `WATCHTOWER_WORKSPACE`, and use it as their checkout (`cliCheckout`). The runner reads its settings from the api
 ([ADR 0036](adrs/0036-the-store-holds-the-runner-settings-of-each-team.md)).
+
+### The env of the bin
+
+| Key | Value |
+| -- | -- |
+| `WATCHTOWER_API_URL` | The api. Default `http://watchtower:8100`. The runner and the supervisor get the same value. |
+| `WATCHTOWER_TOKEN` | The token of the api. With a team token ([team-tokens.md](team-tokens.md)), the runner and the supervisor read the team and the repo from it, and need no `WATCHTOWER_TEAM` and no `WATCHTOWER_REPO` ([runner.md](runner.md#the-team-and-the-repo-of-a-team-token)). |
+| `WATCHTOWER_HOME` | The packages, the `current` link and the clones of the repos of the team tokens (`repos/<name>`). Default `$HOME/.watchtower`. |
+| `WATCHTOWER_WORKSPACE` | The checkout of the runner and the supervisor, with `.data/`. Default `$WATCHTOWER_HOME`. |
+| `WATCHTOWER_STOP_WAIT`, `WATCHTOWER_API_WAIT`, `WATCHTOWER_INSTALL_WAIT` | The waits of the stop of the runner (30 s), of `start` for the api (60 s) and of an install for another install (600 s). |
+
+So with a team token, the bin needs only `WATCHTOWER_API_URL` and `WATCHTOWER_TOKEN` of the Watch Tower keys, and
+`GH_TOKEN` for the clone, with `gh` on the `PATH`. The clone has the credential helper of `gh` in its local config, so
+the host needs no `gh auth setup-git`.
 
 ### An install is atomic
 
@@ -102,5 +130,5 @@ when the install changed the link. Another exit code ends the loop.
 ## Tests
 
 `packages/runner/test/watchtower.sh` checks the bin with stubs of curl, pnpm and tsx. `test/runner-package.sh` checks
-the pack and its digest. `packages/api/test/runner-package.test.ts` checks the route, its `ETag` and the `digest` of
-`GET /health`. `packages/runner/test/supervisor.test.ts` checks the install of the supervisor.
+the pack, its digest and the bin next to the package. `packages/api/test/runner-package.test.ts` checks the routes `GET /runner-package` and `GET /runner-bin`, their `ETag`
+and the `digest` of `GET /health`. `packages/runner/test/supervisor.test.ts` checks the install of the supervisor.

@@ -14,13 +14,17 @@ contract=$(cd packages/runner && node_modules/.bin/tsx -e 'import("@watchtower/c
 old=$(printf '0%.0s' $(seq 64))
 mkdir -p "$tmp/out"
 echo old >"$tmp/out/$old.tgz"
+echo old >"$tmp/out/$old.watchtower"
 out=$(scripts/runner-package "$tmp/out" 2>&1); rc=$?
-pkg=$(ls "$tmp/out")
+pkg=$(ls "$tmp/out" | grep '\.tgz$')
 digest=${pkg#"$contract".}
 digest=${digest%.tgz}
 check "the pack writes <contract>.<digest>.tgz, with the contract of the checkout" \
   '[ $rc -eq 0 ] && [ "$out" = "runner-package: $tmp/out/$contract.$digest.tgz" ] && [ -f "$tmp/out/$contract.$digest.tgz" ] && [[ $digest =~ ^[0-9a-f]{64}$ ]]'
-check "the pack removes the package of another contract, and leaves no temp file" '[ "$(ls -A "$tmp/out" | grep -vx .lock)" = "$contract.$digest.tgz" ]'
+check "the pack removes the package and the bin of another contract, and leaves no temp file" \
+  '[ "$(ls -A "$tmp/out" | grep -vx .lock | tr "\n" " ")" = "$contract.$digest.tgz $contract.$digest.watchtower " ]'
+check "the pack writes <contract>.<digest>.watchtower next to the package: the bin of the runner, mode 0755" \
+  'cmp -s packages/runner/bin/watchtower "$tmp/out/$contract.$digest.watchtower" && [ "$(stat -c %a "$tmp/out/$contract.$digest.watchtower")" = 755 ]'
 mkdir "$tmp/x"
 tar -xzf "$tmp/out/$contract.$digest.tgz" -C "$tmp/x"
 check "the package has the file CONTRACT" '[ "$(cat "$tmp/x/CONTRACT")" = "$contract" ]'
@@ -30,6 +34,7 @@ for f in package.json pnpm-lock.yaml pnpm-workspace.yaml bin/watchtower scripts/
   check "the package has $f" '[ -f "$tmp/x/$f" ]'
 done
 check "the bin of the package is the bin of the runner" 'cmp -s packages/runner/bin/watchtower "$tmp/x/bin/watchtower" && [ -x "$tmp/x/bin/watchtower" ]'
+check "the bin next to the package is the bin of the package" 'cmp -s "$tmp/x/bin/watchtower" "$tmp/out/$contract.$digest.watchtower"'
 check "the package has no test and no other package of the repo" \
   '[ -z "$(find "$tmp/x" -name "*.test.ts")" ] && [ ! -e "$tmp/x/packages/api" ] && [ ! -e "$tmp/x/packages/web" ] && [ ! -e "$tmp/x/node_modules" ]'
 check "the runner of the package has tsx as a dependency, as watchtower install runs pnpm install --prod" \
@@ -69,7 +74,7 @@ find "$root/packages/runner/src" -type f -exec touch -d "2001-01-01" {} +
 "$root/scripts/runner-package" "$tmp/d2" >/dev/null 2>&1
 "$root/scripts/runner-package" "$tmp/d2" >/dev/null 2>&1
 check "two packs of the same files give the same digest, also with other mtimes" \
-  '[ -n "$(digest_of "$tmp/d1")" ] && [ "$(digest_of "$tmp/d1")" = "$(digest_of "$tmp/d2")" ] && [ "$(digest_of "$tmp/d1")" = "$digest" ] && [ "$(ls "$tmp/d2" | wc -l)" -eq 1 ]'
+  '[ -n "$(digest_of "$tmp/d1")" ] && [ "$(digest_of "$tmp/d1")" = "$(digest_of "$tmp/d2")" ] && [ "$(digest_of "$tmp/d1")" = "$digest" ] && [ "$(ls "$tmp/d2" | wc -l)" -eq 2 ]'
 echo "// a change" >>"$root/packages/runner/src/cli.ts"
 "$root/scripts/runner-package" "$tmp/d3" >/dev/null 2>&1
 check "a change of a file gives another digest, with the same contract" \
@@ -78,7 +83,9 @@ chmod +x "$root/packages/runner/src/cli.ts"
 "$root/scripts/runner-package" "$tmp/d4" >/dev/null 2>&1
 check "a change of a mode gives another digest" '[ -n "$(digest_of "$tmp/d4")" ] && [ "$(digest_of "$tmp/d4")" != "$(digest_of "$tmp/d3")" ]'
 "$root/scripts/runner-package" "$tmp/d3" >/dev/null 2>&1
-check "the pack of a new digest removes the package of the old digest" '[ "$(ls "$tmp/d3")" = "$contract.$(digest_of "$tmp/d4").tgz" ]'
+d4=$(digest_of "$tmp/d4")
+check "the pack of a new digest removes the package and the bin of the old digest" \
+  '[ "$(ls "$tmp/d3" | tr "\n" " ")" = "$contract.$d4.tgz $contract.$d4.watchtower " ]'
 
 # A failed tar: the stub tar writes a part of the package, then exits 1.
 mkdir -p "$tmp/tarbin" "$tmp/out2"

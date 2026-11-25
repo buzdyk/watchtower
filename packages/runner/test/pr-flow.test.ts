@@ -33,7 +33,7 @@ function prFlowOf({
     samePrOfRepo: createSamePrOfRepo({ github: github as unknown as GitHubPort, cwd: "/repo" }),
     mergeMs: 60_000,
     maxMergeRuns: 2,
-    settings: () => ({ ...DEFAULT_TEAM_SETTINGS, mergeMain, autoMerge: "never", mergeHoldPaths: [], releaseTestPr: null }),
+    settings: () => ({ ...DEFAULT_TEAM_SETTINGS, mergeMain, autoMerge: "never", mergeHoldPaths: [], releaseCheckWrites: false }),
     publishCwd,
     stopped: () => stopped,
     leaseGone,
