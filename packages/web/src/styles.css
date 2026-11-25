@@ -480,10 +480,16 @@ a {
   border-radius: var(--radius);
 }
 
-.start-card:hover,
+.start-card:hover:not(:disabled),
 .start-card[aria-expanded="true"] {
   color: var(--accent-fg);
   background: var(--accent-muted);
+}
+
+/* The Release button of the Ops page is disabled while the supervisor is down or an op runs. */
+.start-card:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 
 .modal-backdrop {

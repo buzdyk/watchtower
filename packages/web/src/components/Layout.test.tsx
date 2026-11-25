@@ -50,6 +50,10 @@ describe("layout", () => {
     const height = rule(".start-card")?.match(/min-height:\s*([\d.]+)rem;/);
     expect(Number(height?.[1])).toBeGreaterThanOrEqual(2);
     expect(rule(".start-card")).toMatch(/border:\s*1px dashed /);
+    // A disabled start card, the Release button of the Ops page, keeps its color on hover and shows that it is disabled.
+    expect(css).toMatch(/\.start-card:hover:not\(:disabled\),/);
+    expect(css).not.toMatch(/\.start-card:hover\s*[,{]/);
+    expect(rule(".start-card:disabled")).toMatch(/cursor:\s*not-allowed;[^}]*opacity:\s*0\.5;/);
     // The icon buttons of the rows are a target of 24px, the minimum of WCAG 2.5.8.
     expect(rule("button.icon-button")).toMatch(/min-width:\s*24px;[^}]*min-height:\s*24px;/);
     // The Close or Open button of a chat page keeps its height when the error line beside it wraps.
