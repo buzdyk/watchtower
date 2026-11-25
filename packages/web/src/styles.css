@@ -460,8 +460,8 @@ a {
   }
 }
 
-/* The New chat card of the Chats page: a placeholder card above the chats, as wide as the list. A target of at least
-   2rem (32px) high, more than the 24px minimum of WCAG 2.5.8. */
+/* A placeholder card above a list, as wide as the list. A target of at least 2rem (32px) high, more than the 24px
+   minimum of WCAG 2.5.8. */
 .start-card {
   display: flex;
   gap: var(--space-2);
@@ -486,7 +486,6 @@ a {
   background: var(--accent-muted);
 }
 
-/* The Release button of the Ops page is disabled while the supervisor is down or an op runs. */
 .start-card:disabled {
   cursor: not-allowed;
   opacity: 0.5;
