@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router";
 import { describe, expect, it } from "vitest";
@@ -558,6 +560,17 @@ describe("the signals of the switcher", () => {
     renderAt("/wt", over);
     await waitFor(() => expect(dotOf("NS")).toHaveClass(`runner-dot-${state}`));
     expect(dotOf("NS")).toHaveAttribute("data-shape", SHAPES[state]);
+  });
+
+  // jsdom applies no media query, so the test reads the rule of styles.css.
+  it("keeps the fill of the dot and the square in forced-colors mode, where the browser removes the background colors", () => {
+    const css = readFileSync(resolve(import.meta.dirname, "styles.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const forced = /@media\s*\(forced-colors:\s*active\)\s*\{([\s\S]*?\})\s*\}/.exec(css)?.[1] ?? "";
+    for (const shape of ["dot", "square"]) {
+      const rule = new RegExp(`\\.runner-dot\\[data-shape="${shape}"\\][^{]*\\{([^}]*)\\}`).exec(forced)?.[1];
+      expect(rule).toMatch(/forced-color-adjust:\s*none;/);
+      expect(rule).toMatch(/background:\s*CanvasText;/);
+    }
   });
 });
 

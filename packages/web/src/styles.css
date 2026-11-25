@@ -458,6 +458,16 @@ a {
   border: 2px dashed currentColor;
 }
 
+/* In forced-colors mode the browser removes the background colors, and the dot and the square do not show. The rings
+   show, because the browser keeps the border. */
+@media (forced-colors: active) {
+  .runner-dot[data-shape="dot"],
+  .runner-dot[data-shape="square"] {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+}
+
 .nav-popup .team-switcher {
   padding-block: var(--space-2);
 }
