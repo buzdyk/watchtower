@@ -52,10 +52,10 @@ function useRunnerStates(team: string): string[] {
 }
 
 // One line above the tabs of the Ops page while the runner of the team has a state that needs action and the Runners
-// tab is not open. The link selects the Runners tab, which has the row with the states.
+// tab is not open. The link selects the Runners tab, which has the row with the states. The status stays in the page
+// while no state needs action, empty, so a screen reader reads a state that comes later.
 export function RunnerWarning({ team, to, onSee }: { team: string; to: string; onSee: () => void }) {
   const states = useRunnerStates(team);
-  if (states.length === 0) return null;
   const see = (event: MouseEvent<HTMLAnchorElement>) => {
     // A click with a modifier opens the link in a new tab of the browser.
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -63,13 +63,16 @@ export function RunnerWarning({ team, to, onSee }: { team: string; to: string; o
     onSee();
   };
   return (
-    <p className="checkout-state checkout-warn ops-runner-warn">
-      <span role="status">
-        Runner of {team}: {states.join(", ")}.
-      </span>{" "}
-      <Link to={to} onClick={see}>
-        See Runners
-      </Link>
+    <p className={states.length > 0 ? "checkout-state checkout-warn ops-runner-warn" : "ops-runner-warn-none"}>
+      <span role="status">{states.length > 0 && `Runner of ${team}: ${states.join(", ")}.`}</span>
+      {states.length > 0 && (
+        <>
+          {" "}
+          <Link to={to} onClick={see}>
+            See Runners
+          </Link>
+        </>
+      )}
     </p>
   );
 }

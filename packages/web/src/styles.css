@@ -774,6 +774,11 @@ a {
   margin-bottom: var(--space-4);
 }
 
+/* The empty status of the runner warning line takes no space. */
+.ops-runner-warn-none {
+  margin: 0;
+}
+
 .ops-releases {
   margin-top: var(--space-5);
 }

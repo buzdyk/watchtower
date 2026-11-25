@@ -1973,6 +1973,24 @@ describe("the Runners tab and the runner warning line", () => {
     expect(warning(v)).toBeNull();
   });
 
+  it("puts a state that comes later in the status that is already there", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let load: () => Promise<RunnerState[]> = async () => [runnerState("WT", { lease, report: runnerReport() })];
+    const client = healthy({ runners: () => load() });
+    const v = view(client, "/ops");
+    await releaseButton(v);
+    await settled(client);
+    expect(warning(v)).toBeNull();
+    const status = page(v).querySelector(".ops-runner-warn-none [role=status]");
+    expect(status).toBeInTheDocument();
+    expect(status).toBeEmptyDOMElement();
+    load = async () => [];
+    await reload(60_000);
+    await vi.waitFor(() => expect(status).toHaveTextContent(/^Runner of WT: offline\.$/));
+    expect(status).toBeInTheDocument();
+    expect(within(page(v)).getByRole("link", { name: "See Runners" })).toBeInTheDocument();
+  });
+
   it("names the team of the page in the line, and keeps the team in the link", async () => {
     const v = view(healthy({ runners: async () => [runnerState("WT", { lease, report: runnerReport() }), runnerState("NS", { report: runnerReport() })] }), "/ops?team=NS");
     expect(await within(page(v)).findByText("Runner of NS: offline.")).toBeInTheDocument();
