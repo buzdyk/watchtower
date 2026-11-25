@@ -102,8 +102,8 @@ function RunningRuns({ team }: { team: string }) {
   );
 }
 
-// The runner row of the team of the pages: the Dashboard and the Ops page show no runner of another team (WT-874). The
-// dot of the team switcher tells the runner of each team.
+// The runner row of the team of the pages. No page shows the runner of another team (WT-874): the dot of the team
+// switcher tells it.
 export function TeamRunnerRow() {
   const team = useTeam();
   return (
