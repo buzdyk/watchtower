@@ -54,7 +54,8 @@ the asking agent back to work.
 - The answer form shows the context, the options with the recommendation, and a free-text
   answer. The issue page and Events show a question with a link to the chat of its watch, and
   no answer form.
-- The start page of the web app is the Dashboard, at `/`, the first item of the nav. It shows
+- The start page of the web app is the Dashboard, at `/:team/dashboard`, the first item of the
+  nav. `/` goes to the Dashboard of the last team. It shows
   the number of open sightings, questions that wait, unfiled extractions and open asks, and
   links to each inbox page and to Events. Below the counts, it shows one runner row for each
   team, as the Ops page does.
