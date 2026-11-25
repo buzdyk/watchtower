@@ -616,7 +616,7 @@ describe("old pages", () => {
 });
 
 describe("mobile menu", () => {
-  it("opens the popup, moves focus into it and closes on Escape", async ({ signal }) => {
+  it("opens the popup, moves the focus to its first control, the team switcher, and closes on Escape", async ({ signal }) => {
     const user = setupUser(signal);
     const v = view(fakeClient());
     expect(menuButton(v)).toHaveAttribute("aria-expanded", "false");
@@ -627,7 +627,7 @@ describe("mobile menu", () => {
     const nav = popup(v);
     expect(nav).toBeInTheDocument();
     expect(menuButton(v).getAttribute("aria-controls")).toBe(nav?.parentElement?.id);
-    expect(within(nav!).getByRole("link", { name: "Dashboard" })).toHaveFocus();
+    expect(within(nav!.parentElement!).getByRole("combobox", { name: "Team of the pages" })).toHaveFocus();
 
     await user.keyboard("{Escape}");
     expect(popup(v)).not.toBeInTheDocument();
