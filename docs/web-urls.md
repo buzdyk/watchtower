@@ -11,6 +11,17 @@ Each page of the web app is under a team. The first segment of the path is the L
 
 The switcher in the nav lists the teams. On a list page, a pick goes to the same path under the picked team. On the page of an item, a pick goes to the Dashboard of the picked team.
 
+## The lists of a team
+
+Each list page and each count of the nav load only the items of the team of the URL, through the `team` filter of the api. So no page of `/wt/...` lists an item of `NS`, and the reverse.
+
+- The counts of the nav: the open sightings, the questions that wait, the unfiled extractions, the open asks, the open watches of each stage and the open chats. The title of the browser tab and the notifications count the questions of the team only.
+- The pages: the Dashboard, Routing, Questions, Extractions, Asks, Events, Process, the stages of the watches, Done, Chats and Metrics. Extractions lists the extractions by the team that they file into (`extraction.team`), also from a watch of another team.
+- Settings, Bundles, Ops, Metrics and the start of a chat use the team of the URL, with no team picker. The Bundles page lists each bundle, but its team table has only the row of the team of the URL.
+- Only `WT` has the release (the Releases tab of Ops), the release checks and their check runs (the Checks tab of a watch). In another team, Ops has only the `runner` action.
+
+A change of the team mounts the page again, so its filters and its pages of rows start again. Before the first load of `GET /runners`, the nav of a page of a team other than `WT` already has the team of the URL, so the counts do not load the items of the last team.
+
 ## The last team of the browser
 
 The browser keeps the last team in `localStorage`, at the key `watchtower.team`. Each page of a team of `GET /runners` writes the team after a good load of the teams. The not found page, the page of an item or the settings under a team with no runner report, and a page before a good load write nothing.
@@ -25,7 +36,7 @@ A link to an item uses the team of the item: `/ns/watches/w1` from a page of `WT
 
 ## The settings of a team
 
-The settings of a team (`/:team/settings`) and a version of them (`/:team/settings/versions/:number`) show under each valid lowercase key, as the pages of items. Thus the user can write the settings of a new team before its first runner report. The team picker of the settings adds the team of the URL. The lists under the settings (`/:team/settings/tokens`, `/:team/settings/bundles`) show the not found page for a team that is not in the teams.
+The settings of a team (`/:team/settings`) and a version of them (`/:team/settings/versions/:number`) show under each valid lowercase key, as the pages of items. Thus the user can write the settings of a new team before its first runner report. The settings page has no team picker: the URL gives the team. The lists under the settings (`/:team/settings/tokens`, `/:team/settings/bundles`) show the not found page for a team that is not in the teams.
 
 ## The old URLs
 
