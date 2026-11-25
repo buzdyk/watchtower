@@ -401,7 +401,7 @@ export function fakeClient(overrides: {
   } satisfies WebClient;
 }
 
-// A component outside the routes of the App, in the team context of a page under /wt (or under the team).
+// A component outside the routes of the App, in the context of a team (WT by default).
 export function InTeam({ team = "WT", children }: { team?: string; children: ReactNode }) {
   return <TeamContext value={team}>{children}</TeamContext>;
 }

@@ -4,6 +4,7 @@ import { matchPath } from "react-router";
 import { MAIN_TEAM, teamOfIssue, useRunners, useTeams } from "./runners.tsx";
 
 // The team of the pages: the first segment of the path, the lowercase Linear key (/wt/inbox/questions).
+// See docs/web-urls.md.
 export const TeamContext = createContext<Team | null>(null);
 
 // The team of the context, uppercase ("WT").
