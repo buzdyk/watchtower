@@ -3,7 +3,9 @@
 Status: accepted
 Date: 2026-10-31
 
-[ADR 0027](0027-a-check-run-writes-to-one-test-pr-through-the-runner.md) lets a check run start an answer run and send a reply round on the test PR of `release_test_pr`, through the runner. On another PR, the user still starts the run and sends the round.
+[ADR 0027](0027-a-check-run-writes-to-one-test-pr-through-the-runner.md) lets a check run start an answer run and send a reply round on the test PR, the open PR of the branch `watchtower/release-checks`, through the runner. On another PR, the user still starts the run and sends the round.
+
+[ADR 0027](0027-a-check-run-writes-to-one-test-pr-through-the-runner.md) changes the claim for the branch `watchtower/release-checks`: when the branch diverged from `origin`, the runner moves it to `origin/<branch>`, and the run does not fail.
 
 ## Context
 
@@ -31,7 +33,7 @@ reads, edits and sends a round from the watch.
 - An answer run runs in the worktree of the issue, on the branch of the PR. The runner fetches
   `origin` before the agent starts, and fast-forwards the branch to `origin/<branch>`. A branch
   that is only ahead of `origin` keeps its commits. When the two diverged, the run fails and no
-  agent starts. The first message is `/answer-pr <PR number>`.
+  agent starts, apart from the branch of the test PR ([ADR 0027](0027-a-check-run-writes-to-one-test-pr-through-the-runner.md)). The first message is `/answer-pr <PR number>`.
 - An answer run gets the tools of a dev run, and also `Agent` and `Skill`. The session
   lists only the skills `answer-pr` and `grill-pr`.
 - The session of an answer run gets `GH_TOKEN`, as the session of a handoff run.

@@ -98,21 +98,14 @@ check "the handoff-ended row does not merge after a hand back" \
   'grep -E "^\| A handoff run ends done \| The PR has a hand back \(see below\): do not merge, and start no handoff\." "$skill/SKILL.md" | grep -q .'
 
 # Each reason text that SKILL.md quotes is in the source that writes it: the merge rule or the merge check.
-check "SKILL.md never merges the test PR of release_test_pr" \
-  'grep -qE "^Never merge the test PR of \`release_test_pr\`" "$skill/SKILL.md"'
-# The test PR: the overseer reads release_test_pr live from the runner settings of the team (ADR 0036), not only from
-# the merge verdict, which can be null right after a handoff ends done. The route and the key are in the api and the
-# contract, and wt reads the route.
-testpr=$(grep -E "^Never merge the test PR of" -A6 "$skill/SKILL.md" | tr "\n" " ")
-check "the test PR rule reads releaseTestPr from the settings route of the team (wt GET /teams/WT/settings)" \
-  'echo "$testpr" | grep -qF "\`wt GET /teams/WT/settings\`" && echo "$testpr" | grep -qF "\`settings.releaseTestPr\`" && echo "$testpr" | grep -qF "Do not merge a PR of the team with that number"'
-check "the api serves GET /teams/:team/settings with settings.releaseTestPr" \
-  'grep -qF "app.route(\"/teams\", settingsRoutes(db))" packages/api/src/app.ts && grep -qF ".get(\"/:team/settings\"," packages/api/src/routes/settings.ts && grep -qF "settings: StoredTeamSettings," packages/contract/src/settings.ts && grep -qE "^  releaseTestPr: z\.number\(\)" packages/contract/src/settings.ts'
-: >"$tmp/log"
-(cd "$tmp/checkout" && . "$skill/api.sh" && wt GET /teams/WT/settings >/dev/null)
-check "wt reads the settings of the team with the header line of the overseer" \
-  'grep -qx "GET /teams/WT/settings actor=overseer onbehalf=- auth=Bearer tok" "$tmp/log"'
-for reason in "pushed after review" "of release_test_pr" "is the test PR of release_test_pr: the runner does not merge it (ADR 0027)"; do
+check "SKILL.md never merges a test PR of the release checks" \
+  'grep -qE "^Never merge a test PR of the release checks \(ADR 0027\)" "$skill/SKILL.md"'
+# The test PR: the overseer reads the head branch of the PR live (ADR 0027), not only the merge verdict, which can be
+# null right after a handoff ends done. The branch is the one that the runner owns: RELEASE_TEST_BRANCH of the contract.
+testpr=$(grep -E "^Never merge a test PR of" -A7 "$skill/SKILL.md" | tr "\n" " ")
+check "the test PR rule reads the head branch of the PR (gh pr view N --json headRefName) and names the branch of the contract" \
+  'echo "$testpr" | grep -qF "\`gh pr view N --json headRefName\`" && echo "$testpr" | grep -qF "Do not merge a PR whose \`headRefName\` is \`watchtower/release-checks\`" && grep -qF "export const RELEASE_TEST_BRANCH = \"watchtower/release-checks\";" packages/contract/src/settings.ts'
+for reason in "pushed after review" "on the branch watchtower/release-checks" "is a test PR of the release checks, on the branch watchtower/release-checks: the runner does not merge it (ADR 0027)"; do
   check "SKILL.md quotes the reason \"$reason\", and the source writes it" \
     'tr "\n" " " <"$skill/SKILL.md" | grep -qF "\"$reason" && cat packages/contract/src/merge.ts packages/runner/src/merge-check.ts | grep -qF "$reason"'
 done

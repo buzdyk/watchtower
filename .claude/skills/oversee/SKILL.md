@@ -65,13 +65,14 @@ is not closed (`coversSha` null), or it covers an older head. Do not read the co
 the merge check skips a watch with an active run, and it runs only once a minute. So right after a handoff ends done,
 the verdict can be null or at an older head.
 
-Never merge the test PR of `release_test_pr` (ADR 0027), also when a closed round covers its head. Before each merge,
-read the runner settings of the team live: `wt GET /teams/WT/settings` (ADR 0036). Its `settings.releaseTestPr` is a
-PR number, or null when the team has no test PR. The setting holds only the number: the test PR is the PR with that
-number in the target repo of the runner of the team. Do not merge a PR of the team with that number. Do not read the
-test PR only from the stored merge verdict: right after a handoff ends done, the verdict can be null. A verdict with a
-reason that contains "of release_test_pr" is a second signal: also then do not merge. An example of the reason: "is
-the test PR of release_test_pr: the runner does not merge it (ADR 0027)".
+Never merge a test PR of the release checks (ADR 0027), also when a closed round covers its head. A test PR is a PR
+whose head branch is `watchtower/release-checks`: the runner owns that branch, and opens a new PR on it when the old
+one closes. Before each merge, read the head branch of the PR live: `gh pr view N --json headRefName`. Do not merge a
+PR whose `headRefName` is `watchtower/release-checks`, whatever the setting `releaseCheckWrites` of the team. Do not
+read the test PR only from the stored merge verdict: right after a handoff ends done, the verdict can be null. A
+verdict with a reason that contains "on the branch watchtower/release-checks" is a second signal: also then do not
+merge. An example of the reason: "is a test PR of the release checks, on the branch watchtower/release-checks: the
+runner does not merge it (ADR 0027)".
 
 Merge at once. Do not wait for remote CI: the handoff runs the tests. GitHub gives `mergeable` UNKNOWN for some
 seconds after a merge: wait and read it again.

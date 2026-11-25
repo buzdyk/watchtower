@@ -1146,8 +1146,9 @@ export const Run = z.object({
   // The runner then accepts the live status in SIGHTING_DEV_STATUSES also. False for each other run.
   fromSighting: z.boolean(),
   // When the user or the overseer stopped the run (POST /runs/:id/stop) or canceled it (POST /runs/:id/cancel), or the
-  // api stopped it (the issue left its team). A stopped run is failed, and no later write makes it active again. Null:
-  // no one stopped the run. A canceled run has the error CANCELED_BY_USER or CANCELED_BY_OVERSEER (isCanceled).
+  // api stopped it (the issue left its team, or the start of the watch of the test PR with stopFirstRun). A stopped run
+  // is failed, and no later write makes it active again. Null: no one stopped the run. A canceled run has the error
+  // CANCELED_BY_USER or CANCELED_BY_OVERSEER (isCanceled).
   stoppedAt: Timestamp.nullable(),
   // The bundle version that the turn of the run loaded (ADR 0034). The claim sets it null. The runner sets it
   // with the change to running of a turn, or alone on the running run of its turn after a claim. Null: the turn
@@ -1193,6 +1194,17 @@ export const CreateRun = z
     path: ["baseSha"],
   });
 
+// The message of a branch that is not a git branch name.
+export const BRANCH_NAME_MESSAGE = "a git branch name: no leading - or /, no space, control character, .., @{, //, ~^:?*[\\, no part that starts with . or ends with .lock, and no . or / at the end";
+
+// True for a git branch name, a subset of the rules of git check-ref-format --branch. The runner passes the branch to
+// git as an argument, so a name that starts with "-" is not a name.
+export const isBranchName = (name: string) =>
+  name.length > 0 &&
+  name !== "@" &&
+  !/^[-/]|[/.]$|\.\.|@\{|\/\/|[\x00-\x20\x7f~^:?*[\\]/.test(name) &&
+  name.split("/").every((part) => !part.startsWith(".") && !part.endsWith(".lock"));
+
 // Starts a watch and its first run. Without kind, the first run is a scoping run. A watch needs an issue: a chat
 // starts at POST /chats (ADR 0038). The schema takes a null issue, so that its 400 names the chat.
 export const CreateWatch = z
@@ -1205,6 +1217,16 @@ export const CreateWatch = z
     // The team of the watch. With an issue: the prefix of its key, and another team gives 400. Without it: the team
     // of the issue, else WT. A team other than WT with no runner report gives 400, also for a watch with an issue.
     team: Team.optional(),
+    // The branch of the first run. A handoff, a merge or an answer run of the watch then works on the open PR of this
+    // branch, not of the branch of the issue.
+    branch: z.string().trim().min(1).refine(isBranchName, { message: BRANCH_NAME_MESSAGE }).optional(),
+    // True: the API stops the first run in the same write, so that the watch is open with no active run. Only with
+    // branch: the stopped run holds the branch of the watch.
+    stopFirstRun: z.boolean().optional(),
+  })
+  .refine((w) => !w.stopFirstRun || w.branch !== undefined, {
+    message: "only a watch with a branch stops its first run",
+    path: ["stopFirstRun"],
   })
   .refine((w) => w.team === undefined || w.issue === null || w.issue.startsWith(`${w.team}-`), {
     message: "the team of a watch with an issue is the team of the issue",
@@ -1571,6 +1593,9 @@ export const HANDOFF_SHAPE_NOT_SET = "the run has no handoff shape";
 export const STOPPED_BY_USER = "Stopped by the user.";
 // The error of a run that the overseer stopped for itself (ADR 0040).
 export const STOPPED_BY_OVERSEER = "Stopped by the overseer.";
+// The error of the first run of the watch of the test PR (ADR 0027): the runner starts the watch with stopFirstRun, so
+// that the run only holds the branch of the watch.
+export const TEST_WATCH_FIRST_RUN = "The runner started the watch of the test PR of the release checks. This run only holds the branch of the watch.";
 // The error of a queued run that the user canceled (POST /runs/:id/cancel), also through the overseer on behalf of the
 // user (ADR 0040). A canceled run is a stopped run that never had a turn.
 export const CANCELED_BY_USER = "Canceled by the user.";
@@ -2301,6 +2326,9 @@ export const InProgressWatch = Watch.extend({
   doneRuns: z.number().int().nonnegative(),
   // The newest run. Null for a watch with no run.
   latestRun: Run.nullable(),
+  // The branch of the newest run of the watch that has a branch. Null when no run has a branch. A queued run gets its
+  // branch only at the start of its turn, so latestRun.branch can be null on a watch with a branch.
+  branch: z.string().nullable(),
   // The questions of the runs of the watch that wait (Question.waits).
   openQuestions: z.number().int().nonnegative(),
   unfiledExtractions: z.number().int().nonnegative(),

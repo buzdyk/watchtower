@@ -1,16 +1,16 @@
 import { setTimeout as sleepFor } from "node:timers/promises";
 import { tool, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
-import { Id, type Client, type ReplyRoundStatus, type RunStatus, type Watch } from "@watchtower/contract";
+import { Id, type Client, RELEASE_TEST_BRANCH, type ReplyRoundStatus, type RunStatus, type Watch } from "@watchtower/contract";
 import { z } from "zod";
 import type { GitHubPort } from "./github.ts";
 import { isTestPrUrl, prOf } from "./pr-url.ts";
 
-// The test tools of a check run (ADR 0027). They write only to the test PR of release_test_pr and its watch: the
-// newest open watch with an issue whose PR is the test PR. The runner writes with its own token, and the agent gets
-// none.
+// The test tools of a check run (ADR 0027). They write only to the test PR, the open PR of RELEASE_TEST_BRANCH that the
+// runner found or opened for the turn (test-pr.ts), and its watch: the newest open watch with an issue whose PR is the
+// test PR. The runner writes with its own token, and the agent gets none.
 export type TestToolContext = {
   client: Client;
-  // The number of the test PR in WATCHTOWER_REPO.
+  // The number of the test PR in WATCHTOWER_REPO: the open PR of RELEASE_TEST_BRANCH at the start of the turn.
   pr: number;
   // The owner/repo of the origin of WATCHTOWER_REPO in lower case. The PR of the test watch must be in it, by the
   // current name of its repo.
@@ -109,9 +109,14 @@ export function createTestTools(
     throw new Error(`No open watch with an issue has the test PR #${pr}. ${nothing}`);
   }
 
-  // The gate of each tool that writes: the test watch, and the test PR open on GitHub. Gives the head of the PR.
+  // The gate of each tool that writes: the test watch, and the test PR open on GitHub as the open PR of
+  // RELEASE_TEST_BRANCH. Gives the head of the PR.
   async function openTestWatch(): Promise<{ watch: Watch & { prUrl: string }; head: string }> {
     const watch = await testWatch();
+    const open = await github.findOpenPr({ cwd, branch: RELEASE_TEST_BRANCH });
+    if (!open || prOf(open.url).pr !== pr) {
+      throw new Error(`The test PR #${pr} is not the open PR of the branch ${RELEASE_TEST_BRANCH}. ${nothing}`);
+    }
     const { head, state } = await github.prHead({ cwd, url: watch.prUrl });
     if (state !== "OPEN") throw new Error(`The test PR #${pr} is ${state.toLowerCase()}, not open. ${nothing}`);
     return { watch, head };

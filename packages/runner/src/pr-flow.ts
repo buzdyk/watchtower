@@ -72,7 +72,7 @@ export function createPrFlow({
   samePrOfRepo: SamePrOfRepo;
   mergeMs: number;
   maxMergeRuns: number;
-  // The settings of the team: merge_main, auto_merge, merge_hold_paths and release_test_pr. Each check reads them.
+  // The settings of the team: merge_main, auto_merge and merge_hold_paths. Each check reads them.
   settings: () => TeamSettings;
   // Without it, the runner publishes no release.
   publishCwd: string | undefined;
@@ -140,11 +140,6 @@ export function createPrFlow({
     root,
     autoMerge: () => settings().autoMerge,
     holdPaths: () => settings().mergeHoldPaths,
-    // Without the target repo, the check holds each PR with the number of the test PR: a hold is the safe side.
-    testPr: () => {
-      const pr = settings().releaseTestPr;
-      return pr === null ? null : { pr, repo: repos?.target() ?? null };
-    },
     repos,
     fetchOrigin: queue.fetchOrigin,
     stopped,

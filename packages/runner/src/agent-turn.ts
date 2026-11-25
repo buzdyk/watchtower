@@ -24,6 +24,7 @@ import type { Slots } from "./slots.ts";
 import { activityLog } from "./tool-activity.ts";
 import { ASK_QUESTION, DRAIN_STOP, type createToolset, type Toolset } from "./tools.ts";
 import type { TeamClient } from "./team.ts";
+import type { TestPrResult } from "./test-pr.ts";
 
 // A run as the runner works on it. A handoff, merge or answer run that the runner just started has the PR that
 // the start checked. A resumed run has none: the turn checks the PR of the watch again.
@@ -206,8 +207,9 @@ export function createAgentTurn({
   toolset: typeof createToolset;
   // True when the runs get record_check (ADR 0024).
   checks: boolean;
-  // The test PR of the check runs (ADR 0027), or null. Each turn reads it, from release_test_pr of the settings.
-  testPr: () => { pr: number; repo: string } | null;
+  // The test PR of the check runs (ADR 0027): found or opened, the error of the step that failed, or null when the check
+  // runs only read. Each turn of a check run calls it, after releaseCheckWrites of the settings.
+  testPr: () => Promise<TestPrResult | null>;
   // The runner settings of the team (ADR 0036). Each turn reads run_models and the id of the settings version.
   settings: Pick<RunnerSettings, "current" | "versionId">;
   search: WebSearch;
@@ -303,8 +305,10 @@ export function createAgentTurn({
     // A check run reads the checkout and the live api, as a chat reads the checkout, with the Linear read tools of
     // the proxy (ADR 0024).
     const checkRun = r.kind === "check";
-    // One value for the whole turn: the tools and the prompt name the same PR.
-    const test = checkRun ? testPr() : null;
+    // One value for the whole turn: the tools and the prompt name the same PR. A failed setup gives the prompt its error,
+    // and no test tools.
+    const testSetup = checkRun ? await testPr() : null;
+    const test = testSetup && "pr" in testSetup ? testSetup : null;
     // One settings version for the whole turn: the model and the effort of the kind of the run (run_models), for the
     // query and for the search session. The turn records the id with its bundle version.
     const settingsVersionId = settings.versionId();
@@ -539,7 +543,7 @@ export function createAgentTurn({
               type: "preset",
               preset: "claude_code",
               append: checkRun
-                ? checkSystemAppend(withLinear, test ? test.pr : null, bundle.dir)
+                ? checkSystemAppend(withLinear, test ? test.pr : testSetup && "error" in testSetup ? testSetup : null, bundle.dir)
                 : systemAppend(
                     withLinear,
                     r.issue !== null,

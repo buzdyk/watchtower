@@ -48,6 +48,7 @@ export function inProgressRoutes(db: Api) {
         runCount: list.length,
         doneRuns: list.filter((r) => r.status === "done").length,
         latestRun: latest ? await withStack(db, latest) : null,
+        branch: list.findLast((r) => r.branch)?.branch ?? null,
         openQuestions: asked?.count ?? 0,
         unfiledExtractions: unfiled?.count ?? 0,
         messageWaits: await messageWaits(db, ofWatch(watch.id)),
