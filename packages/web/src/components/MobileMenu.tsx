@@ -16,8 +16,8 @@ export function MobileMenu() {
 
   useEffect(() => {
     if (!open) return;
-    // The first control of the popup gets the focus: the team switcher, then the links.
-    popupRef.current?.querySelector<HTMLElement>("select, a")?.focus();
+    // The first control of the popup gets the focus: the first team of the team switcher, then the links.
+    popupRef.current?.querySelector<HTMLElement>("a")?.focus();
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") close();
     };

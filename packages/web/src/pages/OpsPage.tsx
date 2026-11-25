@@ -15,7 +15,7 @@ import { useClient } from "../client.tsx";
 import { CopyButton } from "../components/CopyButton.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { WatchIconLink } from "../components/IconLinks.tsx";
-import { RunnerRows } from "../components/RunnerRow.tsx";
+import { TeamRunnerRow } from "../components/RunnerRow.tsx";
 import { MAIN_TEAM, pickerTeams, useRunners, useTeams } from "../runners.tsx";
 import { topicsOf } from "../topics.ts";
 import { Time } from "../components/Time.tsx";
@@ -80,7 +80,7 @@ const teamOf = (params: URLSearchParams, teams: string[]): string => {
 };
 
 // The ops of one team (ADR 0033), with a picker of the team when the api has two teams or more. Above the ops of the
-// team, one row for each team runner.
+// team, the runner row of the team of the pages.
 export function OpsPage() {
   const id = useId();
   const [params, setParams] = useSearchParams();
@@ -107,7 +107,7 @@ export function OpsPage() {
       <h1 id="page-title" tabIndex={-1}>
         Ops
       </h1>
-      <RunnerRows />
+      <TeamRunnerRow />
       {teams.length > 1 && (
         <div className="field ops-team">
           <label htmlFor={`${id}-team`}>Team</label>

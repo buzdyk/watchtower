@@ -34,9 +34,11 @@ describe("dashboard", () => {
     expect(rows).toHaveLength(MERGED_DAYS);
     expect(rows.at(-1)).toHaveTextContent("2026-11-162");
     expect(rows.at(-3)).toHaveTextContent("2026-11-141");
-    // No inbox lines, no Events link, no runner rows.
+    // No inbox lines, no Events link. The only list is the runner row of the team of the pages (WT-874).
     expect(within(page).queryByRole("link")).toBeNull();
-    expect(within(page).queryByRole("list")).toBeNull();
+    const list = within(page).getByRole("list");
+    expect(list).toHaveAccessibleName("Runners");
+    expect(within(list).getAllByRole("article")).toEqual([within(list).getByRole("article", { name: "WT" })]);
   });
 
   it("shows a zero total when no PR merged in the days", async () => {

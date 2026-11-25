@@ -2,6 +2,7 @@ import {
   ApiRequestError,
   atPrLimit,
   type Client,
+  CONTRACT_STOP_LEAD,
   DEV_STATUSES,
   isClosed,
   type OpenPrs,
@@ -54,11 +55,11 @@ const CLAIM_RETRY_MAX_MS = 60 * 60_000;
 // The reason of the claim stop when the contract of the runner is not the contract of the api. It has no
 // period at its end, as the other reasons: the log and the web app add one.
 export const CONTRACT_STOP =
-  "The contract of this runner is not the contract of the api. Restart the runner: make runner, or the runner action of the Ops page";
+  `${CONTRACT_STOP_LEAD} Restart the runner: make runner, or the runner action of the Ops page`;
 // The same reason in a project devcontainer: it has no make runner, and its supervisor installs the runner package of
 // the api by itself (ADR 0033, Runner package).
 export const PROJECT_CONTRACT_STOP =
-  "The contract of this runner is not the contract of the api. The supervisor installs the runner package of the api when no run of the team runs, or run the runner action of the Ops page";
+  `${CONTRACT_STOP_LEAD} The supervisor installs the runner package of the api when no run of the team runs, or run the runner action of the Ops page`;
 
 // The reason of the abort of the setup of a claimed run at the stop of the runner. The run is not failed: the next
 // runner handles it as a run that a restart cut.

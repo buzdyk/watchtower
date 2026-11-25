@@ -374,19 +374,65 @@ a {
 
 /* Nav */
 
-/* The team of the pages, above the links of the nav. The select fills the rest of the line. */
-.team-switcher {
+/* The team of the pages, above the links of the nav: one link for each team, as the links of the nav, with the
+   count of the questions that wait at the right edge. */
+.team-switcher ul {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.team-switcher a {
   display: flex;
   gap: var(--space-2);
   align-items: center;
-  padding: 0 var(--space-3);
+  padding: var(--space-1) var(--space-3);
   font-size: var(--text-sm);
   color: var(--gray-11);
+  text-decoration: none;
+  border-radius: 8px;
 }
 
-.team-switcher select {
-  flex: 1;
-  min-width: 0;
+.team-switcher a:hover {
+  color: var(--gray-12);
+  background: var(--gray-4);
+}
+
+.team-switcher a[aria-current] {
+  font-weight: 600;
+  color: var(--accent-fg);
+  background: var(--accent-muted);
+}
+
+.team-switcher .count {
+  margin-left: auto;
+}
+
+/* The runner of the team: the colors of the live sign. Stopped has the warn color of the runner row. */
+.runner-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.runner-dot-online {
+  background: var(--success-fg);
+}
+
+.runner-dot-stopped {
+  background: var(--attention-fg);
+}
+
+.runner-dot-contract {
+  background: var(--danger-fg);
+}
+
+.runner-dot-unknown {
+  background: var(--neutral-emphasis);
 }
 
 .nav-popup .team-switcher {

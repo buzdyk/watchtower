@@ -1,12 +1,12 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router";
 import { describe, expect, it } from "vitest";
-import { ApiRequestError } from "@watchtower/contract";
+import { ApiRequestError, CONTRACT_STOP_LEAD, type RunnerReport } from "@watchtower/contract";
 import { App } from "./App.tsx";
 import { ChangesProvider } from "./changes.tsx";
 import { ClientProvider } from "./client.tsx";
 import { LAST_TEAM_KEY, switchPath, teamPath } from "./team.tsx";
-import { chatWithRuns, inProgressWatch, run, runnerState, settingsVersion, watch } from "./test/fixtures.ts";
+import { chatWithRuns, inProgressWatch, question, run, runnerState, settingsVersion, watch } from "./test/fixtures.ts";
 import { changes, fakeClient, setupUser } from "./test/render.tsx";
 
 type Overrides = Parameters<typeof fakeClient>[0];
@@ -51,7 +51,10 @@ function renderAt(path: string, over: Overrides = twoTeams()) {
 }
 
 const side = () => within(screen.getByRole("complementary"));
-const switcher = () => side().getByRole("combobox", { name: "Team of the pages" });
+const switcher = () => side().getByRole("list", { name: "Team of the pages" });
+// The text of the link of the team of the pages in the switcher.
+const current = () => within(switcher()).getByRole("link", { current: true }).textContent;
+const teamLink = (team: string) => within(switcher()).getByRole("link", { name: new RegExp(`^${team},`) });
 const expectAt = (at: { path: string }, path: string) => waitFor(() => expect(at.path).toBe(path));
 
 describe("teamPath", () => {
@@ -199,8 +202,8 @@ describe("the page of an item under another team", () => {
     const { at } = renderAt("/xy/watches/w1", twoTeams({ getWatch: async () => watchOf("XY") }));
     expect(await screen.findByRole("heading", { level: 1, name: /XY-3/ })).toBeInTheDocument();
     expect(at.path).toBe("/xy/watches/w1");
-    expect(switcher()).toHaveValue("XY");
-    await waitFor(() => expect(within(switcher()).getAllByRole("option")).toHaveLength(3));
+    expect(current()).toBe("XY");
+    await waitFor(() => expect(within(switcher()).getAllByRole("link")).toHaveLength(3));
     expect(localStorage.getItem(LAST_TEAM_KEY)).toBe("NS");
   });
 });
@@ -270,7 +273,7 @@ describe("a failed load of GET /runners", () => {
     renderAt("/ns/inbox/questions", { runners: () => runners() });
     expect(await within(screen.getByRole("main")).findByRole("alert")).toHaveTextContent("Could not load the teams: the api is down");
     expect(screen.queryByRole("heading", { name: "Page not found" })).not.toBeInTheDocument();
-    expect(switcher()).toHaveValue("NS");
+    expect(current()).toBe("NS");
     runners = async () => [runnerState("NS"), runnerState("WT")];
     await act(async () => changes.ready());
     expect(await screen.findByRole("heading", { level: 1, name: "Questions" })).toBeInTheDocument();
@@ -290,7 +293,7 @@ describe("a failed load of GET /runners", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Page not found" })).toBeInTheDocument();
     await waitFor(() => expect(failed).toBe(true));
     await act(async () => {});
-    expect(switcher()).toHaveValue("NS");
+    expect(current()).toBe("NS");
     expect(side().getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/ns");
   });
 
@@ -308,7 +311,7 @@ describe("a failed load of GET /runners", () => {
     await waitFor(() => expect(failed).toBe(true));
     await act(async () => {});
     expect(at.path).toBe("/watches/w1");
-    expect(switcher()).toHaveValue("NS");
+    expect(current()).toBe("NS");
     expect(side().getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/ns");
   });
 });
@@ -328,7 +331,7 @@ describe("a link to an item", () => {
     await user.click(link);
     await expectAt(at, "/ns/watches/w2");
     expect(await screen.findByRole("heading", { level: 1, name: /NS-3/ })).toBeInTheDocument();
-    expect(switcher()).toHaveValue("NS");
+    expect(current()).toBe("NS");
     expect(side().getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/ns");
     expect(localStorage.getItem(LAST_TEAM_KEY)).toBe("NS");
   });
@@ -337,17 +340,17 @@ describe("a link to an item", () => {
 describe("the switcher", () => {
   it("lists the teams of GET /runners and has the team of the page", async () => {
     renderAt("/ns/ops");
-    await waitFor(() => expect(within(switcher()).getAllByRole("option").map((o) => o.textContent)).toEqual(["NS", "WT"]));
-    expect(switcher()).toHaveValue("NS");
+    await waitFor(() => expect(within(switcher()).getAllByRole("link").map((o) => o.textContent)).toEqual(["NS", "WT"]));
+    expect(current()).toBe("NS");
   });
 
   it("on a list page, goes to the same path under the picked team", async ({ signal }) => {
     const user = setupUser(signal);
     const { at } = renderAt("/wt/inbox/questions");
-    await waitFor(() => expect(within(switcher()).getAllByRole("option")).toHaveLength(2));
-    await user.selectOptions(switcher(), "NS");
+    await waitFor(() => expect(within(switcher()).getAllByRole("link")).toHaveLength(2));
+    await user.click(teamLink("NS"));
     await expectAt(at, "/ns/inbox/questions");
-    expect(switcher()).toHaveValue("NS");
+    expect(current()).toBe("NS");
     expect(side().getByRole("link", { name: /^Questions/ })).toHaveAttribute("href", "/ns/inbox/questions");
   });
 
@@ -355,8 +358,8 @@ describe("the switcher", () => {
     const user = setupUser(signal);
     const { at } = renderAt("/wt/watches/w1", twoTeams({ getWatch: async () => watchOf("WT") }));
     await screen.findByRole("heading", { level: 1, name: /WT-3/ });
-    await waitFor(() => expect(within(switcher()).getAllByRole("option")).toHaveLength(2));
-    await user.selectOptions(switcher(), "NS");
+    await waitFor(() => expect(within(switcher()).getAllByRole("link")).toHaveLength(2));
+    await user.click(teamLink("NS"));
     await expectAt(at, "/ns");
   });
 
@@ -365,11 +368,116 @@ describe("the switcher", () => {
     const { at } = renderAt("/wt/ops");
     await user.click(screen.getByRole("button", { name: "Menu" }));
     const popup = within(document.getElementById("nav-popup")!);
-    const select = popup.getByRole("combobox", { name: "Team of the pages" });
-    await waitFor(() => expect(within(select).getAllByRole("option")).toHaveLength(2));
-    await user.selectOptions(select, "NS");
+    const list = popup.getByRole("list", { name: "Team of the pages" });
+    await waitFor(() => expect(within(list).getAllByRole("link")).toHaveLength(2));
+    await user.click(within(list).getByRole("link", { name: /^NS,/ }));
     await expectAt(at, "/ns/ops");
     expect(screen.getByRole("button", { name: "Menu" })).toHaveAttribute("aria-expanded", "false");
+  });
+});
+
+// The signals of the switcher that cross teams (WT-1001): the questions that wait of each other team, and the dot of the
+// runner of each team.
+describe("the signals of the switcher", () => {
+  const CONTRACT = "7";
+  const report = (over: Partial<RunnerReport> = {}): RunnerReport => ({
+    claimStop: null, usageLimit: null, repo: null, contract: CONTRACT, slots: null, host: null, code: null, openPrs: null,
+    reportedAt: new Date().toISOString(),
+    ...over,
+  });
+  const held = { runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: new Date(Date.now() + 60_000).toISOString() };
+  const online = (team: string, over: Partial<RunnerReport> = {}) => runnerState(team, { report: report(over), lease: held });
+  const withSignals = (over: Overrides = {}): Overrides =>
+    twoTeams({
+      runners: async () => [online("NS"), online("WT")],
+      health: async () => ({ ok: true, contract: CONTRACT }),
+      ...over,
+    });
+  // The name of the link of a team: the team, the questions that wait and the runner.
+  const nameOf = async (team: string) => (await waitFor(() => teamLink(team))).getAttribute("aria-label");
+  const dotOf = (team: string) => teamLink(team).querySelector(".runner-dot");
+
+  it("shows the count of the questions that wait of another team, from one load with no team", async () => {
+    const open = async () => [
+      question({ id: "q1", team: "NS", issue: "NS-1" }),
+      question({ id: "q2", team: "NS", issue: "NS-2" }),
+      question({ id: "q3", team: "WT", issue: "WT-3" }),
+    ];
+    const { client } = renderAt("/wt/inbox/questions", withSignals({ open }));
+    await waitFor(() => expect(teamLink("NS")).toHaveTextContent("NS2"));
+    expect(await nameOf("NS")).toBe("NS, 2 questions wait, runner online");
+    expect(within(teamLink("NS")).getByText("2")).toHaveClass("count");
+    expect(client.questions.list).toHaveBeenCalledWith({ waits: true });
+    expect(client.questions.list).not.toHaveBeenCalledWith(expect.objectContaining({ team: expect.anything() }));
+  });
+
+  it("says 1 question waits for one question", async () => {
+    renderAt("/wt", withSignals({ open: async () => [question({ team: "NS", issue: "NS-1" })] }));
+    await waitFor(() => expect(teamLink("NS")).toHaveTextContent("NS1"));
+    expect(await nameOf("NS")).toBe("NS, 1 question waits, runner online");
+  });
+
+  it("shows the dot only for the team of the pages, also with questions that wait", async () => {
+    renderAt("/wt", withSignals({ open: async () => [question({ team: "WT" }), question({ id: "q2", team: "NS", issue: "NS-1" })] }));
+    await waitFor(() => expect(teamLink("NS")).toHaveTextContent("NS1"));
+    const wt = teamLink("WT");
+    expect(wt).toHaveAttribute("aria-current", "true");
+    expect(wt.textContent).toBe("WT");
+    expect(wt.querySelector(".count")).toBeNull();
+    expect(dotOf("WT")).toHaveClass("runner-dot-online");
+    expect(await nameOf("WT")).toBe("WT, runner online");
+  });
+
+  it("shows the dot only for another team with no question that waits", async () => {
+    renderAt("/wt", withSignals({ open: async () => [question({ team: "WT" })] }));
+    await waitFor(() => expect(dotOf("NS")).toHaveClass("runner-dot-online"));
+    expect(teamLink("NS").textContent).toBe("NS");
+    expect(teamLink("NS").querySelector(".count")).toBeNull();
+    expect(await nameOf("NS")).toBe("NS, runner online");
+  });
+
+  it("shows online for a runner that holds the lease with no stop", async () => {
+    renderAt("/wt", withSignals());
+    await waitFor(() => expect(dotOf("NS")).toHaveClass("runner-dot-online"));
+    expect(dotOf("NS")).toHaveAttribute("aria-hidden", "true");
+  });
+
+  it.each([
+    ["a released lease", runnerState("NS", { report: report(), lease: null })],
+    ["an expired lease", runnerState("NS", { report: report(), lease: { ...held, expiresAt: new Date(Date.now() - 1000).toISOString() } })],
+    ["no report", runnerState("NS", { lease: held })],
+  ])("shows stopped for a runner with %s", async (_, ns) => {
+    renderAt("/wt", withSignals({ runners: async () => [ns, online("WT")] }));
+    await waitFor(() => expect(dotOf("NS")).toHaveClass("runner-dot-stopped"));
+    expect(await nameOf("NS")).toBe("NS, runner stopped");
+    expect(dotOf("WT")).toHaveClass("runner-dot-online");
+  });
+
+  it("shows stopped for the team of the page with no runner report", async () => {
+    renderAt("/xy/settings", withSignals());
+    await waitFor(() => expect(dotOf("XY")).toHaveClass("runner-dot-stopped"));
+    expect(await nameOf("XY")).toBe("XY, runner stopped");
+  });
+
+  it.each([
+    ["CONTRACT_STOP", { claimStop: { reason: `${CONTRACT_STOP_LEAD} Restart the runner: make runner, or the runner action of the Ops page`, since: new Date().toISOString(), retryAt: new Date().toISOString() } }],
+    ["an older contract", { contract: "6" }],
+  ])("shows a contract stop for a runner with %s", async (_, over) => {
+    renderAt("/wt", withSignals({ runners: async () => [online("NS", over), online("WT")] }));
+    await waitFor(() => expect(dotOf("NS")).toHaveClass("runner-dot-contract"));
+    expect(await nameOf("NS")).toBe("NS, runner stopped at a contract change");
+  });
+
+  it("shows online for a runner with a claim stop of another reason: its runner row tells the stop", async () => {
+    const claimStop = { reason: "A disk is below the limit", since: new Date().toISOString(), retryAt: new Date().toISOString() };
+    renderAt("/wt", withSignals({ runners: async () => [online("NS", { claimStop }), online("WT")] }));
+    await waitFor(() => expect(dotOf("NS")).toHaveClass("runner-dot-online"));
+  });
+
+  it("says that the state of the runner is unknown when the runners do not load", async () => {
+    renderAt("/wt", withSignals({ runners: async () => { throw new Error("down"); } }));
+    await waitFor(() => expect(dotOf("WT")).toHaveClass("runner-dot-unknown"));
+    expect(await nameOf("WT")).toBe("WT, runner state unknown");
   });
 });
 

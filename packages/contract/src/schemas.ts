@@ -1868,6 +1868,13 @@ export const Stacks = z.object({
 // fail it, or the claim response body could not be read, or the contract of the runner is not the
 // contract of the api (GET /health). A claim of an unreadable run sets one more run running until the
 // stale check interrupts it (WT-217), so the runner waits before it claims again. Queued runs wait until then.
+// The first sentence of the reason of a contract stop of a runner (CONTRACT_STOP and PROJECT_CONTRACT_STOP of the
+// runner). The web app tells a contract stop from the other claim stops by it.
+export const CONTRACT_STOP_LEAD = "The contract of this runner is not the contract of the api.";
+
+export const isContractStop = (stop: { reason: string } | null | undefined): boolean =>
+  !!stop && stop.reason.startsWith(CONTRACT_STOP_LEAD);
+
 export const ClaimStop = z.object({
   // The error of the claim that stopped it.
   reason: z.string().min(1),

@@ -1,4 +1,4 @@
-import { act, render, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, waitFor, within } from "@testing-library/react";
 import type { CheckoutReport, DiskReport, RunnerState } from "@watchtower/contract";
 import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -13,8 +13,8 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-// Teams and their runners (ADR 0033): one row for each team on the Dashboard and the Ops page, the team pickers,
-// and the team and the repo of a sighting and of a watch.
+// Teams and their runners (ADR 0033): the row of the team of the pages on the Dashboard and the Ops page, the team
+// pickers, and the team and the repo of a sighting and of a watch.
 
 const GIB = 1024 ** 3;
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
@@ -77,20 +77,24 @@ const twoTeams = (over: Overrides = {}): Overrides => ({
 });
 
 const rowsOf = async (v: View) => within(await v.findByRole("list", { name: "Runners" })).findAllByRole("article");
-const row = async (v: View, team: string) => {
-  const list = await v.findByRole("list", { name: "Runners" });
-  return within(list).findByRole("article", { name: team });
+// The row of a team. A page shows only the row of the team of the pages, so a test of two teams renders the page of
+// each team (pagesOf) and looks for the row in the document.
+const row = async (v: View, team: string) => v.findByRole("article", { name: team });
+const pagesOf = (client: ReturnType<typeof fakeClient>, path: string): View => {
+  view(client, `/wt${path}`);
+  view(client, `/ns${path}`);
+  return within(document.body);
 };
 // The head line of a row: the team, the repo, the host, the code, Online or Offline, the lease and the version.
 const head = (r: HTMLElement) => r.querySelector(".runner-head")!;
 // The items of a card-meta line. The flex gap spaces them, so their text has no space between them.
 const parts = (line: Element | null) => [...line!.children].map((c) => c.textContent);
 
-describe.each(["/ops"])("the runner rows on %s", (path) => {
-  it("shows one row for each team, in the order of GET /runners, with the team, the repo, the lease, the version, the checkout and the disks", async () => {
+describe.each(["/ops", ""])("the runner rows on %s", (path) => {
+  it("shows only the row of the team of the pages, with the team, the repo, the lease, the version, the checkout and the disks", async () => {
     const client = fakeClient(twoTeams());
-    const v = view(client, path);
-    await waitFor(async () => expect((await rowsOf(v)).map((r) => head(r).firstChild!.textContent)).toEqual(["NS", "WT"]));
+    const v = view(client, `/wt${path}`);
+    await waitFor(async () => expect((await rowsOf(v)).map((r) => head(r).firstChild!.textContent)).toEqual(["WT"]));
     const wt = await row(v, "WT");
     await waitFor(() =>
       expect(parts(head(wt))).toEqual([
@@ -105,14 +109,19 @@ describe.each(["/ops"])("the runner rows on %s", (path) => {
     );
     expect(await within(wt).findByText(/Checkout at/)).toHaveTextContent("Checkout at abc1234, current with origin/main.");
     expect(await within(wt).findByText(/No disk is below the limit/)).toBeInTheDocument();
-    expect(client.checkout.get).toHaveBeenCalledWith({ team: "NS" });
     expect(client.checkout.get).toHaveBeenCalledWith({ team: "WT" });
-    expect(client.disk.get).toHaveBeenCalledWith({ team: "NS" });
+    expect(client.checkout.get).not.toHaveBeenCalledWith({ team: "NS" });
     expect(client.disk.get).toHaveBeenCalledWith({ team: "WT" });
+    expect(client.disk.get).not.toHaveBeenCalledWith({ team: "NS" });
+
+    const ns = view(client, `/ns${path}`);
+    await waitFor(async () => expect((await rowsOf(ns)).map((r) => head(r).firstChild!.textContent)).toEqual(["NS"]));
+    expect(client.checkout.get).toHaveBeenCalledWith({ team: "NS" });
+    expect(client.disk.get).toHaveBeenCalledWith({ team: "NS" });
   });
 
   it("says that no runner holds the lease when the lease is null, and when it expired, with the end of the last lease", async () => {
-    const v = view(
+    const v = pagesOf(
       fakeClient(twoTeams({ runners: async () => [runner("NS", { lease: null }), runner("WT", { lease: { runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: ago(3 * 60_000) } })] })),
       path,
     );
@@ -128,7 +137,7 @@ describe.each(["/ops"])("the runner rows on %s", (path) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let fail = false;
     const lease = { runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: ago(-1000) };
-    const v = view(fakeClient(twoTeams({ runners: async () => (fail ? down() : [runner("NS"), runner("WT", { lease })]) })), path);
+    const v = pagesOf(fakeClient(twoTeams({ runners: async () => (fail ? down() : [runner("NS"), runner("WT", { lease })]) })), path);
     await waitFor(async () => expect(head(await row(v, "WT"))).toHaveTextContent("Runner pid 40 holds the lease."));
     fail = true;
     await reload(2 * 60_000);
@@ -141,7 +150,7 @@ describe.each(["/ops"])("the runner rows on %s", (path) => {
   it("says the change of the lease and of the version in a status", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let list = [runner("NS"), runner("WT")];
-    const v = view(fakeClient(twoTeams({ runners: async () => list })), path);
+    const v = pagesOf(fakeClient(twoTeams({ runners: async () => list })), path);
     const statuses = async () => within(head(await row(v, "WT")) as HTMLElement).getAllByRole("status").map((s) => s.textContent);
     await waitFor(async () => expect(await statuses()).toEqual(["Runner pid 40 holds the lease.", "Version current."]));
     list = [runner("NS"), runner("WT", { contract: "6", lease: { runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: ago(60_000) } })];
@@ -157,7 +166,7 @@ describe.each(["/ops"])("the runner rows on %s", (path) => {
   it("shows the claim stop and the usage limit of a team in the row of that team only", async () => {
     const stop = { reason: "the contract of the runner is not the contract of the api", since: ago(5 * 60_000), retryAt: ago(-60_000) };
     const usageLimit = { since: ago(60_000), resetsAt: ago(-60 * 60_000), limit: "five_hour" };
-    const v = view(fakeClient(twoTeams({ runners: async () => [runner("NS", { claimStop: stop, usageLimit }), runner("WT")] })), path);
+    const v = pagesOf(fakeClient(twoTeams({ runners: async () => [runner("NS", { claimStop: stop, usageLimit }), runner("WT")] })), path);
     const ns = await row(v, "NS");
     expect(await within(ns).findByText(/stopped claiming runs/)).toHaveTextContent(
       `The runner stopped claiming runs: ${stop.reason}. Queued runs wait.`,
@@ -168,7 +177,7 @@ describe.each(["/ops"])("the runner rows on %s", (path) => {
   });
 
   it("says No report from the runner, with the time, for a checkout or disk report 5 minutes old, and for none", async () => {
-    const v = view(
+    const v = pagesOf(
       fakeClient(
         twoTeams({
           disk: async ({ team }) => ({ report: team === "NS" ? null : diskReport({ reportedAt: ago(5 * 60_000) }) }),
@@ -187,7 +196,7 @@ describe.each(["/ops"])("the runner rows on %s", (path) => {
   it("does not blame the runner of a team when the load of its checkout fails", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let fail = false;
-    const v = view(
+    const v = pagesOf(
       fakeClient(twoTeams({ checkout: async ({ team }) => (fail && team === "NS" ? down() : { report: checkoutReport() }) })),
       path,
     );
@@ -201,7 +210,7 @@ describe.each(["/ops"])("the runner rows on %s", (path) => {
   });
 
   it("says that a runner with another contract claims no run until Restart the runner, with a link to the commands of its team", async () => {
-    const v = view(fakeClient(twoTeams({ runners: async () => [runner("NS", { contract: "6" }), runner("WT")] })), path);
+    const v = pagesOf(fakeClient(twoTeams({ runners: async () => [runner("NS", { contract: "6" }), runner("WT")] })), path);
     const ns = await row(v, "NS");
     await waitFor(() =>
       expect(head(ns)).toHaveTextContent("The runner has an older contract and claims no run until Restart the runner."),
@@ -212,60 +221,50 @@ describe.each(["/ops"])("the runner rows on %s", (path) => {
   });
 
   it("says that the version is unknown when the runner sends no contract, and when the api sends none", async () => {
-    const v = view(fakeClient(twoTeams({ runners: async () => [runner("NS", { contract: null }), runner("WT")] })), path);
+    const v = pagesOf(fakeClient(twoTeams({ runners: async () => [runner("NS", { contract: null }), runner("WT")] })), path);
     await waitFor(async () => expect(head(await row(v, "NS"))).toHaveTextContent("Version unknown."));
     expect(head(await row(v, "WT"))).toHaveTextContent("Version current.");
+    cleanup();
 
-    const w = view(fakeClient(twoTeams({ health: async () => ({ ok: true }) })), path);
+    const w = pagesOf(fakeClient(twoTeams({ health: async () => ({ ok: true }) })), path);
     await waitFor(async () => expect(head(await row(w, "WT"))).toHaveTextContent("Version unknown."));
     expect(head(await row(w, "NS"))).toHaveTextContent("Version unknown.");
   });
 
   it("says that no run of a team starts when a disk of that team is below the limit", async () => {
     const low = diskReport({ held: true, disks: [{ path: "/", free: GIB, size: 100 * GIB, error: null }] });
-    const v = view(fakeClient(twoTeams({ disk: async ({ team }) => ({ report: team === "NS" ? low : diskReport() }) })), path);
+    const v = pagesOf(fakeClient(twoTeams({ disk: async ({ team }) => ({ report: team === "NS" ? low : diskReport() }) })), path);
     expect(await within(await row(v, "NS")).findByText(/No run starts/)).toHaveTextContent("No run starts: / has less than 5.0 GiB free.");
     expect(await within(await row(v, "WT")).findByText(/No disk is below the limit/)).toBeInTheDocument();
   });
 
-  it("shows only the WT row with no runner report, and adds WT first when GET /runners does not have it", async () => {
-    const v = view(fakeClient({ checkout: async () => ({ report: checkoutReport() }) }), path);
+  it("shows the row of a team with no runner report", async () => {
+    const v = view(fakeClient({ checkout: async () => ({ report: checkoutReport() }) }), `/wt${path}`);
     const rows = await rowsOf(v);
     expect(rows).toHaveLength(1);
     await waitFor(() => expect(parts(head(rows[0]!))).toEqual(["WT", "no runner", "Offline, no heartbeat yet", "No runner holds the lease.", "Version unknown."]));
     expect(await within(rows[0]!).findByText(/Checkout at/)).toBeInTheDocument();
-
-    const w = view(fakeClient(twoTeams({ runners: async () => [runner("NS")] })), path);
-    await waitFor(async () => expect((await rowsOf(w)).map((r) => head(r).firstChild!.textContent)).toEqual(["WT", "NS"]));
   });
 
-  it("alerts once in the WT row when the runners do not load", async () => {
-    const v = view(fakeClient(twoTeams({ runners: down })), path);
+  it("alerts once in the row when the runners do not load, and says nothing of the other teams", async () => {
+    const v = view(fakeClient(twoTeams({ runners: down })), `/wt${path}`);
     const wt = await row(v, "WT");
     expect(await within(wt).findByRole("alert")).toHaveTextContent("Could not load the state of the claim of the runner.");
     expect(await rowsOf(v)).toHaveLength(1);
-  });
-
-  it("says after the list that only the runner of WT shows when the teams do not load", async () => {
-    const v = view(fakeClient(twoTeams({ runners: down })), path);
-    expect(await v.findByText(/^Could not load the teams/)).toHaveTextContent("Could not load the teams: only the runner of WT shows.");
-    expect(v.getByText(/^Could not load the teams/)).toHaveAttribute("role", "status");
-    const list = v.getByRole("list", { name: "Runners" });
-    expect(within(list).getAllByRole("listitem")).toHaveLength(1);
-    expect(list.nextElementSibling).toBe(v.getByText(/^Could not load the teams/));
+    expect(v.queryByText(/^Could not load the teams/)).toBeNull();
   });
 });
 
 // The head of the runner row of WT-553: Online or Offline with the last heartbeat, the host and the code, and the running
 // runs of an online runner.
-describe.each(["/ops"])("the heartbeat, the host, the code and the runs of a runner row on %s", (path) => {
+describe.each(["/ops", ""])("the heartbeat, the host, the code and the runs of a runner row on %s", (path) => {
   const commit = "0123456789abcdef0123456789abcdef01234567";
   const digest = "fedcba9876543210".repeat(4);
   const over = { runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: ago(3 * 60_000) };
 
   it("says Online with the last heartbeat while the lease holds", async () => {
     const heartbeatAt = ago(2 * 60_000);
-    const v = view(fakeClient(twoTeams({ runners: async () => [runner("NS"), runner("WT", { heartbeatAt })] })), path);
+    const v = pagesOf(fakeClient(twoTeams({ runners: async () => [runner("NS"), runner("WT", { heartbeatAt })] })), path);
     const wt = head(await row(v, "WT"));
     await waitFor(() => expect(wt).toHaveTextContent("Online, last heartbeat 2 minutes ago"));
     expect(within(wt as HTMLElement).getByText("2 minutes ago")).toHaveAttribute("dateTime", heartbeatAt);
@@ -278,7 +277,7 @@ describe.each(["/ops"])("the heartbeat, the host, the code and the runs of a run
     ["a lease that is over", over],
   ])("says Offline with the last heartbeat for %s, and last heartbeat unknown for a report with no heartbeat", async (_, lease) => {
     const heartbeatAt = ago(3 * 60_000 + 50_000);
-    const v = view(fakeClient(twoTeams({ runners: async () => [runner("NS", { lease }), runner("WT", { lease, heartbeatAt })] })), path);
+    const v = pagesOf(fakeClient(twoTeams({ runners: async () => [runner("NS", { lease }), runner("WT", { lease, heartbeatAt })] })), path);
     await waitFor(async () => expect(head(await row(v, "WT"))).toHaveTextContent("Offline, last heartbeat 4 minutes ago"));
     expect(head(await row(v, "NS"))).toHaveTextContent("Offline, last heartbeat unknown");
     expect(head(await row(v, "NS"))).not.toHaveTextContent("no heartbeat yet");
@@ -288,7 +287,7 @@ describe.each(["/ops"])("the heartbeat, the host, the code and the runs of a run
   it("says neither Online nor Offline after a failed refresh of the runners", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let fail = false;
-    const v = view(fakeClient(twoTeams({ runners: async () => (fail ? down() : [runner("NS"), runner("WT", { heartbeatAt: ago(1000) })]) })), path);
+    const v = pagesOf(fakeClient(twoTeams({ runners: async () => (fail ? down() : [runner("NS"), runner("WT", { heartbeatAt: ago(1000) })]) })), path);
     await waitFor(async () => expect(head(await row(v, "WT"))).toHaveTextContent("Online"));
     fail = true;
     await reload(2 * 60_000);
@@ -298,14 +297,14 @@ describe.each(["/ops"])("the heartbeat, the host, the code and the runs of a run
   });
 
   it("shows the host, and host unknown when the report has none", async () => {
-    const v = view(fakeClient(twoTeams({ runners: async () => [runner("NS"), runner("WT", { host: "greg-devbox" })] })), path);
+    const v = pagesOf(fakeClient(twoTeams({ runners: async () => [runner("NS"), runner("WT", { host: "greg-devbox" })] })), path);
     await waitFor(async () => expect(parts(head(await row(v, "WT")))).toContain("greg-devbox"));
     expect(parts(head(await row(v, "NS")))).toContain("host unknown");
   });
 
   it("shows the short commit with a copy button that copies the full commit", async () => {
     const writeText = mockClipboard();
-    const v = view(fakeClient(twoTeams({ runners: async () => [runner("NS"), runner("WT", { code: { commit, digest } })] })), path);
+    const v = pagesOf(fakeClient(twoTeams({ runners: async () => [runner("NS"), runner("WT", { code: { commit, digest } })] })), path);
     const wt = head(await row(v, "WT")) as HTMLElement;
     await waitFor(() => expect(within(wt).getByText("0123456")).toHaveAttribute("title", commit));
     expect(wt).not.toHaveTextContent("package");
@@ -314,7 +313,7 @@ describe.each(["/ops"])("the heartbeat, the host, the code and the runs of a run
   });
 
   it("shows package and the first 12 characters of the digest when the code has no commit", async () => {
-    const v = view(fakeClient(twoTeams({ runners: async () => [runner("NS", { code: { commit: null, digest } }), runner("WT")] })), path);
+    const v = pagesOf(fakeClient(twoTeams({ runners: async () => [runner("NS", { code: { commit: null, digest } }), runner("WT")] })), path);
     await waitFor(async () => expect(parts(head(await row(v, "NS")))).toContain("package fedcba987654"));
     expect(within(head(await row(v, "NS")) as HTMLElement).queryByRole("button")).toBeNull();
   });
@@ -323,7 +322,7 @@ describe.each(["/ops"])("the heartbeat, the host, the code and the runs of a run
     ["no code", null],
     ["a code with both null", { commit: null, digest: null }],
   ])("says code unknown for %s", async (_, code) => {
-    const v = view(fakeClient(twoTeams({ runners: async () => [runner("NS", { code }), runner("WT")] })), path);
+    const v = pagesOf(fakeClient(twoTeams({ runners: async () => [runner("NS", { code }), runner("WT")] })), path);
     await waitFor(async () => expect(parts(head(await row(v, "NS")))).toContain("code unknown"));
   });
 
@@ -336,7 +335,7 @@ describe.each(["/ops"])("the heartbeat, the host, the code and the runs of a run
         run({ id: "r3", watchId: "w3", issue: null, kind: "ops", status: "running" }),
       ];
     });
-    const v = view(fakeClient(twoTeams({ runners: async () => [runner("NS"), runner("WT", { heartbeatAt: ago(1000) })], runs })), path);
+    const v = pagesOf(fakeClient(twoTeams({ runners: async () => [runner("NS"), runner("WT", { heartbeatAt: ago(1000) })], runs })), path);
     const list = await within(await row(v, "WT")).findByRole("list", { name: "Running runs of WT" });
     expect([...list.children].map((li) => li.textContent)).toEqual(["WT-553 dev", "Chat"]);
     expect(within(list).getByRole("link", { name: "WT-553" })).toHaveAttribute("href", "/wt/watches/w1");
@@ -348,7 +347,7 @@ describe.each(["/ops"])("the heartbeat, the host, the code and the runs of a run
 
   it("shows no run list for an offline team", async () => {
     const runs = vi.fn(async () => [run({ status: "running", kind: "dev", issue: "NS-1" })]);
-    const v = view(fakeClient(twoTeams({ runners: async () => [runner("NS", { lease: null }), runner("WT")], runs })), path);
+    const v = pagesOf(fakeClient(twoTeams({ runners: async () => [runner("NS", { lease: null }), runner("WT")], runs })), path);
     await within(await row(v, "WT")).findByRole("list", { name: "Running runs of WT" });
     const ns = await row(v, "NS");
     expect(within(ns).queryByRole("list", { name: "Running runs of NS" })).toBeNull();
@@ -357,7 +356,7 @@ describe.each(["/ops"])("the heartbeat, the host, the code and the runs of a run
   });
 
   it("alerts when the running runs do not load", async () => {
-    const v = view(fakeClient(twoTeams({ runs: down })), path);
+    const v = pagesOf(fakeClient(twoTeams({ runs: down })), path);
     const wt = await row(v, "WT");
     await waitFor(() => expect(within(wt).getAllByRole("alert").map((a) => a.textContent)).toContain("Could not load the running runs."));
     expect(within(wt).queryByRole("list", { name: "Running runs of WT" })).toBeNull();
@@ -369,7 +368,7 @@ describe.each(["/ops"])("the heartbeat, the host, the code and the runs of a run
   ])("does not show the old list as current after a failed refresh of the running runs, with %s", async (_, list) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let fail = false;
-    const v = view(fakeClient(twoTeams({ runs: async () => (fail ? down() : list) })), path);
+    const v = pagesOf(fakeClient(twoTeams({ runs: async () => (fail ? down() : list) })), path);
     const wt = await row(v, "WT");
     await waitFor(() => expect(within(wt).queryByText("No run running.") ?? within(wt).queryByRole("list", { name: "Running runs of WT" })).not.toBeNull());
     fail = true;
@@ -381,7 +380,7 @@ describe.each(["/ops"])("the heartbeat, the host, the code and the runs of a run
 
   it("says Watch, not Chat, for a running run of a watch with no issue", async () => {
     const runs = async () => [run({ id: "r9", watchId: "w9", issue: null, kind: "check", status: "running" })];
-    const v = view(fakeClient(twoTeams({ runs })), path);
+    const v = pagesOf(fakeClient(twoTeams({ runs })), path);
     const list = await within(await row(v, "WT")).findByRole("list", { name: "Running runs of WT" });
     const link = within(list).getByRole("link");
     expect(link).not.toHaveTextContent("Chat");
@@ -394,7 +393,7 @@ describe.each(["/ops"])("the heartbeat, the host, the code and the runs of a run
       run({ id: "r1", watchId: null, chatId: "c1", issue: null, kind: "chat", status: "running" }),
       run({ id: "r2", watchId: null, chatId: "c2", issue: null, kind: "chat", status: "running" }),
     ];
-    const v = view(fakeClient(twoTeams({ runs })), path);
+    const v = pagesOf(fakeClient(twoTeams({ runs })), path);
     const list = await within(await row(v, "WT")).findByRole("list", { name: "Running runs of WT" });
     const links = within(list).getAllByRole("link");
     expect(links.map((l) => l.textContent)).toEqual(["Chat", "Chat"]);
@@ -404,7 +403,7 @@ describe.each(["/ops"])("the heartbeat, the host, the code and the runs of a run
 
   it("says run for a running run with no kind", async () => {
     const runs = async () => [run({ id: "r1", watchId: "w1", issue: "WT-553", kind: null, status: "running" })];
-    const v = view(fakeClient(twoTeams({ runs })), path);
+    const v = pagesOf(fakeClient(twoTeams({ runs })), path);
     const list = await within(await row(v, "WT")).findByRole("list", { name: "Running runs of WT" });
     expect([...list.children].map((li) => li.textContent)).toEqual(["WT-553 run"]);
   });
