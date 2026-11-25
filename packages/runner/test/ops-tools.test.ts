@@ -261,7 +261,6 @@ describe("the drain of op_execute", () => {
     });
   }
 
-  // The context of the old go-on question is now in the result of op_execute (WT-997).
   it("the result gives drainNote: the drain of the team, the cut runs, and for up and release the runs of other teams", async () => {
     expect(RESUME_AFTER_CUT).toBe("A cut run resumes after the restart, unless it reached the limit of interrupts in a row (INTERRUPT_LIMIT): then it fails. A run that the restart cut before its agent started goes back to the queue.");
     const base = `The drain asks the running runs of team WT to stop at a safe point, and waits for them at most 20 minutes before the restart. A run that is still in a turn then is cut. ${RESUME_AFTER_CUT}`;
@@ -345,7 +344,7 @@ describe("the drain of op_execute", () => {
     expect(fake.runner.drain).not.toHaveBeenCalled();
   });
 
-  it("runs make runner, make up and watchtower runner with DRAIN=0, on each answer", async () => {
+  it("runs make runner, make up and watchtower runner with DRAIN=0, with or without an answer", async () => {
     for (const [action, team, line] of [["runner", "WT", "make runner"], ["up", "WT", "make up"], ["release", "WT", "make up"], ["runner", "NS", "watchtower runner"]] as const) {
       for (const answer of [GO_ON, DRAIN]) {
         const { call, exec } = await drainSetup(action, answer, { team });

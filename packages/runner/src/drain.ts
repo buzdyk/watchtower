@@ -245,8 +245,8 @@ export async function drainRunner({
   }
 }
 
-// What happens to a run that the restart cuts in a turn: the last line of the drain, and the drainNote of op_execute. An interrupt that is not a drained stop counts toward INTERRUPT_LIMIT of the api, so a
-// run at the limit fails.
+// What happens to a run that the restart cuts in a turn. An interrupt that is not a drained stop counts toward
+// INTERRUPT_LIMIT of the api, so a run at the limit fails.
 export const RESUME_AFTER_CUT =
   "A cut run resumes after the restart, unless it reached the limit of interrupts in a row (INTERRUPT_LIMIT): then it fails. A run that the restart cut before its agent started goes back to the queue.";
 

@@ -753,7 +753,6 @@ describe("ops prompts", () => {
     }
   });
 
-  // The go-on question of runner, up and release has a third option, drain (WT-818). pull asks no question.
   // runner, up and release drain with no question (WT-997): op_execute drains just before the restart.
   it("runner, up and release: the steps have no ask_question for running runs, and op_execute drains", () => {
     for (const prompt of [opsPrompt("runner"), opsPrompt("up"), opsPrompt("release"), opsPrompt("runner", "NS")]) {
@@ -770,7 +769,6 @@ describe("ops prompts", () => {
     }
     expect(opsPrompt("release")).toContain("When stopped is true, the checkout stays pulled, and the follow-up waits for its button on the Ops page: say so.");
     expect(opsPrompt("pull")).not.toContain("drain");
-    // The drain context moved to drainNote of op_execute.
     for (const prompt of [opsPrompt("runner"), opsPrompt("up"), opsPrompt("release")]) expect(prompt).not.toContain("drainWaits");
   });
 });

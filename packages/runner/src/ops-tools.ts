@@ -430,7 +430,7 @@ export function createOpsTools({
   };
 
   // The text of the op_execute result about the drain: what the drain did, and what the agent says in its summary
-  // (WT-997). It was the context of the go-on question before. Only make up stops the turns of runs of other teams.
+  // (WT-997). Only make up stops the turns of runs of other teams.
   const drainNote = (d: OpsDrainEnd): string => {
     if (d.end === "stopped") {
       return `A person stopped the drain on the Ops page, so the restart and each step after it did not run (stopped true). Call op_finish with status failed and the summary "${STOPPED_SUMMARY}"`;
