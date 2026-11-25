@@ -411,28 +411,51 @@ a {
   margin-left: auto;
 }
 
-/* The runner of the team: the colors of the live sign. Stopped has the warn color of the runner row. */
+/* The runner of the team: the colors of the live sign. Stopped has the warn color of the runner row. Each state also has
+   a shape, thus the color is not the only sign (WCAG 1.4.1). The ring and the dashed ring need 10px to show. */
 .runner-dot {
   flex: none;
-  width: 8px;
-  height: 8px;
+  box-sizing: border-box;
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
 }
 
 .runner-dot-online {
-  background: var(--success-fg);
+  color: var(--success-fg);
 }
 
 .runner-dot-stopped {
-  background: var(--attention-fg);
+  color: var(--attention-fg);
 }
 
 .runner-dot-contract {
-  background: var(--danger-fg);
+  color: var(--danger-fg);
 }
 
 .runner-dot-unknown {
-  background: var(--neutral-emphasis);
+  color: var(--neutral-emphasis);
+}
+
+.runner-dot[data-shape="dot"] {
+  background: currentColor;
+}
+
+.runner-dot[data-shape="ring"] {
+  border: 2px solid currentColor;
+}
+
+/* The square is smaller than the circle: at the same size, it looks larger. */
+.runner-dot[data-shape="square"] {
+  width: 8px;
+  height: 8px;
+  margin: 1px;
+  border-radius: 1px;
+  background: currentColor;
+}
+
+.runner-dot[data-shape="dashed-ring"] {
+  border: 2px dashed currentColor;
 }
 
 .nav-popup .team-switcher {

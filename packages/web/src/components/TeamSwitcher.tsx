@@ -15,6 +15,14 @@ const DOT_WORDS: Record<RunnerDot, string> = {
   unknown: "runner state unknown",
 };
 
+// The shape of each state of the dot, thus the color is not the only sign of the state (WCAG 1.4.1).
+const DOT_SHAPES: Record<RunnerDot, string> = {
+  online: "dot",
+  stopped: "ring",
+  contract: "square",
+  unknown: "dashed-ring",
+};
+
 const waitWords = (count: number) => (count === 1 ? "1 question waits" : `${count} questions wait`);
 
 // The team of the pages, and a change of it: the teams of GET /runners, and the team of the page when the list does
@@ -55,7 +63,7 @@ export function TeamSwitcher({ onNavigate }: { onNavigate?: () => void }) {
                 title={label}
                 onClick={onNavigate}
               >
-                <span className={`runner-dot runner-dot-${dot}`} aria-hidden="true" />
+                <span className={`runner-dot runner-dot-${dot}`} data-shape={DOT_SHAPES[dot]} aria-hidden="true" />
                 {t}
                 {count > 0 && (
                   <span className="count" aria-hidden="true">

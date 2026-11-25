@@ -534,6 +534,23 @@ describe("the signals of the switcher", () => {
     await waitFor(() => expect(dotOf("WT")).toHaveClass("runner-dot-unknown"));
     expect(await nameOf("WT")).toBe("WT, runner state unknown");
   });
+
+  // The color is not the only sign of the state (WCAG 1.4.1): each state has its shape.
+  const SHAPES = { online: "dot", stopped: "ring", contract: "square", unknown: "dashed-ring" };
+  it("gives each of the four states of the dot a different shape", () => {
+    expect(new Set(Object.values(SHAPES)).size).toBe(4);
+  });
+
+  it.each([
+    ["online", withSignals()],
+    ["stopped", withSignals({ runners: async () => [runnerState("NS", { report: report(), lease: null }), online("WT")] })],
+    ["contract", withSignals({ runners: async () => [online("NS", { contract: "6" }), online("WT")] })],
+    ["unknown", withSignals({ runners: async () => [online("NS", { contract: "6" }), online("WT")], health: async () => { throw new Error("down"); } })],
+  ] as const)("shows the shape of the state %s", async (state, over) => {
+    renderAt("/wt", over);
+    await waitFor(() => expect(dotOf("NS")).toHaveClass(`runner-dot-${state}`));
+    expect(dotOf("NS")).toHaveAttribute("data-shape", SHAPES[state]);
+  });
 });
 
 describe("the last team of the browser", () => {
