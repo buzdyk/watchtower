@@ -811,7 +811,8 @@ export const HandoffReview = z.enum(["skim", "light", "full"]);
 export const ShapeReason = z.enum(["jev", "jev-unsure", "no-jev", "review-path", "hold-path", "user", "size", "merge"]);
 // The most paths that a shape records in reviewPaths.
 export const REVIEW_PATHS_MAX = 20;
-// The reasons that end the pick (ADR 0031, rules 1 and 2): both axes have the same one, and no Jev answer.
+// The reasons that end the pick (ADR 0031, rules 1 and 2): both axes have the same one, and no Jev answer. A no-jev
+// proof with the review reason merge or review-path does not end the pick: a read range of merges of the base.
 const pickEnds: ReadonlySet<string> = new Set(["user", "no-jev"]);
 // The threshold that the read gives each axis of a stored shape with a Jev answer and no threshold keys: the fixed
 // threshold of the pick before WT-814.
@@ -825,8 +826,8 @@ export const REVIEW_RANGE_FILES_MAX = 100;
 // The changes after the newest closed review round (ADR 0031). from: the coversSha of the round. to: the head at the
 // pick. commits: the commits from from to to with changes of their own (ownCommits of MergeInput), the newest first.
 // A clean merge of the base has no changes of its own, so it is not in commits. files: the paths that the own changes
-// of the commits change, sorted, at most REVIEW_RANGE_FILES_MAX. Null when the pick did not read them: no Jev token,
-// or a failed read.
+// of the commits change, sorted, at most REVIEW_RANGE_FILES_MAX. Null when the pick did not read them: a failed read,
+// or no Jev token and a range with a commit that is not a merge of the base.
 export const ReviewRange = z
   .object({
     from: Sha,
@@ -857,14 +858,15 @@ const ShapeFields = z
     // The skimMaxLines of the settings of the team at the pick: the limit of the size rule. Null when no Jev answer.
     skimMaxLines: z.number().int().min(0).nullable(),
     // The paths of the branch that matched the fullReviewPaths of the settings of the team at the pick (rule 4),
-    // sorted, at most REVIEW_PATHS_MAX. [] when none matched. Null when no Jev answer.
+    // sorted, at most REVIEW_PATHS_MAX. [] when none matched. Null when no Jev answer, apart from a read range of merges
+    // of the base.
     reviewPaths: z.array(z.string().min(1)).max(REVIEW_PATHS_MAX).nullable(),
     // The maxHandoffRounds of the settings of the team at the pick: the most review rounds after the first review. The
     // first message of the run gives it. Null only in a stored shape from before WT-921.
     maxRounds: z.number().int().min(0).nullable(),
     // The added and removed lines of the files that the pick read: of the files that match no testPaths glob of the
     // settings of the team at the pick, and of the files that match one. A binary file has no lines. Null when no
-    // Jev answer.
+    // Jev answer, apart from a read range of merges of the base.
     codeLines: z.number().int().min(0).nullable(),
     testLines: z.number().int().min(0).nullable(),
     // The range of a handoff run after a merge run (ADR 0031): the review and the pick read only the commits of the
@@ -894,8 +896,8 @@ const ShapeFields = z
     }
     if (shape.reviewReason === "size" && shape.proof !== "output") fail("proof", "the skim review of the size rule has output proof");
     if (shape.proofReason === "no-jev" && (shape.reviewReason === "merge" || shape.reviewReason === "review-path")) {
-      // A range that the pick read, and no Jev answer: rule 2 gives the proof, rule 4 or the merge rule the review. The
-      // shape has the review paths and the line counts of the read of the range, and no Jev keys.
+      // A range of merges of the base that the pick read, and no Jev answer: rule 2 gives the proof, rule 4 or the merge
+      // rule the review. The shape has the review paths and the line counts of the read of the range, and no Jev keys.
       if (shape.proof !== "shots") fail("proof", "no-jev gives the safe value");
       for (const key of jevKeys) {
         if (shape[key] !== null) fail(key, "a shape with no Jev answer has no Jev model, no probabilities, no thresholds and no size limit");
