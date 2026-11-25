@@ -11,6 +11,9 @@ afterEach(() => {
 
 const menuButton = (v: View) => v.getByRole("button", { name: "Menu" });
 const popup = (v: View) => v.queryByRole("navigation", { name: "Menu" });
+// The app name link in the side menu head or in the mobile menu bar.
+const appName = (v: View, place: ".sidebar-head" | ".topbar") =>
+  v.getAllByRole("link", { name: "Watch Tower, Dashboard" }).find((l) => l.closest(place) !== null)!;
 
 // The rules of styles.css with no comments, and the body of the rule of one selector.
 function stylesheet() {
@@ -46,10 +49,14 @@ describe("layout", () => {
     expect(css).toMatch(/\.sidebar\s*\{[^}]*height:\s*100vh;[^}]*overflow-y:\s*auto;/);
     // The nav has no start button, so it has no rules for one.
     expect(css).not.toMatch(/\.nav-add|\.nav-link-row/);
-    // The New chat card of the Chats page is a target of at least 2rem high, more than the 24px minimum of WCAG 2.5.8.
+    // The start card is a target of at least 2rem high, more than the 24px minimum of WCAG 2.5.8.
     const height = rule(".start-card")?.match(/min-height:\s*([\d.]+)rem;/);
     expect(Number(height?.[1])).toBeGreaterThanOrEqual(2);
     expect(rule(".start-card")).toMatch(/border:\s*1px dashed /);
+    // A disabled start card keeps its color on hover and shows that it is disabled.
+    expect(css).toMatch(/\.start-card:hover:not\(:disabled\),/);
+    expect(css).not.toMatch(/\.start-card:hover\s*[,{]/);
+    expect(rule(".start-card:disabled")).toMatch(/cursor:\s*not-allowed;[^}]*opacity:\s*0\.5;/);
     // The icon buttons of the rows are a target of 24px, the minimum of WCAG 2.5.8.
     expect(rule("button.icon-button")).toMatch(/min-width:\s*24px;[^}]*min-height:\s*24px;/);
     // The Close or Open button of a chat page keeps its height when the error line beside it wraps.
@@ -130,7 +137,6 @@ describe("layout", () => {
     expect(v.getAllByText("Watch Tower").length).toBeGreaterThan(0);
     await within(side).findByRole("link", { name: /^Routing/ });
     expect(within(side).getAllByRole("link").map((l) => l.textContent)).toEqual([
-      "Dashboard",
       "Routing 1 open",
       "Questions",
       "Extractions",
@@ -166,7 +172,6 @@ describe("layout", () => {
   });
 
   for (const [path, name] of [
-    ["/", "Dashboard"],
     ["/inbox/routing", "Routing"],
     ["/inbox/questions", "Questions"],
     ["/inbox/extractions", "Extractions"],
@@ -188,10 +193,56 @@ describe("layout", () => {
     });
   }
 
+  describe("the app name", () => {
+    // The name in the side menu head and in the mobile menu bar: the same link in both places.
+    const names = (v: View) => ({ side: appName(v, ".sidebar-head"), bar: appName(v, ".topbar") });
+
+    for (const place of ["side", "bar"] as const) {
+      it(`is a link to the Dashboard of the team in the ${place === "side" ? "side menu" : "mobile menu bar"}, with the name as its text`, () => {
+        const link = names(view(fakeClient()))[place];
+        expect(link).toHaveAttribute("href", "/wt/dashboard");
+        expect(link).toHaveTextContent(/^Watch Tower$/);
+        expect(link).toHaveClass("brand");
+      });
+
+      it(`is the current page on the Dashboard in the ${place === "side" ? "side menu" : "mobile menu bar"}, and no nav link is`, async ({ signal }) => {
+        const v = view(fakeClient(), "/wt/dashboard");
+        expect(names(v)[place]).toHaveAttribute("aria-current", "page");
+        expect(within(v.getByRole("navigation", { name: "Main" })).queryAllByRole("link", { current: "page" })).toEqual([]);
+        await setupUser(signal).click(menuButton(v));
+        expect(within(popup(v)!).queryAllByRole("link", { current: "page" })).toEqual([]);
+        expect(await v.findByRole("heading", { level: 1, name: "Dashboard" })).toBeInTheDocument();
+      });
+
+      it(`is not the current page on another page in the ${place === "side" ? "side menu" : "mobile menu bar"}`, () => {
+        const v = view(fakeClient(), "/wt/ops");
+        expect(names(v)[place]).not.toHaveAttribute("aria-current");
+      });
+
+      it(`goes to the Dashboard of the team on a click in the ${place === "side" ? "side menu" : "mobile menu bar"}`, async ({ signal }) => {
+        const v = view(fakeClient(), "/wt/ops");
+        await setupUser(signal).click(names(v)[place]);
+        expect(await v.findByRole("heading", { level: 1, name: "Dashboard" })).toBeInTheDocument();
+        expect(names(v)[place]).toHaveAttribute("aria-current", "page");
+      });
+    }
+
+    it("keeps the text look of the name, with no underline, also on hover, and the focus ring of all controls", () => {
+      const { css } = stylesheet();
+      const rule = /(^|\})\s*\.brand,\s*\.brand:hover\s*\{([^}]*)\}/m.exec(css)?.[2];
+      expect(rule).toMatch(/(^|[^-])color:\s*inherit/);
+      expect(rule).toMatch(/text-decoration:\s*none/);
+      // No rule of the name takes the outline away.
+      const brand = [...css.matchAll(/([^{}]*\.brand[^{}]*)\{([^}]*)\}/g)].map((m) => m[2]);
+      expect(brand.join("")).not.toMatch(/outline/);
+      expect(/(^|\})\s*:focus-visible\s*\{([^}]*)\}/m.exec(css)?.[2]).toMatch(/outline:\s*2px solid/);
+    });
+  });
+
   it("links from the not-found page to the Dashboard", async () => {
     const v = view(fakeClient(), "/nope");
     expect(await v.findByRole("heading", { level: 1, name: "Page not found" })).toBeInTheDocument();
-    expect(within(v.getByRole("main")).getByRole("link", { name: "Go to Dashboard" })).toHaveAttribute("href", "/wt");
+    expect(within(v.getByRole("main")).getByRole("link", { name: "Go to Dashboard" })).toHaveAttribute("href", "/wt/dashboard");
   });
 
   it("shows the open sighting count on Routing and the count of the questions that wait on Questions", async () => {
@@ -647,6 +698,39 @@ describe("mobile menu", () => {
     expect(v.getByRole("heading", { level: 1, name: "Done" })).toBeInTheDocument();
     await user.click(menuButton(v));
     expect(within(popup(v)!).getByRole("link", { name: "Done" })).toHaveAttribute("aria-current", "page");
+  });
+
+  it("closes and goes to the Dashboard on a click on the name in the menu bar", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(fakeClient(), "/wt/ops");
+    await user.click(menuButton(v));
+    const name = appName(v, ".topbar");
+    await user.click(name);
+    expect(popup(v)).not.toBeInTheDocument();
+    expect(menuButton(v)).toHaveAttribute("aria-expanded", "false");
+    expect(await v.findByRole("heading", { level: 1, name: "Dashboard" })).toBeInTheDocument();
+  });
+
+  it("closes and goes to the Dashboard on Enter on the name in the menu bar", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(fakeClient(), "/wt/ops");
+    await user.click(menuButton(v));
+    const name = appName(v, ".topbar");
+    act(() => name.focus());
+    await user.keyboard("{Enter}");
+    expect(popup(v)).not.toBeInTheDocument();
+    expect(menuButton(v)).toHaveAttribute("aria-expanded", "false");
+    expect(await v.findByRole("heading", { level: 1, name: "Dashboard" })).toBeInTheDocument();
+  });
+
+  it("closes on Enter on the name in the menu bar also on the Dashboard", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(fakeClient(), "/wt/dashboard");
+    await user.click(menuButton(v));
+    const name = appName(v, ".topbar");
+    act(() => name.focus());
+    await user.keyboard("{Enter}");
+    expect(popup(v)).not.toBeInTheDocument();
   });
 
   it("closes on a click outside the popup", async ({ signal }) => {

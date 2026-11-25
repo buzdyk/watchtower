@@ -21,7 +21,7 @@ const card = (v: View, name: string) => within(page(v)).getByRole("article", { n
 const announcement = (v: View) => page(v).querySelector<HTMLElement>(".visually-hidden[role=status]")!;
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 const LABELS = ["Restart the runner", "Pull main", "Docker up"];
-// The rows of runner, pull and up are in the Commands tab. The Release row is in the Releases tab, the default.
+// The rows of runner, pull and up are in the Commands tab. The Release button is in the Releases tab, the default.
 const COMMANDS = "/ops?tab=commands";
 const STACKS = "/ops?tab=stacks";
 const HEALTH = "/ops?tab=health";
@@ -68,8 +68,8 @@ const release = (overrides: Partial<ReleaseListItem>): ReleaseListItem => ({
 });
 
 const releaseList = (v: View) => within(page(v)).findByRole("list", { name: "Releases" });
-const releaseButton = async (v: View) =>
-  within(await within(page(v)).findByRole("article", { name: "Release" })).getByRole("button", { name: "Release" });
+const releasesPanel = (v: View) => within(page(v)).findByRole("tabpanel", { name: "Releases" });
+const releaseButton = async (v: View) => within(await releasesPanel(v)).findByRole("button", { name: "Release" });
 const tab = (v: View, name: string) => within(page(v)).getByRole("tab", { name });
 // A release with nothing to show is one line, named by its status, SHA and date. A full row is named
 // "Release <sha>, <status>".
@@ -228,7 +228,7 @@ describe("ops page", () => {
     });
     const v = view(client, "/ops");
     await releaseButton(v);
-    const button = within(card(v, "Release")).getByRole("button", { name: "Follow-up: Docker up" });
+    const button = within(await releasesPanel(v)).getByRole("button", { name: "Follow-up: Docker up" });
     expect(button).toBeEnabled();
     await user.click(button);
     expect(client.ops.start).toHaveBeenCalledWith({ action: "up", team: "WT" });
@@ -434,25 +434,45 @@ describe("ops page", () => {
     await user.click(await releaseButton(v));
     expect(client.ops.start).toHaveBeenCalledWith({ action: "release", team: "WT" });
     expect(await within(page(v)).findByText("Release started.")).toHaveAttribute("role", "status");
-    // The Release card does not show the last op: the release list shows each release.
-    expect(within(card(v, "Release")).queryByText("queued")).not.toBeInTheDocument();
+    // The tab does not show the last op: the release list shows each release.
+    expect(within(await releasesPanel(v)).queryByText("queued")).not.toBeInTheDocument();
   });
 
-  // The Release card shows no last op: the release list shows each release.
-  it("shows no last op, summary or error of the last release in the Release card", async () => {
+  // The tab shows no last op: the release list shows each release.
+  it("shows no last op, summary or error of the last release in the Releases tab", async () => {
     const last = op({ opsAction: "release", status: "failed", summary: "Released a1b2c3d.\nThe health is bad.", error: "op_health: unhealthy" });
     const v = view(fakeClient({ ops: async () => ops({ last: { runner: null, pull: null, up: null, release: last } }) }), "/ops");
-    const row = within(await releaseButton(v).then((b) => b.closest("article")!));
+    await releaseButton(v);
+    const row = within(await releasesPanel(v));
     expect(row.queryByText("Last op")).not.toBeInTheDocument();
     expect(row.queryByText(/Released a1b2c3d/)).not.toBeInTheDocument();
     expect(row.queryByText("op_health: unhealthy")).not.toBeInTheDocument();
     expect(row.queryByRole("link", { name: "Open the watch" })).not.toBeInTheDocument();
   });
 
-  it('shows no "No op yet." line in the Release card when the release has no op', async () => {
+  it('shows no "No op yet." line in the Releases tab when the release has no op', async () => {
     const v = view(fakeClient({ ops: async () => ops() }), "/ops");
-    const row = (await releaseButton(v)).closest("article")!;
-    expect(within(row).queryByText("No op yet.")).not.toBeInTheDocument();
+    await releaseButton(v);
+    expect(within(await releasesPanel(v)).queryByText("No op yet.")).not.toBeInTheDocument();
+  });
+
+  // The tab name says Releases: the tab has no card or heading that says it again (WT-960).
+  it("shows one Release button in the style of the New chat card, above the list, with no Release heading or card", async () => {
+    const v = view(fakeClient({ ops: async () => ops(), releases: async () => [release({})] }), "/ops");
+    const button = await releaseButton(v);
+    const panel = within(await releasesPanel(v));
+    expect(button).toHaveClass("start-card");
+    expect(button.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+    expect(panel.getAllByRole("button", { name: "Release" })).toHaveLength(1);
+    expect(panel.queryByRole("heading", { name: /^Releases?$/ })).not.toBeInTheDocument();
+    expect(panel.queryByRole("article", { name: "Release" })).not.toBeInTheDocument();
+    const list = await panel.findByRole("list", { name: "Releases" });
+    expect(button.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("disables the Release button while the supervisor is down", async () => {
+    const v = view(fakeClient({ ops: async () => ops({ supervisor: null }) }), "/ops");
+    expect(await releaseButton(v)).toBeDisabled();
   });
 
   it("disables the Release button and the buttons of the Commands tab while a release is running", async () => {
@@ -924,24 +944,24 @@ describe("ops page", () => {
   });
 
   describe("tabs", () => {
-    it("opens the Releases tab by default, with the Release card and the releases, and no other command", async () => {
+    it("opens the Releases tab by default, with the Release button and the releases, and no other command", async () => {
       const v = view(fakeClient({ ops: async () => ops(), releases: async () => [release({})] }), "/ops");
       expect(await releaseButton(v)).toBeEnabled();
       expect(tab(v, "Releases")).toHaveAttribute("aria-selected", "true");
       expect(tab(v, "Commands")).toHaveAttribute("aria-selected", "false");
       const panel = within(page(v)).getByRole("tabpanel", { name: "Releases" });
-      expect(within(panel).getByRole("article", { name: "Release" })).toBeInTheDocument();
+      expect(within(panel).getByRole("button", { name: "Release" })).toBeInTheDocument();
       expect(await within(panel).findByRole("list", { name: "Releases" })).toBeInTheDocument();
       for (const name of LABELS) expect(within(page(v)).queryByRole("button", { name })).not.toBeInTheDocument();
     });
 
-    it("the Commands tab holds the cards of runner, pull and up, and not the Release card or the releases", async () => {
+    it("the Commands tab holds the cards of runner, pull and up, and not the Release button or the releases", async () => {
       const v = view(fakeClient({ ops: async () => ops(), releases: async () => [release({})] }), COMMANDS);
       const panel = await within(page(v)).findByRole("tabpanel", { name: "Commands" });
       expect(tab(v, "Commands")).toHaveAttribute("aria-selected", "true");
       const cards = within(await within(panel).findByRole("list", { name: "Ops actions" })).getAllByRole("article");
       expect(cards.map((c) => within(c).getByRole("heading").textContent)).toEqual(LABELS);
-      expect(within(page(v)).queryByRole("article", { name: "Release" })).not.toBeInTheDocument();
+      expect(within(page(v)).queryByRole("button", { name: "Release" })).not.toBeInTheDocument();
       expect(within(page(v)).queryByRole("list", { name: "Releases" })).not.toBeInTheDocument();
     });
 

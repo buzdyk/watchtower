@@ -3,6 +3,7 @@ import { Link, useSearchParams } from "react-router";
 import { type JevAgreement, type JevHandoffRow, type MetricsPr, type MetricsRun, METRICS_DEFAULT_DAYS } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { PrLink } from "../components/PrLink.tsx";
+import { useScrollBox } from "../components/scrollBox.ts";
 import {
   byDay,
   byKind,
@@ -324,23 +325,30 @@ function PrCell({ pr }: { pr: MetricsPr }) {
   );
 }
 
+// The caption is outside the scroll box, so it stays in view after a scroll to the side. It names the table and the box.
 function Table({ caption, head, children }: { caption: string; head: string[]; children: ReactNode }) {
+  const id = useId();
+  const box = useScrollBox<HTMLDivElement>(caption);
   return (
-    <div className="metrics-table">
-      <table>
-        <caption>{caption}</caption>
-        <thead>
-          <tr>
-            {head.map((h) => (
-              <th key={h} scope="col">
-                {h}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>{children}</tbody>
-      </table>
-    </div>
+    <>
+      <p className="metrics-caption" id={id}>
+        {caption}
+      </p>
+      <div className="metrics-table" {...box}>
+        <table aria-labelledby={id}>
+          <thead>
+            <tr>
+              {head.map((h) => (
+                <th key={h} scope="col">
+                  {h}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>{children}</tbody>
+        </table>
+      </div>
+    </>
   );
 }
 

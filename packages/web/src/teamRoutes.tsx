@@ -109,17 +109,18 @@ export function TeamRoute() {
   return <NotFoundPage />;
 }
 
-// A path under the team of the page.
+// A path under the team of the page, with the query and the hash of the URL.
 export function TeamNavigate({ to }: { to: string }) {
-  return <Navigate to={teamPath(useTeam(), to)} replace />;
+  const { search, hash } = useLocation();
+  return <Navigate to={`${teamPath(useTeam(), to)}${search}${hash}`} replace />;
 }
 
-// An old URL of a list: the same path under the last team.
+// An old URL of a list: the same path under the last team. / goes to the Dashboard of the last team.
 export function ToLastTeam() {
   const { pathname, search, hash } = useLocation();
   const last = useLastTeam();
   if (!last) return <Loading />;
-  return <Navigate to={`${teamPath(last, pathname)}${search}${hash}`} replace />;
+  return <Navigate to={`${teamPath(last, pathname === "/" ? "/dashboard" : pathname)}${search}${hash}`} replace />;
 }
 
 // An old URL of the settings of a team: /settings/:team and /settings/:team/versions/:number.

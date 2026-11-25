@@ -11,6 +11,7 @@ import { ClientProvider, type WebClient } from "../client.tsx";
 import { changes, fakeClient, InTeam, setupUser, view, type View } from "../test/render.tsx";
 import { METRICS_JEV, METRICS_PRS, MODEL_PRS, metricsRun, TURN_PRS } from "../test/metricsFixture.ts";
 import { usage } from "../test/fixtures.ts";
+import { mockOverflow } from "../test/a11y.ts";
 import { BETWEEN_ESTIMATE_TITLE, ESTIMATE_TITLE, OTHER_CLAMPED_TITLE, OTHER_MODEL_TITLE, PARTIAL_TITLE } from "./MetricsPage.tsx";
 
 const page = (v: View) => v.getByRole("region", { name: "Metrics" });
@@ -524,6 +525,44 @@ describe("Metrics page", () => {
     const rule = /(^|\})\s*\.metrics-table\s*\{([^}]*)\}/m.exec(css)?.[2];
     expect(rule).toMatch(/overflow-x:\s*auto/);
     expect(rule).toMatch(/(^|[^-])position:\s*relative/);
+  });
+
+  it.for(["time", "cost", "rework", "jev"])(
+    "%s: the caption of each table is outside its scroll box, names the table and the box, and the box is a tab stop while it scrolls",
+    async (tab) => {
+      const layout = mockOverflow({ scrollWidth: 600, clientWidth: 300 });
+      try {
+        const client = fakeClient({ metricsPrs: () => Promise.resolve(METRICS_PRS), metricsJev: () => Promise.resolve(METRICS_JEV) });
+        const v = view(client, `${RANGE}&tab=${tab}`);
+        const tables = await within(page(v)).findAllByRole("table");
+        for (const t of tables) {
+          const box = t.parentElement!;
+          expect(box).toHaveClass("metrics-table");
+          const caption = document.getElementById(t.getAttribute("aria-labelledby")!)!;
+          expect(caption).toHaveClass("metrics-caption");
+          expect(box).not.toContainElement(caption);
+          expect(t).toHaveAccessibleName(caption.textContent!);
+          expect(box).toHaveAttribute("tabindex", "0");
+          expect(box).toHaveAttribute("role", "group");
+          expect(box).toHaveAccessibleName(caption.textContent!);
+        }
+        act(() => layout.resize({ scrollWidth: 300, clientWidth: 300 }));
+        for (const t of tables) {
+          expect(t.parentElement).not.toHaveAttribute("tabindex");
+          expect(t.parentElement).not.toHaveAttribute("role");
+        }
+      } finally {
+        layout.restore();
+      }
+    },
+  );
+
+  it("keeps the first column of each table in view after a scroll to the side, with an opaque background", () => {
+    const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const rule = /(^|\})\s*\.metrics-table :is\(th, td\):first-child\s*\{([^}]*)\}/m.exec(css)?.[2];
+    expect(rule).toMatch(/position:\s*sticky/);
+    expect(rule).toMatch(/left:\s*0/);
+    expect(rule).toMatch(/background:\s*var\(--gray-1\)/);
   });
 
   it("selects the Cost tab with ArrowRight on the Time tab, and puts the tab in the URL", async ({ signal }) => {

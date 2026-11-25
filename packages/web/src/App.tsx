@@ -67,7 +67,9 @@ const PAGES = (
   <>
     {/* Each page is under its team: /wt/inbox/questions. */}
     <Route path=":team" element={<TeamRoute />}>
-      <Route index element={<DashboardPage />} />
+      {/* The Dashboard has its own path, so a team whose key is the first segment of an old URL (/ops) has it too. */}
+      <Route index element={<TeamNavigate to="/dashboard" />} />
+      <Route path="dashboard" element={<DashboardPage />} />
       <Route path="inbox/routing" element={<RoutingPage />} />
       <Route path="inbox/questions" element={<QuestionsPage />} />
       <Route path="inbox/extractions" element={<ExtractionsPage />} />
