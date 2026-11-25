@@ -11,6 +11,8 @@ Each page of the web app is under a team. The first segment of the path is the L
 
 The switcher in the nav lists the teams. On a list page, a pick goes to the same path under the picked team. On the page of an item, a pick goes to the Dashboard of the picked team.
 
+Each team of the switcher is a link with a dot for the state of its runner: online (it holds the lease), stopped (a released or expired lease, or no report), or contract stop (it holds the lease, but its contract is not the contract of the api). Another team also shows the count of its questions that wait, from one load of `GET /questions?waits=true` with no team. These are the only signals that cross teams.
+
 ## The last team of the browser
 
 The browser keeps the last team in `localStorage`, at the key `watchtower.team`. Each page of a team of `GET /runners` writes the team after a good load of the teams. The not found page, the page of an item or the settings under a team with no runner report, and a page before a good load write nothing.
