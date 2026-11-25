@@ -1144,6 +1144,17 @@ describe("ops page", () => {
       expect(announcement(v)).toHaveTextContent("");
     });
 
+    // A stopped drain has no restart: the line lists the runs with no restart that waits and no time left.
+    it("lists the running runs of a drain with stopAt with no restart that waits and no time left", async () => {
+      const v = view(client(() => drain({ stopAt: new Date().toISOString() })), COMMANDS);
+      const region = await line(v);
+      const list = await within(region).findByRole("list", { name: "Runs in the drain:" });
+      expect(within(list).getAllByRole("link").map((l) => l.textContent)).toEqual(["WT-1", "WT-2"]);
+      expect(within(region).queryByText(/The restart waits/)).not.toBeInTheDocument();
+      expect(within(region).queryByText(/ left$/)).not.toBeInTheDocument();
+      expect(within(region).getByText(STOPPED)).toBeInTheDocument();
+    });
+
     it("says that the record is removed, not that the restart runs, when Force removes a drain with stopAt", async ({ signal }) => {
       const user = setupUser(signal);
       let state: RunnerDrain | null = drain({ stopAt: new Date().toISOString() });

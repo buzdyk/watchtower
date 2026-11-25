@@ -355,7 +355,7 @@ function OpsTeam({ team }: { team: string }) {
 // The drain before a restart of the runner (WT-818): the ops run that drains, the running runs of the team, and the
 // time left. Force removes the drain record, and the restart runs at once. Stop, only for the drain of an op, sets
 // stopAt of the record: the drain of the op ends, and the op ends failed with no restart (WT-997). After Stop, the
-// line says so and keeps Force: when the op does not remove the record, Force removes it, and the runner does not wait
+// line says so, with no time left and no restart that waits, and keeps Force: when the op does not remove the record, Force removes it, and the runner does not wait
 // until until. The ops runs of the team are not in the list: the drain does not wait for them.
 function DrainLine({
   team,
@@ -476,7 +476,8 @@ function DrainLine({
             </>
           )}
         </span>
-        <span>{formatDuration(new Date(now).toISOString(), drain.until)} left</span>
+        {/* A stopped drain has no restart to wait for: the line shows no time left. */}
+        {!drain.stopAt && <span>{formatDuration(new Date(now).toISOString(), drain.until)} left</span>}
       </p>
       {runs.loading && <p role="status">Loading the running runs…</p>}
       {runs.error && (
@@ -484,10 +485,10 @@ function DrainLine({
           {runs.data ? "Could not refresh the running runs. Showing the last data." : `Could not load the running runs: ${runs.error.message}`}
         </p>
       )}
-      {runs.data && running.length === 0 && <p>No run is running. The restart runs soon.</p>}
+      {runs.data && running.length === 0 && <p>{drain.stopAt ? "No run is running." : "No run is running. The restart runs soon."}</p>}
       {running.length > 0 && (
         <>
-          <p id={`${id}-runs`}>The restart waits for these runs:</p>
+          <p id={`${id}-runs`}>{drain.stopAt ? "Runs in the drain:" : "The restart waits for these runs:"}</p>
           <ul className="release-prs" aria-labelledby={`${id}-runs`}>
             {running.map((run) => (
               <li key={run.id}>
