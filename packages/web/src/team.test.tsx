@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router";
 import { describe, expect, it } from "vitest";
 import { ApiRequestError } from "@watchtower/contract";
@@ -51,7 +51,11 @@ function renderAt(path: string, over: Overrides = twoTeams()) {
 }
 
 const side = () => within(screen.getByRole("complementary"));
-const switcher = () => side().getByRole("combobox", { name: "Team of the pages" });
+const switcher = () => side().getByRole("button", { name: /^Team of the pages/ });
+// The team that the switcher shows: the name of its button.
+const expectTeam = (team: string) => expect(switcher()).toHaveAccessibleName(`Team of the pages: ${team}`);
+// The links of the teams in the open list of the switcher.
+const teamLinks = (scope = side()) => within(scope.getByRole("list", { name: "Teams" })).getAllByRole("link");
 const expectAt = (at: { path: string }, path: string) => waitFor(() => expect(at.path).toBe(path));
 
 describe("teamPath", () => {
@@ -199,8 +203,9 @@ describe("the page of an item under another team", () => {
     const { at } = renderAt("/xy/watches/w1", twoTeams({ getWatch: async () => watchOf("XY") }));
     expect(await screen.findByRole("heading", { level: 1, name: /XY-3/ })).toBeInTheDocument();
     expect(at.path).toBe("/xy/watches/w1");
-    expect(switcher()).toHaveValue("XY");
-    await waitFor(() => expect(within(switcher()).getAllByRole("option")).toHaveLength(3));
+    expectTeam("XY");
+    fireEvent.click(switcher());
+    await waitFor(() => expect(teamLinks()).toHaveLength(3));
     expect(localStorage.getItem(LAST_TEAM_KEY)).toBe("NS");
   });
 });
@@ -270,7 +275,7 @@ describe("a failed load of GET /runners", () => {
     renderAt("/ns/inbox/questions", { runners: () => runners() });
     expect(await within(screen.getByRole("main")).findByRole("alert")).toHaveTextContent("Could not load the teams: the api is down");
     expect(screen.queryByRole("heading", { name: "Page not found" })).not.toBeInTheDocument();
-    expect(switcher()).toHaveValue("NS");
+    expectTeam("NS");
     runners = async () => [runnerState("NS"), runnerState("WT")];
     await act(async () => changes.ready());
     expect(await screen.findByRole("heading", { level: 1, name: "Questions" })).toBeInTheDocument();
@@ -290,7 +295,7 @@ describe("a failed load of GET /runners", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Page not found" })).toBeInTheDocument();
     await waitFor(() => expect(failed).toBe(true));
     await act(async () => {});
-    expect(switcher()).toHaveValue("NS");
+    expectTeam("NS");
     expect(side().getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/ns");
   });
 
@@ -308,7 +313,7 @@ describe("a failed load of GET /runners", () => {
     await waitFor(() => expect(failed).toBe(true));
     await act(async () => {});
     expect(at.path).toBe("/watches/w1");
-    expect(switcher()).toHaveValue("NS");
+    expectTeam("NS");
     expect(side().getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/ns");
   });
 });
@@ -335,48 +340,136 @@ describe("a link to an item", () => {
     await user.click(link);
     await expectAt(at, "/ns/watches/w2");
     expect(await screen.findByRole("heading", { level: 1, name: /NS-3/ })).toBeInTheDocument();
-    expect(switcher()).toHaveValue("NS");
+    expectTeam("NS");
     expect(side().getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/ns");
     expect(localStorage.getItem(LAST_TEAM_KEY)).toBe("NS");
   });
 });
 
 describe("the switcher", () => {
-  it("lists the teams of GET /runners and has the team of the page", async () => {
+  it("is closed when the page loads, and its button shows the team of the page", async () => {
     renderAt("/ns/ops");
-    await waitFor(() => expect(within(switcher()).getAllByRole("option").map((o) => o.textContent)).toEqual(["NS", "WT"]));
-    expect(switcher()).toHaveValue("NS");
+    await waitFor(() => expectTeam("NS"));
+    expect(switcher()).toHaveAttribute("aria-expanded", "false");
+    expect(side().queryByRole("list", { name: "Teams" })).not.toBeInTheDocument();
   });
 
-  it("on a list page, goes to the same path under the picked team", async ({ signal }) => {
+  it("opens and closes on a click or on Enter, and aria-expanded follows", async ({ signal }) => {
+    const user = setupUser(signal);
+    renderAt("/ns/ops");
+    await user.click(switcher());
+    expect(switcher()).toHaveAttribute("aria-expanded", "true");
+    expect(side().getByRole("list", { name: "Teams" })).toHaveAttribute("id", switcher().getAttribute("aria-controls"));
+    await user.click(switcher());
+    expect(switcher()).toHaveAttribute("aria-expanded", "false");
+    expect(side().queryByRole("list", { name: "Teams" })).not.toBeInTheDocument();
+    switcher().focus();
+    await user.keyboard("{Enter}");
+    expect(switcher()).toHaveAttribute("aria-expanded", "true");
+    expect(side().getByRole("list", { name: "Teams" })).toBeInTheDocument();
+    await user.keyboard("{Enter}");
+    expect(switcher()).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("lists the teams of GET /runners with the link of the page under each team, and marks the team of the page", async ({ signal }) => {
+    const user = setupUser(signal);
+    renderAt("/ns/ops");
+    await user.click(switcher());
+    await waitFor(() => expect(teamLinks().map((a) => a.textContent)).toEqual(["NS", "WT"]));
+    const [ns, wt] = teamLinks();
+    expect(ns).toHaveAttribute("href", "/ns/ops");
+    expect(ns).toHaveAttribute("aria-current", "true");
+    expect(wt).toHaveAttribute("href", "/wt/ops");
+    expect(wt).not.toHaveAttribute("aria-current");
+  });
+
+  it("does not change the location while the user tabs and presses arrow keys over the team links, until Enter on a link", async ({ signal }) => {
     const user = setupUser(signal);
     const { at } = renderAt("/wt/inbox/questions");
-    await waitFor(() => expect(within(switcher()).getAllByRole("option")).toHaveLength(2));
-    await user.selectOptions(switcher(), "NS");
+    await expectAt(at, "/wt/inbox/questions");
+    switcher().focus();
+    await user.keyboard("{ArrowDown}{ArrowUp}");
+    expect(at.path).toBe("/wt/inbox/questions");
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(teamLinks()).toHaveLength(2));
+    const [ns, wt] = teamLinks();
+    await user.tab();
+    expect(ns).toHaveFocus();
+    await user.keyboard("{ArrowDown}{ArrowRight}");
+    await user.tab();
+    expect(wt).toHaveFocus();
+    await user.keyboard("{ArrowUp}{ArrowLeft}");
+    await user.tab({ shift: true });
+    expect(ns).toHaveFocus();
+    expect(at.path).toBe("/wt/inbox/questions");
+    await user.keyboard("{Enter}");
     await expectAt(at, "/ns/inbox/questions");
-    expect(switcher()).toHaveValue("NS");
+  });
+
+  it("on a list page, a click on a team goes to the same path under that team and closes the list", async ({ signal }) => {
+    const user = setupUser(signal);
+    const { at } = renderAt("/wt/inbox/questions");
+    await user.click(switcher());
+    await waitFor(() => expect(teamLinks()).toHaveLength(2));
+    await user.click(side().getByRole("link", { name: "NS" }));
+    await expectAt(at, "/ns/inbox/questions");
+    expectTeam("NS");
+    expect(switcher()).toHaveAttribute("aria-expanded", "false");
+    expect(side().queryByRole("list", { name: "Teams" })).not.toBeInTheDocument();
     expect(side().getByRole("link", { name: /^Questions/ })).toHaveAttribute("href", "/ns/inbox/questions");
+  });
+
+  it("in the side menu, Enter on a team link gives the focus back to the switcher button", async ({ signal }) => {
+    const user = setupUser(signal);
+    const { at } = renderAt("/wt/inbox/questions");
+    switcher().focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(teamLinks()).toHaveLength(2));
+    await user.tab();
+    expect(teamLinks()[0]).toHaveFocus();
+    await user.keyboard("{Enter}");
+    await expectAt(at, "/ns/inbox/questions");
+    expect(switcher()).toHaveFocus();
   });
 
   it("on the page of an item, goes to the Dashboard of the picked team", async ({ signal }) => {
     const user = setupUser(signal);
     const { at } = renderAt("/wt/watches/w1", twoTeams({ getWatch: async () => watchOf("WT") }));
     await screen.findByRole("heading", { level: 1, name: /WT-3/ });
-    await waitFor(() => expect(within(switcher()).getAllByRole("option")).toHaveLength(2));
-    await user.selectOptions(switcher(), "NS");
+    await user.click(switcher());
+    await waitFor(() => expect(teamLinks()).toHaveLength(2));
+    await user.click(side().getByRole("link", { name: "NS" }));
     await expectAt(at, "/ns");
   });
 
-  it("is in the mobile menu too, and a pick closes the menu", async ({ signal }) => {
+  it("is in the mobile menu too, and a pick closes the list and the menu", async ({ signal }) => {
     const user = setupUser(signal);
     const { at } = renderAt("/wt/ops");
     await user.click(screen.getByRole("button", { name: "Menu" }));
     const popup = within(document.getElementById("nav-popup")!);
-    const select = popup.getByRole("combobox", { name: "Team of the pages" });
-    await waitFor(() => expect(within(select).getAllByRole("option")).toHaveLength(2));
-    await user.selectOptions(select, "NS");
+    const button = popup.getByRole("button", { name: "Team of the pages: WT" });
+    await user.click(button);
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    await waitFor(() => expect(teamLinks(popup)).toHaveLength(2));
+    await user.click(popup.getByRole("link", { name: "NS" }));
     await expectAt(at, "/ns/ops");
     expect(screen.getByRole("button", { name: "Menu" })).toHaveAttribute("aria-expanded", "false");
+    expect(popup.queryByRole("list", { name: "Teams" })).not.toBeInTheDocument();
+  });
+
+  it("in the mobile menu, is closed again each time the menu opens", async ({ signal }) => {
+    const user = setupUser(signal);
+    renderAt("/wt/ops");
+    const menu = screen.getByRole("button", { name: "Menu" });
+    await user.click(menu);
+    const popup = within(document.getElementById("nav-popup")!);
+    await user.click(popup.getByRole("button", { name: /^Team of the pages/ }));
+    await waitFor(() => expect(teamLinks(popup)).toHaveLength(2));
+    await user.keyboard("{Escape}");
+    expect(menu).toHaveAttribute("aria-expanded", "false");
+    await user.click(menu);
+    expect(popup.getByRole("button", { name: /^Team of the pages/ })).toHaveAttribute("aria-expanded", "false");
+    expect(popup.queryByRole("list", { name: "Teams" })).not.toBeInTheDocument();
   });
 });
 

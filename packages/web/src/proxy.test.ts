@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { createServer, type ViteDevServer } from "vite";
 import { afterEach, describe, expect, it } from "vitest";
 import { apiProxy } from "../proxy.ts";
+import { teamPath } from "./team.tsx";
 
 const port = (server: Server) => (server.address() as AddressInfo).port;
 
@@ -47,13 +48,13 @@ afterEach(async () => {
   }
 });
 
-describe("the proxy of /api", () => {
+describe("the proxy of /_api", () => {
   it("passes the stream of /events with the token, each event as it comes, and closes it with the browser", async () => {
     const api = await fakeApi("t");
     const base = await web(api.url, "t");
     const abort = new AbortController();
     // The browser sends no token, or a wrong one: the proxy sets its own.
-    const res = await fetch(`${base}/api/events`, { headers: { authorization: "Bearer wrong" }, signal: abort.signal });
+    const res = await fetch(`${base}/_api/events`, { headers: { authorization: "Bearer wrong" }, signal: abort.signal });
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toBe("text/event-stream");
     const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
@@ -68,8 +69,17 @@ describe("the proxy of /api", () => {
   it("passes the 401 of the api when it has no token", async () => {
     const api = await fakeApi("t");
     const base = await web(api.url);
-    const res = await fetch(`${base}/api/events`);
+    const res = await fetch(`${base}/_api/events`);
     expect(res.status).toBe(401);
     expect(api.seen.map((s) => s.auth)).toEqual([undefined]);
+  });
+
+  it("takes no page of a team: no key is a prefix of a team path", () => {
+    const keys = Object.keys(apiProxy({ target: "http://127.0.0.1:1" }));
+    for (const team of ["API", "APIX", "WT"]) {
+      for (const path of [teamPath(team, "/"), teamPath(team, "/watches/abc")]) {
+        expect(keys.filter((key) => path.startsWith(key)), path).toEqual([]);
+      }
+    }
   });
 });

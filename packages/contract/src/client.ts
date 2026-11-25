@@ -81,7 +81,7 @@ function readRunOrThrow(json: unknown): s.Run {
 }
 
 export type ClientOptions = {
-  // For example http://localhost:8100, or "/api" behind the web app's dev proxy.
+  // For example http://localhost:8100, or "/_api" behind the web app's dev proxy.
   baseUrl: string;
   token?: string;
   fetch?: typeof fetch;
