@@ -3551,7 +3551,6 @@ html:has(.bundle-save-bar) {
   color: var(--gray-11);
 }
 
-/* The caption of a table is outside its scroll box, so it stays in view after a scroll to the side. */
 .metrics-caption {
   margin: 0 0 var(--space-1);
   color: var(--gray-11);
