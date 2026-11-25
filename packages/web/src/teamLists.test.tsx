@@ -1,4 +1,4 @@
-import { cleanup, waitFor, within } from "@testing-library/react";
+import { act, cleanup, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FeedEvent } from "@watchtower/contract";
 import {
@@ -14,7 +14,7 @@ import {
   sighting,
   watch,
 } from "./test/fixtures.ts";
-import { fakeClient, setupUser, type View, view } from "./test/render.tsx";
+import { changes, fakeClient, setupUser, type View, view } from "./test/render.tsx";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -245,14 +245,17 @@ describe("a change of an extraction of another team", () => {
     expect(side.getByRole("link", { name: "Extractions" })).toBeInTheDocument();
   });
 
-  it("drops a WT extraction that the user files into NS from the WT Extractions page and its count, with no load", async ({ signal }) => {
+  // The row stays with its status until the next load, so the user sees the change. The count drops at once.
+  it("shows the filing status of a WT extraction that the user files into NS, drops its count at once and the row at the next load", async ({
+    signal,
+  }) => {
     const user = setupUser(signal);
-    const wt = extraction({ id: "e1", team: "WT", title: "WT extraction" });
+    let wt = extraction({ id: "e1", team: "WT", title: "WT extraction" });
     const client = fakeClient({
       runners: async () => [runnerState("WT"), runnerState("NS")],
       allExtractions: async () => [wt],
       watches: async () => [watch()],
-      fileExtraction: async (_id, input) => ({ ...wt, ...input, filing: true, decidedBy: "user" }),
+      fileExtraction: async (_id, input) => (wt = { ...wt, ...input, filing: true, decidedBy: "user" }),
     });
     const v = view(client, "/wt/inbox/extractions");
     const side = within(v.getByRole("navigation", { name: "Main" }));
@@ -263,9 +266,12 @@ describe("a change of an extraction of another team", () => {
     const loads = client.extractions.list.mock.calls.length;
     await user.click(within(card).getByRole("button", { name: "File to Linear" }));
     expect(client.extractions.file).toHaveBeenCalledWith("e1", { title: wt.title, body: wt.body, team: "NS" });
-    await waitFor(() => expect(main(v).queryByRole("article", { name: "WT extraction" })).not.toBeInTheDocument());
+    expect(await within(card).findByText("The extraction is filing.")).toHaveAttribute("role", "status");
+    expect(main(v).getByRole("article", { name: "WT extraction" })).toBe(card);
     expect(side.getByRole("link", { name: "Extractions" })).toBeInTheDocument();
     expect(client.extractions.list.mock.calls.length).toBe(loads);
+    await act(async () => changes.change("extractions"));
+    await waitFor(() => expect(main(v).queryByRole("article", { name: "WT extraction" })).not.toBeInTheDocument());
   });
 });
 

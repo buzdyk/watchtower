@@ -251,21 +251,22 @@ function ExtractionPage({ status, cursor, empty, drafts, onDraft, onOlder, onNew
         });
     }
   }, [shared.data, loaded, client]);
-  // An extraction that the user files into another team leaves the page: the page lists the team of the context only.
+  // An extraction that the user files into another team leaves the page at the next load: the page lists the team of
+  // the context only. Until then the row stays with its status, so the user sees the change.
   const changed = (extraction: Extraction) => {
     const stays = extraction.team === team;
     state.update((page) => ({
       ...page,
-      list: stays
-        ? page.list.map((w) => (w.extraction.id === extraction.id ? { ...w, extraction } : w))
-        : page.list.filter((w) => w.extraction.id !== extraction.id),
+      list: page.list.map((w) => (w.extraction.id === extraction.id ? { ...w, extraction } : w)),
     }));
     const row = held.current.get(extraction.id);
     if (row && stays) held.current.set(extraction.id, { ...row, extraction });
     if (!stays) {
+      // A held row can be off the page. It stays until the next load too.
       held.current.delete(extraction.id);
-      released.current.delete(extraction.id);
       changedElsewhere.current.delete(extraction.id);
+      if (row) released.current.set(extraction.id, { row: { ...row, extraction }, load: loadRef.current });
+      else released.current.delete(extraction.id);
     }
     shared.update((list) => withChange(list, extraction, team));
   };
