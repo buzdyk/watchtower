@@ -1620,22 +1620,25 @@ export const TeamQuery = z.object({ team: Team });
 
 // --- Team tokens -----------------------------------------------------------
 
-// A team token acts only for its team (docs/team-tokens.md). Only the global token makes and revokes them.
+// A team token acts only for its team (docs/team-tokens.md). Only the global token makes and revokes them. The token
+// carries only the team: the runner reads the repo from the origin of the checkout that it starts in.
 export const TeamTokenRepo = z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/);
-export const TeamTokenCreate = z.object({ team: Team, repo: TeamTokenRepo });
+export const TeamTokenCreate = z.object({ team: Team });
 export const TeamToken = z.object({
   id: z.uuid(),
   team: Team,
-  repo: z.string(),
+  // The repo of a token from before the team-only tokens. Null for a token of the team only.
+  repo: z.string().nullable(),
   createdAt: z.iso.datetime(),
   revokedAt: z.iso.datetime().nullable(),
 });
 // The answer of POST /team-tokens: the only answer with the token.
 export const TeamTokenCreated = TeamToken.extend({ token: z.string() });
-// The team and the repo of the token of the request. Null and null for the global token, or for no token.
-export const TokenSelf = z.object({ team: Team.nullable(), repo: z.string().nullable() });
-// The payload of a team token: its team and its repo, which a runner reads with no call.
-export const TeamTokenPayload = z.object({ v: z.literal(1), team: Team, repo: TeamTokenRepo });
+// The team of the token of the request. Null for the global token, or for no token.
+export const TokenSelf = z.object({ team: Team.nullable() });
+// The payload of a team token: its team, which a runner reads with no call. A token from before the team-only tokens
+// also has a repo: the runner ignores it.
+export const TeamTokenPayload = z.object({ v: z.literal(1), team: Team, repo: TeamTokenRepo.optional() });
 
 export const IssuePr = z.object({ url: z.string().url(), title: z.string() });
 

@@ -7,7 +7,7 @@ import { agentRun, setup } from "./helpers.ts";
 // A store and a token of team NS, made with the global token.
 async function withToken(options: Parameters<typeof setup>[0] = {}) {
   const ctx = await setup(options);
-  const made = await ctx.call("POST", "/team-tokens", { team: "NS", repo: "buzdyk/nest-scout" });
+  const made = await ctx.call("POST", "/team-tokens", { team: "NS" });
   expect(made.status).toBe(201);
   return { ...ctx, made: made.body, token: made.body.token as string };
 }
@@ -15,11 +15,11 @@ async function withToken(options: Parameters<typeof setup>[0] = {}) {
 const forTeam = (team: string) => ({ status: 403, body: { error: `the token is for team ${team}` } });
 
 describe("team tokens", () => {
-  it("makes a token that carries the team and the repo, and keeps no token in the store", async () => {
+  it("makes a token that carries only the team, and keeps no token in the store", async () => {
     const { db, made, token } = await withToken();
-    expect(made).toEqual({ id: expect.any(String), team: "NS", repo: "buzdyk/nest-scout", createdAt: expect.any(String), revokedAt: null, token });
+    expect(made).toEqual({ id: expect.any(String), team: "NS", repo: null, createdAt: expect.any(String), revokedAt: null, token });
     expect(token).toMatch(/^wtp\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/);
-    expect(readTeamToken(token)).toEqual({ team: "NS", repo: "buzdyk/nest-scout" });
+    expect(readTeamToken(token)).toEqual({ team: "NS" });
 
     const rows = await db.select().from(teamTokens);
     expect(rows).toEqual([expect.objectContaining({ id: made.id, tokenHash: createHash("sha256").update(token).digest("hex") })]);
@@ -32,17 +32,30 @@ describe("team tokens", () => {
 
   it("lists the tokens newest first, with no token", async () => {
     const { call, made } = await withToken();
-    const second = await call("POST", "/team-tokens", { team: "WT", repo: "buzdyk/watchtower" });
+    const second = await call("POST", "/team-tokens", { team: "WT" });
     const list = await call("GET", "/team-tokens");
     expect(list.status).toBe(200);
     expect(list.body.map((t: { id: string }) => t.id)).toEqual([second.body.id, made.id]);
     for (const row of list.body) expect(Object.keys(row).sort()).toEqual(["createdAt", "id", "repo", "revokedAt", "team"]);
   });
 
-  it("refuses a repo that is not owner/name, and a team that is not a key", async () => {
+  it("refuses a team that is not a key, and drops the repo of an older client", async () => {
     const { call } = await setup();
-    expect((await call("POST", "/team-tokens", { team: "NS", repo: "nest-scout" })).status).toBe(400);
-    expect((await call("POST", "/team-tokens", { team: "ns", repo: "a/b" })).status).toBe(400);
+    expect((await call("POST", "/team-tokens", { team: "ns" })).status).toBe(400);
+    const old = await call("POST", "/team-tokens", { team: "NS", repo: "o/r" });
+    expect(old.status).toBe(201);
+    expect(old.body.repo).toBeNull();
+    expect(readTeamToken(old.body.token)).toEqual({ team: "NS" });
+  });
+
+  it("passes a stored token from before the team-only tokens, with its repo", async () => {
+    const { call, db } = await setup();
+    const payload = Buffer.from(JSON.stringify({ v: 1, team: "NS", repo: "o/r" })).toString("base64url");
+    const token = `wtp.${payload}.${"a".repeat(43)}`;
+    const hash = createHash("sha256").update(token).digest("hex");
+    await db.insert(teamTokens).values({ id: crypto.randomUUID(), team: "NS", repo: "o/r", tokenHash: hash, createdAt: new Date().toISOString(), revokedAt: null });
+    expect(await call("GET", "/token", undefined, token)).toEqual({ status: 200, body: { team: "NS" } });
+    expect((await call("GET", "/team-tokens")).body[0].repo).toBe("o/r");
   });
 
   it("revokes a token: a second revoke gives the same row, and an unknown id gives 404", async () => {
@@ -59,12 +72,12 @@ describe("team tokens", () => {
     expect((await call("POST", "/runs/claim?team=NS")).status).toBe(204);
     const open = await setup({ token: "" });
     expect((await open.call("GET", "/runs?team=NS", undefined, null)).status).toBe(200);
-    expect((await open.call("POST", "/team-tokens", { team: "NS", repo: "o/r" }, null)).status).toBe(201);
+    expect((await open.call("POST", "/team-tokens", { team: "NS" }, null)).status).toBe(201);
   });
 
   it("passes a stored team token that is not revoked, with the team of the token", async () => {
     const { call, token } = await withToken();
-    expect(await call("GET", "/token", undefined, token)).toEqual({ status: 200, body: { team: "NS", repo: "buzdyk/nest-scout" } });
+    expect(await call("GET", "/token", undefined, token)).toEqual({ status: 200, body: { team: "NS" } });
     expect((await call("POST", "/runs/claim?team=NS", undefined, token)).status).toBe(204);
     expect((await call("GET", "/runs", undefined, token)).status).toBe(200);
   });
@@ -83,7 +96,7 @@ describe("team tokens", () => {
     const unauthorized = { status: 401, body: { error: "unauthorized" } };
     expect(await call("GET", "/token", undefined, `wtp.${payload}.${secret}`)).toEqual(unauthorized);
     const other = (await setup()).call;
-    const stranger = (await other("POST", "/team-tokens", { team: "NS", repo: "buzdyk/nest-scout" })).body.token;
+    const stranger = (await other("POST", "/team-tokens", { team: "NS" })).body.token;
     expect(await call("GET", "/token", undefined, stranger)).toEqual(unauthorized);
     await call("DELETE", `/team-tokens/${made.id}`);
     expect(await call("POST", "/runs/claim?team=NS", undefined, token)).toEqual(unauthorized);
@@ -96,7 +109,7 @@ describe("team tokens", () => {
     const payload = Buffer.from(JSON.stringify({ v: 1, team: "WT", repo: "buzdyk/nest-scout" })).toString("base64url");
     expect(await call("GET", "/token", undefined, `wtp.${payload}.${secret}`)).toEqual(unauthorized);
     const other = (await setup({ token: "" })).call;
-    const stranger = (await other("POST", "/team-tokens", { team: "NS", repo: "buzdyk/nest-scout" }, null)).body.token;
+    const stranger = (await other("POST", "/team-tokens", { team: "NS" }, null)).body.token;
     expect(await call("GET", "/token", undefined, stranger)).toEqual(unauthorized);
     expect((await call("GET", "/token", undefined, token)).status).toBe(200);
     await call("DELETE", `/team-tokens/${made.id}`, undefined, null);
@@ -154,14 +167,14 @@ describe("team tokens", () => {
   it("gives 403 to a team token on /team-tokens: only the global token makes and revokes tokens", async () => {
     const { call, made, token } = await withToken();
     const only = { status: 403, body: { error: "only the global token makes and revokes tokens" } };
-    expect(await call("POST", "/team-tokens", { team: "NS", repo: "o/r" }, token)).toEqual(only);
+    expect(await call("POST", "/team-tokens", { team: "NS" }, token)).toEqual(only);
     expect(await call("GET", "/team-tokens", undefined, token)).toEqual(only);
     expect(await call("DELETE", `/team-tokens/${made.id}`, undefined, token)).toEqual(only);
   });
 
-  it("gives null and null on GET /token for the global token", async () => {
+  it("gives null on GET /token for the global token", async () => {
     const { call } = await setup();
-    expect(await call("GET", "/token")).toEqual({ status: 200, body: { team: null, repo: null } });
+    expect(await call("GET", "/token")).toEqual({ status: 200, body: { team: null } });
   });
 
   it("serves /health with no token", async () => {
@@ -171,10 +184,10 @@ describe("team tokens", () => {
 
   it("has the client calls", async () => {
     const { client } = await setup();
-    const made = await client.teamTokens.create({ team: "NS", repo: "o/r" });
-    expect(readTeamToken(made.token)).toEqual({ team: "NS", repo: "o/r" });
+    const made = await client.teamTokens.create({ team: "NS" });
+    expect(readTeamToken(made.token)).toEqual({ team: "NS" });
     expect(await client.teamTokens.list()).toEqual([{ ...made, token: undefined }].map(({ token: _, ...t }) => t));
     expect((await client.teamTokens.revoke(made.id)).revokedAt).not.toBeNull();
-    expect(await client.token.self()).toEqual({ team: null, repo: null });
+    expect(await client.token.self()).toEqual({ team: null });
   });
 });

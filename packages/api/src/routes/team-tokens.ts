@@ -18,12 +18,12 @@ export function teamTokenRoutes(db: Api) {
       await next();
     })
     .post("/", async (c) => {
-      const { team, repo } = await readBody(c, TeamTokenCreate);
-      const token = makeTeamToken({ team, repo });
+      const { team } = await readBody(c, TeamTokenCreate);
+      const token = makeTeamToken({ team });
       const [row] = await db.write((tx) =>
         tx
           .insert(teamTokens)
-          .values({ id: randomUUID(), team, repo, tokenHash: teamTokenHash(token), createdAt: now(), revokedAt: null })
+          .values({ id: randomUUID(), team, repo: null, tokenHash: teamTokenHash(token), createdAt: now(), revokedAt: null })
           .returning(tokenFields),
       );
       return c.json({ ...row!, token } satisfies TeamTokenCreated, 201);
@@ -47,10 +47,10 @@ export function teamTokenRoutes(db: Api) {
     });
 }
 
-// GET /token: the team and the repo of the token of the request. Null and null for the global token, or for no token.
+// GET /token: the team of the token of the request. Null for the global token, or for no token.
 export function tokenRoutes() {
   return new Hono().get("/", (c) => {
     const token = c.get("tokenTeam");
-    return c.json({ team: token?.team ?? null, repo: token?.repo ?? null } satisfies TokenSelf);
+    return c.json({ team: token?.team ?? null } satisfies TokenSelf);
   });
 }

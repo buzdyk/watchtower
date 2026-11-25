@@ -790,7 +790,7 @@ export function createClient(options: ClientOptions) {
       revoke: (tokenId: string) => call("DELETE", `/team-tokens/${id(tokenId)}`, s.TeamToken),
     },
     token: {
-      // The team and the repo of the token of the client. Null and null for the global token.
+      // The team of the token of the client. Null for the global token.
       self: (options?: RequestOptions) => call("GET", "/token", s.TokenSelf, undefined, options),
     },
     wakeups: {

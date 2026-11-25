@@ -1,4 +1,4 @@
-import { execFile, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -12,6 +12,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cliCheckout } from "../src/cli-checkout.ts";
 import { PRUNE_SCRIPT } from "../src/disk.ts";
 import { run } from "./fakes.ts";
+
+// A git checkout of the project whose origin is buzdyk/nest-scout on GitHub: the WATCHTOWER_CHECKOUT of a team token.
+function projectCheckout(): string {
+  const dir = mkdtempSync(join(tmpdir(), "wt-checkout-"));
+  execFileSync("git", ["init", "-q", dir]);
+  execFileSync("git", ["-C", dir, "remote", "add", "origin", "https://github.com/buzdyk/nest-scout.git"]);
+  return dir;
+}
 
 const exec = promisify(execFile);
 const dir = fileURLToPath(new URL("..", import.meta.url));
@@ -214,7 +222,7 @@ describe("cli serve", () => {
           WATCHTOWER_RUN: "",
           LINEAR_TOKEN: "x",
           WATCHTOWER_TEAM: "",
-          WATCHTOWER_TOKEN: makeTeamToken({ team: "NS", repo: "buzdyk/nest-scout" }),
+          WATCHTOWER_TOKEN: makeTeamToken({ team: "NS" }),
           WATCHTOWER_API_URL: `http://127.0.0.1:${port}`,
         }),
       ).toMatchObject({ code: 1, stderr: "the api refuses WATCHTOWER_TOKEN.\n" });
@@ -238,7 +246,7 @@ describe("cli serve", () => {
           WATCHTOWER_RUN: "",
           LINEAR_TOKEN: "x",
           WATCHTOWER_TEAM: "WT",
-          WATCHTOWER_TOKEN: makeTeamToken({ team: "NS", repo: "buzdyk/nest-scout" }),
+          WATCHTOWER_TOKEN: makeTeamToken({ team: "NS" }),
           WATCHTOWER_API_URL: `http://127.0.0.1:${port}`,
         }),
       ).toMatchObject({ code: 1, stderr: "WATCHTOWER_TEAM is WT, but WATCHTOWER_TOKEN is a team token of team NS.\n" });
@@ -256,7 +264,7 @@ describe("cli serve", () => {
       requests.push(`${req.method} ${req.url}`);
       const [status, body] =
         req.url === "/token"
-          ? [200, { team: "NS", repo: "buzdyk/nest-scout" }]
+          ? [200, { team: "NS" }]
           : req.url === "/teams/NS/settings"
             ? [404, { error: NO_SETTINGS_VERSION_ERROR }]
             : [200, {}];
@@ -266,6 +274,7 @@ describe("cli serve", () => {
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const { port } = server.address() as AddressInfo;
     const home = mkdtempSync(join(tmpdir(), "wt-home-"));
+    const checkout = projectCheckout();
     const bin = mkdtempSync(join(tmpdir(), "wt-gh-"));
     writeFileSync(join(bin, "gh"), '#!/bin/sh\necho "gh: no access to the repo" >&2\nexit 1\n', { mode: 0o755 });
     try {
@@ -275,7 +284,8 @@ describe("cli serve", () => {
         WATCHTOWER_TEAM: "",
         WATCHTOWER_REPO: "",
         WATCHTOWER_HOME: home,
-        WATCHTOWER_TOKEN: makeTeamToken({ team: "NS", repo: "buzdyk/nest-scout" }),
+        WATCHTOWER_CHECKOUT: checkout,
+        WATCHTOWER_TOKEN: makeTeamToken({ team: "NS" }),
         WATCHTOWER_API_URL: `http://127.0.0.1:${port}`,
         PATH: `${bin}:${process.env.PATH}`,
       });
@@ -286,6 +296,7 @@ describe("cli serve", () => {
     } finally {
       server.close();
       rmSync(home, { recursive: true, force: true });
+      rmSync(checkout, { recursive: true, force: true });
       rmSync(bin, { recursive: true, force: true });
     }
     expect(requests).toContain("GET /token");
@@ -296,7 +307,7 @@ describe("cli serve", () => {
     const server = createServer((req, res) => {
       const [status, body] =
         req.url === "/token"
-          ? [200, { team: "NS", repo: "buzdyk/nest-scout" }]
+          ? [200, { team: "NS" }]
           : req.url === "/teams/NS/settings"
             ? [404, { error: NO_SETTINGS_VERSION_ERROR }]
             : [200, {}];
@@ -305,6 +316,7 @@ describe("cli serve", () => {
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const { port } = server.address() as AddressInfo;
+    const checkout = projectCheckout();
     try {
       const failed = await serve({
         WATCHTOWER_RUN: "",
@@ -313,13 +325,15 @@ describe("cli serve", () => {
         WATCHTOWER_REPO: "",
         WATCHTOWER_HOME: "",
         HOME: "",
-        WATCHTOWER_TOKEN: makeTeamToken({ team: "NS", repo: "buzdyk/nest-scout" }),
+        WATCHTOWER_CHECKOUT: checkout,
+        WATCHTOWER_TOKEN: makeTeamToken({ team: "NS" }),
         WATCHTOWER_API_URL: `http://127.0.0.1:${port}`,
       });
       expect(failed).toMatchObject({ code: 1 });
       expect((failed as { stderr: string }).stderr).toMatch(/\nWATCHTOWER_HOME is not set and HOME is not an absolute path\.\n$/);
     } finally {
       server.close();
+      rmSync(checkout, { recursive: true, force: true });
     }
   }, 60_000);
 
@@ -638,13 +652,13 @@ describe("cli supervise", () => {
 
   // The supervisor reads the team of a team token, as serve does.
   it("has the team of the team token in the start line when WATCHTOWER_TEAM is not set", async () => {
-    const { code, stderr } = await supervise({ WATCHTOWER_RUN: "", WATCHTOWER_TEAM: "", WATCHTOWER_TOKEN: makeTeamToken({ team: "NS", repo: "buzdyk/nest-scout" }) });
+    const { code, stderr } = await supervise({ WATCHTOWER_RUN: "", WATCHTOWER_TEAM: "", WATCHTOWER_TOKEN: makeTeamToken({ team: "NS" }) });
     expect(code).toBeNull();
     expect(stderr).toContain("supervisor: team NS, pid ");
   }, 60_000);
 
   it("exits 1 and names both teams when WATCHTOWER_TEAM is not the team of the team token", async () => {
-    expect(await supervise({ WATCHTOWER_RUN: "", WATCHTOWER_TEAM: "WT", WATCHTOWER_TOKEN: makeTeamToken({ team: "NS", repo: "buzdyk/nest-scout" }) })).toEqual({
+    expect(await supervise({ WATCHTOWER_RUN: "", WATCHTOWER_TEAM: "WT", WATCHTOWER_TOKEN: makeTeamToken({ team: "NS" }) })).toEqual({
       code: 1,
       stderr: "supervise: WATCHTOWER_TEAM is WT, but WATCHTOWER_TOKEN is a team token of team NS.\n",
     });

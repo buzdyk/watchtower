@@ -8,14 +8,39 @@ import { githubRepo } from "./ops.ts";
 import type { ExecFn } from "./worktree.ts";
 
 // The team token of WATCHTOWER_TOKEN (WT-989, docs/team-tokens.md). Only this module reads its payload. With a team
-// token, the team and the repo come from the token, and the clone of the repo is in WATCHTOWER_HOME.
+// token, the team comes from the token, the repo from the origin of the checkout of the project (WATCHTOWER_CHECKOUT),
+// and the clone of the repo is in WATCHTOWER_HOME.
 export const TOKEN_ENV = "WATCHTOWER_TOKEN";
 
-// The team and the repo (owner/name) of the payload of the team token of WATCHTOWER_TOKEN. Undefined when the token is
-// not set, is the global token, or is not a team token whose payload reads.
-export function tokenPayload(env: NodeJS.ProcessEnv): { team: Team; repo: string } | undefined {
+// The checkout of the project that the bin watchtower started in: the top of the git checkout of its cwd. The bin sets
+// it, and the runner and the supervisor inherit it.
+export const CHECKOUT_ENV = "WATCHTOWER_CHECKOUT";
+
+// The team of the payload of the team token of WATCHTOWER_TOKEN. Undefined when the token is not set, is the global
+// token, or is not a team token whose payload reads.
+export function tokenPayload(env: NodeJS.ProcessEnv): { team: Team } | undefined {
   const token = env[TOKEN_ENV];
   return token ? readTeamToken(token) : undefined;
+}
+
+// The GitHub repo (owner/name) of the origin of WATCHTOWER_CHECKOUT. Throws with one line when WATCHTOWER_CHECKOUT is
+// not set, or its origin does not read or is not on GitHub. The line never has the origin URL: it can hold a token.
+export async function checkoutRepo(env: NodeJS.ProcessEnv, exec: ExecFn = execFileAsync): Promise<string> {
+  const checkout = env[CHECKOUT_ENV];
+  if (!checkout) {
+    throw new Error(
+      `${CHECKOUT_ENV} is not set: start the runner with watchtower start in a checkout of the project, or set WATCHTOWER_REPO.`,
+    );
+  }
+  let url: string;
+  try {
+    url = (await exec("git", ["remote", "get-url", "origin"], { cwd: checkout, env })).stdout;
+  } catch (err) {
+    throw new Error(`the checkout ${checkout} of ${CHECKOUT_ENV} has no origin that git can read (${oneLine(err)}).`);
+  }
+  const repo = githubRepo(url);
+  if (!repo) throw new Error(`the origin of the checkout ${checkout} of ${CHECKOUT_ENV} is not a GitHub repo.`);
+  return repo;
 }
 
 // The packages of the bin and the clones of the team tokens: WATCHTOWER_HOME, by default $HOME/.watchtower. Throws
@@ -29,7 +54,7 @@ export function watchtowerHome(env: NodeJS.ProcessEnv): string {
   return join(env.HOME, ".watchtower");
 }
 
-// The path of the clone of the repo of a team token: $WATCHTOWER_HOME/repos/<name of the repo>.
+// The path of the clone of the repo (owner/name) of the runner of a team token: $WATCHTOWER_HOME/repos/<name>.
 export function tokenRepoPath(env: NodeJS.ProcessEnv, repo: string): string {
   const name = repo.slice(repo.indexOf("/") + 1);
   if (name === "." || name === "..") throw new Error(`the repo ${repo} of ${TOKEN_ENV} has no name for a directory.`);
@@ -38,7 +63,7 @@ export function tokenRepoPath(env: NodeJS.ProcessEnv, repo: string): string {
 
 const execFileAsync: ExecFn = (file, args, options) => promisify(execFile)(file, args, options);
 
-// The most time of the clone of the repo of the token at the start of the runner.
+// The most time of the clone of the repo of the checkout at the start of the runner.
 const CLONE_TIMEOUT_MS = 10 * 60_000;
 
 // The credential helper of the clone, as gh auth setup-git writes it: an empty entry clears the helpers of the other
@@ -47,7 +72,8 @@ const CLONE_TIMEOUT_MS = 10 * 60_000;
 const CREDENTIAL_HELPER_KEY = "credential.https://github.com.helper";
 const CREDENTIAL_HELPER = "!gh auth git-credential";
 
-// The clone of the repo of the team token when WATCHTOWER_REPO is not set and the path has no clone: gh repo clone,
+// The clone of the repo of WATCHTOWER_CHECKOUT, with a team token, when WATCHTOWER_REPO is not set and the path has no
+// clone: gh repo clone,
 // with the GH_TOKEN of the env. gh clones into a temporary directory next to the path, git config sets the credential
 // helper of gh in the local config of the clone, and the rename to the path comes only after both exit 0. So a clone
 // that stops partway leaves no clone at the path. Gives the line for the log, or undefined when there is nothing to do.
@@ -55,17 +81,17 @@ const CREDENTIAL_HELPER = "!gh auth git-credential";
 // repo.
 export async function ensureTokenClone(env: NodeJS.ProcessEnv, exec: ExecFn = execFileAsync): Promise<string | undefined> {
   if (env.WATCHTOWER_REPO) return undefined;
-  const payload = tokenPayload(env);
-  if (!payload) return undefined;
-  const path = tokenRepoPath(env, payload.repo);
+  if (!tokenPayload(env)) return undefined;
+  const repo = await checkoutRepo(env, exec);
+  const path = tokenRepoPath(env, repo);
   if (existsSync(join(path, ".git"))) {
-    await checkCloneOrigin(path, payload.repo, env, exec);
+    await checkCloneOrigin(path, repo, env, exec);
     return undefined;
   }
   const repos = dirname(path);
   const prefix = `.${basename(path)}.clone-`;
   const temp = join(repos, `${prefix}${process.pid}`);
-  const clone = `gh repo clone ${payload.repo} ${path}`;
+  const clone = `gh repo clone ${repo} ${path}`;
   let step = clone;
   try {
     mkdirSync(repos, { recursive: true });
@@ -73,8 +99,8 @@ export async function ensureTokenClone(env: NodeJS.ProcessEnv, exec: ExecFn = ex
     for (const entry of readdirSync(repos)) {
       if (entry.startsWith(prefix)) rmSync(join(repos, entry), { recursive: true, force: true });
     }
-    await exec("gh", ["repo", "clone", payload.repo, temp], { cwd: repos, env, timeout: CLONE_TIMEOUT_MS });
-    step = `git config ${CREDENTIAL_HELPER_KEY} in the clone of ${payload.repo}`;
+    await exec("gh", ["repo", "clone", repo, temp], { cwd: repos, env, timeout: CLONE_TIMEOUT_MS });
+    step = `git config ${CREDENTIAL_HELPER_KEY} in the clone of ${repo}`;
     await exec("git", ["config", "--local", CREDENTIAL_HELPER_KEY, ""], { cwd: temp, env });
     await exec("git", ["config", "--local", "--add", CREDENTIAL_HELPER_KEY, CREDENTIAL_HELPER], { cwd: temp, env });
     step = clone;
@@ -83,39 +109,37 @@ export async function ensureTokenClone(env: NodeJS.ProcessEnv, exec: ExecFn = ex
     rmSync(temp, { recursive: true, force: true });
     throw new Error(`clone: ${step} failed: ${oneLine(err)}`);
   }
-  return `clone: ${payload.repo} in ${path}`;
+  return `clone: ${repo} in ${path}`;
 }
 
-// Throws with one line when the origin of the clone at path is not the GitHub repo (owner/name) of the token. The
+// Throws with one line when the origin of the clone at path is not the GitHub repo (owner/name) of the checkout. The
 // compare ignores the case, as GitHub does. The line never has the origin URL: it can hold a token.
 async function checkCloneOrigin(path: string, repo: string, env: NodeJS.ProcessEnv, exec: ExecFn): Promise<void> {
   let origin: string | null;
   try {
     origin = githubRepo((await exec("git", ["remote", "get-url", "origin"], { cwd: path, env })).stdout);
   } catch (err) {
-    throw new Error(`clone: the clone at ${path} has no origin that git can read (${oneLine(err)}), not the repo ${repo} of ${TOKEN_ENV}.`);
+    throw new Error(`clone: the clone at ${path} has no origin that git can read (${oneLine(err)}), not the repo ${repo} of ${CHECKOUT_ENV}.`);
   }
   if (origin?.toLowerCase() !== repo.toLowerCase()) {
-    throw new Error(`clone: the clone at ${path} has the origin ${origin ?? "that is not on GitHub"}, not the repo ${repo} of ${TOKEN_ENV}.`);
+    throw new Error(`clone: the clone at ${path} has the origin ${origin ?? "that is not on GitHub"}, not the repo ${repo} of ${CHECKOUT_ENV}.`);
   }
 }
 
-// GET /token at the start of the runner, with a team token. A 401 stops the start, and so do a team or a repo of the
-// answer that are not the ones of the payload. With the global token or no team token, no call.
+// GET /token at the start of the runner, with a team token. A 401 stops the start, and so does a team of the answer
+// that is not the team of the payload. With the global token or no team token, no call.
 export async function checkToken(env: NodeJS.ProcessEnv, client: Pick<Client, "token">): Promise<void> {
   const payload = tokenPayload(env);
   if (!payload) return;
-  let self: { team: Team | null; repo: string | null };
+  let self: { team: Team | null };
   try {
     self = await client.token.self();
   } catch (err) {
     if (err instanceof ApiRequestError && err.status === 401) throw new Error(`the api refuses ${TOKEN_ENV}.`);
     throw new Error(`GET /token failed: ${err instanceof z.ZodError ? "the answer does not parse." : oneLine(err)}`);
   }
-  if (self.team !== payload.team || self.repo?.toLowerCase() !== payload.repo.toLowerCase()) {
-    throw new Error(
-      `the api gives team ${self.team ?? "none"} and repo ${self.repo ?? "none"} for ${TOKEN_ENV}, not team ${payload.team} and repo ${payload.repo} of its payload.`,
-    );
+  if (self.team !== payload.team) {
+    throw new Error(`the api gives team ${self.team ?? "none"} for ${TOKEN_ENV}, not team ${payload.team} of its payload.`);
   }
 }
 

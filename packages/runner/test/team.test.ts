@@ -28,7 +28,7 @@ describe("teamIfSet", () => {
 
 // With a team token in WATCHTOWER_TOKEN, the team key is optional.
 describe("the team of a team token", () => {
-  const token = makeTeamToken({ team: "NS", repo: "buzdyk/nest-scout" });
+  const token = makeTeamToken({ team: "NS" });
 
   it("is the team when WATCHTOWER_TEAM is not set or empty", () => {
     expect(teamFromEnv({ WATCHTOWER_TOKEN: token })).toBe("NS");

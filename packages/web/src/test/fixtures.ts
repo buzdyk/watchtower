@@ -575,7 +575,7 @@ export function teamToken(overrides: Partial<TeamToken> = {}): TeamToken {
   return TeamToken.parse({
     id: "6f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f",
     team: "NS",
-    repo: "buzdyk/nest-scout",
+    repo: null,
     createdAt: "2026-11-20T10:00:00.000Z",
     revokedAt: null,
     ...overrides,

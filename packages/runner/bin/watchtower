@@ -15,8 +15,11 @@
 # Settings, from the env:
 #   WATCHTOWER_API_URL    The api. Default http://watchtower:8100: the watchtower devcontainer on the shared network.
 #                         The runner and the supervisor get it.
-#   WATCHTOWER_TOKEN      The token of the api. With a team token, the runner and the supervisor read the team and the
-#                         repo from it (docs/team-tokens.md).
+#   WATCHTOWER_TOKEN      The token of the api. With a team token, the runner and the supervisor read the team from it
+#                         (docs/team-tokens.md).
+#   WATCHTOWER_CHECKOUT   The checkout of the project. Default: the top of the git checkout of the cwd of the bin, when
+#                         the cwd is in one. With a team token and no WATCHTOWER_REPO, the runner clones the repo of its
+#                         origin. The bin exports it, so the runner, the supervisor and each later call of the bin get it.
 #   WATCHTOWER_HOME       The packages, the current link and the clones of the repos of the team tokens. Default
 #                         $HOME/.watchtower.
 #   WATCHTOWER_WORKSPACE  The checkout of the devcontainer, with .data/. Default $WATCHTOWER_HOME. The runner and the
@@ -39,6 +42,11 @@
 # Each command but install runs the bin of the current package when there is one: a new package also brings a new
 # bin. install always runs this bin, so a package with a broken bin can still be replaced.
 set -u
+
+if [ -z "${WATCHTOWER_CHECKOUT:-}" ]; then
+  WATCHTOWER_CHECKOUT=$(git rev-parse --show-toplevel 2>/dev/null) || WATCHTOWER_CHECKOUT=
+fi
+[ -z "$WATCHTOWER_CHECKOUT" ] || export WATCHTOWER_CHECKOUT
 
 home=${WATCHTOWER_HOME:-$HOME/.watchtower}
 ws=${WATCHTOWER_WORKSPACE:-$home}

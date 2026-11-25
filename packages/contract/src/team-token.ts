@@ -1,6 +1,7 @@
 import { type Team, TeamTokenPayload } from "./schemas.ts";
 
-// A team token (WT-989): wtp.<payload>.<secret>. payload: base64url, no padding, of the JSON {"v":1,"team":..,"repo":..}.
+// A team token (WT-989): wtp.<payload>.<secret>. payload: base64url, no padding, of the JSON {"v":1,"team":..}. A token
+// from before the team-only tokens also has "repo" in its payload.
 // secret: 32 random bytes, base64url. The api stores only the sha256 of the whole token, so a change of the payload
 // gives another hash, and the api refuses the token. See docs/team-tokens.md.
 export const TEAM_TOKEN_PREFIX = "wtp";
@@ -21,9 +22,9 @@ function fromBase64url(text: string): Uint8Array | undefined {
   }
 }
 
-// A new token of the team and the repo, with a fresh secret.
-export function makeTeamToken({ team, repo }: { team: Team; repo: string }): string {
-  const payload = base64url(new TextEncoder().encode(JSON.stringify({ v: 1, team, repo })));
+// A new token of the team, with a fresh secret.
+export function makeTeamToken({ team }: { team: Team }): string {
+  const payload = base64url(new TextEncoder().encode(JSON.stringify({ v: 1, team })));
   const secret = base64url(globalThis.crypto.getRandomValues(new Uint8Array(32)));
   return `${TEAM_TOKEN_PREFIX}.${payload}.${secret}`;
 }
@@ -31,9 +32,9 @@ export function makeTeamToken({ team, repo }: { team: Team; repo: string }): str
 // True when the value has the form of a team token: the api then resolves it by its hash, not as the global token.
 export const isTeamToken = (value: string) => value.startsWith(`${TEAM_TOKEN_PREFIX}.`);
 
-// The team and the repo of the payload of a team token, with no call to the api. Undefined for a value that is not a
-// team token, or whose payload does not parse. It does not check the secret: only the api does.
-export function readTeamToken(token: string): { team: Team; repo: string } | undefined {
+// The team of the payload of a team token, with no call to the api. Undefined for a value that is not a team token, or
+// whose payload does not parse. It does not check the secret: only the api does.
+export function readTeamToken(token: string): { team: Team } | undefined {
   const parts = token.split(".");
   if (parts.length !== 3 || parts[0] !== TEAM_TOKEN_PREFIX || !parts[2]) return undefined;
   const bytes = fromBase64url(parts[1]!);
@@ -45,5 +46,5 @@ export function readTeamToken(token: string): { team: Team; repo: string } | und
     return undefined;
   }
   const payload = TeamTokenPayload.safeParse(json);
-  return payload.success ? { team: payload.data.team, repo: payload.data.repo } : undefined;
+  return payload.success ? { team: payload.data.team } : undefined;
 }

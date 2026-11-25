@@ -112,7 +112,7 @@ async function serve(): Promise<void> {
   } catch (err) {
     fail((err as Error).message);
   }
-  // A team token must pass GET /token, with the team and the repo of its payload.
+  // A team token must pass GET /token, with the team of its payload.
   try {
     await checkToken(process.env, client);
   } catch (err) {
@@ -139,8 +139,8 @@ async function serve(): Promise<void> {
   }
   console.error(`team: ${team}. Each turn loads the instruction bundle of this team.`);
 
-  // With a team token and no WATCHTOWER_REPO, the repo is the clone of the repo of the token in WATCHTOWER_HOME. The
-  // start makes the clone when it is not there. A WATCHTOWER_HOME that is not absolute stops the start with one line.
+  // With a team token and no WATCHTOWER_REPO, the repo is the clone in WATCHTOWER_HOME of the repo of the origin of
+  // WATCHTOWER_CHECKOUT. The start makes the clone when it is not there. A WATCHTOWER_HOME that is not absolute stops the start with one line.
   let repo: string;
   try {
     const cloned = await ensureTokenClone(process.env);

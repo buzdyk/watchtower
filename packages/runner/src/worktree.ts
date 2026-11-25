@@ -6,7 +6,7 @@ import { type MakeTargets, partialError, readMakeTargets, stackMode, TargetRepoE
 import { queued, type SetupStep } from "./abort.ts";
 import { spawnStreams } from "./ops.ts";
 import { masked, withoutSecrets } from "./run-env.ts";
-import { tokenPayload, tokenRepoPath } from "./token.ts";
+import { checkoutRepo, tokenPayload, tokenRepoPath } from "./token.ts";
 
 export type ExecFn = (
   file: string,
@@ -87,9 +87,9 @@ export async function repoRoot(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<string> {
   if (env.WATCHTOWER_REPO) return env.WATCHTOWER_REPO;
-  // A team token gives the clone of its repo in WATCHTOWER_HOME. Throws when WATCHTOWER_HOME is not absolute.
-  const token = tokenPayload(env);
-  if (token) return tokenRepoPath(env, token.repo);
+  // With a team token, the clone of the repo of WATCHTOWER_CHECKOUT in WATCHTOWER_HOME. Throws when WATCHTOWER_HOME is
+  // not absolute, and when the repo of the checkout does not read.
+  if (tokenPayload(env)) return tokenRepoPath(env, await checkoutRepo(env, exec));
   const { stdout } = await exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
     cwd: process.cwd(),
     env,

@@ -72,29 +72,27 @@ const refused = (err: unknown) => err instanceof ApiRequestError && err.status <
 // A full stop after the error, if it has no sentence end, so that the hint starts a new sentence.
 const sentenceEnd = (text: string) => (/[.!?]$/.test(text) ? "" : ".");
 // The list loads the row of such a token on the change of team_tokens, but nobody saw the token.
-export const unseenHint = ({ team, repo }: { team: string; repo: string }) =>
-  `The api can still have made the token. If the list has a new token of ${team} for ${repo}, revoke it, then make the token again.`;
+export const unseenHint = ({ team }: { team: string }) =>
+  `The api can still have made the token. If the list has a new token of ${team}, revoke it, then make the token again.`;
 
-// POST /team-tokens. The api checks the team and the repo: its 400 shows under the form.
+// POST /team-tokens. The api checks the team: its 400 shows under the form. The token carries only the team: the runner
+// reads the repo from the origin of the checkout of the project that it starts in.
 function NewToken({ onMade }: { onMade: (created: TeamTokenCreated) => void }) {
   const client = useClient();
   const id = useId();
   const [team, setTeam] = useState("");
-  const [repo, setRepo] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const teamInput = useRef<HTMLInputElement>(null);
-  const repoInput = useRef<HTMLInputElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setSending(true);
     setError(null);
-    const input = { team: team.trim(), repo: repo.trim() };
+    const input = { team: team.trim() };
     try {
       onMade(await client.teamTokens.create(input));
       setTeam("");
-      setRepo("");
     } catch (err) {
       // The disabled button lost the focus. The focus moves only from the button or from no element.
       const active = document.activeElement;
@@ -103,9 +101,8 @@ function NewToken({ onMade }: { onMade: (created: TeamTokenCreated) => void }) {
         setError(`Could not make the token: ${errorText(err)}${refused(err) ? "" : `${sentenceEnd(errorText(err))} ${unseenHint(input)}`}`);
         setSending(false);
       });
-      // The field that the 400 names first gets the focus, else the Repo field.
-      const named = err instanceof ApiRequestError ? err.body?.issues?.[0]?.path : undefined;
-      if (focused) (named === "team" ? teamInput : repoInput).current?.focus();
+      // The Team key field gets the focus: it is the only field.
+      if (focused) teamInput.current?.focus();
     } finally {
       setSending(false);
     }
@@ -130,27 +127,13 @@ function NewToken({ onMade }: { onMade: (created: TeamTokenCreated) => void }) {
             disabled={sending}
           />
         </div>
-        <div className="field">
-          <label htmlFor={`${id}-repo`}>Repo</label>
-          <input
-            id={`${id}-repo`}
-            ref={repoInput}
-            className="mono"
-            value={repo}
-            onChange={(e) => setRepo(e.target.value)}
-            placeholder="owner/name"
-            autoComplete="off"
-            spellCheck={false}
-            disabled={sending}
-          />
-        </div>
         {error && (
           <p className="state-error" role="alert">
             {error}
           </p>
         )}
         <div className="actions">
-          <button ref={button} type="submit" className="primary" disabled={sending || team.trim() === "" || repo.trim() === ""}>
+          <button ref={button} type="submit" className="primary" disabled={sending || team.trim() === ""}>
             {sending ? "Making…" : "Make token"}
           </button>
         </div>
@@ -176,7 +159,7 @@ function MadeToken({ token, onClose, onFocusIn }: { token: TeamTokenCreated; onC
       }}
     >
       <h2 id="token-made" className="section-title" tabIndex={-1} ref={heading}>
-        Token of {token.team} for {token.repo}
+        Token of {token.team}
       </h2>
       <p className="token-value">
         <code>{token.token}</code>
@@ -199,7 +182,6 @@ function TokenTable({ tokens, onRevoked }: { tokens: TeamToken[]; onRevoked: (to
         <thead>
           <tr>
             <th scope="col">Team</th>
-            <th scope="col">Repo</th>
             <th scope="col">Made</th>
             <th scope="col">Revoked</th>
           </tr>
@@ -211,19 +193,6 @@ function TokenTable({ tokens, onRevoked }: { tokens: TeamToken[]; onRevoked: (to
         </tbody>
       </table>
     </div>
-  );
-}
-
-// A repo is owner/name. The <wbr> lets a narrow cell break the line after the "/", which is no break opportunity.
-function RepoName({ repo }: { repo: string }) {
-  const slash = repo.indexOf("/");
-  if (slash < 0) return repo;
-  return (
-    <>
-      {repo.slice(0, slash + 1)}
-      <wbr />
-      {repo.slice(slash + 1)}
-    </>
   );
 }
 
@@ -268,9 +237,6 @@ function TokenRow({ token, onRevoked }: { token: TeamToken; onRevoked: (token: T
       <th scope="row" tabIndex={-1} ref={rowHeader}>
         {token.team}
       </th>
-      <td className="mono">
-        <RepoName repo={token.repo} />
-      </td>
       <td>
         <Time at={token.createdAt} />
       </td>
@@ -279,7 +245,7 @@ function TokenRow({ token, onRevoked }: { token: TeamToken; onRevoked: (token: T
           <Time at={token.revokedAt} />
         ) : (
           <>
-            <button ref={button} type="button" className="secondary token-revoke" onClick={revoke} disabled={sending} aria-label={`${sending ? "Revoking" : "Revoke"} the token of ${token.team} for ${token.repo}`}>
+            <button ref={button} type="button" className="secondary token-revoke" onClick={revoke} disabled={sending} aria-label={`${sending ? "Revoking" : "Revoke"} the token of ${token.team} made at ${token.createdAt}`}>
               {sending ? "Revoking…" : "Revoke"}
             </button>
             {error && (

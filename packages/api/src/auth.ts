@@ -5,8 +5,8 @@ import type { MiddlewareHandler } from "hono";
 import { first, type Reader } from "./db/index.ts";
 import { teamTokens } from "./db/schema.ts";
 
-// The team and the repo of the team token of the request. Not set for the global token, or for no token.
-export type TokenTeam = { team: Team; repo: string };
+// The team of the team token of the request. Not set for the global token, or for no token.
+export type TokenTeam = { team: Team };
 
 declare module "hono" {
   interface ContextVariableMap {
@@ -32,7 +32,7 @@ export function bearerAuth(db: Reader, token: string | undefined): MiddlewareHan
     if (bearer !== undefined && isTeamToken(bearer)) {
       const row = await first(
         db
-          .select({ team: teamTokens.team, repo: teamTokens.repo })
+          .select({ team: teamTokens.team })
           .from(teamTokens)
           .where(and(eq(teamTokens.tokenHash, teamTokenHash(bearer)), isNull(teamTokens.revokedAt)))
           .limit(1),

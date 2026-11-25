@@ -1190,7 +1190,8 @@ export const teamTokens = pgTable("team_tokens", {
   seq,
   id: text("id").primaryKey(),
   team: text("team").$type<Team>().notNull(),
-  repo: text("repo").notNull(),
+  // The repo of a token from before the team-only tokens. Null for a token of the team only.
+  repo: text("repo"),
   tokenHash: text("token_hash").notNull().unique("team_tokens_token_hash_unique"),
   createdAt: timestamptz("created_at").notNull(),
   revokedAt: timestamptz("revoked_at"),

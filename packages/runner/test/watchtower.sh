@@ -75,6 +75,7 @@ cat >"$tmp/tsx" <<'EOF'
 echo $$ >>"$STUB/pids"
 echo "tsx $* cwd $(pwd) workspace $WATCHTOWER_WORKSPACE team $WATCHTOWER_TEAM mark ${WATCHTOWER_BIN_PACKAGE-unset}" >>"$STUB/calls"
 echo "$2 WATCHTOWER_API_URL=${WATCHTOWER_API_URL-unset}" >>"$STUB/api-urls"
+echo "$2 WATCHTOWER_CHECKOUT=${WATCHTOWER_CHECKOUT-unset}" >>"$STUB/checkouts"
 if [ "$2" = supervise ]; then
   code=$(head -1 "$STUB/supervise-codes" 2>/dev/null)
   sed -i 1d "$STUB/supervise-codes" 2>/dev/null
@@ -253,6 +254,27 @@ check "with no WATCHTOWER_WORKSPACE, the runner gets WATCHTOWER_HOME as its work
   'until_ "grep -qxF \"tsx src/cli.ts serve cwd $a2/packages/runner workspace $tmp/home team NS mark unset\" \"$tmp/calls\""'
 kill -KILL "-$home_runner" 2>/dev/null
 until_ "! alive $home_runner"
+
+# WATCHTOWER_CHECKOUT: the top of the git checkout of the cwd of the bin, when it is not set. The runner reads the repo of
+# a team token from its origin.
+proj=$tmp/project
+git init -q "$proj" && mkdir -p "$proj/sub"
+checkout_of() { # <cwd> [env args]: the WATCHTOWER_CHECKOUT that the runner of a bin started in <cwd> gets.
+  local dir=$1; shift
+  : >"$tmp/checkouts"
+  (cd "$dir" && env "$@" timeout 10 "$repo/packages/runner/bin/watchtower" runner >/dev/null 2>&1)
+  until_ "grep -q '^serve ' \"$tmp/checkouts\"" && grep '^serve ' "$tmp/checkouts" | tail -1
+}
+got=$(checkout_of "$proj/sub" -u WATCHTOWER_CHECKOUT)
+check "with no WATCHTOWER_CHECKOUT, the runner gets the top of the git checkout of the cwd of the bin" \
+  '[ "$got" = "serve WATCHTOWER_CHECKOUT=$proj" ]'
+got=$(checkout_of "$proj/sub" WATCHTOWER_CHECKOUT=/srv/set)
+check "a WATCHTOWER_CHECKOUT that is set stays" '[ "$got" = "serve WATCHTOWER_CHECKOUT=/srv/set" ]'
+nogit=$(mktemp -d)
+got=$(checkout_of "$nogit" -u WATCHTOWER_CHECKOUT GIT_CEILING_DIRECTORIES="$(dirname "$nogit")")
+check "outside a git checkout, the runner gets no WATCHTOWER_CHECKOUT" '[ "$got" = "serve WATCHTOWER_CHECKOUT=unset" ]'
+rm -rf "$nogit"
+kill -KILL "-$(pid_of runner)" 2>/dev/null
 
 # With no WATCHTOWER_API_URL, the runner and the supervisor get the default api of the bin, not the default of the cli.
 : >"$tmp/api-urls"

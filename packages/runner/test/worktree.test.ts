@@ -538,13 +538,21 @@ describe("repoRoot", () => {
     expect(exec).not.toHaveBeenCalled();
   });
 
-  // The clone of the repo of the team token in WATCHTOWER_HOME, when WATCHTOWER_REPO is not set.
-  it("is $WATCHTOWER_HOME/repos/<name> of the repo of a team token, and WATCHTOWER_REPO still wins", async () => {
-    const exec = vi.fn<ExecFn>();
-    const WATCHTOWER_TOKEN = makeTeamToken({ team: "NS", repo: "buzdyk/nest-scout" });
-    expect(await repoRoot(exec, { WATCHTOWER_TOKEN, WATCHTOWER_HOME: "/srv/wt" })).toBe("/srv/wt/repos/nest-scout");
-    expect(await repoRoot(exec, { WATCHTOWER_TOKEN, HOME: "/home/dev" })).toBe("/home/dev/.watchtower/repos/nest-scout");
-    expect(await repoRoot(exec, { WATCHTOWER_TOKEN, WATCHTOWER_REPO: "/srv/other" })).toBe("/srv/other");
-    expect(exec).not.toHaveBeenCalled();
+  // With a team token, the clone in WATCHTOWER_HOME of the repo of the origin of WATCHTOWER_CHECKOUT, when
+  // WATCHTOWER_REPO is not set.
+  it("is $WATCHTOWER_HOME/repos/<name> of the repo of the checkout with a team token, and WATCHTOWER_REPO still wins", async () => {
+    const exec = vi.fn<ExecFn>(async (_file, args, options) => {
+      expect([args, options.cwd]).toEqual([["remote", "get-url", "origin"], "/srv/nest-scout"]);
+      return { stdout: "git@github.com:buzdyk/nest-scout.git\n", stderr: "" };
+    });
+    const WATCHTOWER_TOKEN = makeTeamToken({ team: "NS" });
+    const WATCHTOWER_CHECKOUT = "/srv/nest-scout";
+    expect(await repoRoot(exec, { WATCHTOWER_TOKEN, WATCHTOWER_CHECKOUT, WATCHTOWER_HOME: "/srv/wt" })).toBe("/srv/wt/repos/nest-scout");
+    expect(await repoRoot(exec, { WATCHTOWER_TOKEN, WATCHTOWER_CHECKOUT, HOME: "/home/dev" })).toBe("/home/dev/.watchtower/repos/nest-scout");
+    expect(exec).toHaveBeenCalledTimes(2);
+    const other = vi.fn<ExecFn>();
+    expect(await repoRoot(other, { WATCHTOWER_TOKEN, WATCHTOWER_REPO: "/srv/other" })).toBe("/srv/other");
+    expect(other).not.toHaveBeenCalled();
+    await expect(repoRoot(other, { WATCHTOWER_TOKEN, WATCHTOWER_HOME: "/srv/wt" })).rejects.toThrow("WATCHTOWER_CHECKOUT is not set");
   });
 });
