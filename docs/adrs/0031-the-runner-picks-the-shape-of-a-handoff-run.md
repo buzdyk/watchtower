@@ -81,9 +81,9 @@ the run fails, and the runner picks no shape, apart from the branch of the test 
    flag, and the watch page has a Full handoff toggle. The default is false. The pick ends here.
 2. No Jev: when the runner has no `JEV_API_TOKEN`, cannot read the paths of the files that the
    branch changes, or the Jev call fails, the shape is `shots` and `full`, each with the reason
-   `no-jev`. The pick ends here. With a range that the pick read, this rule gives only the proof,
-   `shots` with the reason `no-jev`: rule 4 or the merge rule gives the review (see the range
-   section).
+   `no-jev`. The pick ends here. With a range of merges of the base that the pick read, this
+   rule gives only the proof, `shots` with the reason `no-jev`: rule 4 or the merge rule gives
+   the review (see the range section).
 3. Jev: the runner calls Jev once. Jev gives `pOutput`, the probability that `output` proof is
    enough, and `pLight`, the probability that `light` review is enough. Each axis takes its cheap
    value with the reason `jev` when its probability is at or above its threshold. Otherwise it
@@ -100,15 +100,15 @@ the run fails, and the runner picks no shape, apart from the branch of the test 
    pick, also when the size rule does not give `skim`. The size rule reads the line counts that
    go to Jev. It does not read `pLight`: on 2026-11-14 the
    first 10 shaped runs had `pLight` at most 0.56, so a second `pLight` threshold does not apply.
-   With a range, the size rule does not apply: the merge rule gives the review. Only the size
-   rule and the merge rule give `skim`.
+   With a range of merges of the base, the size rule does not apply: the merge rule gives the
+   review. Only the size rule and the merge rule give `skim`.
 4. Full review paths: this rule applies only after rule 3 and the size rule. When a path of a
    file that the branch changes matches a glob of `fullReviewPaths`, a setting of the team, the
    review is `full` with the reason `review-path`, and `reviewPaths` lists the paths that
    matched. This rule reads each path of the branch, also the paths that do not go to Jev. This
    rule wins over the answer of Jev, over the size rule and over the merge rule. The proof axis
-   stays as rule 3 gives it, or is `shots` with the reason `no-jev` with a range and no Jev
-   answer. Rule 4 reads the paths at the pick. A full review path that a fix of the run adds does not
+   stays as rule 3 gives it, or is `shots` with the reason `no-jev` with a range of merges of the
+   base and no Jev answer. Rule 4 reads the paths at the pick. A full review path that a fix of the run adds does not
    change the shape. When `fullReviewPaths` is empty, this rule never applies.
    The default `fullReviewPaths` are the files that give powers to a run: the merge rule and its
    check (`packages/contract/src/merge.ts`, `packages/runner/src/merge-check.ts`), the gate
@@ -162,13 +162,21 @@ merge of the base has no changes of its own.
 - With a range, the pick reads only the own changes of these commits: the diff of a commit
   against its parent, and of a merge commit against the merge of its parents that git makes
   again (`git show --remerge-diff`). Jev, rule 4 and the size rule get these paths and their
-  line counts, not the branch against its base. The range records these paths in `files`, at
+  line counts, not the branch against its base. The size rule does not apply when the merge
+  rule applies. The range records these paths in `files`, at
   most 100. `files` is null when the pick did not read them.
-- With a range, the runner reads the files of the range also with no `JEV_API_TOKEN`, so that
-  rule 4 applies. When the read fails, the shape is `shots` and `full` with the reason `no-jev`,
-  and `files` is null.
-- The merge rule: with a range and no match of rule 4, the review is `skim` with the reason
-  `merge`, at any `pLight`, `skimMaxLines` and line counts. Jev picks only the proof: `output`
+- A range of merges of the base: each commit of the range has 2 parents, and its second parent
+  is an ancestor of origin/<base>. A range can also hold a commit with 1 parent after the
+  newest closed round, for example of an answer run or a push of the user. Such a range does
+  not get the merge rule: it gets rule 2, rule 3, the size rule and rule 4 as a branch with no
+  range, on the files of the range. When the read of the parents fails, the merge rule does not
+  apply, and the log gets one line.
+- With a range of merges of the base, the runner reads the files of the range also with no
+  `JEV_API_TOKEN`, so that rule 4 applies. When the read fails, the shape is `shots` and `full`
+  with the reason `no-jev`, and `files` is null. With another range and no `JEV_API_TOKEN`, the
+  runner does not read the files: the shape is `shots` and `full` with the reason `no-jev`.
+- The merge rule: with a range of merges of the base and no match of rule 4, the review is
+  `skim` with the reason `merge`, at any `pLight`, `skimMaxLines` and line counts. Jev picks only the proof: `output`
   with the reason `jev` or `shots` with the reason `jev-unsure`. With no Jev answer, the proof
   is `shots` with the reason `no-jev`. The shape records the same keys as a shape with no range:
   with a Jev answer the model, the probabilities, the thresholds and `skimMaxLines`, and with no
@@ -294,7 +302,9 @@ Rejected:
 
 - A small PR that the size rule does not pick gets `light` review when Jev is sure, and a small web
   PR also gets `output` proof.
-  When Jev is not sure, fails or has no token, the run gets the full process of `/handoff-pr`.
+  When Jev is not sure, fails or has no token, the run gets the full process of `/handoff-pr`,
+  apart from a run after a merge run whose range has only merges of the base: it gets the
+  `skim` review of the merge rule.
 - A PR with `output` proof, no binary code file and at most `skimMaxLines` changed lines in its
   code files gets `skim` review, with no subagent, when it touches no full review path. Its tests
   do not count.
@@ -314,8 +324,9 @@ Rejected:
   user picks fix for a blocker at the cap. The shape records the cap, and the outcome record the
   rounds that the run did.
 - Answer runs and merge runs keep their process.
-- A handoff run after a merge run costs only the review of the conflict fixes: one agent, the
-  `skim` review, unless a fix touches a full review path. A clean merge of the base costs no
+- A handoff run after a merge run whose range has only merges of the base costs only the review
+  of the conflict fixes: one agent, the `skim` review, unless a fix touches a full review path.
+  A range with another commit gets the review of rule 3 and the size rule. A clean merge of the base costs no
   handoff run.
 
 ## Related
