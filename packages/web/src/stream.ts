@@ -4,7 +4,7 @@ import { EVENT_PING_MS } from "@watchtower/contract/events";
 
 // The stream of the store changes, through the proxy of the web app. The proxy adds the token: EventSource
 // cannot send a header.
-export const EVENTS_URL = "/api/events";
+export const EVENTS_URL = "/_api/events";
 
 // An event of GET /events, one change for each table.
 export type StreamEvent = { kind: "ready" } | { kind: "lost" } | { kind: "change"; topic: ChangeTopic };
