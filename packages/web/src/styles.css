@@ -64,6 +64,9 @@
      a popup needs a darker shadow to show on a dark page. */
   --shadow-popup: 0 8px 24px rgb(0 0 0 / 16%);
   --backdrop: rgb(0 0 0 / 40%);
+  /* The shade at an edge of a box that scrolls to the side, where content is hidden. Black with alpha, as the
+     shadow of a popup. In dark, the shade needs more alpha to show on a dark page. */
+  --shade-scroll: rgb(0 0 0 / 14%);
 
   color-scheme: light dark;
 }
@@ -107,6 +110,7 @@
     --neutral-emphasis: #656c76;
     --shadow-popup: 0 8px 24px rgb(0 0 0 / 60%);
     --backdrop: rgb(0 0 0 / 60%);
+    --shade-scroll: rgb(0 0 0 / 60%);
   }
 }
 
@@ -214,9 +218,14 @@ a {
   min-height: 100vh;
 }
 
-.brand {
+/* The app name is the link to the Dashboard. It keeps the look of the name: the text color, with no underline, also
+   on hover and on the Dashboard. The focus ring is the one of all controls. */
+.brand,
+.brand:hover {
   font-weight: 650;
   letter-spacing: 0.01em;
+  color: inherit;
+  text-decoration: none;
 }
 
 /* The lists use the full width of the content area. Prose has its own maximum width. */
@@ -374,41 +383,51 @@ a {
 
 /* Nav */
 
-/* The team of the pages, above the links of the nav: one link for each team, as the links of the nav, with the
-   count of the questions that wait at the right edge. */
-.team-switcher ul {
+/* The team of the pages, above the links of the nav: a button in the look of the nav links, with a mark that turns,
+   and the links of the teams below it. */
+.team-switcher {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
-  margin: 0;
-  padding: 0;
-  list-style: none;
 }
 
-.team-switcher a {
+.team-switcher-button {
   display: flex;
   gap: var(--space-2);
   align-items: center;
-  padding: var(--space-1) var(--space-3);
-  font-size: var(--text-sm);
-  color: var(--gray-11);
-  text-decoration: none;
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  font-family: inherit;
+  font-size: var(--text-md);
+  color: var(--gray-12);
+  text-align: left;
+  cursor: pointer;
+  background: none;
+  border: 0;
   border-radius: 8px;
 }
 
-.team-switcher a:hover {
-  color: var(--gray-12);
+.team-switcher-button:hover {
   background: var(--gray-4);
 }
 
-.team-switcher a[aria-current] {
-  font-weight: 600;
-  color: var(--accent-fg);
-  background: var(--accent-muted);
+.team-switcher-button[aria-expanded="true"] .nav-toggle-icon {
+  transform: rotate(90deg);
 }
 
-.team-switcher .count {
-  margin-left: auto;
+.team-switcher-word {
+  font-size: var(--text-sm);
+  color: var(--gray-11);
+}
+
+.team-switcher-team {
+  font-weight: 600;
+}
+
+/* The link of a team: the runner dot at the left of the name, and the count of the questions that wait at the right
+   edge. */
+.team-switcher .nav-sub a {
+  gap: var(--space-2);
+  justify-content: flex-start;
 }
 
 /* The runner of the team: the colors of the live sign. Stopped has the warn color of the runner row. Each state also has
@@ -468,8 +487,11 @@ a {
   }
 }
 
-.nav-popup .team-switcher {
-  padding-block: var(--space-2);
+/* The team of the page, in the look of the link of the current page. */
+.team-switcher .nav-links > li > a[aria-current="true"] {
+  font-weight: 600;
+  color: var(--accent-fg);
+  background: var(--accent-muted);
 }
 
 .nav-links {
@@ -539,8 +561,8 @@ a {
   }
 }
 
-/* The New chat card of the Chats page: a placeholder card above the chats, as wide as the list. A target of at least
-   2rem (32px) high, more than the 24px minimum of WCAG 2.5.8. */
+/* A placeholder card above a list, as wide as the list. A target of at least 2rem (32px) high, more than the 24px
+   minimum of WCAG 2.5.8. */
 .start-card {
   display: flex;
   gap: var(--space-2);
@@ -559,10 +581,15 @@ a {
   border-radius: var(--radius);
 }
 
-.start-card:hover,
+.start-card:hover:not(:disabled),
 .start-card[aria-expanded="true"] {
   color: var(--accent-fg);
   background: var(--accent-muted);
+}
+
+.start-card:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 
 .modal-backdrop {
@@ -3588,24 +3615,31 @@ html:has(.bundle-save-bar) {
   color: var(--gray-11);
 }
 
+.metrics-caption {
+  margin: 0 0 var(--space-1);
+  color: var(--gray-11);
+  font-size: var(--text-sm);
+}
+
 .metrics-table {
   /* The box clips the hidden text of a mark, which has position: absolute. Else the page scrolls to the side. */
   position: relative;
   max-width: 100%;
   margin-bottom: var(--space-4);
   overflow-x: auto;
+  /* A shade at the right edge while columns are hidden at the right, also with an overlay scrollbar that does not
+     show. The shade stays at the edge of the box (scroll). A cover in the color of the page moves with the table
+     (local) and hides the shade at the end of the scroll and when the table is not wider than the box. The cells have
+     no background, so the shade shows through them. */
+  background:
+    linear-gradient(to left, var(--gray-1) 40%, transparent) right / 32px 100% no-repeat local,
+    linear-gradient(to left, var(--shade-scroll), transparent) right / 12px 100% no-repeat scroll;
 }
 
 .metrics-table table {
   width: 100%;
   border-collapse: collapse;
   font-size: var(--text-sm);
-}
-
-.metrics-table caption {
-  margin-bottom: var(--space-1);
-  color: var(--gray-11);
-  text-align: left;
 }
 
 .metrics-table :is(th, td) {
@@ -3620,6 +3654,44 @@ html:has(.bundle-save-bar) {
 .metrics-table th {
   color: var(--gray-11);
   font-weight: 600;
+}
+
+/* The first column (the PR, the day, the kind, the week) stays in view after a scroll to the side. Its background
+   is opaque, so the other columns go under it. */
+.metrics-table :is(th, td):first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--gray-1);
+}
+
+/* The sticky column covers the left edge of the box, so the shade at the left sits on the sticky column. It shows
+   while columns are hidden at the left. A browser with no scroll timeline shows no shade at the left. */
+@supports (animation-timeline: scroll()) {
+  .metrics-table :is(th, td):first-child::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: -1px;
+    left: 100%;
+    width: 12px;
+    background: linear-gradient(to right, var(--shade-scroll), transparent);
+    pointer-events: none;
+    opacity: 0;
+    animation: metrics-shade-left linear both;
+    animation-timeline: scroll(nearest inline);
+  }
+}
+
+@keyframes metrics-shade-left {
+  from {
+    opacity: 0;
+  }
+
+  5%,
+  to {
+    opacity: 1;
+  }
 }
 
 .metrics-estimate,

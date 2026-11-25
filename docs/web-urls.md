@@ -9,6 +9,8 @@ Each page of the web app is under a team. The first segment of the path is the L
 - Before the load, the page of a team other than `WT` shows `Loading…`.
 - After a failed first load, the page of a team other than `WT` shows the error of the load. A later good load shows the page.
 
+The Dashboard of a team is at `/:team/dashboard`. The path `/:team` goes to it, with the query and the hash. The Dashboard has its own path because a static segment of an old URL wins over `:team`: for a team `OPS`, `/ops` is the old URL of the Ops page, but `/ops/dashboard` is the Dashboard of `OPS`.
+
 The switcher in the nav lists the teams. On a list page, a pick goes to the same path under the picked team. On the page of an item, a pick goes to the Dashboard of the picked team.
 
 Each team of the switcher is a link with a dot for the state of its runner:
@@ -46,7 +48,8 @@ The old URLs have no team. Each one goes to a URL with a team, except an issue k
 
 | Old URL | Goes to |
 | --- | --- |
-| `/`, a list (`/inbox/questions`, `/ops?tab=stacks`, `/watches/done`, `/settings/tokens`, ...) | The same path and query under the last team |
+| `/` | `/<last team>/dashboard` |
+| A list (`/inbox/questions`, `/ops?tab=stacks`, `/watches/done`, `/settings/tokens`, ...) | The same path and query under the last team |
 | `/runs/:id` | The run page under the last team. That page goes to the watch or the chat of the run, under its team |
 | `/settings/:team`, `/settings/:team/versions/:number` | `/:team/settings`, `/:team/settings/versions/:number` |
 | `/bundles/*` | `/<last team>/settings/bundles/*` |

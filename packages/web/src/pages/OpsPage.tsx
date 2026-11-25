@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { flushSync } from "react-dom";
+import { Rocket } from "lucide-react";
 import { Link, useSearchParams } from "react-router";
 import {
   type OpsAction,
@@ -137,7 +138,7 @@ export function OpsPage() {
 }
 
 // The fixed ops actions of the team (ADR 0017, ADR 0023, ADR 0033), and for WT the list of the releases, in tabs.
-// Releases (WT only): the Release row and the releases. Commands: the rows of the other actions, only Restart the
+// Releases (WT only): the Release button and the releases. Commands: the rows of the other actions, only Restart the
 // runner for a team other than WT. Stacks and Health only read. Each button starts an ops run of the team, which the
 // supervisor of the team runs.
 // The buttons are disabled when that supervisor has no current report, and while an op of the team is active.
@@ -306,10 +307,7 @@ function OpsTeam({ team }: { team: string }) {
             <>
               {drainLine}
               {data && (
-                <OpsCard
-                  action="release"
-                  lastOp={false}
-                  run={data.last.release ?? null}
+                <ReleaseStart
                   followUp={pendingFollowUp(data, data.last.release ?? null)}
                   disabled={disabled}
                   onStart={start}
@@ -694,7 +692,6 @@ function Releases({
   shown: number;
   onMore: () => void;
 }) {
-  const id = useId();
   const list = useRef<HTMLOListElement>(null);
   // The index of the first release that Load more shows. The last Load more removes its button, so the focus goes to
   // that release and not to the body.
@@ -705,10 +702,8 @@ function Releases({
     if (at !== null) (list.current?.children[at] as HTMLElement | undefined)?.focus();
   }, [shown]);
   return (
-    <section className="ops-releases" aria-labelledby={`${id}-title`}>
-      <h2 id={`${id}-title`} className="section-title">
-        Releases
-      </h2>
+    // No heading: the tab names the panel, and the list has its own name.
+    <section className="ops-releases">
       {loading && (
         <p className="state" role="status">
           Loading…
@@ -936,8 +931,6 @@ function PublishMeta({ release, date = true }: { release: Release; date?: boolea
 
 type CardProps = {
   action: OpsAction;
-  // False: the card shows no last op, summary or error, and no "No op yet." line.
-  lastOp?: boolean;
   // The last op of the action, or null when the action has no op.
   run: Run | null;
   // The follow-up that the row names, or null when it has none or an op of the follow-up started after the run.
@@ -946,7 +939,7 @@ type CardProps = {
   onStart: (action: OpsAction, button: HTMLButtonElement) => void;
 };
 
-function OpsCard({ action, lastOp = true, run, followUp, disabled, onStart }: CardProps) {
+function OpsCard({ action, run, followUp, disabled, onStart }: CardProps) {
   const pageTeam = useTeam();
   const id = useId();
   return (
@@ -954,7 +947,7 @@ function OpsCard({ action, lastOp = true, run, followUp, disabled, onStart }: Ca
       <h2 id={`${id}-title`} className="card-title">
         {OPS_ACTIONS[action]}
       </h2>
-      {!lastOp ? null : run ? (
+      {run ? (
         <>
           <p className="card-meta">
             <span>Last op</span>
@@ -974,21 +967,40 @@ function OpsCard({ action, lastOp = true, run, followUp, disabled, onStart }: Ca
           {OPS_ACTIONS[action]}
         </button>
       </div>
-      {/* An op does not start another action: the user presses the button of the follow-up (ADR 0017). */}
-      {followUp && (
-        <div className="actions">
-          <p>Follow-up: {OPS_ACTIONS[followUp]}.</p>
-          <button
-            type="button"
-            className="secondary"
-            aria-label={`Follow-up: ${OPS_ACTIONS[followUp]}`}
-            disabled={disabled}
-            onClick={(e) => onStart(followUp, e.currentTarget)}
-          >
-            {OPS_ACTIONS[followUp]}
-          </button>
-        </div>
-      )}
+      <FollowUp followUp={followUp} disabled={disabled} onStart={onStart} />
     </article>
+  );
+}
+
+// The Release button of the Releases tab, in the style of the New chat card, and the follow-up of the last release op.
+// The release list shows each release, so the tab shows no last op.
+function ReleaseStart({ followUp, disabled, onStart }: Omit<CardProps, "action" | "run">) {
+  return (
+    <>
+      <button type="button" className="start-card" disabled={disabled} onClick={(e) => onStart("release", e.currentTarget)}>
+        <Rocket className="icon" size={16} aria-hidden="true" focusable="false" />
+        {OPS_ACTIONS.release}
+      </button>
+      <FollowUp followUp={followUp} disabled={disabled} onStart={onStart} />
+    </>
+  );
+}
+
+// An op does not start another action: the user presses the button of the follow-up (ADR 0017).
+function FollowUp({ followUp, disabled, onStart }: Omit<CardProps, "action" | "run">) {
+  if (!followUp) return null;
+  return (
+    <div className="actions">
+      <p>Follow-up: {OPS_ACTIONS[followUp]}.</p>
+      <button
+        type="button"
+        className="secondary"
+        aria-label={`Follow-up: ${OPS_ACTIONS[followUp]}`}
+        disabled={disabled}
+        onClick={(e) => onStart(followUp, e.currentTarget)}
+      >
+        {OPS_ACTIONS[followUp]}
+      </button>
+    </div>
   );
 }
