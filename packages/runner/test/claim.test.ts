@@ -1,9 +1,10 @@
 import type { TeamClient } from "../src/team.ts";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { ApiRequestError, type Client, DEFAULT_TEAM_SETTINGS, DRAIN_MS, type InProgressWatch, type RunnerDrain, type HandoffShape, RUN_IS_STOPPED, RUN_TURN_OF_OTHER_RUNNER, type Run, UnreadableBodyError, UnreadableRunError, type WatchWithRuns } from "@watchtower/contract";
+import { ApiRequestError, type Client, isContractStop, DEFAULT_TEAM_SETTINGS, DRAIN_MS, type InProgressWatch, type RunnerDrain, type HandoffShape, RUN_IS_STOPPED, RUN_TURN_OF_OTHER_RUNNER, type Run, UnreadableBodyError, UnreadableRunError, type WatchWithRuns } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
-import { CONTRACT_STOP, createClaim } from "../src/claim.ts";
+import { CONTRACT_STOP, contractStop, createClaim, PROJECT_CONTRACT_STOP } from "../src/claim.ts";
+import { brief } from "../src/errors.ts";
 import type { RunnerIdentity } from "../src/identity.ts";
 import type { GitHubPort } from "../src/github.ts";
 import { BLOCKS, fillBlock } from "../src/handoff/blocks.ts";
@@ -131,6 +132,24 @@ function claimOf({
   });
   return { claim, client, slots, claimedIds, startRun, handoffShape, lines, clock, lease, github, fetchOrigin };
 }
+
+// The web app tells a contract stop from the other claim stops by the reason that the runner reports (WT-1001).
+describe("isContractStop on the reasons of the runner", () => {
+  const stopOf = (reason: string) => ({ reason: brief(reason) });
+
+  it.each([
+    ["CONTRACT_STOP", CONTRACT_STOP],
+    ["PROJECT_CONTRACT_STOP", PROJECT_CONTRACT_STOP],
+    ["the contract stop of WT", contractStop("WT")],
+    ["the contract stop of NS", contractStop("NS")],
+  ])("is true for %s", (_, reason) => {
+    expect(isContractStop(stopOf(reason))).toBe(true);
+  });
+
+  it("is false for the stop of a claim response body that cannot be read", () => {
+    expect(isContractStop(stopOf("The claim response body cannot be read as JSON: Unexpected end of JSON input"))).toBe(false);
+  });
+});
 
 describe("createClaim", () => {
   // The limit of the open PRs of the team (max_open_prs).
