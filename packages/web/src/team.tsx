@@ -56,7 +56,7 @@ export function isItemPath(pathname: string): boolean {
 // The path of the page under another team: the same path for a list, the Dashboard for an item. A version of the
 // settings is a version of one team, so it also gives the Dashboard.
 export function switchPath(pathname: string, to: Team): string {
-  if (isItemPath(pathname) || matchPath("/:team/settings/versions/:number", pathname)) return teamPath(to, "/");
+  if (isItemPath(pathname) || matchPath("/:team/settings/versions/:number", pathname)) return teamPath(to, "/dashboard");
   return teamPath(to, pathname.replace(/^\/[^/]+/, "") || "/");
 }
 

@@ -2,8 +2,6 @@
 
 > [ADR 0008](0008-watch-tower-holds-the-spec-until-scoping-is-complete.md) changes when the spec goes into the Linear issue: Watch Tower holds the draft until scoping is complete.
 
-> The web app shows one team at a time (WT-874). The team is the first path segment. Only the open question counts and the runner health dots of the switcher cross teams. The Dashboard and the Ops page show the runner row of the current team only. This replaces "one runner row for each team" in this ADR.
-
 Status: accepted
 Date: 2026-10-23
 
@@ -54,10 +52,12 @@ the asking agent back to work.
 - The answer form shows the context, the options with the recommendation, and a free-text
   answer. The issue page and Events show a question with a link to the chat of its watch, and
   no answer form.
-- The start page of the web app is the Dashboard, at `/`, the first item of the nav. It shows
-  the number of open sightings, questions that wait, unfiled extractions and open asks, and
-  links to each inbox page and to Events. Below the counts, it shows one runner row for each
-  team, as the Ops page does.
+- The web app shows one team at a time. The team is the first path segment. Only the open
+  question counts and the runner health dots of the team switcher cross teams.
+- The start page of the web app is the Dashboard, at `/:team/dashboard`, the first item of the
+  nav. `/` goes to the Dashboard of the last team. It shows the number of open sightings,
+  questions that wait, unfiled extractions and open asks, and links to each inbox page and to
+  Events. Below the counts, it shows the runner row of the current team, as the Ops page does.
 - The agent writes the resulting spec into the Linear issue. Decisions at ground-rule level are
   also proposed as ADRs in `docs/adrs/`.
 - The web app keeps a log of all decisions, linked to their issues and ADRs.

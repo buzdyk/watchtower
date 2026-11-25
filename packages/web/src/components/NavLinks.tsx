@@ -56,7 +56,7 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <ul className="nav-links">
       <li>
-        <NavLink to={to("/")} end onClick={onNavigate}>
+        <NavLink to={to("/dashboard")} end onClick={onNavigate}>
           Dashboard
         </NavLink>
       </li>
