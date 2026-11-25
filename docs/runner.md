@@ -17,6 +17,8 @@ pnpm dev:runner run WT-12 --prompt "..."  # start a watch with a scoping run; th
 
 A runner works only for one Linear team, `WATCHTOWER_TEAM`, in one repo, `WATCHTOWER_REPO` ([ADR 0033](adrs/0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md)). `make runner` and `make up` give the runner `WT` when the shell and the command line have no `WATCHTOWER_TEAM`. The runner itself has no default: `cli serve` with no `WATCHTOWER_TEAM`, or with a value that is not a team key of the `Team` schema of the contract, exits 1 with the reason and takes no lease. Only `packages/runner/src/team.ts` reads the variable.
 
+The api can also give a team a token that acts only for that team: see [Team tokens](team-tokens.md).
+
 The runner sends its team on each route that keeps one state for each team, or that gives the work of one team: the lease, the runner, checkout, disk and stacks reports, the claim, the wakeups, the lists of the runs, and the cursor, blockers and sync status of the issues. The runner report also has the GitHub repo of `WATCHTOWER_REPO` (null when the runner cannot read its origin), the contract version of the runner, the host and the code version. The host is `WATCHTOWER_HOST` when it is set and not empty, else the hostname, else null. The code version has two parts: the commit, `git rev-parse HEAD` when the runner code is the top of its git checkout, else null; and the digest, the `DIGEST` file of the runner package, else null. The runner reads the host and the code version once at its start. Thus the runner:
 
 - claims, resumes and stale-checks only the runs of the watches of its team, and gets only their wakeups. The api gives the file-extraction wakeup to the runner of the team of the extraction, so that runner files it in Linear.

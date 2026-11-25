@@ -30,6 +30,7 @@ import { runRoutes } from "./routes/runs.ts";
 import { runnerRoutes, runnersRoutes } from "./routes/runner.ts";
 import { packageDigest, RUNNER_PACKAGE_DIR, runnerBinRoutes, runnerPackageRoutes } from "./routes/runner-package.ts";
 import { searchRoutes } from "./routes/searches.ts";
+import { teamTokenRoutes, tokenRoutes } from "./routes/team-tokens.ts";
 import { sightingRoutes } from "./routes/sightings.ts";
 import { usageRoutes } from "./routes/usage.ts";
 import { metricsRoutes } from "./routes/metrics.ts";
@@ -37,7 +38,7 @@ import { wakeupRoutes } from "./routes/wakeups.ts";
 import { watchRoutes } from "./routes/watches.ts";
 import { writerHeaders } from "./writer.ts";
 
-// Without a token, the API accepts every request. Access is then limited by who can reach it.
+// Without a token, the API accepts every request that has no team token. Access is then limited by who can reach it.
 // activityRetentionDays: the API lists an activity row for this many days. The next activity that comes
 // in after that deletes the row.
 // changes: the feed of GET /events. eventPingMs: the interval of its ping event.
@@ -67,7 +68,8 @@ export function createApp({ db: store, changes, token, activityRetentionDays, ev
     const digest = await packageDigest(runnerPackageDir, CONTRACT_VERSION);
     return c.json({ ok: true, contract: CONTRACT_VERSION, ...(digest ? { digest } : {}) });
   });
-  if (token) app.use("*", bearerAuth(token));
+  // A team token passes when the store has it, and acts only for its team.
+  app.use("*", bearerAuth(db, token));
   // Postgres does not store the character U+0000, so a path or query parameter with it gets a 400 and not a 500.
   // The URL parser writes U+0000 in the path as %00. The check reads the raw path, so a bad % escape cannot throw.
   app.use("*", async (c, next) => {
@@ -116,6 +118,8 @@ export function createApp({ db: store, changes, token, activityRetentionDays, ev
   app.route("/teams", teamRoutes(db));
   app.route("/teams", settingsRoutes(db));
   app.route("/teams", healthRoutes(db));
+  app.route("/team-tokens", teamTokenRoutes(db));
+  app.route("/token", tokenRoutes());
 
   app.notFound((c) => c.json({ error: "not found" }, 404));
   app.onError((err, c) => {

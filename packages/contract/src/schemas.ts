@@ -1593,6 +1593,25 @@ export const PUBLISH_ISSUE_LEFT_TEAM = "the issue left its team";
 // team must not act as WT.
 export const TeamQuery = z.object({ team: Team });
 
+// --- Team tokens -----------------------------------------------------------
+
+// A team token acts only for its team (docs/team-tokens.md). Only the global token makes and revokes them.
+export const TeamTokenRepo = z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/);
+export const TeamTokenCreate = z.object({ team: Team, repo: TeamTokenRepo });
+export const TeamToken = z.object({
+  id: z.uuid(),
+  team: Team,
+  repo: z.string(),
+  createdAt: z.iso.datetime(),
+  revokedAt: z.iso.datetime().nullable(),
+});
+// The answer of POST /team-tokens: the only answer with the token.
+export const TeamTokenCreated = TeamToken.extend({ token: z.string() });
+// The team and the repo of the token of the request. Null and null for the global token, or for no token.
+export const TokenSelf = z.object({ team: Team.nullable(), repo: z.string().nullable() });
+// The payload of a team token: its team and its repo, which a runner reads with no call.
+export const TeamTokenPayload = z.object({ v: z.literal(1), team: Team, repo: TeamTokenRepo });
+
 export const IssuePr = z.object({ url: z.string().url(), title: z.string() });
 
 // An issue that blocks another one: the "blocks" relation of Linear. The blocker can be in a team that
@@ -3357,3 +3376,8 @@ export type Bundle = z.infer<typeof Bundle>;
 export type CreateBundle = z.input<typeof CreateBundle>;
 export type WriteBundleVersion = z.input<typeof WriteBundleVersion>;
 export type SetTeamBundle = z.input<typeof SetTeamBundle>;
+export type TeamTokenCreate = z.input<typeof TeamTokenCreate>;
+export type TeamToken = z.infer<typeof TeamToken>;
+export type TeamTokenCreated = z.infer<typeof TeamTokenCreated>;
+export type TokenSelf = z.infer<typeof TokenSelf>;
+export type TeamTokenPayload = z.infer<typeof TeamTokenPayload>;

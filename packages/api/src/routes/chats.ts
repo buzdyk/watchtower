@@ -29,7 +29,7 @@ import {
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { chatFields, chats, extractions, fields, issues, messages, questions, runs, wakeups, watches } from "../db/schema.ts";
-import { conflict, notFound, now, readBody, validate } from "../http.ts";
+import { conflict, notFound, now, readBody, teamQuery, tokenTeamOf, validate } from "../http.ts";
 import { startedBy, type Writer, writerOf } from "../writer.ts";
 import { ACTIVITY_RETENTION_DAYS, listWatchActivity } from "./activity.ts";
 import { listExtractions } from "./extractions.ts";
@@ -414,7 +414,7 @@ function titleText(prompt: string, replies: string[]): { prompt: string; replies
 // GET /runner/chat-titles/pending: the chats of the team that wait for a summary title, for the title job of the runner.
 export function chatTitleRoutes(db: Api) {
   return new Hono().get("/pending", async (c) => {
-    const { team, limit } = validate(PendingChatTitlesQuery, c.req.query());
+    const { team, limit } = validate(PendingChatTitlesQuery, teamQuery(c));
     return c.json((await pendingChatTitles(db, team, limit)) satisfies PendingChatTitle[]);
   });
 }
@@ -429,7 +429,9 @@ export function chatRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION
     // Starts the chat and its first run in one transaction.
     .post("/", async (c) => {
       const input = await readBody(c, CreateChat);
-      const started = await db.write((tx) => startChat(tx, { ...input, ...startedBy(input.startedBy, writerOf(c)) }));
+      // A team token starts a chat of its team only.
+      const team = tokenTeamOf(c, input.team);
+      const started = await db.write((tx) => startChat(tx, { ...input, team, ...startedBy(input.startedBy, writerOf(c)) }));
       return c.json(started satisfies StartedChat, 201);
     })
     // The open chats, or the closed ones. Newest first.

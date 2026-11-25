@@ -780,6 +780,19 @@ export function createClient(options: ClientOptions) {
       published: (root: string, input: s.FinishPublish) =>
         call("POST", `/drafts/${id(root)}/publish/done`, s.ScopingDraft, input),
     },
+    // The team tokens. Only the global token makes, lists and revokes them: a team token gets 403.
+    teamTokens: {
+      // The answer is the only one with the token: the api keeps only its sha256.
+      create: (input: s.TeamTokenCreate) => call("POST", "/team-tokens", s.TeamTokenCreated, input),
+      // Newest first, with no token.
+      list: () => call("GET", "/team-tokens", z.array(s.TeamToken)),
+      // Sets revokedAt. A second revoke gives the same row.
+      revoke: (tokenId: string) => call("DELETE", `/team-tokens/${id(tokenId)}`, s.TeamToken),
+    },
+    token: {
+      // The team and the repo of the token of the client. Null and null for the global token.
+      self: (options?: RequestOptions) => call("GET", "/token", s.TokenSelf, undefined, options),
+    },
     wakeups: {
       // Also the wakeups that are not due yet, each with its dueAt. Without kind: no wakeup of an ops run (the
       // runner). kind ops: only the wakeups of ops runs (the supervisor). Read one wakeup at a time: a wakeup that

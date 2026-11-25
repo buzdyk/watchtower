@@ -13,7 +13,7 @@ import {
 } from "@watchtower/contract";
 import { type Api, first, type Reader } from "../db/index.ts";
 import { fields, runs, supervisorReport, watchFields, watches } from "../db/schema.ts";
-import { HttpError, now, readBody, teamOf } from "../http.ts";
+import { HttpError, now, readBody, teamOf, tokenTeamOf } from "../http.ts";
 import { addRelease } from "./releases.ts";
 import { activeOpsRun, ofTeam, selectRuns, toRun } from "./runs.ts";
 
@@ -58,7 +58,8 @@ export function opsRoutes(db: Api) {
     // the second sees the run of the first. 409 with the active ops run of the team. A release run gets its release in
     // the same write. The ops watch gets the team of the ops run.
     .post("/", async (c) => {
-      const { action, team } = await readBody(c, StartOps);
+      const { action, team: asked } = await readBody(c, StartOps);
+      const team = tokenTeamOf(c, asked);
       const result = await db.write(async (tx) => {
         await requireOpsTeam(tx, team, action);
         const busy = await activeOpsRun(tx, team);

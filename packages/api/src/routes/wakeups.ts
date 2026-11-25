@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import { AckWakeup, ClaimQuery, type FileThen, type Wakeup, type WakeupReason } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { chats, extractions, fields, runs, wakeups, watches } from "../db/schema.ts";
-import { conflict, notFound, now, parseJson, validate } from "../http.ts";
+import { conflict, notFound, now, parseJson, teamQuery, validate } from "../http.ts";
 import { refuseMessage } from "./extractions.ts";
 import { giveBackMessage } from "./messages.ts";
 import { closeWatchAfterAck, ofClaimer } from "./runs.ts";
@@ -42,7 +42,7 @@ export function wakeupRoutes(db: Api) {
     // (ADR 0017). Only the wakeups of the runs of the watches and the chats of the team (ADR 0038). A file-extraction wakeup goes to the
     // runner of the team of its extraction, whatever the team of its watch (ADR 0033).
     .get("/", async (c) => {
-      const { kind, team } = validate(ClaimQuery, c.req.query());
+      const { kind, team } = validate(ClaimQuery, teamQuery(c));
       const fileExtraction = eq(wakeups.reason, "file-extraction");
       const rows = await db
         .select(columns)

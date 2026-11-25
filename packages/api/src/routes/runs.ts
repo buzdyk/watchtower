@@ -66,7 +66,7 @@ import {
   watches,
   worktreeName,
 } from "../db/schema.ts";
-import { conflict, HttpError, issueHasActiveRun, notFound, now, readBody, validate, watchHasActiveRun } from "../http.ts";
+import { conflict, HttpError, issueHasActiveRun, notFound, now, readBody, teamQuery, validate, watchHasActiveRun } from "../http.ts";
 import { writerOf } from "../writer.ts";
 import { ACTIVITY_RETENTION_DAYS, insertActivity, listRunActivity } from "./activity.ts";
 import { findBundleVersion } from "./bundles.ts";
@@ -521,7 +521,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
     // The runs, newest first. With an issue: each run on the issue, and each run whose watch is on the issue. With
     // a team: only the runs of the watches of the team.
     .get("/", async (c) => {
-      const { issue, status, team } = validate(RunListQuery, c.req.query());
+      const { issue, status, team } = validate(RunListQuery, teamQuery(c));
       const onIssue = (key: string) =>
         or(
           eq(runs.issue, key),
@@ -548,7 +548,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
     // slot of the runner. chat: only a chat run (ADR 0038), which takes no slot of the runner. Without chat, the claim
     // gives no chat run. skipDev: no dev run that is not forced, while the team is at its limit of open PRs.
     .post("/claim", async (c) => {
-      const { kind, runner = null, team, forced, chat, skipDev } = validate(ClaimQuery, c.req.query());
+      const { kind, runner = null, team, forced, chat, skipDev } = validate(ClaimQuery, teamQuery(c));
       const run = await db.write(async (tx) => {
         const at = now();
         const checkBusy = await activeCheckRun(tx);

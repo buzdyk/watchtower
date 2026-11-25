@@ -120,9 +120,25 @@ export async function readExactBody<T>(c: Context, schema: Schema<T>): Promise<T
 
 export const now = () => new Date().toISOString();
 
+// The team of a route that takes a team, against the team token of the request. With a team token: 403 for
+// another team, and the team of the token for no team. With the global token: the team as it is.
+export function tokenTeamOf<T extends string | undefined>(c: Context, team: T): T | Team {
+  const token = c.get("tokenTeam");
+  if (!token) return team;
+  if (team !== undefined && team !== token.team) throw forbidden(`the token is for team ${token.team}`);
+  return token.team;
+}
+
+// The query of a route that takes ?team=, with the team that tokenTeamOf gives.
+export function teamQuery(c: Context): Record<string, string> {
+  const query = c.req.query();
+  const team = tokenTeamOf(c, query.team);
+  return team === undefined ? query : { ...query, team };
+}
+
 // The team of the query of a route that keeps one state for each team (ADR 0033). 400 for a query with no team, or
-// with a team that is not a team key: a runner of a second team must not act as WT.
-export const teamOf = (c: Context) => validate(TeamQuery, c.req.query()).team;
+// with a team that is not a team key: a runner of a second team must not act as WT. A team token gives its team.
+export const teamOf = (c: Context) => validate(TeamQuery, teamQuery(c)).team;
 
 // The team of an issue key: the part before the "-".
 export const teamOfKey = (key: string): Team => key.slice(0, key.indexOf("-"));
