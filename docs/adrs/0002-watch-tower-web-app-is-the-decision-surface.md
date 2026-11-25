@@ -55,9 +55,10 @@ the asking agent back to work.
 - The web app shows one team at a time. The team is the first path segment. Only the open
   question counts and the runner health dots of the team switcher cross teams.
 - The start page of the web app is the Dashboard, at `/:team/dashboard`. The app name "Watch
-  Tower" in the side menu and in the mobile menu bar links to it. The nav has no Dashboard item. `/` goes to the Dashboard of the last team. It shows the number of open sightings,
-  questions that wait, unfiled extractions and open asks, and links to each inbox page and to
-  Events. Below the counts, it shows the runner row of the current team, as the Ops page does.
+  Tower" in the side menu and in the mobile menu bar links to it. The nav has no Dashboard item.
+  `/` goes to the Dashboard of the last team. It shows the number of open sightings, questions
+  that wait, unfiled extractions and open asks, and links to each inbox page and to Events.
+  Below the counts, it shows the runner row of the current team, as the Ops page does.
 - The agent writes the resulting spec into the Linear issue. Decisions at ground-rule level are
   also proposed as ADRs in `docs/adrs/`.
 - The web app keeps a log of all decisions, linked to their issues and ADRs.
