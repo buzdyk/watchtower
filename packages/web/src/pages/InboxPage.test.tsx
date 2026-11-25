@@ -1399,6 +1399,7 @@ describe("the disk hold on the questions page", () => {
     const v = view(client, "/ns/inbox/questions");
     const line = (await v.findByText(/^Disk space of/)).closest("p")!;
     expect(line).toHaveTextContent(/^Disk space of NS is low: /);
+    expect(within(line).getByRole("link", { name: "Ops" })).toHaveAttribute("href", "/ns/ops?tab=runners");
     expect(disk).toHaveBeenCalledWith({ team: "NS" });
     expect(disk).not.toHaveBeenCalledWith({ team: "WT" });
   });
