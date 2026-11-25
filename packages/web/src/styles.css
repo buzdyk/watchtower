@@ -2459,7 +2459,8 @@ a.secondary {
   margin: var(--space-1) 0 0;
 }
 
-/* The repo can break at any character, so that the table fits a narrow screen. */
+/* The repo breaks after the "/" (a <wbr> of TeamTokens.tsx) or after a hyphen first. A word that is too long
+   for the cell breaks at any character, so that the table fits a narrow screen. */
 .token-table td.mono {
   overflow-wrap: anywhere;
 }

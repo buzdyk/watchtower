@@ -214,6 +214,19 @@ function TokenTable({ tokens, onRevoked }: { tokens: TeamToken[]; onRevoked: (to
   );
 }
 
+// A repo is owner/name. The <wbr> lets a narrow cell break the line after the "/", which is no break opportunity.
+function RepoName({ repo }: { repo: string }) {
+  const slash = repo.indexOf("/");
+  if (slash < 0) return repo;
+  return (
+    <>
+      {repo.slice(0, slash + 1)}
+      <wbr />
+      {repo.slice(slash + 1)}
+    </>
+  );
+}
+
 function TokenRow({ token, onRevoked }: { token: TeamToken; onRevoked: (token: TeamToken) => void }) {
   const client = useClient();
   const [sending, setSending] = useState(false);
@@ -255,7 +268,9 @@ function TokenRow({ token, onRevoked }: { token: TeamToken; onRevoked: (token: T
       <th scope="row" tabIndex={-1} ref={rowHeader}>
         {token.team}
       </th>
-      <td className="mono">{token.repo}</td>
+      <td className="mono">
+        <RepoName repo={token.repo} />
+      </td>
       <td>
         <Time at={token.createdAt} />
       </td>

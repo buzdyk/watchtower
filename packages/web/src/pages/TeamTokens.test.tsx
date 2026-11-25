@@ -61,6 +61,8 @@ describe("tokens page", () => {
     expect(within(rows[0]!).getByRole("time")).toHaveAttribute("dateTime", teamToken().createdAt);
     expect(within(rows[0]!).getByRole("button", { name: "Revoke the token of NS for buzdyk/nest-scout" })).toHaveTextContent("Revoke");
     expect(within(rows[1]!).queryByRole("button")).toBeNull();
+    // A narrow cell breaks the line after the "/" of the repo, not in the middle of a word.
+    expect(rows[0]!.querySelector("td.mono")!.innerHTML).toBe("buzdyk/<wbr>nest-scout");
     expect(within(rows[1]!).getAllByRole("time").map((t) => t.getAttribute("dateTime"))).toEqual([old.createdAt, old.revokedAt]);
   });
 
