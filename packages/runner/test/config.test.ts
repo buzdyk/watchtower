@@ -28,7 +28,7 @@ function holder(api: ReturnType<typeof fakeApi>, maxRuns?: number) {
 
 describe("the settings of the team", () => {
   it("at the start, uses the version of the team and gives each setting with store vN as its source", async () => {
-    const { settings } = holder(fakeApi(version(3, { mergeMain: "always", autoMerge: "rules", mergeHoldPaths: ["docs/**", "Makefile"], fullReviewPaths: ["src/gate.ts"], outputProofThreshold: 0.7, skimMaxLines: 120, releaseTestPr: 123, maxRuns: 3, runModels: { chat: { model: null, effort: "low" }, dev: { model: "claude-opus-5-5", effort: "high" } } })));
+    const { settings } = holder(fakeApi(version(3, { mergeMain: "always", autoMerge: "rules", mergeHoldPaths: ["docs/**", "Makefile"], fullReviewPaths: ["src/gate.ts"], outputProofThreshold: 0.7, skimMaxLines: 120, releaseCheckWrites: true, maxRuns: 3, runModels: { chat: { model: null, effort: "low" }, dev: { model: "claude-opus-5-5", effort: "high" } } })));
     expect(await settings.start()).toEqual([
       "merge_main: always (store v3)",
       "handoff_after_dev: auto (store v3)",
@@ -42,11 +42,11 @@ describe("the settings of the team", () => {
       "skim_max_lines: 120 (store v3)",
       "max_handoff_rounds: 2 (store v3)",
       "run_models: dev claude-opus-5-5/high, chat default/low (store v3)",
-      "release_test_pr: #123 (store v3)",
+      "release_check_writes: true (store v3)",
       "max_open_prs: 4 (store v3)",
       "max_runs: 3 (store v3)",
     ]);
-    expect(settings.current()).toMatchObject({ mergeMain: "always", autoMerge: "rules", releaseTestPr: 123, maxRuns: 3 });
+    expect(settings.current()).toMatchObject({ mergeMain: "always", autoMerge: "rules", releaseCheckWrites: true, maxRuns: 3 });
   });
 
   it("at the start, uses DEFAULT_TEAM_SETTINGS when the team has no version (404)", async () => {
@@ -64,7 +64,7 @@ describe("the settings of the team", () => {
       "skim_max_lines: 50 (default: no settings version)",
       "max_handoff_rounds: 2 (default: no settings version)",
       "run_models: none (default: no settings version)",
-      "release_test_pr: none (default: no settings version)",
+      "release_check_writes: false (default: no settings version)",
       "max_open_prs: 4 (default: no settings version)",
       "max_runs: 5 (default: no settings version)",
     ]);
@@ -318,13 +318,13 @@ describe("the settings of the team", () => {
     expect(fixedSettings({ maxRuns: undefined, mergeMain: "never" }).current()).toEqual({ ...DEFAULT_TEAM_SETTINGS, mergeMain: "never" });
   });
 
-  // A change to the merge rule, the merge check, the publish check, the test tools, the search session, the push gate or
-  // the config of the runner goes to a person.
-  it("holds a PR that touches the merge rule, the merge check, the publish check, the test tools, the search session, the push gate or the config under the default hold paths", () => {
+  // A change to the merge rule, the merge check, the publish check, the test tools, the test PR file, the search
+  // session, the push gate or the config of the runner goes to a person.
+  it("holds a PR that touches the merge rule, the merge check, the publish check, the test tools, the test PR file, the search session, the push gate or the config under the default hold paths", () => {
     const head = "a".repeat(40);
     const id = "00000000-0000-4000-8000-000000000000";
     const round = { id, repo: "o/r", pr: 1, headSha: head, reviewerRunId: id, coversSha: head, findings: [], createdAt: "2026-10-31T00:00:00.000Z" };
-    for (const file of ["packages/contract/src/merge.ts", "packages/runner/src/gate.ts", "packages/runner/src/config.ts", "packages/runner/src/merge-check.ts", "packages/runner/src/publish-check.ts", "packages/runner/src/test-tools.ts", "packages/runner/src/pr-url.ts", "packages/runner/src/search.ts"]) {
+    for (const file of ["packages/contract/src/merge.ts", "packages/runner/src/gate.ts", "packages/runner/src/config.ts", "packages/runner/src/merge-check.ts", "packages/runner/src/publish-check.ts", "packages/runner/src/test-tools.ts", "packages/runner/src/test-pr.ts", "packages/runner/src/pr-url.ts", "packages/runner/src/search.ts"]) {
       const verdict = mergeVerdict({
         pr: { base: "main", defaultBranch: "main", draft: false, state: "OPEN", headSha: head, mergeable: true },
         checks: [{ name: "test", conclusion: "success" }],

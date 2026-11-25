@@ -9,6 +9,7 @@ import {
   Effort,
   HandoffAfterDev,
   MergeMain,
+  RELEASE_TEST_BRANCH,
   type SettingsVersion,
   type TeamSettings,
   UnreadableBodyError,
@@ -139,7 +140,7 @@ type Fields = {
   testPaths: string;
   maxRuns: string;
   maxOpenPrs: string;
-  releaseTestPr: string;
+  releaseCheckWrites: "off" | "on";
   outputProofThreshold: string;
   lightReviewThreshold: string;
   skimMaxLines: string;
@@ -160,7 +161,7 @@ const fieldsOf = (s: TeamSettings): Fields => ({
   testPaths: s.testPaths.join("\n"),
   maxRuns: String(s.maxRuns),
   maxOpenPrs: s.maxOpenPrs === null ? "" : String(s.maxOpenPrs),
-  releaseTestPr: s.releaseTestPr === null ? "" : String(s.releaseTestPr),
+  releaseCheckWrites: s.releaseCheckWrites ? "on" : "off",
   outputProofThreshold: String(s.outputProofThreshold),
   lightReviewThreshold: String(s.lightReviewThreshold),
   skimMaxLines: String(s.skimMaxLines),
@@ -190,7 +191,6 @@ function fieldErrors(fields: Fields): Partial<Record<SettingKey, string>> {
   const maxRuns = wholeNumber(fields.maxRuns, 1);
   if (maxRuns === null || Number.isNaN(maxRuns)) errors.maxRuns = "Give a whole number of 1 or more.";
   if (Number.isNaN(wholeNumber(fields.maxOpenPrs, 1))) errors.maxOpenPrs = "Give a whole number of 1 or more, or leave it empty.";
-  if (Number.isNaN(wholeNumber(fields.releaseTestPr, 1))) errors.releaseTestPr = "Give the number of a PR, or leave it empty.";
   const skimMaxLines = wholeNumber(fields.skimMaxLines, 0);
   if (skimMaxLines === null || Number.isNaN(skimMaxLines)) errors.skimMaxLines = "Give a whole number of 0 or more.";
   const maxHandoffRounds = wholeNumber(fields.maxHandoffRounds, 0);
@@ -210,7 +210,7 @@ const settingsOf = (fields: Fields): TeamSettings => ({
   testPaths: holdGlobs(fields.testPaths),
   maxRuns: wholeNumber(fields.maxRuns, 1)!,
   maxOpenPrs: wholeNumber(fields.maxOpenPrs, 1),
-  releaseTestPr: wholeNumber(fields.releaseTestPr, 1),
+  releaseCheckWrites: fields.releaseCheckWrites === "on",
   outputProofThreshold: threshold(fields.outputProofThreshold),
   lightReviewThreshold: threshold(fields.lightReviewThreshold),
   skimMaxLines: wholeNumber(fields.skimMaxLines, 0)!,
@@ -220,7 +220,7 @@ const settingsOf = (fields: Fields): TeamSettings => ({
 
 const THRESHOLDS = ["outputProofThreshold", "lightReviewThreshold"] as const;
 // The fields of a whole number.
-const NUMBERS = ["maxRuns", "maxOpenPrs", "releaseTestPr", "skimMaxLines", "maxHandoffRounds"] as const;
+const NUMBERS = ["maxRuns", "maxOpenPrs", "skimMaxLines", "maxHandoffRounds"] as const;
 // The lists of globs, each a textarea with one glob on each line.
 const GLOB_LISTS = ["mergeHoldPaths", "fullReviewPaths", "testPaths"] as const;
 
@@ -237,7 +237,7 @@ const HINTS: Record<SettingKey, string> = {
   maxRuns: "The most agent turns of the runner at a time, besides the forced slot and the chat turns. The --max-runs flag of serve goes over it.",
   maxOpenPrs:
     "The most open PRs of the team: the PRs that are not merged and not closed, and the dev runs that run or are interrupted and have no PR yet. At the limit, the runner starts no new dev run: the open PRs get the runs for their handoffs and merges. A dev run that a person forces does not wait. Empty: no limit.",
-  releaseTestPr: "The number of the test PR of the release checks. Empty: a check run has no test tools.",
+  releaseCheckWrites: `On: a check run gets the test tools. They write only to the test PR, the open PR of the branch ${RELEASE_TEST_BRANCH}. The runner opens the PR, its issue and its watch when there is none, and never merges it. Off: a check run only reads.`,
   outputProofThreshold:
     "From 0 to 1. A handoff run gets output proof, with no screenshots, when Jev gives output proof a probability at or above it. With output proof, the size rule gives skim review to a branch with no more changed lines in its code files than the skim size limit, when the PR touches no full review path.",
   lightReviewThreshold:
@@ -258,6 +258,7 @@ const CHOICES = {
   handoffAfterDev: HandoffAfterDev.options,
   devAfterScoping: DevAfterScoping.options,
   autoMerge: AutoMerge.options,
+  releaseCheckWrites: ["off", "on"],
 } as const;
 
 const isChoice = (key: SettingKey): key is keyof typeof CHOICES => key in CHOICES;
@@ -401,7 +402,7 @@ function SettingsForm({
     id: `${id}-${key}`,
     disabled: sending,
     "aria-invalid": shown[key] ? true : undefined,
-    "aria-describedby": [`${id}-${key}-hint`, shown[key] && `${id}-${key}-error`, key === "releaseTestPr" && team !== MAIN_TEAM && `${id}-${key}-note`]
+    "aria-describedby": [`${id}-${key}-hint`, shown[key] && `${id}-${key}-error`, key === "releaseCheckWrites" && team !== MAIN_TEAM && `${id}-${key}-note`]
       .filter(Boolean)
       .join(" "),
   });
@@ -539,7 +540,7 @@ function SettingsForm({
                 label={SETTING_LABELS[key]}
                 hint={hintOf(team, key)}
                 error={shown[key]}
-                note={key === "releaseTestPr" && team !== MAIN_TEAM ? `Only the ${MAIN_TEAM} runner uses this setting.` : undefined}
+                note={key === "releaseCheckWrites" && team !== MAIN_TEAM ? `Only the ${MAIN_TEAM} runner uses this setting.` : undefined}
               >
                 {input(key)}
               </Field>

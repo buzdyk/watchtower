@@ -33,6 +33,7 @@ import {
   type StartedWatch,
   type Team,
   type WatchWithRuns,
+  TEST_WATCH_FIRST_RUN,
   type Via,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
@@ -52,7 +53,7 @@ import {
   watchFields,
   watches,
 } from "../db/schema.ts";
-import { conflict, notFound, now, readBody, teamOfKey, validate } from "../http.ts";
+import { conflict, notFound, now, readBody, teamOfKey, tokenTeamOf, validate } from "../http.ts";
 import { startedBy, writerOf } from "../writer.ts";
 import { ACTIVITY_RETENTION_DAYS, listWatchActivity } from "./activity.ts";
 import { listAsks } from "./asks.ts";
@@ -62,7 +63,7 @@ import { addUserMessage, latestRunUnstarted, listMessages, messageWaits } from "
 import { ofWatch } from "./owner.ts";
 import { listReplyRounds } from "./reply-rounds.ts";
 import { listWatchDocuments } from "./run-documents.ts";
-import { active, insertRun, requireRunFits, selectRuns, toRuns } from "./runs.ts";
+import { active, insertRun, requireRun, requireRunFits, selectRuns, stopRun, toRuns, withStack } from "./runs.ts";
 import { watchUsageTotals } from "./usage.ts";
 import { listSearches } from "./searches.ts";
 import { requireRunnerTeam } from "./runner.ts";
@@ -149,10 +150,20 @@ async function hasRunOfKind(store: Reader, watchId: string, kind: "ops" | "check
 // prompt as its message. A scoping run needs an issue that is not closed in the store (requireOpenIssue). The team of
 // a watch is the team of its issue (the refine of CreateWatch gates it). Each watch of a team other than WT gets 400
 // while the team has no runner report: no runner claims its runs (ADR 0033). A watch always has an issue: a chat
-// starts at POST /chats (ADR 0038).
+// starts at POST /chats (ADR 0038). branch: the branch of the first run. stopFirstRun: the first run stops at once, so
+// the watch is open with no active run (the watch of the test PR, ADR 0027).
 export async function startWatch(
   store: Store,
-  input: { issue: string; kind: StartKind; prompt: string; fromSighting: boolean; startedBy: Actor; startedVia?: Via },
+  input: {
+    issue: string;
+    kind: StartKind;
+    prompt: string;
+    fromSighting: boolean;
+    startedBy: Actor;
+    startedVia?: Via;
+    branch?: string;
+    stopFirstRun?: boolean;
+  },
 ): Promise<StartedWatch> {
   const team = teamOfKey(input.issue);
   await requireRunnerTeam(store, team, "issue");
@@ -163,7 +174,12 @@ export async function startWatch(
     .insert(watches)
     .values({ id: randomUUID(), issue: input.issue, team, createdAt: at, startedBy: input.startedBy, startedVia: input.startedVia ?? null })
     .returning(watchFields);
-  const run = await insertRun(store, watch!, input.kind, input.prompt, { fromSighting: input.fromSighting });
+  const queued = await insertRun(store, watch!, input.kind, input.prompt, { branch: input.branch ?? null, fromSighting: input.fromSighting });
+  // The watch of the test PR (ADR 0027): the first run only holds the branch, and stops in the same write, so no claim
+  // takes it.
+  const run = input.stopFirstRun
+    ? await withStack(store, await stopRun(store, await requireRun(store, queued.id), TEST_WATCH_FIRST_RUN, { actor: "watchtower", via: null }))
+    : queued;
   await store
     .update(sightings)
     .set({ status: "watched", message: input.prompt.trim() ? input.prompt : null, watchId: watch!.id, decidedAt: at })
@@ -547,6 +563,8 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
     // Starts the watch and its first run in one transaction.
     .post("/", async (c) => {
       const input = await readBody(c, CreateWatch);
+      // The team of a watch is the team of its issue: a team token starts a watch of its team only.
+      tokenTeamOf(c, teamOfKey(input.issue));
       const started = await db.write(async (tx) => {
         if (input.kind === "dev" && input.issue) await requireDevStatus(tx, input.issue);
         return startWatch(tx, { ...input, ...startedBy(input.startedBy, writerOf(c)), fromSighting: false });

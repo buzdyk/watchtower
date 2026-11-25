@@ -4,7 +4,8 @@ import { createToolset } from "../src/tools.ts";
 import { TEST_POLL_MS, TEST_TOOLS } from "../src/test-tools.ts";
 import { fakeClient, fakeGitHub, HEAD_SHA, replyRound, run, watchWithRuns } from "./fakes.ts";
 
-// ADR 0027: with release_test_pr, a check run also has four test tools. They write only to the test PR and its watch.
+// ADR 0027: with release_check_writes, a check run also has four test tools. They write only to the test PR, the open PR
+// of the branch watchtower/release-checks, and its watch.
 const TEST_PR = 123;
 const TEST_URL = `https://github.com/buzdyk/watchtower/pull/${TEST_PR}`;
 const NOTHING = "Nothing is written.";
@@ -13,6 +14,7 @@ function setup({ test = true, watches = [watchWithRuns({ id: "wt", prUrl: TEST_U
   const { fake, client } = fakeClient();
   const github = fakeGitHub();
   github.prHead.mockResolvedValue({ head: HEAD_SHA, state: "OPEN" });
+  github.findOpenPr.mockResolvedValue({ url: TEST_URL, base: "main", createdAt: "2026-11-01T00:00:00.000Z" });
   fake.watches.list.mockResolvedValue(watches);
   // A fake clock: each sleep moves it on.
   let clock = 0;
@@ -41,12 +43,12 @@ function setup({ test = true, watches = [watchWithRuns({ id: "wt", prUrl: TEST_U
 }
 
 describe("the test tools of a check run", () => {
-  it("are not tools of a check run when release_test_pr is not set: it has the tools of WT-631 only", () => {
+  it("are not tools of a check run when release_check_writes is off: it has the tools of WT-631 only", () => {
     const { toolset } = setup({ test: false });
     expect(toolset.tools.map((t) => t.name)).toEqual(["ask_question", "record_extraction", "record_ask", "record_check_result", "live_get", "drain_stop"]);
   });
 
-  it("are the four test tools after the tools of WT-631 when release_test_pr is set", () => {
+  it("are the four test tools after the tools of WT-631 when release_check_writes is on", () => {
     const { toolset, find } = setup();
     expect(toolset.tools.map((t) => t.name)).toEqual([
       "ask_question",
@@ -129,6 +131,28 @@ describe("the test tools of a check run", () => {
         expect(text(res)).toContain(`No open watch with an issue has the test PR #${TEST_PR}.`);
         expect(text(res)).toContain("A check that needs it is needs-user.");
       }
+      expect(writes()).toEqual([]);
+    });
+
+    // The gate matches the test PR by its branch: the test PR must still be the open PR of watchtower/release-checks.
+    it.each([
+      ["the branch has no open PR", null],
+      ["another PR is the open PR of the branch", { url: "https://github.com/buzdyk/watchtower/pull/130", base: "main", createdAt: "2026-11-02T00:00:00.000Z" }],
+    ])("refuses each tool that writes when %s, and writes nothing", async (_case, open) => {
+      const { fake, github, call, text, writes } = setup();
+      github.findOpenPr.mockResolvedValue(open);
+      fake.watches.replyRounds.mockResolvedValue([replyRound({ id: "rr1", watchId: "wt" })]);
+      for (const [name, args] of [
+        ["test_start_run", { pr: TEST_PR, kind: "handoff" }],
+        ["test_post", { pr: TEST_PR, body: "A comment." }],
+        ["test_send_replies", { roundId: "rr1" }],
+      ] as const) {
+        const res = await call(name, args);
+        expect(res.isError, name).toBe(true);
+        expect(text(res)).toContain(`The test PR #${TEST_PR} is not the open PR of the branch watchtower/release-checks.`);
+        expect(text(res)).toContain(NOTHING);
+      }
+      expect(github.findOpenPr).toHaveBeenCalledWith({ cwd: "/repo", branch: "watchtower/release-checks" });
       expect(writes()).toEqual([]);
     });
 

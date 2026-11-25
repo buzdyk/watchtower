@@ -589,6 +589,7 @@ describe("the watch rows", () => {
     runCount: 0,
     doneRuns: 0,
     latestRun: null,
+    branch: null,
     openQuestions: 0,
     unfiledExtractions: 0,
     messageWaits: false,

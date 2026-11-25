@@ -5,7 +5,8 @@ export const SETTING_GROUPS = [
   { title: "Merge", keys: ["mergeMain", "autoMerge", "mergeHoldPaths"] },
   { title: "Flow", keys: ["handoffAfterDev", "devAfterScoping"] },
   { title: "Review", keys: ["fullReviewPaths", "testPaths", "outputProofThreshold", "lightReviewThreshold", "skimMaxLines", "maxHandoffRounds"] },
-  { title: "Capacity", keys: ["maxRuns", "maxOpenPrs", "releaseTestPr"] },
+  { title: "Capacity", keys: ["maxRuns", "maxOpenPrs"] },
+  { title: "Release checks", keys: ["releaseCheckWrites"] },
   { title: "Models", keys: ["runModels"] },
 ] as const satisfies readonly { title: string; keys: readonly (keyof TeamSettings)[] }[];
 
@@ -24,7 +25,7 @@ export const SETTING_LABELS: Record<SettingKey, string> = {
   testPaths: "Test paths",
   maxRuns: "Max runs",
   maxOpenPrs: "Max open PRs",
-  releaseTestPr: "Release test PR",
+  releaseCheckWrites: "Check run writes",
   outputProofThreshold: "Output proof threshold",
   lightReviewThreshold: "Light review threshold",
   skimMaxLines: "Skim size limit",
@@ -44,7 +45,10 @@ export const CHOICE_LABELS = {
   handoffAfterDev: { auto: "Automatic", manual: "Manual" },
   devAfterScoping: { auto: "Automatic", manual: "Manual" },
   autoMerge: { never: "Never", rules: "By the merge rule" },
-} as const satisfies { [K in "mergeMain" | "handoffAfterDev" | "devAfterScoping" | "autoMerge"]: Record<TeamSettings[K], string> };
+  releaseCheckWrites: { off: "Off: a check run only reads", on: "On: a check run writes to the test PR" },
+} as const satisfies { [K in "mergeMain" | "handoffAfterDev" | "devAfterScoping" | "autoMerge"]: Record<TeamSettings[K], string> } & {
+  releaseCheckWrites: Record<"off" | "on", string>;
+};
 
 export const settingsPath = (team: string) => `/settings/${encodeURIComponent(team)}`;
 export const settingsVersionPath = (team: string, number: number) => `${settingsPath(team)}/versions/${number}`;
@@ -71,15 +75,20 @@ export const runModelText = (entry: { model: string | null; effort: Effort | nul
 export const runModelEntries = (value: TeamSettings["runModels"]) =>
   MODEL_KINDS.flatMap((kind) => (value[kind] ? [[kind, value[kind]] as const] : []));
 
-// The value of a key as text. A list gives one item on each line, and run models one kind on each line.
+// The value of a key as text. A list gives one item on each line, and run models one kind on each line. Only
+// maxOpenPrs can be null: null is no limit.
 export const valueText = (value: TeamSettings[SettingKey]): string =>
   value === null
-    ? "none"
-    : Array.isArray(value)
-      ? value.join("\n")
-      : typeof value === "object"
-        ? runModelEntries(value).map(([kind, entry]) => `${kind}: ${runModelText(entry)}`).join("\n") || "none"
-        : String(value);
+    ? "no limit"
+    : typeof value === "boolean"
+      ? value
+        ? "on"
+        : "off"
+      : Array.isArray(value)
+        ? value.join("\n")
+        : typeof value === "object"
+          ? runModelEntries(value).map(([kind, entry]) => `${kind}: ${runModelText(entry)}`).join("\n") || "none"
+          : String(value);
 
 // The globs of the text of a list of globs (the merge hold paths, the full review paths, the test paths): one on each line. A blank
 // line is not a glob.

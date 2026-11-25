@@ -66,7 +66,7 @@ import {
   watches,
   worktreeName,
 } from "../db/schema.ts";
-import { conflict, HttpError, issueHasActiveRun, notFound, now, readBody, validate, watchHasActiveRun } from "../http.ts";
+import { conflict, HttpError, issueHasActiveRun, notFound, now, readBody, teamQuery, validate, watchHasActiveRun } from "../http.ts";
 import { writerOf } from "../writer.ts";
 import { ACTIVITY_RETENTION_DAYS, insertActivity, listRunActivity } from "./activity.ts";
 import { findBundleVersion } from "./bundles.ts";
@@ -449,13 +449,14 @@ export async function requireRunFits(store: Store, watch: Watch, kind: StartKind
   if (watch.issue === null) throw badKind(`${aRun(kind)} needs a watch with an issue`);
 }
 
-// Queues a run in the watch. The run takes the issue of the watch. A done watch gets no run.
+// Queues a run in the watch. The run takes the issue of the watch. A done watch gets no run. branch: the branch of the
+// run, for the first run of a watch with a branch (CreateWatch).
 export async function insertRun(
   store: Store,
   watch: Watch,
   kind: StartKind,
   prompt: string,
-  { baseSha = null, fromSighting }: { baseSha?: string | null; fromSighting: boolean },
+  { baseSha = null, branch = null, fromSighting }: { baseSha?: string | null; branch?: string | null; fromSighting: boolean },
 ): Promise<Run> {
   requireNotDone(watch);
   await requireRunFits(store, watch, kind);
@@ -464,7 +465,7 @@ export async function insertRun(
   const at = now();
   const [row] = await store
     .insert(runs)
-    .values({ id: randomUUID(), ...run, kind, prompt, baseSha, fromSighting, status: "queued", createdAt: at, updatedAt: at, statusAt: at })
+    .values({ id: randomUUID(), ...run, kind, prompt, baseSha, branch, fromSighting, status: "queued", createdAt: at, updatedAt: at, statusAt: at })
     .returning(fields(runs));
   // A new run has no stack report, no bundle version, no settings version and no usage row.
   return toRun({ run: row!, stack: null, version: null, settings: null, usage: null }, null);
@@ -521,7 +522,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
     // The runs, newest first. With an issue: each run on the issue, and each run whose watch is on the issue. With
     // a team: only the runs of the watches of the team.
     .get("/", async (c) => {
-      const { issue, status, team } = validate(RunListQuery, c.req.query());
+      const { issue, status, team } = validate(RunListQuery, teamQuery(c));
       const onIssue = (key: string) =>
         or(
           eq(runs.issue, key),
@@ -548,7 +549,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
     // slot of the runner. chat: only a chat run (ADR 0038), which takes no slot of the runner. Without chat, the claim
     // gives no chat run. skipDev: no dev run that is not forced, while the team is at its limit of open PRs.
     .post("/claim", async (c) => {
-      const { kind, runner = null, team, forced, chat, skipDev } = validate(ClaimQuery, c.req.query());
+      const { kind, runner = null, team, forced, chat, skipDev } = validate(ClaimQuery, teamQuery(c));
       const run = await db.write(async (tx) => {
         const at = now();
         const checkBusy = await activeCheckRun(tx);

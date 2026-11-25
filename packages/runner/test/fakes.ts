@@ -368,6 +368,7 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
     head: vi.fn(async (_input: { cwd: string; ref: string }): Promise<string | null> => MAIN_SHA),
     // HEAD is at origin/<branch>.
     fastForward: vi.fn(async (_input: { cwd: string; branch: string }) => ({ ahead: 0, behind: 0 })),
+    resetToOrigin: vi.fn(async (_input: { cwd: string; branch: string }) => {}),
     behind: vi.fn(async (_input: { cwd: string; branch: string; base: string }) => 0),
     conflicts: vi.fn(async (_input: { cwd: string; branch: string; base: string; head?: string }) => false),
     // Each commit after the round is a fix: the head has changes of its own.
@@ -387,7 +388,8 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
         createdAt: PR_OPENED_AT,
       }),
     ),
-    pushHead: vi.fn(async (_input: { cwd: string; branch: string; sha?: string }) => {}),
+    pushHead: vi.fn(async (_input: { cwd: string; branch: string; sha?: string; force?: boolean }) => {}),
+    commitFile: vi.fn(async (_input: { cwd: string; base: string; path: string; content: string; message: string }) => "e".repeat(40)),
     setPrBody: vi.fn(async (_input: { cwd: string; url: string; body: string }) => {}),
     markPrReady: vi.fn(async (_input: { cwd: string; url: string }) => {}),
     markPrDraft: vi.fn(async (_input: { cwd: string; url: string }) => {}),
@@ -420,6 +422,7 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
         draft: false,
         state: "OPEN",
         headSha: HEAD_SHA,
+        headBranch: "buzdykgregory/wt-12-feature",
         mergeable: true,
         checks: [{ name: "test", conclusion: "success" }],
         files: ["packages/runner/src/runner.ts"],
@@ -855,6 +858,8 @@ export function fakeClient() {
       ),
       setBlockers: vi.fn(async (blockings: IssueBlocking[]): Promise<IssueBlocking[]> => blockings),
       remove: vi.fn(async (_keys: string[]): Promise<string[]> => []),
+      // No synced issue by default.
+      list: vi.fn(async (_params?: { status?: string; keys?: string[] }): Promise<Issue[]> => []),
       // The synced issue, with no blockers by default.
       get: vi.fn(async (key: string): Promise<Issue> => ({
         key,

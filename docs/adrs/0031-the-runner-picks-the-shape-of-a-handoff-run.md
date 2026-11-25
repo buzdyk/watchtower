@@ -4,6 +4,8 @@
 
 [ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) holds the threshold of each axis of rule 3, the limit and the test paths of the size rule and the full review paths of rule 4: the `outputProofThreshold`, the `lightReviewThreshold`, the `skimMaxLines`, the `testPaths` and the `fullReviewPaths` of the settings of the team. It also holds the round cap of the review, `maxHandoffRounds`. A change of a threshold, of the limit, of the test paths, of the full review paths or of the round cap goes to the settings, not to the contract.
 
+[ADR 0027](0027-a-check-run-writes-to-one-test-pr-through-the-runner.md) changes the claim for the branch `watchtower/release-checks`: when the branch diverged from `origin`, the runner moves it to `origin/<branch>`, and the run does not fail.
+
 Status: accepted
 Date: 2026-11-10
 
@@ -70,7 +72,8 @@ The runner picks the shape at the start of a handoff run, and sets `handoffShape
 each claim of a handoff run, also when the run has a stored shape, the runner first
 fast-forwards the branch to `origin/<branch>`, as for an answer run
 ([ADR 0025](0025-answer-runs-draft-the-replies-of-a-review-round.md)). When the two diverged,
-the run fails, and the runner picks no shape. These rules apply in this order:
+the run fails, and the runner picks no shape, apart from the branch of the test PR
+([ADR 0027](0027-a-check-run-writes-to-one-test-pr-through-the-runner.md)). These rules apply in this order:
 
 1. User override: when `Watch.fullHandoff` is true, the shape is `shots` and `full`, each with
    the reason `user`. The runner does not call Jev. `POST /watches/:id/full-handoff` sets the
@@ -107,7 +110,8 @@ the run fails, and the runner picks no shape. These rules apply in this order:
    (`packages/runner/src/gate.ts`), the env of a run (`packages/runner/src/run-env.ts`), the
    MCP server build (`packages/runner/src/mcp-servers.ts`), the tool lists
    (`packages/runner/src/tools.ts` and the `*-tools.ts` files of the handoff, answer, issue,
-   scoping, ops and test runs) and the PR URL check (`packages/runner/src/pr-url.ts`).
+   scoping, ops and test runs), the find and the open of the test PR
+   (`packages/runner/src/test-pr.ts`) and the PR URL check (`packages/runner/src/pr-url.ts`).
    Rule 4 does not read the merge hold paths
    ([ADR 0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md)). A PR that touches
    only a merge hold path gets its review from rule 3 and the size rule, and the merge rule of
