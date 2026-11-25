@@ -251,22 +251,25 @@ function ExtractionPage({ status, cursor, empty, drafts, onDraft, onOlder, onNew
         });
     }
   }, [shared.data, loaded, client]);
-  // An extraction that the user files into another team leaves the page at the next load: the page lists the team of
-  // the context only. Until then the row stays with its status, so the user sees the change.
+  // The extraction that left the page for another team, and the team. The status element of the page announces it.
+  const [left, setLeft] = useState<{ title: string; team: Team } | null>(null);
+  // An extraction that the user files into another team leaves the page: the page lists the team of the context only.
+  // The row goes, so the status of the page, not of the row, says where the extraction went.
   const changed = (extraction: Extraction) => {
     const stays = extraction.team === team;
     state.update((page) => ({
       ...page,
-      list: page.list.map((w) => (w.extraction.id === extraction.id ? { ...w, extraction } : w)),
+      list: stays
+        ? page.list.map((w) => (w.extraction.id === extraction.id ? { ...w, extraction } : w))
+        : page.list.filter((w) => w.extraction.id !== extraction.id),
     }));
     const row = held.current.get(extraction.id);
     if (row && stays) held.current.set(extraction.id, { ...row, extraction });
     if (!stays) {
-      // A held row can be off the page. It stays until the next load too.
       held.current.delete(extraction.id);
+      released.current.delete(extraction.id);
       changedElsewhere.current.delete(extraction.id);
-      if (row) released.current.set(extraction.id, { row: { ...row, extraction }, load: loadRef.current });
-      else released.current.delete(extraction.id);
+      setLeft({ title: extraction.title, team: extraction.team });
     }
     shared.update((list) => withChange(list, extraction, team));
   };
@@ -317,6 +320,9 @@ function ExtractionPage({ status, cursor, empty, drafts, onDraft, onOlder, onNew
   }, [state.data, heldChanges]);
   return (
     <div ref={container} onFocus={onFocus} onBlur={onBlur}>
+      <p className="visually-hidden" role="status">
+        {left && `${left.title} is filing into ${left.team}.`}
+      </p>
       <PageState state={{ ...state, data: list }} empty={cursor === undefined ? empty : EMPTY_LATER_PAGE}>
         {(list) => (
           <ol className="stack" aria-label="Extractions">
