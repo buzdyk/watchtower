@@ -125,8 +125,8 @@ A change to a skill or a binding goes into the store as a new bundle version
 - Never move `main` of this checkout by hand: no `git pull`, no merge of `origin/main`, no reset to it.
   A release moves `main`. Never ask the user to pull, to run `make runner` or `make supervisor`. When a
   release cannot apply a change, that is a gap in ops: file it.
-- After merges, tell the user what a release brings. The user presses Release on the Ops page. Answer
-  its go-on question only when the user asks you to.
+- After merges, tell the user what a release brings. The user presses Release on the Ops page. The release
+  drains with no question. Force and Stop on the drain line of the Ops page are for the user.
 - A change that the api migrates at once (for example a rename of stored values) can break the old
   runner during the release. Merge such a PR only when no run of any team is running, right before a
   release.
