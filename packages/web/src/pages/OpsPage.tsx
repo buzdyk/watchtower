@@ -355,8 +355,8 @@ function OpsTeam({ team }: { team: string }) {
 // The drain before a restart of the runner (WT-818): the ops run that drains, the running runs of the team, and the
 // time left. Force removes the drain record, and the restart runs at once. Stop, only for the drain of an op, sets
 // stopAt of the record: the drain of the op ends, and the op ends failed with no restart (WT-997). After Stop, the
-// line says so, with no time left and no restart that waits, and keeps Force: when the op does not remove the record, Force removes it, and the runner does not wait
-// until until. The ops runs of the team are not in the list: the drain does not wait for them.
+// line says so, with no time left and no restart that waits, and keeps Force: when the op does not remove the record,
+// Force removes it, and the runner does not wait until until. The ops runs of the team are not in the list: the drain does not wait for them.
 function DrainLine({
   team,
   drain,

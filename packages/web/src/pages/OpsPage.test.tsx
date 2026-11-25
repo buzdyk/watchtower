@@ -1200,6 +1200,13 @@ describe("ops page", () => {
       expect(document.activeElement).toBe(within(region).getByRole("button", { name: "Stop" }));
     });
 
+    it("says no restart when only the ops run runs and the drain has stopAt", async () => {
+      const stopped = drain({ stopAt: new Date().toISOString() });
+      const region = await line(view(client(() => stopped, { runs: async () => [opsRun] }), COMMANDS));
+      expect(await within(region).findByText("No run is running.")).toBeInTheDocument();
+      expect(within(region).queryByText(/The restart runs soon/)).not.toBeInTheDocument();
+    });
+
     it("says that the restart runs soon when only the ops run runs", async () => {
       const region = await line(view(client(() => drain(), { runs: async () => [opsRun] }), COMMANDS));
       expect(await within(region).findByText("No run is running. The restart runs soon.")).toBeInTheDocument();
