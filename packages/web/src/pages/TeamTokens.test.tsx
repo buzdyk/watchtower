@@ -316,7 +316,7 @@ describe("tokens page", () => {
     confirm.mockReturnValue(true);
     await user.click(revoke);
     expect(tokens.revokeTeamToken).toHaveBeenCalledWith(teamToken().id);
-    await waitFor(() => expect(within(table).queryByRole("button", { name: /^Revoke/ })).toBeNull());
+    await waitFor(() => expect(within(table).queryByRole("button", { name: /^Revok/ })).toBeNull());
     const row = within(table).getAllByRole("row")[1]!;
     expect(within(row).getByRole("rowheader", { name: "NS" })).toHaveFocus();
     expect(within(row).getAllByRole("time").map((t) => t.getAttribute("dateTime"))).toEqual([teamToken().createdAt, "2026-11-24T10:00:00.000Z"]);
@@ -338,10 +338,30 @@ describe("tokens page", () => {
     await user.click(within(table).getByRole("button", { name: /^Revoke/ }));
     // The change of the revoke comes first: the load takes the Revoke button away, and the focus is on no element.
     await act(async () => changes.change("team_tokens"));
-    await waitFor(() => expect(within(table).queryByRole("button", { name: /^Revoke/ })).toBeNull());
+    await waitFor(() => expect(within(table).queryByRole("button", { name: /^Revok/ })).toBeNull());
     expect(document.activeElement).toBe(document.body);
     await act(async () => answer());
     await waitFor(() => expect(within(table).getByRole("rowheader", { name: "NS" })).toHaveFocus());
+  });
+
+  it("names the Revoke button Revoking while the revoke is pending", async ({ signal }) => {
+    const user = setupUser(signal);
+    const tokens = store([teamToken()]);
+    let answer = () => {};
+    const sent = new Promise<void>((resolve) => (answer = resolve));
+    const revokeTeamToken = vi.fn(async (id: string) => {
+      await sent;
+      return tokens.revokeTeamToken(id);
+    });
+    const v = view(fakeClient({ ...tokens, revokeTeamToken }), "/settings/tokens");
+    const table = await main(v).findByRole("table", { name: "Tokens" });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    await user.click(within(table).getByRole("button", { name: "Revoke the token of NS for buzdyk/nest-scout" }));
+    const busy = within(table).getByRole("button", { name: /^Revoking the token of NS/ });
+    expect(busy).toBeDisabled();
+    expect(busy).toHaveTextContent("Revoking…");
+    await act(async () => answer());
+    await waitFor(() => expect(within(table).queryByRole("button", { name: /^Revok/ })).toBeNull());
   });
 
   it("shows the error of a failed revoke in the row", async ({ signal }) => {

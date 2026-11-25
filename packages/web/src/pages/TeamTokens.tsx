@@ -262,7 +262,7 @@ function TokenRow({ token, onRevoked }: { token: TeamToken; onRevoked: (token: T
           <Time at={token.revokedAt} />
         ) : (
           <>
-            <button ref={button} type="button" className="secondary" onClick={revoke} disabled={sending} aria-label={`Revoke the token of ${token.team} for ${token.repo}`}>
+            <button ref={button} type="button" className="secondary" onClick={revoke} disabled={sending} aria-label={`${sending ? "Revoking" : "Revoke"} the token of ${token.team} for ${token.repo}`}>
               {sending ? "Revoking…" : "Revoke"}
             </button>
             {error && (
