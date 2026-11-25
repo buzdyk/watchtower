@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { questions, releases, sightings, watches } from "../src/db/schema.ts";
+import { asks, questions, releases, sightings, watches } from "../src/db/schema.ts";
 import { agentRun, issueInput, questionInput, setup } from "./helpers.ts";
 
 // The team filter of each list endpoint (WT-998): with a team, only the items of that team. With no team, the items
@@ -98,13 +98,17 @@ describe("GET /questions with a team", () => {
 });
 
 describe("GET /asks with a team", () => {
-  it("gives the asks of the watches of the team", async () => {
-    const { client, wtRun, nsRun } = await twoTeams();
+  it("gives the asks of the watches and of the chats of the team", async () => {
+    const { client, db, wtRun, nsRun, nsChat } = await twoTeams();
     const wt = await client.asks.record({ runId: wtRun.id, title: "Merge the PR", body: "Merge it." });
     const ns = await client.asks.record({ runId: nsRun.id, title: "Set the token", body: "Set it." });
-    expect((await client.asks.list({ team: "NS" })).map((a) => a.id)).toEqual([ns.id]);
+    // An ask of a chat run is a record from before ADR 0038: the store gets it directly.
+    const chatRun = (await client.chats.get(nsChat.id)).runs[0]!;
+    const chatAsk = randomUUID();
+    await db.insert(asks).values({ id: chatAsk, chatId: nsChat.id, runId: chatRun.id, title: "Log in", body: "Log in.", status: "open", createdAt: AT });
+    expect(sorted((await client.asks.list({ team: "NS" })).map((a) => a.id))).toEqual(sorted([ns.id, chatAsk]));
     expect((await client.asks.list({ team: "WT", status: "open" })).map((a) => a.id)).toEqual([wt.id]);
-    expect(sorted((await client.asks.list()).map((a) => a.id))).toEqual(sorted([wt.id, ns.id]));
+    expect(sorted((await client.asks.list()).map((a) => a.id))).toEqual(sorted([wt.id, ns.id, chatAsk]));
   });
 });
 
