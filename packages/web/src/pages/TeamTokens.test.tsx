@@ -291,12 +291,17 @@ describe("tokens page", () => {
     expect((await rowsOf(v)).length).toBe(1);
   });
 
-  it.for<{ answer: string; err: Error; hint: boolean }>([
-    { answer: "a 500", err: new ApiRequestError(500, { error: "internal" }), hint: true },
-    { answer: "a 502", err: new ApiRequestError(502, null), hint: true },
-    { answer: "a 201 with a body that does not parse", err: new UnreadableBodyError(201, new SyntaxError("Unexpected end of JSON input")), hint: true },
-    { answer: "a 409", err: new ApiRequestError(409, { error: "conflict" }), hint: false },
-  ])("a make that fails with $answer says to revoke the new row: $hint", async ({ err, hint }, { signal }) => {
+  const hint = unseenHint({ team: "NS", repo: "buzdyk/nest-scout" });
+  it.for<{ answer: string; err: Error; text: string }>([
+    { answer: "a 500", err: new ApiRequestError(500, { error: "internal" }), text: `Could not make the token: internal. ${hint}` },
+    { answer: "a 502", err: new ApiRequestError(502, null), text: `Could not make the token: HTTP 502. ${hint}` },
+    {
+      answer: "a 201 with a body that does not parse",
+      err: new UnreadableBodyError(201, new SyntaxError("Unexpected end of JSON input")),
+      text: `Could not make the token: The API answered 201 with a body that the client cannot read as JSON: Unexpected end of JSON input. ${hint}`,
+    },
+    { answer: "a 409", err: new ApiRequestError(409, { error: "conflict" }), text: "Could not make the token: conflict" },
+  ])("a make that fails with $answer shows the full text, with the hint to revoke the new row after a 5xx or an unreadable body", async ({ err, text }, { signal }) => {
     const user = setupUser(signal);
     const createTeamToken = vi.fn(async () => {
       throw err;
@@ -307,9 +312,7 @@ describe("tokens page", () => {
     await user.type(within(form).getByRole("textbox", { name: "Repo" }), "buzdyk/nest-scout");
     await user.click(within(form).getByRole("button", { name: "Make token" }));
     const alert = await within(form).findByRole("alert");
-    expect(alert).toHaveTextContent(/^Could not make the token: /);
-    if (hint) expect(alert).toHaveTextContent(unseenHint({ team: "NS", repo: "buzdyk/nest-scout" }));
-    else expect(alert).not.toHaveTextContent("revoke");
+    expect(alert.textContent).toBe(text);
   });
 
   it("takes WT too", async ({ signal }) => {

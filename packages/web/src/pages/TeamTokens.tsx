@@ -69,6 +69,8 @@ export function TeamTokensPage() {
 
 // A 4xx: the api made no token. A timeout, a body that does not parse, no answer or a 5xx can come after the make.
 const refused = (err: unknown) => err instanceof ApiRequestError && err.status < 500;
+// A full stop after the error, if it has no sentence end, so that the hint starts a new sentence.
+const sentenceEnd = (text: string) => (/[.!?]$/.test(text) ? "" : ".");
 // The list loads the row of such a token on the change of team_tokens, but nobody saw the token.
 export const unseenHint = ({ team, repo }: { team: string; repo: string }) =>
   `The api can still have made the token. If the list has a new token of ${team} for ${repo}, revoke it, then make the token again.`;
@@ -98,7 +100,7 @@ function NewToken({ onMade }: { onMade: (created: TeamTokenCreated) => void }) {
       const active = document.activeElement;
       const focused = active === null || active === document.body || active === button.current;
       flushSync(() => {
-        setError(`Could not make the token: ${errorText(err)}${refused(err) ? "" : ` ${unseenHint(input)}`}`);
+        setError(`Could not make the token: ${errorText(err)}${refused(err) ? "" : `${sentenceEnd(errorText(err))} ${unseenHint(input)}`}`);
         setSending(false);
       });
       // The field that the 400 names first gets the focus, else the Repo field.
