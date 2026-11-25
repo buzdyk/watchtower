@@ -28,8 +28,11 @@ function fakeApi({
         state.drain = { ...input, since: iso(since), until: iso(since + lengthMs), stopAt: null };
         return state.drain;
       }),
-      endDrain: vi.fn(async ({ since }: { team?: string; since?: string } = {}) => {
-        if (since === undefined || state.drain?.since === since) state.drain = null;
+      endDrain: vi.fn(async ({ since }: { team?: string; since?: string } = {}): Promise<RunnerDrain | null> => {
+        const gone = state.drain;
+        if (!gone || (since !== undefined && gone.since !== since)) return null;
+        state.drain = null;
+        return gone;
       }),
     },
     runs: {
@@ -200,6 +203,7 @@ describe("drainRunner", () => {
     let removedAt = 0;
     fake.runner.endDrain.mockImplementation(async () => {
       removedAt = clock;
+      return null;
     });
     const { said, say } = lines();
     const result = await drainRunner({ client, team: "WT", opsRunId: null, say, pollMs: 1, now: () => clock });
@@ -267,6 +271,41 @@ describe("drainRunner", () => {
       const { say } = lines();
       expect(await drainRunner({ client, team: "WT", opsRunId: OPS_RUN, say, pollMs: 1 })).toEqual({ end: "idle" });
     }
+  });
+
+  // A stop after the last read of the record: the removal gives the record with its stopAt (WT-997).
+  it("ends stopped when a person stops the drain in the wait before until", async () => {
+    const r1 = run({ id: "r1", issue: "WT-1", kind: "dev", status: "running" });
+    const { fake, state, client } = fakeApi({ lists: [[r1]], lengthMs: 50 });
+    const { said, say } = lines();
+    // The poll is longer than the record, so the drain reads no record before until.
+    const drained = drainRunner({ client, team: "WT", opsRunId: OPS_RUN, say, pollMs: 60_000 });
+    await vi.waitFor(() => expect(state.drain).not.toBeNull());
+    state.drain = { ...state.drain!, stopAt: iso(Date.now()) };
+    expect(await drained).toEqual({ end: "stopped" });
+    expect(fake.runner.get).toHaveBeenCalledTimes(1);
+    expect(fake.runner.endDrain).toHaveBeenCalledTimes(1);
+    expect(state.drain).toBeNull();
+    expect(said.at(-1)).toBe("A person stopped the drain. The restart does not run.");
+    expect(said).not.toContainEqual(expect.stringMatching(/^The drain ended/));
+  });
+
+  it("ends stopped when a person stops the drain during the last list of the idle end", async () => {
+    const r1 = run({ id: "r1", issue: "WT-1", kind: "dev", status: "running" });
+    const { fake, state, client } = fakeApi({ lists: [[r1], []] });
+    const list = fake.runs.listReadable.getMockImplementation()!;
+    fake.runs.listReadable.mockImplementation(async (...args) => {
+      const result = await list(...args);
+      // The read of the record came before this list, with no stopAt.
+      if (result.runs.length === 0 && state.drain) state.drain = { ...state.drain, stopAt: iso(Date.now()) };
+      return result;
+    });
+    const { said, say } = lines();
+    expect(await drainRunner({ client, team: "WT", opsRunId: OPS_RUN, say, pollMs: 1 })).toEqual({ end: "stopped" });
+    expect(fake.runner.endDrain).toHaveBeenCalledTimes(1);
+    expect(state.drain).toBeNull();
+    expect(said.at(-1)).toBe("A person stopped the drain. The restart does not run.");
+    expect(said).not.toContain("The drain ended: no run is running.");
   });
 
   it("ends at once when a new record replaced it, and does not remove it", async () => {
@@ -343,6 +382,7 @@ describe("drainRunner", () => {
     fake.runner.endDrain.mockImplementationOnce(async () => {
       removed = performance.now();
       state.drain = null;
+      return null;
     });
     const { said, say } = lines();
     const abort = new AbortController();

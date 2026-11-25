@@ -270,13 +270,21 @@ export function runnerRoutes(db: Api) {
         return c.json(drain);
       })
       // Removes the drain record of the team. With since, only the record with that since goes, so that a late end of
-      // an older drain does not remove the record of a newer drain. With no since, any record goes. 204 also when no
-      // record goes: then the write changes no row and sends no event.
+      // an older drain does not remove the record of a newer drain. With no since, any record goes. 200 with the record
+      // that goes, also after its until: its stopAt tells the drain that a person stopped it (WT-997). The read and the
+      // removal are in one write, and each write takes the write lock, so a stop comes before both or gets 404. 204
+      // when no record goes: then the write changes no row and sends no event.
       .delete("/drain", async (c) => {
         const { team, since } = validate(EndDrainQuery, teamQuery(c));
         const ofSince = since === undefined ? undefined : eq(runnerReport.drainSince, since);
-        await db.write((tx) => clearDrain(tx, and(eq(runnerReport.team, team), ofSince)));
-        return c.body(null, 204);
+        const removed = await db.write(async (tx) => {
+          const where = and(eq(runnerReport.team, team), ofSince, isNotNull(runnerReport.drainRunner));
+          const row = await first(tx.select().from(runnerReport).where(where).limit(1));
+          if (!row?.drainRunner || !row.drainSince || !row.drainUntil) return null;
+          await clearDrain(tx, where);
+          return { opsRunId: row.drainOpsRunId, runner: row.drainRunner, since: row.drainSince, until: row.drainUntil, stopAt: row.drainStopAt } satisfies RunnerDrain;
+        });
+        return removed ? c.json(removed) : c.body(null, 204);
       })
       // Stops the drain record of the team with that since (WT-997): sets its stopAt by the clock of the API. The drain
       // of the ops run of the record reads it, removes the record and skips the restart. 404 when the team has no

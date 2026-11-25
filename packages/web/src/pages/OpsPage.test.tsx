@@ -1180,6 +1180,7 @@ describe("ops page", () => {
       const c = client(() => state, {
         endDrain: async () => {
           state = null;
+          return null;
         },
       });
       const v = view(c, COMMANDS);
@@ -1195,6 +1196,7 @@ describe("ops page", () => {
       const c = client(() => state, {
         endDrain: async () => {
           state = null;
+          return null;
         },
       });
       const v = view(c, COMMANDS);
@@ -1214,6 +1216,7 @@ describe("ops page", () => {
         (document.activeElement as HTMLElement | null)?.blur();
         expect(document.activeElement).toBe(document.body);
         state = null;
+        return null;
       };
       const v = view(client(() => state, { endDrain }), COMMANDS);
       within(await line(v)).getByRole("button", { name: "Force" }).focus();
@@ -1236,7 +1239,7 @@ describe("ops page", () => {
       const user = setupUser(signal);
       let state: RunnerDrain | null = drain();
       let resolve = () => {};
-      const c = client(() => state, { endDrain: () => new Promise<void>((r) => (resolve = r)) });
+      const c = client(() => state, { endDrain: () => new Promise<RunnerDrain | null>((r) => (resolve = () => r(null))) });
       const v = view(c, COMMANDS);
       await user.click(within(await line(v)).getByRole("button", { name: "Force" }));
       state = drain({ opsRunId: null, since: ago(1_000) });
@@ -1253,7 +1256,7 @@ describe("ops page", () => {
       const endDrain = () => {
         (document.activeElement as HTMLElement | null)?.blur();
         expect(document.activeElement).toBe(document.body);
-        return new Promise<void>(() => {});
+        return new Promise<RunnerDrain | null>(() => {});
       };
       const v = view(client(() => state, { endDrain }), COMMANDS);
       within(await line(v)).getByRole("button", { name: "Force" }).focus();

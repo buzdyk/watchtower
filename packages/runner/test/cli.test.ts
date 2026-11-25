@@ -727,7 +727,8 @@ describe("cli drain", () => {
   const RUNNER = "6f1c2a52-0d5e-4a43-9b8e-3c1d7f0a2b11";
   // A fake api of one team: a lease, the drain record, and the running runs. Each GET /runs takes the next entry of
   // lists, and the last entry stays. deleteMs delays the answer to DELETE /runner/drain. As the route, DELETE with since
-  // removes only the record with that since, and DELETE with no since removes each record. bodies holds the body of
+  // removes only the record with that since, and DELETE with no since removes each record. The answer is 200 with the
+  // record that went, or 204 when none went. bodies holds the body of
   // each PUT.
   async function drainApi(lists: unknown[][], { deleteMs = 0 } = {}) {
     const requests: string[] = [];
@@ -759,7 +760,9 @@ describe("cli drain", () => {
         if (req.method === "DELETE" && path === "/runner/drain") {
           const since = new URL(req.url!, "http://x").searchParams.get("since");
           setTimeout(() => {
-            if (since === null || drain?.since === since) drain = null;
+            const gone = drain && (since === null || drain.since === since) ? drain : null;
+            if (gone) drain = null;
+            if (gone) return json(gone);
             res.writeHead(204);
             res.end();
           }, deleteMs);

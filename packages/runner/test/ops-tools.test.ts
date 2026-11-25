@@ -235,7 +235,9 @@ describe("the drain of op_execute", () => {
     });
     s.fake.runner.endDrain.mockImplementation(async () => {
       log.push("end drain");
+      const gone = s.drain.record;
       s.drain.record = null;
+      return gone;
     });
     return { ...s, log };
   }

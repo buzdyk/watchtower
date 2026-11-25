@@ -921,9 +921,12 @@ export function fakeClient() {
         drain.record = { ...input, since: now, until: new Date(Date.parse(now) + DRAIN_MS).toISOString(), stopAt: null };
         return drain.record;
       }),
-      // As the API: with since, only the record with that since goes.
-      endDrain: vi.fn(async ({ since }: { since?: string; team?: string } = {}) => {
-        if (since === undefined || drain.record?.since === since) drain.record = null;
+      // As the API: with since, only the record with that since goes. The result is the record that went, or null.
+      endDrain: vi.fn(async ({ since }: { since?: string; team?: string } = {}): Promise<RunnerDrain | null> => {
+        const gone = drain.record;
+        if (!gone || (since !== undefined && gone.since !== since)) return null;
+        drain.record = null;
+        return gone;
       }),
     },
     asks: {
