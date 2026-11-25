@@ -493,6 +493,27 @@ describe("the drain of op_execute", () => {
     expect(finished.summary).toContain("Nothing rolled back.");
   });
 
+  it("release: Force on the drain line ends the drain removed, the follow-up runs at once, and the release ends done", async () => {
+    const { call, fake, drain, log, tools } = await drainSetup("release", DRAIN, { lists: 100 });
+    fake.runner.get.mockImplementation(async ({ team } = { team: "WT" }) => {
+      const state = { team, report: null, lease: { runner: RUNNER, pid: 4242, expiresAt: "2026-10-28T11:00:00.000Z" }, drain: drain.record, heartbeatAt: null };
+      // The read after the write of the record: Force removed it.
+      if (drain.record) drain.record = null;
+      return state;
+    });
+    const res = await call(OP_EXECUTE);
+    expect(res.json).toMatchObject({ exitCode: 0, failedStep: null, followUp: "up", drain: { end: "removed" } });
+    expect(res.json).not.toHaveProperty("stopped");
+    expect(log).toEqual(["git merge --ff-only origin/main", "make install", "drain", "make up"]);
+    expect(fake.runner.endDrain).not.toHaveBeenCalled();
+    expect(drainTexts(fake)).toContain("A person ended the drain.");
+    await call(OP_HEALTH);
+    expect((await call(OP_FINISH, { status: "done", summary: "Released." })).error).toBe(false);
+    const finished = tools.finished()!;
+    expect(finished.release).toMatchObject({ status: "done" });
+    expect(finished.summary).toContain("The drain record was removed or replaced, for example by Force on the Ops page. Then the restart ran.");
+  });
+
   it("another drain replaces the drain record: the restart runs, and the summary names no single cause", async () => {
     const { call, fake, drain, log, tools } = await drainSetup("runner", DRAIN, { lists: 100 });
     fake.runner.get.mockImplementation(async ({ team } = { team: "WT" }) => {
