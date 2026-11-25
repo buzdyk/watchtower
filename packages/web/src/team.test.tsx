@@ -1,15 +1,13 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router";
 import { describe, expect, it } from "vitest";
+import { ApiRequestError } from "@watchtower/contract";
 import { App } from "./App.tsx";
 import { ChangesProvider } from "./changes.tsx";
 import { ClientProvider } from "./client.tsx";
 import { LAST_TEAM_KEY, switchPath, teamPath } from "./team.tsx";
 import { chatWithRuns, inProgressWatch, run, runnerState, watch } from "./test/fixtures.ts";
 import { changes, fakeClient, setupUser } from "./test/render.tsx";
-
-// The team is the first segment of the path (/wt/inbox/questions): the routes, the redirects of the old URLs, the
-// switcher in the nav, and the last team of the browser.
 
 type Overrides = Parameters<typeof fakeClient>[0];
 
@@ -136,6 +134,19 @@ describe("an old URL of an item, with no team", () => {
     await expectAt(at, "/ns/chats/c1");
   });
 
+  it("/watches/:id that no watch has goes on to the chat with the ID under its team", async () => {
+    const gone = () => Promise.reject(new ApiRequestError(404, { error: "watch not found" }));
+    const { at } = renderAt("/watches/c1", twoTeams({ getWatch: gone, getChat: async () => chatWithRuns({ id: "c1", team: "NS" }) }));
+    await expectAt(at, "/ns/chats/c1");
+  });
+
+  it("/watches/:id that no watch and no chat has shows watch not found under the last team", async () => {
+    const gone = () => Promise.reject(new ApiRequestError(404, { error: "watch not found" }));
+    const { at } = renderAt("/watches/w404", twoTeams({ getWatch: gone }));
+    expect(await within(screen.getByRole("main")).findByRole("alert")).toHaveTextContent("watch not found");
+    expect(at.path).toBe("/wt/watches/w404");
+  });
+
   it("/runs/:id loads the run and goes to the page of its watch under the team of the watch", async () => {
     const { at } = renderAt("/runs/r1", twoTeams({ getRun: async () => run({ id: "r1", watchId: "w1", issue: "NS-3" }), getWatch: async () => watchOf("NS") }));
     await expectAt(at, "/ns/watches/w1");
@@ -183,11 +194,14 @@ describe("the page of an item under another team", () => {
     await expectAt(at, "/wt/issues/WT-1");
   });
 
-  it("shows the watch of a team with no runner report under that team", async () => {
+  it("shows the watch of a team with no runner report under that team, and keeps the last team", async () => {
+    localStorage.setItem(LAST_TEAM_KEY, "NS");
     const { at } = renderAt("/xy/watches/w1", twoTeams({ getWatch: async () => watchOf("XY") }));
     expect(await screen.findByRole("heading", { level: 1, name: /XY-3/ })).toBeInTheDocument();
     expect(at.path).toBe("/xy/watches/w1");
     expect(switcher()).toHaveValue("XY");
+    await waitFor(() => expect(within(switcher()).getAllByRole("option")).toHaveLength(3));
+    expect(localStorage.getItem(LAST_TEAM_KEY)).toBe("NS");
   });
 });
 
