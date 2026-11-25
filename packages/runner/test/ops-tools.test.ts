@@ -22,8 +22,10 @@ vi.mock("../src/drain.ts", async (importOriginal) => {
 });
 
 const running = [run({ id: "dev1", kind: "dev", issue: "WT-7", status: "running" })];
-const answered = (optionKey: string, runId = "ops1") =>
-  question({ id: `q-${optionKey}`, runId, status: "answered", answer: { optionKey, text: null, answeredBy: "greg", answeredAt: "2026-10-28T10:00:00.000Z", via: null } });
+// The options of the go-on question of an op that started before WT-997.
+const GO_ON_OPTIONS = [GO_ON, DRAIN, STOP].map((key) => ({ key, label: key, description: null }));
+const answered = (optionKey: string, runId = "ops1", options = GO_ON_OPTIONS) =>
+  question({ id: `q-${optionKey}`, runId, status: "answered", options, answer: { optionKey, text: null, answeredBy: "greg", answeredAt: "2026-10-28T10:00:00.000Z", via: null } });
 // The command lines of an action, as the fake exec records them.
 const commandLines = (action: OpsAction) => OPS_COMMANDS[action].map((s) => s.join(" "));
 // The command lines that op_execute runs with the fake client: the release of the fake is the first release, so it
@@ -204,7 +206,7 @@ describe("op_execute of runner and up", () => {
 describe("the drain of op_execute", () => {
   const RUNNER = "6f1c2a52-0d5e-4a43-9b8e-3c1d7f0a2b11";
   const answeredAt = (optionKey: string, at: string) =>
-    question({ id: `q-${optionKey}`, runId: "ops1", status: "answered", answer: { optionKey, text: null, answeredBy: "greg", answeredAt: at, via: null } });
+    question({ id: `q-${optionKey}`, runId: "ops1", status: "answered", options: GO_ON_OPTIONS, answer: { optionKey, text: null, answeredBy: "greg", answeredAt: at, via: null } });
 
   // The ops tools with a live lease of RUNNER, the answer, and dev1 running for the first `lists` lists of the team. A
   // list of each team (the check of up and release, and their list of the runs of other teams) gives the same state,
@@ -624,6 +626,30 @@ describe("the drain of op_execute", () => {
     fake.questions.list.mockResolvedValue([answeredAt(DRAIN, "2026-10-28T10:00:00.000Z"), answeredAt(GO_ON, "2026-10-28T10:01:00.000Z"), other]);
     await call(OP_EXECUTE);
     expect(log).toEqual(["make up"]);
+  });
+
+  // Only an answer to the go-on question counts, in its form since WT-822 or before it.
+  it(`does not count the newest answer ${GO_ON} or ${STOP} to another question, and counts the go-on question with only ${GO_ON} and ${STOP}`, async () => {
+    const other = (optionKey: string, keys: string[]) => ({
+      ...answeredAt(optionKey, "2026-10-28T10:01:00.000Z"),
+      id: `q-other-${optionKey}`,
+      options: keys.map((key) => ({ key, label: key, description: null })),
+    });
+    for (const answer of [other(GO_ON, [GO_ON, "other"]), other(STOP, [STOP, "other"]), other(GO_ON, [GO_ON, DRAIN, STOP, "other"])]) {
+      const { call, fake, log } = await drainSetup("up", DRAIN);
+      fake.questions.list.mockResolvedValue([answer]);
+      vi.mocked(drainRunner).mockClear();
+      const res = await call(OP_EXECUTE);
+      expect(res.json, answer.id).toMatchObject({ exitCode: 0, drain: { end: "idle" } });
+      expect(drainRunner).toHaveBeenCalledTimes(1);
+      expect(log.slice(-4)).toEqual(["drain", "dev1 waiting", "end drain", "make up"]);
+    }
+    for (const [answer, ran] of [[GO_ON, ["make up"]], [STOP, []]] as const) {
+      const { call, fake, log } = await drainSetup("up", DRAIN);
+      fake.questions.list.mockResolvedValue([answered(answer, "ops1", [GO_ON, STOP].map((key) => ({ key, label: key, description: null })))]);
+      await call(OP_EXECUTE);
+      expect(log, answer).toEqual(ran);
+    }
   });
 
   it(`a newer answer ${STOP} overrides an older ${DRAIN}`, async () => {

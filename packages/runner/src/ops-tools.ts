@@ -37,13 +37,15 @@ export const OP_FINISH = "op_finish";
 // The only tools of the ops agent (ADR 0017).
 export const OPS_TOOLS = [OP_CHECK, OP_EXECUTE, OP_HEALTH, ASK_QUESTION, OP_FINISH] as const;
 
-// The option keys of the go-on question of an older op, before runner, up or release while runs were running (WT-818).
-// Since WT-997, op_execute drains with no question, just before the command that restarts the runner. An op that
-// started before then can still have the question: op_execute reads its newest answer. GO_ON: no drain. DRAIN: the
-// drain. STOP: op_execute refuses. No answer: the drain.
+// The option keys of the go-on question of an op that started before WT-997. op_execute reads the newest answer:
+// GO_ON: no drain. DRAIN or no answer: the drain. STOP: op_execute refuses.
 export const GO_ON = "go-on";
 export const DRAIN = "drain";
 export const STOP = "stop";
+// The option keys of each form of the go-on question: with DRAIN since WT-818 (WT-822), and before it with only GO_ON
+// and STOP. A question with other option keys is not the go-on question, also when its answer has one of these keys.
+const GO_ON_OPTIONS = [[GO_ON, DRAIN, STOP], [GO_ON, STOP]].map((keys) => keys.toSorted().join("\n"));
+const isGoOnQuestion = (q: { options: { key: string }[] }) => GO_ON_OPTIONS.includes(q.options.map((o) => o.key).toSorted().join("\n"));
 
 // The longest wait of op_health for a healthy stack after up, and for a new runner lease after runner. A release
 // waits as long as up. The wait starts at the first op_health call after op_execute.
@@ -358,11 +360,11 @@ export function createOpsTools({
     ...indexLockBlockers(c.indexLock),
   ];
 
-  // The newest answer to a question of this run when it is GO_ON, DRAIN or STOP: the go-on question of an op that
-  // started before WT-997. Else null, also with no answer.
+  // The newest answer to the go-on question of this run: a question of an op that started before WT-997. Null with no
+  // answer. An answer to another question does not count.
   const goOnAnswer = async (): Promise<typeof GO_ON | typeof DRAIN | typeof STOP | null> => {
     const [newest] = (await client.questions.list({ runId: r.id, status: "answered" }))
-      .flatMap((q) => (q.runId === r.id && q.answer ? [q.answer] : []))
+      .flatMap((q) => (q.runId === r.id && q.answer && isGoOnQuestion(q) ? [q.answer] : []))
       .sort((a, b) => Date.parse(b.answeredAt) - Date.parse(a.answeredAt));
     const key = newest?.optionKey;
     return key === GO_ON || key === DRAIN || key === STOP ? key : null;
