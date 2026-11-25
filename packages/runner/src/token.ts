@@ -41,11 +41,18 @@ const execFileAsync: ExecFn = (file, args, options) => promisify(execFile)(file,
 // The most time of the clone of the repo of the token at the start of the runner.
 const CLONE_TIMEOUT_MS = 10 * 60_000;
 
+// The credential helper of the clone, as gh auth setup-git writes it: an empty entry clears the helpers of the other
+// configs, then gh gives the GH_TOKEN of the env to git. gh repo clone sets a helper only for the clone itself, so
+// without it a later fetch of a private repo fails.
+const CREDENTIAL_HELPER_KEY = "credential.https://github.com.helper";
+const CREDENTIAL_HELPER = "!gh auth git-credential";
+
 // The clone of the repo of the team token when WATCHTOWER_REPO is not set and the path has no clone: gh repo clone,
-// with the GH_TOKEN of the env. gh clones into a temporary directory next to the path, and the rename to the path comes
-// only after gh exits 0, so a clone that stops partway leaves no clone at the path. Gives the line for the log, or
-// undefined when there is nothing to do. Throws with one line when the clone fails, and when the clone at the path has
-// the origin of another repo.
+// with the GH_TOKEN of the env. gh clones into a temporary directory next to the path, git config sets the credential
+// helper of gh in the local config of the clone, and the rename to the path comes only after both exit 0. So a clone
+// that stops partway leaves no clone at the path. Gives the line for the log, or undefined when there is nothing to do.
+// Throws with one line when the clone or the config fails, and when the clone at the path has the origin of another
+// repo.
 export async function ensureTokenClone(env: NodeJS.ProcessEnv, exec: ExecFn = execFileAsync): Promise<string | undefined> {
   if (env.WATCHTOWER_REPO) return undefined;
   const payload = tokenPayload(env);
@@ -58,6 +65,8 @@ export async function ensureTokenClone(env: NodeJS.ProcessEnv, exec: ExecFn = ex
   const repos = dirname(path);
   const prefix = `.${basename(path)}.clone-`;
   const temp = join(repos, `${prefix}${process.pid}`);
+  const clone = `gh repo clone ${payload.repo} ${path}`;
+  let step = clone;
   try {
     mkdirSync(repos, { recursive: true });
     // The temporary directories of a clone that stopped partway.
@@ -65,10 +74,14 @@ export async function ensureTokenClone(env: NodeJS.ProcessEnv, exec: ExecFn = ex
       if (entry.startsWith(prefix)) rmSync(join(repos, entry), { recursive: true, force: true });
     }
     await exec("gh", ["repo", "clone", payload.repo, temp], { cwd: repos, env, timeout: CLONE_TIMEOUT_MS });
+    step = `git config ${CREDENTIAL_HELPER_KEY} in the clone of ${payload.repo}`;
+    await exec("git", ["config", "--local", CREDENTIAL_HELPER_KEY, ""], { cwd: temp, env });
+    await exec("git", ["config", "--local", "--add", CREDENTIAL_HELPER_KEY, CREDENTIAL_HELPER], { cwd: temp, env });
+    step = clone;
     renameSync(temp, path);
   } catch (err) {
     rmSync(temp, { recursive: true, force: true });
-    throw new Error(`clone: gh repo clone ${payload.repo} ${path} failed: ${oneLine(err)}`);
+    throw new Error(`clone: ${step} failed: ${oneLine(err)}`);
   }
   return `clone: ${payload.repo} in ${path}`;
 }

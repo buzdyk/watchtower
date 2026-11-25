@@ -54,9 +54,10 @@ describe("ensureTokenClone", () => {
     for (const dir of homes.splice(0)) rmSync(dir, { recursive: true, force: true });
   });
 
-  // A fake gh repo clone: makes the .git of the clone at its last argument.
+  // A fake gh repo clone: makes the .git of the clone at its last argument. A git call (the config of the clone) exits 0.
   const ghClone = (fail?: { stderr: string }) =>
-    vi.fn<ExecFn>(async (_file, args) => {
+    vi.fn<ExecFn>(async (file, args) => {
+      if (file !== "gh") return { stdout: "", stderr: "" };
       mkdirSync(join(args.at(-1)!, ".git"), { recursive: true });
       if (fail) throw Object.assign(new Error("Command failed: gh repo clone"), fail);
       return { stdout: "", stderr: "" };
@@ -67,7 +68,7 @@ describe("ensureTokenClone", () => {
     const env = { WATCHTOWER_TOKEN: token, WATCHTOWER_HOME: dir, GH_TOKEN: "gh" };
     const exec = ghClone();
     expect(await ensureTokenClone(env, exec)).toBe(`clone: buzdyk/nest-scout in ${dir}/repos/nest-scout`);
-    expect(exec).toHaveBeenCalledOnce();
+    expect(exec.mock.calls.map(([file]) => file)).toEqual(["gh", "git", "git"]);
     const [file, args, options] = exec.mock.calls[0]!;
     expect([file, args.slice(0, 3)]).toEqual(["gh", ["repo", "clone", "buzdyk/nest-scout"]]);
     expect(options.env.GH_TOKEN).toBe("gh");
@@ -77,7 +78,8 @@ describe("ensureTokenClone", () => {
     const dir = home();
     const final = `${dir}/repos/nest-scout`;
     let atCall: boolean | undefined;
-    const exec = vi.fn<ExecFn>(async (_file, args) => {
+    const exec = vi.fn<ExecFn>(async (file, args) => {
+      if (file !== "gh") return { stdout: "", stderr: "" };
       atCall = existsSync(final);
       mkdirSync(join(args.at(-1)!, ".git"), { recursive: true });
       return { stdout: "", stderr: "" };
@@ -95,6 +97,43 @@ describe("ensureTokenClone", () => {
     const dir = home();
     const exec = ghClone({ stderr: "Cloning into 'x'...\nerror: RPC failed\n" });
     await expect(ensureTokenClone({ WATCHTOWER_TOKEN: token, WATCHTOWER_HOME: dir }, exec)).rejects.toThrow("failed: error: RPC failed");
+    expect(existsSync(`${dir}/repos/nest-scout/.git`)).toBe(false);
+    expect(readdirSync(`${dir}/repos`)).toEqual([]);
+  });
+
+  it("sets the credential helper of gh in the local config of the clone in the temporary directory, before the rename", async () => {
+    const dir = home();
+    const final = `${dir}/repos/nest-scout`;
+    const atConfig: boolean[] = [];
+    const exec = vi.fn<ExecFn>(async (file, args) => {
+      if (file === "git") atConfig.push(existsSync(final));
+      else mkdirSync(join(args.at(-1)!, ".git"), { recursive: true });
+      return { stdout: "", stderr: "" };
+    });
+    const env = { WATCHTOWER_TOKEN: token, WATCHTOWER_HOME: dir, GH_TOKEN: "gh" };
+    await ensureTokenClone(env, exec);
+    const temp = exec.mock.calls[0]![1].at(-1)!;
+    expect(exec.mock.calls.slice(1).map(([file, args, options]) => [file, args, options.cwd])).toEqual([
+      ["git", ["config", "--local", "credential.https://github.com.helper", ""], temp],
+      ["git", ["config", "--local", "--add", "credential.https://github.com.helper", "!gh auth git-credential"], temp],
+    ]);
+    expect(exec.mock.calls[2]![2].env.GH_TOKEN).toBe("gh");
+    expect(atConfig).toEqual([false, false]);
+    expect(existsSync(join(final, ".git"))).toBe(true);
+  });
+
+  it("leaves no clone at the path and no temporary directory when the config of the credential helper fails", async () => {
+    const dir = home();
+    const exec = vi.fn<ExecFn>(async (file, args) => {
+      if (file === "git") throw Object.assign(new Error("Command failed: git config"), { stderr: "error: could not lock config file\n" });
+      mkdirSync(join(args.at(-1)!, ".git"), { recursive: true });
+      return { stdout: "", stderr: "" };
+    });
+    const failed = ensureTokenClone({ WATCHTOWER_TOKEN: token, WATCHTOWER_HOME: dir }, exec);
+    await expect(failed).rejects.toThrow(
+      "clone: git config credential.https://github.com.helper in the clone of buzdyk/nest-scout failed: error: could not lock config file",
+    );
+    await expect(failed).rejects.toThrow(/^[^\n]+$/);
     expect(existsSync(`${dir}/repos/nest-scout/.git`)).toBe(false);
     expect(readdirSync(`${dir}/repos`)).toEqual([]);
   });
