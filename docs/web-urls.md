@@ -50,3 +50,4 @@ The old URLs have no team. Each one goes to a URL with a team, except an issue k
 | `/bundles/*` | `/<last team>/settings/bundles/*` |
 | `/watches/:id`, `/chats/:id` | The page under the team of the item. When the load of the item fails, the page under the last team. It shows the error. A watch ID that no watch has can be a chat ID: then the watch page goes on to the chat |
 | `/issues/:key` | `/<team of the key>/issues/:key`. A key that is not an issue key shows the not found page |
+| A URL with a team in the query, from the old team pickers of Ops and Metrics (`/wt/ops?team=NS&tab=commands`, `/wt/metrics?team=NS`, `/ops?team=NS`) | The same path and query under the team of the query, with no team in the query: `/ns/ops?tab=commands`. The key can be in lowercase. A team that is not in the teams after the load of `GET /runners`, or after a failed first load, goes to the same URL with no team in the query |
