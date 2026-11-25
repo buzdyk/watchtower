@@ -300,6 +300,7 @@ const pages: Record<string, Shows> = {
   "/wt/ops?tab=stacks": { empty: text("No stack report yet."), data: () => within(main()).findByRole("list", { name: "Worktree stacks" }), error: alert },
   "/wt/ops?tab=health": { empty: text("No run is active or queued."), data: () => within(main()).findByRole("table", { name: "Runs by kind" }), error: alert },
   "/wt/ops?tab=commands": { empty: () => within(main()).findByRole("list", { name: "Ops actions" }), data: () => within(main()).findByRole("list", { name: "Ops actions" }), error: alert },
+  "/wt/ops?tab=runners": { empty: text("No runner holds the lease."), data: () => within(main()).findByRole("list", { name: "Runners" }), error: alert },
   "/wt/watches/scoping": { empty: text("No watches in scoping."), data: article(/./), error: alert },
   "/wt/watches/dev": { empty: text("No watches in dev."), data: article(/./), error: alert },
   "/wt/watches/handoff": { empty: text("No watches in handoff."), data: article(/./), error: alert },

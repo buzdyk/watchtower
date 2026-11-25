@@ -102,10 +102,11 @@ function RunningRuns({ team }: { team: string }) {
   );
 }
 
-// The runner row of the team of the pages. No page shows the runner of another team (WT-874): the dot of the team
-// switcher tells it.
-export function TeamRunnerRow() {
-  const team = useTeam();
+// The runner row of the team of the pages, or of the team that the Ops page picks. No page shows the runner of
+// another team (WT-874): the dot of the team switcher tells it.
+export function TeamRunnerRow({ team: picked }: { team?: string }) {
+  const pages = useTeam();
+  const team = picked ?? pages;
   return (
     <ul className="runner-rows" aria-label="Runners">
       <li>

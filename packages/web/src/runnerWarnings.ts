@@ -12,8 +12,8 @@ export const CHECKOUT_REPORT_MAX_AGE_MS = 5 * 60_000;
 // the runner does not check the disks.
 export const DISK_REPORT_MAX_AGE_MS = 5 * 60_000;
 
-// The Ops page of the team, which has the runner row of the team.
-export const opsOf = (team: string) => teamPath(team, `/ops?team=${encodeURIComponent(team)}`);
+// The Runners tab of the Ops page of the team, which has the runner row of the team.
+export const opsOf = (team: string) => teamPath(team, `/ops?team=${encodeURIComponent(team)}&tab=runners`);
 
 // True when no runner holds the lease of the team: no lease, or a lease that is over.
 export const leaseOver = (runner: RunnerState | undefined, now: number): boolean => {

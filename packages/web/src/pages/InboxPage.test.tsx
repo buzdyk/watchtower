@@ -1379,7 +1379,7 @@ describe("the disk hold on the questions page", () => {
     );
     expect([...line.querySelectorAll("code")].map((c) => c.textContent)).toEqual(["/var/lib/docker", "/"]);
     expect(line.closest("[role=status]")).not.toBeNull();
-    expect(within(line).getByRole("link", { name: "Ops" })).toHaveAttribute("href", "/wt/ops?team=WT");
+    expect(within(line).getByRole("link", { name: "Ops" })).toHaveAttribute("href", "/wt/ops?team=WT&tab=runners");
   });
 
   it("shows the hold of the team of each open question, with the team in the line", async () => {
