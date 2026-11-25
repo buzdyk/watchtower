@@ -46,13 +46,14 @@ round. The proof axis changes the proof only for a PR with a web change. For a P
 change, `shots` and `output` give the same proof.
 
 `HandoffShape` in `packages/contract` holds the value of each axis and the reason for each value:
-`jev`, `jev-unsure`, `no-jev`, `review-path`, `user` or `size`. It also holds the Jev model that
+`jev`, `jev-unsure`, `no-jev`, `review-path`, `user`, `size` or `merge`. It also holds the Jev model that
 answered, the two probabilities `pOutput` and `pLight`, the thresholds `outputThreshold` and
 `lightThreshold` of the pick, the limit `skimMaxLines` of the size rule at the pick, and
 `reviewPaths`: the paths of the branch that matched a full review path (rule 4), sorted, at most
 20, and `[]` when no path matched. It also holds `codeLines` and `testLines`: the added and
 removed lines of the code files and of the test files that the pick read. With no Jev answer,
-all nine are null. It also holds `maxRounds`, the `maxHandoffRounds` of the settings at the
+all nine are null, apart from a shape with a range that the pick read: it has `reviewPaths`,
+`codeLines` and `testLines` (see the range section). It also holds `maxRounds`, the `maxHandoffRounds` of the settings at the
 pick, also with no Jev answer. `Run.handoffShape` stores the shape. It is null for a run that is
 not a handoff run, and null until the runner picks the shape. A stored shape with a Jev answer
 and no threshold keys reads 0.8 for each threshold. A stored shape with a Jev answer and no
@@ -80,7 +81,9 @@ the run fails, and the runner picks no shape, apart from the branch of the test 
    flag, and the watch page has a Full handoff toggle. The default is false. The pick ends here.
 2. No Jev: when the runner has no `JEV_API_TOKEN`, cannot read the paths of the files that the
    branch changes, or the Jev call fails, the shape is `shots` and `full`, each with the reason
-   `no-jev`. The pick ends here.
+   `no-jev`. The pick ends here. With a range that the pick read, this rule gives only the proof,
+   `shots` with the reason `no-jev`: rule 4 or the merge rule gives the review (see the range
+   section).
 3. Jev: the runner calls Jev once. Jev gives `pOutput`, the probability that `output` proof is
    enough, and `pLight`, the probability that `light` review is enough. Each axis takes its cheap
    value with the reason `jev` when its probability is at or above its threshold. Otherwise it
@@ -97,13 +100,15 @@ the run fails, and the runner picks no shape, apart from the branch of the test 
    pick, also when the size rule does not give `skim`. The size rule reads the line counts that
    go to Jev. It does not read `pLight`: on 2026-11-14 the
    first 10 shaped runs had `pLight` at most 0.56, so a second `pLight` threshold does not apply.
-   Only the size rule gives `skim`.
+   With a range, the size rule does not apply: the merge rule gives the review. Only the size
+   rule and the merge rule give `skim`.
 4. Full review paths: this rule applies only after rule 3 and the size rule. When a path of a
    file that the branch changes matches a glob of `fullReviewPaths`, a setting of the team, the
    review is `full` with the reason `review-path`, and `reviewPaths` lists the paths that
    matched. This rule reads each path of the branch, also the paths that do not go to Jev. This
-   rule wins over the answer of Jev and over the size rule. The proof axis stays as rule 3 gives
-   it. Rule 4 reads the paths at the pick. A full review path that a fix of the run adds does not
+   rule wins over the answer of Jev, over the size rule and over the merge rule. The proof axis
+   stays as rule 3 gives it, or is `shots` with the reason `no-jev` with a range and no Jev
+   answer. Rule 4 reads the paths at the pick. A full review path that a fix of the run adds does not
    change the shape. When `fullReviewPaths` is empty, this rule never applies.
    The default `fullReviewPaths` are the files that give powers to a run: the merge rule and its
    check (`packages/contract/src/merge.ts`, `packages/runner/src/merge-check.ts`), the gate
@@ -159,15 +164,31 @@ merge of the base has no changes of its own.
   again (`git show --remerge-diff`). Jev, rule 4 and the size rule get these paths and their
   line counts, not the branch against its base. The range records these paths in `files`, at
   most 100. `files` is null when the pick did not read them.
+- With a range, the runner reads the files of the range also with no `JEV_API_TOKEN`, so that
+  rule 4 applies. When the read fails, the shape is `shots` and `full` with the reason `no-jev`,
+  and `files` is null.
+- The merge rule: with a range and no match of rule 4, the review is `skim` with the reason
+  `merge`, at any `pLight`, `skimMaxLines` and line counts. Jev picks only the proof: `output`
+  with the reason `jev` or `shots` with the reason `jev-unsure`. With no Jev answer, the proof
+  is `shots` with the reason `no-jev`. The shape records the same keys as a shape with no range:
+  with a Jev answer the model, the probabilities, the thresholds and `skimMaxLines`, and with no
+  Jev answer none of them. With or with no Jev answer, the shape records `reviewPaths`,
+  `codeLines` and `testLines` of the read of the range. The own changes of a merge are conflict
+  fixes against code that a review of the base already checked, so a skim is enough. On
+  2026-11-25, each PR of WT-874 (#570, #572, #573) took most of an hour for its merge run and
+  the full handoff after it. The reason `merge` applies only to the review, only to `skim` and
+  only to a shape with a range. The handoff of a dev run keeps the rules above.
 - With a range, the first message starts with a range block. The review and the proof read
   only the changes of the commits of the range, and post no finding on other code.
 - The watch page shows the range on the shape line of the run: `from..to` as short SHAs with a
   link to the compare view, and the count of the commits of the range (`own commits`). The
-  compare view also shows the commits of the base that a merge brings.
+  compare view also shows the commits of the base that a merge brings. The reason `merge` shows
+  as "after a merge run".
 - `scripts/handoff-stats` gives a run with a range rows of its own, with `+range` in the key:
   in the main table and the shapes table the shape (`output/light+range`), in the pLight and
   the pOutput tables the bucket (`0.90-0.95+range`), and in the review reasons table the reason
-  (`jev+range`). In the size bands table its band is `range` (`range/light`). The review paths
+  (`merge+range`, or `review-path+range` and `no-jev+range`). A skim run with the reason
+  `merge` counts in the skim columns of the pLight table. In the size bands table its band is `range` (`range/light`). The review paths
   table counts a run with a range together with the other runs. The misses of a merged PR
   (the `merged` column, the extractions and the reverts) count on the last handoff run on the
   PR before the merge with no range, which reviewed the whole branch. With no such run, they
@@ -293,8 +314,9 @@ Rejected:
   user picks fix for a blocker at the cap. The shape records the cap, and the outcome record the
   rounds that the run did.
 - Answer runs and merge runs keep their process.
-- A handoff run after a merge run costs only the review of the conflict fixes. A clean merge of
-  the base costs no handoff run.
+- A handoff run after a merge run costs only the review of the conflict fixes: one agent, the
+  `skim` review, unless a fix touches a full review path. A clean merge of the base costs no
+  handoff run.
 
 ## Related
 
@@ -306,4 +328,4 @@ Rejected:
   runner), WT-816 (the outcome record), WT-815 (the thresholds), WT-825 (the `skim` review),
   WT-814 (the thresholds in the team settings), WT-834 (the limit of the size rule in the team
   settings), WT-845 (the full review paths of rule 4), WT-916 (the test files out of the size),
-  WT-921 (the round cap).
+  WT-921 (the round cap), WT-895 (the range after a merge run), WT-1012 (the merge rule).
