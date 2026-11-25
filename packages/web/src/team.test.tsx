@@ -1,5 +1,5 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter, useLocation } from "react-router";
+import { MemoryRouter, useLocation, useNavigationType } from "react-router";
 import { describe, expect, it } from "vitest";
 import { ApiRequestError } from "@watchtower/contract";
 import { App } from "./App.tsx";
@@ -64,27 +64,27 @@ describe("teamPath", () => {
 describe("switchPath", () => {
   it("keeps the path of a list, and gives the Dashboard for the page of an item", () => {
     expect(switchPath("/wt/inbox/questions", "NS")).toBe("/ns/inbox/questions");
-    expect(switchPath("/wt", "NS")).toBe("/ns");
+    expect(switchPath("/wt/dashboard", "NS")).toBe("/ns/dashboard");
     expect(switchPath("/wt/watches/done", "NS")).toBe("/ns/watches/done");
     expect(switchPath("/wt/settings/bundles/wt/edit", "NS")).toBe("/ns/settings/bundles/wt/edit");
-    expect(switchPath("/wt/watches/w1", "NS")).toBe("/ns");
-    expect(switchPath("/wt/chats/c1", "NS")).toBe("/ns");
-    expect(switchPath("/wt/runs/r1", "NS")).toBe("/ns");
-    expect(switchPath("/wt/issues/WT-1", "NS")).toBe("/ns");
-    expect(switchPath("/wt/settings/versions/3", "NS")).toBe("/ns");
+    expect(switchPath("/wt/watches/w1", "NS")).toBe("/ns/dashboard");
+    expect(switchPath("/wt/chats/c1", "NS")).toBe("/ns/dashboard");
+    expect(switchPath("/wt/runs/r1", "NS")).toBe("/ns/dashboard");
+    expect(switchPath("/wt/issues/WT-1", "NS")).toBe("/ns/dashboard");
+    expect(switchPath("/wt/settings/versions/3", "NS")).toBe("/ns/dashboard");
   });
 });
 
 describe("an old URL of a list, with no team", () => {
-  it("/ goes to /wt when the browser has no last team", async () => {
+  it("/ goes to /wt/dashboard when the browser has no last team", async () => {
     const { at } = renderAt("/");
-    await expectAt(at, "/wt");
+    await expectAt(at, "/wt/dashboard");
   });
 
-  it("/ goes to the last team of the browser", async () => {
+  it("/ goes to the Dashboard of the last team of the browser", async () => {
     localStorage.setItem(LAST_TEAM_KEY, "NS");
     const { at } = renderAt("/");
-    await expectAt(at, "/ns");
+    await expectAt(at, "/ns/dashboard");
   });
 
   it("goes to the same path and query under the last team", async () => {
@@ -209,7 +209,7 @@ describe("a team that is not in the teams of GET /runners", () => {
   it("shows the not found page after the load", async () => {
     renderAt("/xx/inbox/questions");
     expect(await screen.findByRole("heading", { level: 1, name: "Page not found" })).toBeInTheDocument();
-    expect(within(screen.getByRole("main")).getByRole("link", { name: "Go to Dashboard" })).toHaveAttribute("href", "/wt");
+    expect(within(screen.getByRole("main")).getByRole("link", { name: "Go to Dashboard" })).toHaveAttribute("href", "/wt/dashboard");
   });
 
   it("/xy/settings shows the settings form of XY, a team with no runner report, and keeps the last team", async () => {
@@ -256,7 +256,7 @@ describe("a failed load of GET /runners", () => {
     localStorage.setItem(LAST_TEAM_KEY, "NS");
     const down = { runners: () => Promise.reject(new Error("the api is down")) };
     const { at } = renderAt("/", down);
-    await expectAt(at, "/ns");
+    await expectAt(at, "/ns/dashboard");
     const inbox = renderAt("/inbox/questions", down);
     await expectAt(inbox.at, "/ns/inbox/questions");
     // A page of WT shows, but it does not write the last team while the teams are not known.
@@ -291,7 +291,7 @@ describe("a failed load of GET /runners", () => {
     await waitFor(() => expect(failed).toBe(true));
     await act(async () => {});
     expect(switcher()).toHaveValue("NS");
-    expect(side().getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/ns");
+    expect(side().getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/ns/dashboard");
   });
 
   it("the nav of an old URL of an item has the last team while the item loads", async () => {
@@ -309,7 +309,7 @@ describe("a failed load of GET /runners", () => {
     await act(async () => {});
     expect(at.path).toBe("/watches/w1");
     expect(switcher()).toHaveValue("NS");
-    expect(side().getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/ns");
+    expect(side().getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/ns/dashboard");
   });
 });
 
@@ -329,7 +329,7 @@ describe("a link to an item", () => {
     await expectAt(at, "/ns/watches/w2");
     expect(await screen.findByRole("heading", { level: 1, name: /NS-3/ })).toBeInTheDocument();
     expect(switcher()).toHaveValue("NS");
-    expect(side().getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/ns");
+    expect(side().getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/ns/dashboard");
     expect(localStorage.getItem(LAST_TEAM_KEY)).toBe("NS");
   });
 });
@@ -357,7 +357,18 @@ describe("the switcher", () => {
     await screen.findByRole("heading", { level: 1, name: /WT-3/ });
     await waitFor(() => expect(within(switcher()).getAllByRole("option")).toHaveLength(2));
     await user.selectOptions(switcher(), "NS");
-    await expectAt(at, "/ns");
+    await expectAt(at, "/ns/dashboard");
+    expect(await screen.findByRole("heading", { level: 1, name: "Dashboard" })).toBeInTheDocument();
+  });
+
+  it("on a version of the settings, goes to the Dashboard of the picked team", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v1 = settingsVersion({ team: "WT", number: 1 });
+    const { at } = renderAt("/wt/settings/versions/1", twoTeams({ settingsVersion: async () => v1, settingsVersions: async () => [v1] }));
+    await screen.findByRole("heading", { level: 1, name: "Settings of WT v1" });
+    await waitFor(() => expect(within(switcher()).getAllByRole("option")).toHaveLength(2));
+    await user.selectOptions(switcher(), "NS");
+    await expectAt(at, "/ns/dashboard");
   });
 
   it("is in the mobile menu too, and a pick closes the menu", async ({ signal }) => {
@@ -384,5 +395,82 @@ describe("the last team of the browser", () => {
     renderAt("/xx/ops");
     await screen.findByRole("heading", { level: 1, name: "Page not found" });
     expect(localStorage.getItem(LAST_TEAM_KEY)).toBe("NS");
+  });
+});
+
+describe("the Dashboard of a team", () => {
+  it("/wt/dashboard shows the Dashboard of WT, and its nav link is current only on that path", async () => {
+    const { at } = renderAt("/wt/dashboard");
+    expect(await screen.findByRole("heading", { level: 1, name: "Dashboard" })).toBeInTheDocument();
+    expect(at.path).toBe("/wt/dashboard");
+    const dashboard = side().getByRole("link", { name: "Dashboard" });
+    expect(dashboard).toHaveAttribute("href", "/wt/dashboard");
+    expect(dashboard).toHaveAttribute("aria-current", "page");
+  });
+
+  it("the Dashboard link is not current on another page of the team", async () => {
+    renderAt("/wt/inbox/questions");
+    await screen.findByRole("heading", { level: 1, name: "Questions" });
+    expect(side().getByRole("link", { name: "Dashboard" })).not.toHaveAttribute("aria-current");
+  });
+
+  it("the Dashboard link of the mobile menu goes to /<team>/dashboard", async ({ signal }) => {
+    const user = setupUser(signal);
+    renderAt("/ns/ops");
+    await user.click(screen.getByRole("button", { name: "Menu" }));
+    const popup = within(document.getElementById("nav-popup")!);
+    await waitFor(() => expect(popup.getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/ns/dashboard"));
+  });
+
+  it("/wt goes to /wt/dashboard with the query and the hash, and replaces the entry", async () => {
+    const client = fakeClient(twoTeams());
+    const at = { path: "", hash: "", action: "" };
+    function Spy() {
+      const { pathname, search, hash } = useLocation();
+      at.path = pathname + search;
+      at.hash = hash;
+      at.action = useNavigationType();
+      return null;
+    }
+    render(
+      <ClientProvider client={client}>
+        <ChangesProvider source={changes}>
+          <MemoryRouter initialEntries={["/wt?a=1#top"]}>
+            <App />
+            <Spy />
+          </MemoryRouter>
+        </ChangesProvider>
+      </ClientProvider>,
+    );
+    await expectAt(at, "/wt/dashboard?a=1");
+    expect(at.hash).toBe("#top");
+    expect(at.action).toBe("REPLACE");
+    expect(await screen.findByRole("heading", { level: 1, name: "Dashboard" })).toBeInTheDocument();
+  });
+
+  it("/xx/dashboard of a team that is not in the teams shows the not found page after the load", async () => {
+    renderAt("/xx/dashboard");
+    expect(await screen.findByRole("heading", { level: 1, name: "Page not found" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 1, name: "Dashboard" })).not.toBeInTheDocument();
+  });
+
+  describe("a team OPS, whose key is the first segment of an old URL", () => {
+    const withOps = () => twoTeams({ runners: async () => [runnerState("NS"), runnerState("OPS"), runnerState("WT")] });
+
+    it("/ops/dashboard shows the Dashboard of OPS and its nav", async () => {
+      const { at } = renderAt("/ops/dashboard", withOps());
+      expect(await screen.findByRole("heading", { level: 1, name: "Dashboard" })).toBeInTheDocument();
+      await waitFor(() => expect(switcher()).toHaveValue("OPS"));
+      expect(side().getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/ops/dashboard");
+      expect(side().getByRole("link", { name: /^Questions/ })).toHaveAttribute("href", "/ops/inbox/questions");
+      expect(at.path).toBe("/ops/dashboard");
+      await waitFor(() => expect(localStorage.getItem(LAST_TEAM_KEY)).toBe("OPS"));
+    });
+
+    it("/ops is still an old URL: it goes to the Ops page of the last team", async () => {
+      localStorage.setItem(LAST_TEAM_KEY, "NS");
+      const { at } = renderAt("/ops", withOps());
+      await expectAt(at, "/ns/ops");
+    });
   });
 });
