@@ -40,7 +40,7 @@ const topicsOf = (signal: ChangeSignal) => (signal.kind === "change" ? [...signa
 // The listeners of a test, so the test can end them: the tab of a test then sends nothing on a later pagehide.
 const subscriptions: (() => void)[] = [];
 
-function listen(source: ChangeSource = eventSourceChanges("/api/events")) {
+function listen(source: ChangeSource = eventSourceChanges("/_api/events")) {
   const signals: ChangeSignal[] = [];
   const unsubscribe = source.subscribe((signal) => signals.push(signal));
   subscriptions.push(unsubscribe);
@@ -61,7 +61,7 @@ describe("eventSourceChanges", () => {
   it("opens one stream for all its listeners, and closes it after the last one goes", () => {
     const one = listen();
     const two = listen(one.source);
-    expect(FakeEventSource.all.map((s) => s.url)).toEqual(["/api/events"]);
+    expect(FakeEventSource.all.map((s) => s.url)).toEqual(["/_api/events"]);
     one.unsubscribe();
     expect(FakeEventSource.all[0]!.readyState).not.toBe(FakeEventSource.CLOSED);
     two.unsubscribe();
@@ -247,7 +247,7 @@ describe("watchStreamStatus", () => {
   });
 
   it("is live when ready came and the stream is open, with the time of the last ready", () => {
-    const { states, last } = watchStates(eventSourceChanges("/api/events"));
+    const { states, last } = watchStates(eventSourceChanges("/_api/events"));
     expect(states()).toEqual(["reconnecting"]);
     vi.advanceTimersByTime(1000);
     FakeEventSource.all[0]!.send("ready");
@@ -319,7 +319,7 @@ describe("watchStreamStatus", () => {
   });
 
   it("is reconnecting on an error, and while it waits 5 s to open a closed stream", () => {
-    const { states } = watchStates(eventSourceChanges("/api/events"));
+    const { states } = watchStates(eventSourceChanges("/_api/events"));
     FakeEventSource.all[0]!.send("ready");
     FakeEventSource.all[0]!.fail();
     expect(states()).toEqual(["reconnecting", "live", "reconnecting"]);
@@ -335,7 +335,7 @@ describe("watchStreamStatus", () => {
 
   it("is offline when the browser is offline, and gets the state of the stream back when it is online", () => {
     const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
-    const { states } = watchStates(eventSourceChanges("/api/events"));
+    const { states } = watchStates(eventSourceChanges("/_api/events"));
     expect(states()).toEqual(["offline"]);
     FakeEventSource.all[0]!.send("ready");
     expect(states()).toEqual(["offline"]);
@@ -348,7 +348,7 @@ describe("watchStreamStatus", () => {
   });
 
   it("is offline when no ready came for 30 s, also while the stream fails again and again", () => {
-    const { states } = watchStates(eventSourceChanges("/api/events"));
+    const { states } = watchStates(eventSourceChanges("/_api/events"));
     vi.advanceTimersByTime(29_999);
     expect(states()).toEqual(["reconnecting"]);
     vi.advanceTimersByTime(1);
@@ -369,7 +369,7 @@ describe("watchStreamStatus", () => {
   });
 
   it("is reconnecting when the stream sends no event for 30 s, and live again on the ready of the new stream", () => {
-    const { states, last } = watchStates(eventSourceChanges("/api/events"));
+    const { states, last } = watchStates(eventSourceChanges("/_api/events"));
     FakeEventSource.all[0]!.send("ready");
     vi.advanceTimersByTime(31_000);
     expect(states()).toEqual(["reconnecting", "live", "reconnecting"]);
@@ -381,7 +381,7 @@ describe("watchStreamStatus", () => {
   });
 
   it("stays live with the time of the last ready while a ping comes each 15 s", () => {
-    const { statuses } = watchStates(eventSourceChanges("/api/events"));
+    const { statuses } = watchStates(eventSourceChanges("/_api/events"));
     FakeEventSource.all[0]!.send("ready");
     for (let i = 0; i < 8; i++) {
       vi.advanceTimersByTime(15_000);
@@ -395,7 +395,7 @@ describe("watchStreamStatus", () => {
   });
 
   it("stops its timer and its listeners when it ends", () => {
-    const { states } = watchStates(eventSourceChanges("/api/events"));
+    const { states } = watchStates(eventSourceChanges("/_api/events"));
     subscriptions.pop()!();
     expect(FakeEventSource.all[0]!.readyState).toBe(FakeEventSource.CLOSED);
     vi.advanceTimersByTime(60_000);
@@ -445,13 +445,13 @@ describe("streamHub", () => {
   });
 
   it("opens one stream for two ports, and sends ready, lost and each change to both", () => {
-    const hub = streamHub(eventSourceStream("/api/events"));
+    const hub = streamHub(eventSourceStream("/_api/events"));
     const one = tabPort(hub);
     const two = tabPort(hub);
     expect(FakeEventSource.all).toHaveLength(0);
     one.start();
     two.start();
-    expect(FakeEventSource.all.map((s) => s.url)).toEqual(["/api/events"]);
+    expect(FakeEventSource.all.map((s) => s.url)).toEqual(["/_api/events"]);
     const stream = FakeEventSource.all[0]!;
     stream.send("ready");
     stream.send("change", change("watches"));
@@ -461,7 +461,7 @@ describe("streamHub", () => {
   });
 
   it("sends nothing to a port that starts while the first connection opens, until ready", () => {
-    const hub = streamHub(eventSourceStream("/api/events"));
+    const hub = streamHub(eventSourceStream("/_api/events"));
     const one = tabPort(hub);
     one.start();
     const stream = FakeEventSource.all[0]!;
@@ -484,7 +484,7 @@ describe("streamHub", () => {
   });
 
   it("sends ready at once to a port that starts while the stream is open", () => {
-    const hub = streamHub(eventSourceStream("/api/events"));
+    const hub = streamHub(eventSourceStream("/_api/events"));
     const one = tabPort(hub);
     one.start();
     const stream = FakeEventSource.all[0]!;
@@ -497,7 +497,7 @@ describe("streamHub", () => {
   });
 
   it("sends lost at once to a port that starts after an error", () => {
-    const hub = streamHub(eventSourceStream("/api/events"));
+    const hub = streamHub(eventSourceStream("/_api/events"));
     const one = tabPort(hub);
     one.start();
     const stream = FakeEventSource.all[0]!;
@@ -514,7 +514,7 @@ describe("streamHub", () => {
   });
 
   it("closes the stream after the last port stops or goes, and opens a new one on the next start", () => {
-    const hub = streamHub(eventSourceStream("/api/events"));
+    const hub = streamHub(eventSourceStream("/_api/events"));
     const one = tabPort(hub);
     const two = tabPort(hub);
     one.start();
@@ -548,7 +548,7 @@ describe("pageChanges", () => {
 
   // A SharedWorker that runs the hub of the worker in the test: each tab gets a port to one hub.
   function stubSharedWorker() {
-    const hub = streamHub(eventSourceStream("/api/events"));
+    const hub = streamHub(eventSourceStream("/_api/events"));
     const made: { url: string; options?: WorkerOptions }[] = [];
     const errors: (() => void)[] = [];
     vi.stubGlobal(
@@ -713,7 +713,7 @@ describe("pageChanges", () => {
     vi.stubGlobal("SharedWorker", undefined);
     const one = listen(pageChanges());
     listen(pageChanges());
-    expect(FakeEventSource.all.map((s) => s.url)).toEqual(["/api/events", "/api/events"]);
+    expect(FakeEventSource.all.map((s) => s.url)).toEqual(["/_api/events", "/_api/events"]);
     FakeEventSource.all[0]!.send("ready");
     expect(one.topics()).toEqual(["ready"]);
   });

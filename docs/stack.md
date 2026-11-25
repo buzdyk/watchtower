@@ -57,7 +57,7 @@ In the devcontainer:
 ```sh
 pnpm install
 pnpm dev:api
-pnpm dev:web      # proxies /api to the API, and adds the token when one is set
+pnpm dev:web      # proxies /_api to the API, and adds the token when one is set
 ```
 
 Open http://localhost:4800. The web app uses the api of compose (`make up`) by default.
