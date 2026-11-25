@@ -417,7 +417,8 @@ function DrainLine({
       if (mounted.current) {
         // A browser moves the focus from the disabled button to the body. Then the tab panel gets the focus.
         if (document.activeElement === document.body) section.current?.closest<HTMLElement>("[role=tabpanel]")?.focus();
-        announce("The drain ended. The restart runs now.");
+        // After a stop, the op restarts only when it still waits for the record.
+        announce(drain.stopAt ? "The drain record is removed." : "The drain ended. The restart runs now.");
       }
       // The change event of runner_report loads the runners again. The line goes now, not at that load. A load can
       // show a new drain before the response arrives: that drain stays.
@@ -501,7 +502,7 @@ function DrainLine({
           {error}
         </p>
       )}
-      {drain.stopAt && <p>Stopped. The op ends with no restart.</p>}
+      {drain.stopAt && <p>{STOPPED}</p>}
       <div className="actions">
         <button ref={button} type="button" className="primary" disabled={busy} onClick={() => void force()}>
           Force
@@ -512,6 +513,9 @@ function DrainLine({
     </section>
   );
 }
+
+// The line of a stopped drain. While the op still waits for the record, Force removes it and the op restarts.
+const STOPPED = "Stopped. The op ends with no restart. Force removes the record, and an op that still waits restarts at once.";
 
 // The Stop button of the drain line. When it goes with the focus on it, for example after a stop from another tab, the
 // tab panel of the line gets the focus. The button is still in the page when this cleanup runs.

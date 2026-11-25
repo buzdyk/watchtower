@@ -25,6 +25,8 @@ const LABELS = ["Restart the runner", "Pull main", "Docker up"];
 const COMMANDS = "/ops?tab=commands";
 const STACKS = "/ops?tab=stacks";
 const HEALTH = "/ops?tab=health";
+// The line of a drain with stopAt.
+const STOPPED = "Stopped. The op ends with no restart. Force removes the record, and an op that still waits restarts at once.";
 
 const op = (overrides: Partial<Run>): Run =>
   run({ id: "op1", watchId: "w9", issue: null, kind: "ops", opsAction: "pull", status: "done", ...overrides });
@@ -1117,7 +1119,7 @@ describe("ops page", () => {
       expect(within(region).getByRole("button", { name: "Force" })).toBeDisabled();
       expect(within(region).getByRole("button", { name: "Stop" })).toBeDisabled();
       await act(async () => resolve());
-      expect(await within(region).findByText("Stopped. The op ends with no restart.")).toBeInTheDocument();
+      expect(await within(region).findByText(STOPPED)).toBeInTheDocument();
       expect(within(region).getAllByRole("button").map((b) => b.textContent)).toEqual(["Force"]);
       expect(c.runners.endDrain).not.toHaveBeenCalled();
       expect(document.activeElement).toBe(within(page(v)).getByRole("tabpanel", { name: "Commands" }));
@@ -1125,7 +1127,7 @@ describe("ops page", () => {
       // A load gives the record with its stopAt, then the op removes it.
       state = stopped;
       await act(async () => changes.change("runner_report"));
-      expect(within(await line(v)).getByText("Stopped. The op ends with no restart.")).toBeInTheDocument();
+      expect(within(await line(v)).getByText(STOPPED)).toBeInTheDocument();
       state = null;
       await act(async () => changes.change("runner_report"));
       await vi.waitFor(() => expect(within(page(v)).queryByText("Drain before a restart of the runner")).not.toBeInTheDocument());
@@ -1135,11 +1137,27 @@ describe("ops page", () => {
     it("shows Force and no Stop for a drain with stopAt", async () => {
       const v = view(client(() => drain({ stopAt: new Date().toISOString() })), COMMANDS);
       const region = await line(v);
-      expect(within(region).getByText("Stopped. The op ends with no restart.")).toBeInTheDocument();
+      expect(within(region).getByText(STOPPED)).toBeInTheDocument();
       expect(within(region).getByRole("button", { name: "Force" })).toBeEnabled();
       expect(within(region).queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
       // The line of a record that is already stopped says nothing.
       expect(announcement(v)).toHaveTextContent("");
+    });
+
+    it("says that the record is removed, not that the restart runs, when Force removes a drain with stopAt", async ({ signal }) => {
+      const user = setupUser(signal);
+      let state: RunnerDrain | null = drain({ stopAt: new Date().toISOString() });
+      const c = client(() => state, {
+        endDrain: async () => {
+          state = null;
+          return null;
+        },
+      });
+      const v = view(c, COMMANDS);
+      await user.click(within(await line(v)).getByRole("button", { name: "Force" }));
+      await vi.waitFor(() => expect(within(page(v)).queryByText("Drain before a restart of the runner")).not.toBeInTheDocument());
+      expect(announcement(v)).toHaveTextContent("The drain record is removed.");
+      expect(announcement(v)).not.toHaveTextContent("The restart runs now.");
     });
 
     it("gives the focus to the tab panel and says the stop when a stop from another tab arrives with the focus on Stop", async () => {
@@ -1149,7 +1167,7 @@ describe("ops page", () => {
       within(await line(v)).getByRole("button", { name: "Stop" }).focus();
       state = { ...first, stopAt: new Date().toISOString() };
       await act(async () => changes.change("runner_report"));
-      expect(await within(await line(v)).findByText("Stopped. The op ends with no restart.")).toBeInTheDocument();
+      expect(await within(await line(v)).findByText(STOPPED)).toBeInTheDocument();
       expect(within(await line(v)).queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
       expect(document.activeElement).toBe(within(page(v)).getByRole("tabpanel", { name: "Commands" }));
       expect(announcement(v)).toHaveTextContent("The drain stopped. The op ends with no restart.");
