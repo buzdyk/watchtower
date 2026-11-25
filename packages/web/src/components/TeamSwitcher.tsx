@@ -42,7 +42,6 @@ export function TeamSwitcher({ onNavigate }: { onNavigate?: () => void }) {
                 aria-current={t === team ? "true" : undefined}
                 onClick={() => {
                   // The list and its links go away: the focus goes back to the button, not to the body (WCAG 2.4.3).
-                  // The mobile menu then moves it to its Menu button.
                   setOpen(false);
                   buttonRef.current?.focus();
                   onNavigate?.();
