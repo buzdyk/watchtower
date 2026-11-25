@@ -374,23 +374,51 @@ a {
 
 /* Nav */
 
-/* The team of the pages, above the links of the nav. The select fills the rest of the line. */
+/* The team of the pages, above the links of the nav: a button in the look of the nav links, with a mark that turns,
+   and the links of the teams below it. */
 .team-switcher {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.team-switcher-button {
   display: flex;
   gap: var(--space-2);
   align-items: center;
-  padding: 0 var(--space-3);
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  font-family: inherit;
+  font-size: var(--text-md);
+  color: var(--gray-12);
+  text-align: left;
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-radius: 8px;
+}
+
+.team-switcher-button:hover {
+  background: var(--gray-4);
+}
+
+.team-switcher-button[aria-expanded="true"] .nav-toggle-icon {
+  transform: rotate(90deg);
+}
+
+.team-switcher-word {
   font-size: var(--text-sm);
   color: var(--gray-11);
 }
 
-.team-switcher select {
-  flex: 1;
-  min-width: 0;
+.team-switcher-team {
+  font-weight: 600;
 }
 
-.nav-popup .team-switcher {
-  padding-block: var(--space-2);
+/* The team of the page, in the look of the link of the current page. */
+.team-switcher .nav-links > li > a[aria-current="true"] {
+  font-weight: 600;
+  color: var(--accent-fg);
+  background: var(--accent-muted);
 }
 
 .nav-links {
