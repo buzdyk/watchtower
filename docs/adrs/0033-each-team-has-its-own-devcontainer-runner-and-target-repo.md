@@ -8,7 +8,7 @@
 
 [ADR 0002](0002-watch-tower-web-app-is-the-decision-surface.md) makes the Dashboard the start page. The Dashboard shows the open count of each inbox page. The Dashboard and the Ops page show one runner row for each team.
 
-The web app shows one team at a time (WT-874). The team is the first path segment. Only the open question counts and the runner health dots of the switcher cross teams. The Dashboard and the Ops page show the runner row of the current team only. This replaces "one runner row for each team" in this ADR.
+The web app shows one team at a time (WT-874). The team is the first path segment. Only the open question counts and the runner health dots of the switcher cross teams. The Dashboard and the Ops page show the runner row of the current team only. This replaces "one runner row for each team" in this ADR. The team of the URL replaces the team pickers of the Ops page and of the start of a chat (WT-1000): a chat gets the team of the URL, and the Ops page acts on the team of the URL.
 
 Status: accepted
 Date: 2026-11-10
