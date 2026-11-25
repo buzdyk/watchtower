@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readTeamToken } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { teamTokens } from "../src/db/schema.ts";
-import { agentRun, setup } from "./helpers.ts";
+import { agentRun, questionInput, setup } from "./helpers.ts";
 
 // A store and a token of team NS, made with the global token.
 async function withToken(options: Parameters<typeof setup>[0] = {}) {
@@ -101,6 +101,16 @@ describe("team tokens", () => {
     expect((await call("GET", "/token", undefined, token)).status).toBe(200);
     await call("DELETE", `/team-tokens/${made.id}`, undefined, null);
     expect(await call("GET", "/token", undefined, token)).toEqual(unauthorized);
+  });
+
+  it("reads another team on a list of the web app, where the team query is only a filter", async () => {
+    const { call, client, token } = await withToken();
+    const run = await agentRun(client, "WT-1");
+    const question = await client.questions.create(questionInput(run.id));
+    const res = await call("GET", "/questions?team=WT", undefined, token);
+    expect(res.status).toBe(200);
+    expect(res.body.map((q: { id: string }) => q.id)).toEqual([question.id]);
+    expect(await call("GET", "/runs?team=WT", undefined, token)).toEqual(forTeam("NS"));
   });
 
   it("gives 403 on a route of another team, for a team in the query and in the body", async () => {
