@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { Team as TeamSchema, type Team } from "@watchtower/contract";
+import { IssueKey, Team as TeamSchema, type Team } from "@watchtower/contract";
 import { matchPath, Navigate, Outlet, useLocation, useParams } from "react-router";
 import { useClient } from "./client.tsx";
 import { Layout } from "./components/Layout.tsx";
@@ -115,7 +115,7 @@ function ToItemTeamOf({ kind, id }: { kind: "watches" | "chats"; id: string }) {
 export function ToIssueTeam() {
   const key = useParams().key ?? "";
   const { search, hash } = useLocation();
-  if (!key.includes("-")) return <NotFoundPage />;
+  if (!IssueKey.safeParse(key).success) return <NotFoundPage />;
   return <Navigate to={`${issuePath(key)}${search}${hash}`} replace />;
 }
 

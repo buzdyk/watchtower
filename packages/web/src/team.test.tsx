@@ -153,6 +153,12 @@ describe("an old URL of an item, with no team", () => {
     const { at } = renderAt("/issues/NS-3");
     await expectAt(at, "/ns/issues/NS-3");
   });
+
+  it("/issues/-1 shows Not found", async () => {
+    const { at } = renderAt("/issues/-1");
+    expect(await screen.findByRole("heading", { level: 1, name: "Page not found" })).toBeInTheDocument();
+    expect(at.path).toBe("/issues/-1");
+  });
 });
 
 describe("the page of an item under another team", () => {
