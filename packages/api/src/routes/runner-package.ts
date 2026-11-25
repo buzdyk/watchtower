@@ -63,3 +63,27 @@ export function runnerPackageRoutes({ contract, dir = RUNNER_PACKAGE_DIR }: { co
     return new Response(body, { headers });
   });
 }
+
+// GET /runner-bin: the bin watchtower of the newest package of the contract of the api, in one call. scripts/runner-package
+// writes it next to the package as <contract>.<digest>.watchtower. The ETag is the digest of the package, so a project
+// can tell a bin of an older package. HEAD gives the same headers with no body. 404 when the api has no package of its
+// contract, or no bin next to it: a pack from before the bin.
+export function runnerBinRoutes({ contract, dir = RUNNER_PACKAGE_DIR }: { contract: string; dir?: string }) {
+  return new Hono().get("/", async (c) => {
+    const found = await findPackage(dir, contract);
+    const path = found ? found.path.replace(/\.tgz$/, ".watchtower") : null;
+    const s = path === null ? null : await stat(path).catch(() => null);
+    if (found === null || path === null || !s?.isFile()) {
+      throw new HttpError(404, { error: `no package of contract ${contract}: run make install in the checkout of the api` });
+    }
+    const headers = {
+      "content-type": "text/x-shellscript",
+      "content-length": String(s.size),
+      "cache-control": "no-store",
+      etag: `"${found.digest}"`,
+    };
+    if (c.req.method === "HEAD") return new Response(null, { headers });
+    const body = Readable.toWeb(createReadStream(path)) as ReadableStream;
+    return new Response(body, { headers });
+  });
+}

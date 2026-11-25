@@ -34,8 +34,10 @@ supervisor of the devcontainer install that package with no ops action.
 the pack. A failed pack of `make install` or `make up` only warns. So the `pull` and `release` ops actions of `WT`,
 with their `make install`, publish the package of the new contract. `make runner-package` runs only the pack.
 
-The file name is the map: `<contract>.<digest>.tgz` is the package of `<contract>`, with the digest `<digest>`. The pack
-writes a temp file, then renames it, and removes the other packages. A failed pack removes its temp file. One pack runs
+The file name is the map: `<contract>.<digest>.tgz` is the package of `<contract>`, with the digest `<digest>`. Next to
+it, `<contract>.<digest>.watchtower` is a copy of `bin/watchtower` of the package, mode 0755. The pack writes each file
+to a temp file, then renames it: first the bin, then the package, so a package never has no bin. Then it removes the
+other packages and their bins. A failed pack removes its temp file. One pack runs
 at a time: a pack takes the lock `.data/runner-package/.lock` before it reads the files, up to `RUNNER_PACKAGE_WAIT`
 seconds (600). So a pack of older files that ends last does not remove the package of newer files.
 
@@ -51,6 +53,17 @@ a pack, the api serves the newer one. The api serves only the package of its own
 | Another contract | 404 |
 | The contract of the api, and no file: `make install` did not pack it yet | 404 |
 | No contract, or not 64 lowercase hex characters | 400 |
+| No token, when the api has a token | 401 |
+
+`GET /runner-bin` of the api serves the bin of the newest package of its contract in one call, as
+`text/x-shellscript`, with `cache-control: no-store` and the digest of the package as its `ETag`. So a project can tell
+a bin of an older package. It needs the token, as `GET /runner-package`. `HEAD` gives the same headers with no body:
+
+| Case | Answer |
+| -- | -- |
+| The api has a package of its contract, and the bin of that package | 200, the bin |
+| The api has no package of its contract | 404, `no package of contract <c>: run make install in the checkout of the api` |
+| The api has a package of its contract with no bin next to it: a pack from before `GET /runner-bin` | 404, the same text |
 | No token, when the api has a token | 401 |
 
 A project devcontainer reaches the api over the shared Docker network, at `http://watchtower:8100`, with the shared
@@ -102,5 +115,5 @@ when the install changed the link. Another exit code ends the loop.
 ## Tests
 
 `packages/runner/test/watchtower.sh` checks the bin with stubs of curl, pnpm and tsx. `test/runner-package.sh` checks
-the pack and its digest. `packages/api/test/runner-package.test.ts` checks the route, its `ETag` and the `digest` of
-`GET /health`. `packages/runner/test/supervisor.test.ts` checks the install of the supervisor.
+the pack, its digest and the bin next to the package. `packages/api/test/runner-package.test.ts` checks the routes `GET /runner-package` and `GET /runner-bin`, their `ETag`
+and the `digest` of `GET /health`. `packages/runner/test/supervisor.test.ts` checks the install of the supervisor.

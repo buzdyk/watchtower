@@ -42,6 +42,19 @@ app stay in the watchtower devcontainer. The template of a project devcontainer 
 
 Rebuild the container after a change of `.env`.
 
+## The bin `watchtower` from the api
+
+A project can get the bin `watchtower` of the current runner package with one `curl`, with no checkout of Watch Tower:
+
+```sh
+curl -fsS -H "Authorization: Bearer $WATCHTOWER_TOKEN" -o /usr/local/bin/watchtower "$WATCHTOWER_API_URL/runner-bin"
+chmod 755 /usr/local/bin/watchtower
+```
+
+The `ETag` of `GET /runner-bin` is the digest of the package, the `digest` of `GET /health`. So a project can tell a bin
+of an older package. See [docs/runner-package.md](runner-package.md). The feature `watchtower-runner` of the template
+still copies the bin.
+
 ## The watchtower devcontainer
 
 Its `initializeCommand` makes the network `watchtower-shared` too, and its `runArgs` join it with

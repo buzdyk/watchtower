@@ -129,3 +129,85 @@ describe("GET /runner-package", () => {
     expect(await call("GET", "/health", undefined, null)).toEqual({ status: 200, body: { ok: true, contract: CONTRACT_VERSION } });
   });
 });
+
+// The bin watchtower of the current package in one call: a project gets the runner only through the api.
+describe("GET /runner-bin", () => {
+  const dirs: string[] = [];
+  afterEach(async () => {
+    for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true });
+  });
+
+  const DIGEST = "d".repeat(64);
+  const BIN = "#!/bin/sh\necho watchtower\n";
+  const MISSING = { error: `no package of contract ${CONTRACT_VERSION}: run make install in the checkout of the api` };
+
+  async function withPackage({ pkg = true, bin = true as string | boolean } = {}) {
+    const dir = await mkdtemp(join(tmpdir(), "runner-bin-"));
+    dirs.push(dir);
+    if (pkg) await writeFile(join(dir, `${CONTRACT_VERSION}.${DIGEST}.tgz`), "package");
+    if (bin) await writeFile(join(dir, `${CONTRACT_VERSION}.${DIGEST}.watchtower`), bin === true ? BIN : bin, { mode: 0o755 });
+    const ctx = await setup({ runnerPackageDir: dir });
+    const get = (token: string | null = TOKEN, method = "GET") =>
+      ctx.app.request("/runner-bin", { method, headers: token === null ? {} : { authorization: `Bearer ${token}` } });
+    return { ...ctx, dir, get };
+  }
+
+  it("serves the bin of the package of the contract of the api, with the digest of the package as its ETag", async () => {
+    const { get } = await withPackage();
+    const res = await get();
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("text/x-shellscript");
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(res.headers.get("etag")).toBe(`"${DIGEST}"`);
+    expect(res.headers.get("content-length")).toBe(String(Buffer.byteLength(BIN)));
+    expect(await res.text()).toBe(BIN);
+  });
+
+  it("gives the same headers on HEAD, with no body, and opens no file", async () => {
+    const { get } = await withPackage();
+    vi.mocked(createReadStream).mockClear();
+    const head = await get(TOKEN, "HEAD");
+    expect(head.status).toBe(200);
+    expect(head.headers.get("content-type")).toBe("text/x-shellscript");
+    expect(head.headers.get("cache-control")).toBe("no-store");
+    expect(head.headers.get("etag")).toBe(`"${DIGEST}"`);
+    expect(head.headers.get("content-length")).toBe(String(Buffer.byteLength(BIN)));
+    expect(head.body).toBeNull();
+    expect(createReadStream).not.toHaveBeenCalled();
+  });
+
+  it("serves the bin of the newest package of the contract when the directory has two", async () => {
+    const { dir, get } = await withPackage({ bin: "old" });
+    await utimes(join(dir, `${CONTRACT_VERSION}.${DIGEST}.tgz`), new Date(1_000_000), new Date(1_000_000));
+    const newer = "e".repeat(64);
+    await writeFile(join(dir, `${CONTRACT_VERSION}.${newer}.tgz`), "package");
+    await writeFile(join(dir, `${CONTRACT_VERSION}.${newer}.watchtower`), "new");
+    const res = await get();
+    expect(res.headers.get("etag")).toBe(`"${newer}"`);
+    expect(await res.text()).toBe("new");
+  });
+
+  it("gives 404 when the api has no package of its contract, also with a bin of another contract", async () => {
+    const { dir, get } = await withPackage({ pkg: false, bin: false });
+    await writeFile(join(dir, `${"0".repeat(64)}.${DIGEST}.tgz`), "of another contract");
+    await writeFile(join(dir, `${"0".repeat(64)}.${DIGEST}.watchtower`), "of another contract");
+    const res = await get();
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual(MISSING);
+    expect((await get(TOKEN, "HEAD")).status).toBe(404);
+  });
+
+  // A pack from before GET /runner-bin wrote no bin next to the package.
+  it("gives 404 when the package of the contract has no bin next to it", async () => {
+    const { get } = await withPackage({ bin: false });
+    const res = await get();
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual(MISSING);
+  });
+
+  it("needs the token", async () => {
+    const { get } = await withPackage();
+    expect((await get(null)).status).toBe(401);
+    expect((await get("wrong")).status).toBe(401);
+  });
+});

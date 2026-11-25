@@ -16,6 +16,10 @@
 # --frozen-lockfile --prod for the runner in it. The script writes the package to a temp file, then renames it, so the
 # api never serves a part of a package. It removes the other packages.
 #
+# Next to the package, OUT_DIR/<contract>.<digest>.watchtower is a copy of bin/watchtower of the package, mode 0755.
+# GET /runner-bin of the api serves it. The script writes it with a temp file and a rename too, before the rename of
+# the package, so a package never has no bin. It removes the bins of the other packages.
+#
 # One pack at a time: a pack takes the lock OUT_DIR/.lock before it reads the files, and keeps it to its end. So a pack
 # of older files that ends last does not remove the package of newer files. RUNNER_PACKAGE_WAIT: the seconds that a
 # pack waits for the lock, default 600.
@@ -35,8 +39,9 @@ printf '%s' "$contract" | grep -Eqx '[0-9a-f]{64}' || { echo "runner-package: no
 
 # A failed step removes the stage and the temp file of the package: OUT_DIR keeps no part of a package.
 tmp=
+tmpbin=
 stage=$(mktemp -d)
-trap 'rm -rf "$stage"; [ -z "$tmp" ] || rm -f "$tmp"' EXIT
+trap 'rm -rf "$stage"; [ -z "$tmp" ] || rm -f "$tmp"; [ -z "$tmpbin" ] || rm -f "$tmpbin"' EXIT
 mkdir -p "$stage/packages/runner" "$stage/packages/contract" "$stage/scripts" "$stage/bin"
 cp "$root/package.json" "$root/pnpm-lock.yaml" "$root/pnpm-workspace.yaml" "$stage/"
 cp -R "$root/patches" "$stage/"
@@ -59,9 +64,14 @@ printf '%s\n' "$digest" >"$stage/DIGEST"
 tmp=$(mktemp "$out/.pack.XXXXXX")
 tar -czf "$tmp" -C "$stage" .
 chmod 644 "$tmp"
+tmpbin=$(mktemp "$out/.bin.XXXXXX")
+cp "$stage/bin/watchtower" "$tmpbin"
+chmod 755 "$tmpbin"
 pkg=$out/$contract.$digest.tgz
+bin=$out/$contract.$digest.watchtower
+mv -f "$tmpbin" "$bin"
 mv -f "$tmp" "$pkg"
-for old in "$out"/*.tgz; do
-  [ "$old" = "$pkg" ] || rm -f "$old"
+for old in "$out"/*.tgz "$out"/*.watchtower; do
+  [ "$old" = "$pkg" ] || [ "$old" = "$bin" ] || rm -f "$old"
 done
 echo "runner-package: $pkg"
