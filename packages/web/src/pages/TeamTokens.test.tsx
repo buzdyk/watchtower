@@ -1,10 +1,10 @@
 import { act, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiRequestError, type TeamToken, type TeamTokenCreate } from "@watchtower/contract";
+import { ApiRequestError, ApiTimeoutError, type TeamToken, type TeamTokenCreate } from "@watchtower/contract";
 import { mockClipboard } from "../test/clipboard.ts";
 import { teamToken } from "../test/fixtures.ts";
 import { changes, fakeClient, setupUser, view, type View } from "../test/render.tsx";
-import { REVOKE_CONFIRM } from "./TeamTokens.tsx";
+import { REVOKE_CONFIRM, unseenHint } from "./TeamTokens.tsx";
 
 const main = (v: View) => within(v.getByRole("main"));
 const TOKEN = "wtp.eyJ2IjoxLCJ0ZWFtIjoiTlMiLCJyZXBvIjoiYnV6ZHlrL25lc3Qtc2NvdXQifQ.c2VjcmV0";
@@ -245,6 +245,31 @@ describe("tokens page", () => {
     // The values stay, so the user can fix them.
     expect(within(form).getByRole("textbox", { name: "Repo" })).toHaveValue("nest-scout");
     expect(main(v).queryByRole("region", { name: /^Token of/ })).toBeNull();
+    // A 400 made no token, so the error does not say to revoke one.
+    expect(alert).not.toHaveTextContent("revoke");
+  });
+
+  it("a make that times out after the api made the token says to revoke the new row of the list", async ({ signal }) => {
+    const user = setupUser(signal);
+    const tokens = store();
+    // The api makes the token, then the answer does not come in time.
+    tokens.createTeamToken.mockImplementationOnce(async () => {
+      const { token: _, ...row } = made;
+      tokens.teamTokens.mockImplementation(async () => [{ ...row }]);
+      throw new ApiTimeoutError(15_000);
+    });
+    const v = view(fakeClient(tokens), "/settings/tokens");
+    const form = await main(v).findByRole("form", { name: "New token" });
+    await user.type(within(form).getByRole("textbox", { name: "Team key" }), "NS");
+    await user.type(within(form).getByRole("textbox", { name: "Repo" }), "buzdyk/nest-scout");
+    await user.click(within(form).getByRole("button", { name: "Make token" }));
+    const alert = await within(form).findByRole("alert");
+    expect(alert).toHaveTextContent(/^Could not make the token: /);
+    expect(alert).toHaveTextContent(unseenHint({ team: "NS", repo: "buzdyk/nest-scout" }));
+    expect(main(v).queryByRole("region", { name: /^Token of/ })).toBeNull();
+    // The insert sends a change of team_tokens: the list loads the row, which the user can revoke.
+    await act(async () => changes.change("team_tokens"));
+    expect((await rowsOf(v)).length).toBe(1);
   });
 
   it("takes WT too", async ({ signal }) => {

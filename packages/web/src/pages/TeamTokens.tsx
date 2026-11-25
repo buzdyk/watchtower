@@ -1,6 +1,6 @@
 import { type FormEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import type { TeamToken, TeamTokenCreated } from "@watchtower/contract";
+import { ApiRequestError, type TeamToken, type TeamTokenCreated } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { errorText } from "../errorText.ts";
 import { CopyButton } from "../components/CopyButton.tsx";
@@ -67,6 +67,12 @@ export function TeamTokensPage() {
   );
 }
 
+// A 4xx: the api made no token. A timeout, a body that does not parse, no answer or a 5xx can come after the make.
+const refused = (err: unknown) => err instanceof ApiRequestError && err.status < 500;
+// The list loads the row of such a token on the change of team_tokens, but nobody saw the token.
+export const unseenHint = ({ team, repo }: { team: string; repo: string }) =>
+  `The api can still have made the token. If the list has a new token of ${team} for ${repo}, revoke it, then make the token again.`;
+
 // POST /team-tokens. The api checks the team and the repo: its 400 shows under the form.
 function NewToken({ onMade }: { onMade: (created: TeamTokenCreated) => void }) {
   const client = useClient();
@@ -79,12 +85,13 @@ function NewToken({ onMade }: { onMade: (created: TeamTokenCreated) => void }) {
     event.preventDefault();
     setSending(true);
     setError(null);
+    const input = { team: team.trim(), repo: repo.trim() };
     try {
-      onMade(await client.teamTokens.create({ team: team.trim(), repo: repo.trim() }));
+      onMade(await client.teamTokens.create(input));
       setTeam("");
       setRepo("");
     } catch (err) {
-      setError(`Could not make the token: ${errorText(err)}`);
+      setError(`Could not make the token: ${errorText(err)}${refused(err) ? "" : ` ${unseenHint(input)}`}`);
     } finally {
       setSending(false);
     }
