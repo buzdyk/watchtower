@@ -182,6 +182,24 @@ describe("the list pages", () => {
   });
 });
 
+describe("the asks of a watch with no issue", () => {
+  // The api gives an ask the team of the watch or of the chat of its run, not of a key.
+  it("lists the ask of an NS ops watch on /ns/inbox/asks only", async () => {
+    const client = fakeClient({
+      runners: async () => [runnerState("WT"), runnerState("NS")],
+      watches: async () => [watch({ id: "w9", issue: null, team: "NS" })],
+      allAsks: async () => [ask({ id: "k9", watchId: "w9", watchIssue: null, title: "NS ops ask" })],
+    });
+    const ns = view(client, "/ns/inbox/asks");
+    expect(await main(ns).findByText("NS ops ask")).toBeInTheDocument();
+    cleanup();
+    const wt = view(client, "/wt/inbox/asks");
+    await waitFor(() => expect(client.asks.list).toHaveBeenCalledWith(expect.objectContaining({ team: "WT" })));
+    expect(await main(wt).findByText(/^No open asks/)).toBeInTheDocument();
+    expect(main(wt).queryByText("NS ops ask")).not.toBeInTheDocument();
+  });
+});
+
 // A change of an extraction on a page updates the shared unfiled list of the team of the context. An extraction of
 // another team does not go in it, and leaves the Extractions page of the team.
 describe("a change of an extraction of another team", () => {
