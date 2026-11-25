@@ -24,6 +24,8 @@ Each state also has a shape, so that the color is not the only sign of the state
 
 Another team also shows the count of its questions that wait, from one load of `GET /questions?waits=true` with no team. Before that load and after a failed load, the name of the link says that the count of the questions is unknown. After a failed load, the link shows the failed mark and no count. The link of the team of the pages stays on the page.
 
+The switcher is closed when the page loads. Its button shows the team of the pages, then a summary of the other teams: the total of their open questions as a count, and a ring when the runner of another team is not online. The name of the button has both, for example "Team WT. 2 open questions and 1 stopped runner in other teams". With no open question in the other teams and each other runner online, the button shows only the team. Before a load and after a failed load, the summary has no part of that load.
+
 The dots and the counts of the switcher are the only signals of one team on the pages of another team. The Questions count of the nav, the title of the page and the notifications count the questions that wait of all the teams.
 
 ## The last team of the browser
