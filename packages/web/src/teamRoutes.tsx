@@ -1,0 +1,120 @@
+import { useEffect } from "react";
+import { Team as TeamSchema, type Team } from "@watchtower/contract";
+import { matchPath, Navigate, Outlet, useLocation, useParams } from "react-router";
+import { useClient } from "./client.tsx";
+import { Layout } from "./components/Layout.tsx";
+import { NotFoundPage } from "./pages/NotFoundPage.tsx";
+import { MAIN_TEAM, useRunners, useTeams } from "./runners.tsx";
+import { isItemPath, issuePath, TeamContext, teamPath, useLastTeam, useTeam, writeLastTeam } from "./team.tsx";
+import { useLive } from "./useLive.ts";
+
+// The team of the first segment of the path: a team of GET /runners, or the team of the page of an item. A watch of a
+// team with no runner report has no other page, so the page of an item shows under any team. The page goes to the
+// team of the item when the team of the URL is not the team of the item. Null for another path.
+function useTeamOfPath(): { team: Team | null; known: boolean } {
+  const { pathname } = useLocation();
+  const teams = useTeams();
+  const segment = matchPath("/:team/*", pathname)?.params.team ?? "";
+  const team = segment.toUpperCase();
+  const lower = segment === segment.toLowerCase() && TeamSchema.safeParse(team).success;
+  const known = lower && teams.includes(team);
+  return { team: known || (lower && isItemPath(pathname)) ? team : null, known };
+}
+
+// The shell of each page: the team of the path, else the last team, and the nav of that team. The old URLs with no
+// team go to a URL with a team in the same shell.
+export function TeamShell() {
+  const { team } = useTeamOfPath();
+  const last = useLastTeam();
+  return (
+    <TeamContext value={team ?? last ?? MAIN_TEAM}>
+      <Layout />
+    </TeamContext>
+  );
+}
+
+// The routes under /:team. A team that is not in the teams after the load of GET /runners shows the not found page.
+// Before the load, the web app knows only WT, so the page of another team waits for the load. Each page of a team of
+// GET /runners writes the team to the last team of the browser.
+export function TeamRoute() {
+  const { team, known } = useTeamOfPath();
+  const { live } = useRunners();
+  const segment = useParams().team ?? "";
+  useEffect(() => {
+    if (known && team) writeLastTeam(team);
+  }, [known, team]);
+  if (team) return <Outlet />;
+  const lower = segment === segment.toLowerCase() && TeamSchema.safeParse(segment.toUpperCase()).success;
+  return !live.data && live.error === undefined && lower ? <Loading /> : <NotFoundPage />;
+}
+
+// A path under the team of the page.
+export function TeamNavigate({ to }: { to: string }) {
+  return <Navigate to={teamPath(useTeam(), to)} replace />;
+}
+
+// An old URL of a list: the same path under the last team.
+export function ToLastTeam() {
+  const { pathname, search, hash } = useLocation();
+  const last = useLastTeam();
+  if (!last) return <Loading />;
+  return <Navigate to={`${teamPath(last, pathname)}${search}${hash}`} replace />;
+}
+
+// An old URL of the settings of a team: /settings/:team and /settings/:team/versions/:number.
+export function OldSettings() {
+  const { team = "", number } = useParams();
+  const path = number === undefined ? "/settings" : `/settings/versions/${encodeURIComponent(number)}`;
+  return <Navigate to={teamPath(team.toUpperCase(), path)} replace />;
+}
+
+// An old URL of the bundles (/bundles/wt, as in the ADRs): the same page under the settings of the last team.
+export function OldBundles() {
+  const { pathname, search, hash } = useLocation();
+  const last = useLastTeam();
+  if (!last) return <Loading />;
+  return <Navigate to={`${teamPath(last, `/settings${pathname}`)}${search}${hash}`} replace />;
+}
+
+// An old URL of a watch or a chat: it loads the item and goes to its page under its team. When the load fails, the page
+// under the last team shows the error. A watch ID that no watch has can be the ID of a chat: the watch page goes on to
+// the chat.
+export function ToItemTeam({ kind }: { kind: "watches" | "chats" }) {
+  const id = useParams().id ?? "";
+  return <ToItemTeamOf key={`${kind}/${id}`} kind={kind} id={id} />;
+}
+
+function ToItemTeamOf({ kind, id }: { kind: "watches" | "chats"; id: string }) {
+  const client = useClient();
+  const last = useLastTeam();
+  const { search, hash } = useLocation();
+  const { data, error } = useLive<{ team: Team }>(() => (kind === "watches" ? client.watches.get(id) : client.chats.get(id)));
+  const path = `/${kind}/${encodeURIComponent(id)}${search}${hash}`;
+  if (data) return <Navigate to={teamPath(data.team, path)} replace />;
+  if (error && last) return <Navigate to={teamPath(last, path)} replace />;
+  return <Loading />;
+}
+
+// An old URL of an issue: the team is the prefix of its key.
+export function ToIssueTeam() {
+  const key = useParams().key ?? "";
+  const { search, hash } = useLocation();
+  if (!key.includes("-")) return <NotFoundPage />;
+  return <Navigate to={`${issuePath(key)}${search}${hash}`} replace />;
+}
+
+// On the page of an item of another team: the same page under the team of the item.
+export function ToTeamOfItem({ team, path }: { team: Team; path: string }) {
+  const { search, hash } = useLocation();
+  return <Navigate to={`${teamPath(team, path)}${search}${hash}`} replace />;
+}
+
+function Loading() {
+  return (
+    <section className="page">
+      <p className="state" role="status">
+        Loading…
+      </p>
+    </section>
+  );
+}

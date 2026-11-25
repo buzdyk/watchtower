@@ -8,7 +8,7 @@ import { runnerState } from "../test/fixtures.ts";
 import { App } from "../App.tsx";
 import { ChangesProvider } from "../changes.tsx";
 import { ClientProvider, type WebClient } from "../client.tsx";
-import { changes, fakeClient, setupUser, view, type View } from "../test/render.tsx";
+import { changes, fakeClient, InTeam, setupUser, view, type View } from "../test/render.tsx";
 import { METRICS_JEV, METRICS_PRS, MODEL_PRS, metricsRun, TURN_PRS } from "../test/metricsFixture.ts";
 import { usage } from "../test/fixtures.ts";
 import { BETWEEN_ESTIMATE_TITLE, ESTIMATE_TITLE, OTHER_CLAMPED_TITLE, OTHER_MODEL_TITLE, PARTIAL_TITLE } from "./MetricsPage.tsx";
@@ -36,8 +36,10 @@ function viewAt(client: WebClient, path: string) {
       <ClientProvider client={client}>
         <ChangesProvider source={changes}>
           <MemoryRouter initialEntries={[path]}>
-            <App />
-            <Probe />
+            <InTeam>
+              <App />
+              <Probe />
+            </InTeam>
           </MemoryRouter>
         </ChangesProvider>
       </ClientProvider>,
@@ -56,7 +58,7 @@ describe("Metrics page", () => {
     const v = view(fakeClient({ metricsPrs: prs }), RANGE);
     await within(page(v)).findByRole("region", { name: /^wt v1/ });
     expect(prs).toHaveBeenCalledWith({ team: "WT", from: "2026-11-01T00:00:00.000Z", to: "2026-11-15T23:59:59.999Z" });
-    expect(within(v.getByRole("navigation", { name: "Main" })).getByRole("link", { name: "Metrics" })).toHaveAttribute("href", "/metrics");
+    expect(within(v.getByRole("navigation", { name: "Main" })).getByRole("link", { name: "Metrics" })).toHaveAttribute("href", "/wt/metrics");
     expect(v.getByLabelText("Merged from (UTC)")).toHaveValue("2026-11-01");
     expect(v.getByLabelText("to (UTC)")).toHaveValue("2026-11-15");
   });

@@ -8,6 +8,7 @@ import { useScrollBox } from "../components/scrollBox.ts";
 import { Time } from "../components/Time.tsx";
 import { topicsOf } from "../topics.ts";
 import { useLive } from "../useLive.ts";
+import { useTeam } from "../team.tsx";
 
 export function BundleVersionRoute() {
   const { name = "", number = "" } = useParams();
@@ -17,11 +18,12 @@ export function BundleVersionRoute() {
 // One version of a bundle: its paths, the raw text of the file of ?file=, and the list of the versions. A version
 // does not change, so it loads once. The list of the versions loads again on a new version.
 function BundleVersionPage({ name, number }: { name: string; number: number }) {
+  const team = useTeam();
   const client = useClient();
   const version = useLive(() => client.bundles.version(name, number).then((v) => [v]));
   const versions = useLive(() => client.bundles.versions(name), topicsOf("bundleVersions"));
   const current = versions.data?.[0]?.number;
-  const edit = editPath(name);
+  const edit = editPath(team, name);
   return (
     <section className="page" aria-labelledby="page-title">
       <BundlesBack />
@@ -41,7 +43,7 @@ function BundleVersionPage({ name, number }: { name: string; number: number }) {
                 Edit
               </Link>
               {v!.number > 1 && (
-                <Link className="secondary" to={diffPath(name, v!.number - 1, v!.number)}>
+                <Link className="secondary" to={diffPath(team, name, v!.number - 1, v!.number)}>
                   Diff from v{v!.number - 1}
                 </Link>
               )}
@@ -108,12 +110,13 @@ function FileText({ file }: { file: BundleFile }) {
 }
 
 function Versions({ name, versions, number }: { name: string; versions: BundleVersionSummary[]; number: number }) {
+  const team = useTeam();
   return (
     <ol className="stack" aria-label="Versions">
       {versions.map((v) => (
         <li key={v.id} className="row">
           <p className="card-meta">
-            <Link to={versionPath(name, v.number)} aria-current={v.number === number ? "page" : undefined}>
+            <Link to={versionPath(team, name, v.number)} aria-current={v.number === number ? "page" : undefined}>
               v{v.number}
             </Link>
             <Time at={v.createdAt} />

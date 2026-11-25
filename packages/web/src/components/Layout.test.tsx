@@ -191,7 +191,7 @@ describe("layout", () => {
   it("links from the not-found page to the Dashboard", async () => {
     const v = view(fakeClient(), "/nope");
     expect(await v.findByRole("heading", { level: 1, name: "Page not found" })).toBeInTheDocument();
-    expect(within(v.getByRole("main")).getByRole("link", { name: "Go to Dashboard" })).toHaveAttribute("href", "/");
+    expect(within(v.getByRole("main")).getByRole("link", { name: "Go to Dashboard" })).toHaveAttribute("href", "/wt");
   });
 
   it("shows the open sighting count on Routing and the count of the questions that wait on Questions", async () => {

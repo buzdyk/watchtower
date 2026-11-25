@@ -43,9 +43,9 @@ describe("tokens page", () => {
     expect(await main(v).findByRole("heading", { level: 1, name: "Settings" })).toBeInTheDocument();
     const tabs = within(main(v).getByRole("navigation", { name: "Settings" })).getAllByRole("link");
     expect(tabs.map((t) => [t.textContent, t.getAttribute("href"), t.getAttribute("aria-current")])).toEqual([
-      ["Runner", "/settings", null],
-      ["Bundles", "/settings/bundles", null],
-      ["Tokens", "/settings/tokens", "page"],
+      ["Runner", "/wt/settings", null],
+      ["Bundles", "/wt/settings/bundles", null],
+      ["Tokens", "/wt/settings/tokens", "page"],
     ]);
     expect(within(v.getByRole("navigation", { name: "Main" })).getByRole("link", { name: "Settings" })).toHaveAttribute("aria-current", "page");
     expect(await main(v).findByText("No tokens yet.")).toBeInTheDocument();

@@ -24,6 +24,8 @@ import { Time } from "../components/Time.tsx";
 import { useNow } from "../useLive.ts";
 import { healthy } from "../stuck.ts";
 import { teamOfIssue, useOpenPrs } from "../runners.tsx";
+import { useTeam } from "../team.tsx";
+import { watchPath } from "../owner.ts";
 
 // The runner reports the stack of a worktree each 30 s (WT-158). After three missed reports, the web app does not
 // trust the last one: the state of the stack is unknown.
@@ -81,6 +83,7 @@ export function RunCard({ run, onStopped, prUrl = null }: RunCardProps) {
 // The values of the run that the user copies: the run ID (a UUID, shown as its first 8 characters), the branch, and the
 // base SHA of a merge run. Then the bundle version that the last turn loaded (ADR 0034), with a link to it.
 function RunIds({ run }: { run: Run }) {
+  const team = useTeam();
   return (
     <p className="card-meta">
       <span>
@@ -99,7 +102,7 @@ function RunIds({ run }: { run: Run }) {
       {run.bundleVersion && (
         <span>
           Bundle{" "}
-          <Link to={versionPath(run.bundleVersion.bundle, run.bundleVersion.number)}>
+          <Link to={versionPath(team, run.bundleVersion.bundle, run.bundleVersion.number)}>
             {run.bundleVersion.bundle} v{run.bundleVersion.number}
           </Link>
         </span>
@@ -594,7 +597,7 @@ function WaitsForCheckText({ wait }: { wait: NonNullable<Run["waitsForCheck"]> }
         "another release"
       )}
       .{" "}
-      <WatchIconLink to={`/watches/${encodeURIComponent(wait.watchId)}`} label="Open the watch of the check run" />
+      <WatchIconLink to={watchPath(wait.watchId)} label="Open the watch of the check run" />
     </>
   );
 }

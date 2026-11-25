@@ -17,6 +17,8 @@ import { AgentWorking, StartNow, StopRun } from "./RunCard.tsx";
 import { SearchList } from "./Searches.tsx";
 import type { PickFacts } from "./Suggestions.tsx";
 import { ChatLog, ChatNews, type Entry, FactsNote, LoadState, loadEntries, MessageBox, startedWords, TeamLine } from "./WatchPage.tsx";
+import { useTeam } from "../team.tsx";
+import { ToTeamOfItem } from "../teamRoutes.tsx";
 
 // The chat and the entries of its messages. chatLoad: the number of the load that gave the chat.
 type ChatState = { chat: ChatWithRuns; entries: Entry[]; facts: PickFacts | null; factsFailed: boolean; chatLoad: number };
@@ -39,6 +41,7 @@ async function loadChat(client: WebClient, chatId: string, last: () => PickFacts
 }
 
 function ChatView({ chatId }: { chatId: string }) {
+  const team = useTeam();
   const client = useClient();
   const unfiledExtractions = useUnfiledExtractions();
   const id = useId();
@@ -154,6 +157,8 @@ function ChatView({ chatId }: { chatId: string }) {
     setTab(next);
     document.getElementById(`${id}-${next}-tab`)?.focus();
   };
+  // The page of a chat of another team is under that team.
+  if (state.data && state.data.chat.team !== team) return <ToTeamOfItem team={state.data.chat.team} path={`/chats/${encodeURIComponent(chatId)}`} />;
 
   return (
     <section className="page" aria-labelledby="page-title">

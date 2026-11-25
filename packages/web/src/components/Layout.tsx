@@ -5,6 +5,7 @@ import { StartDraftProvider } from "../startDraft.tsx";
 import { LiveSign } from "./LiveSign.tsx";
 import { MobileMenu } from "./MobileMenu.tsx";
 import { NavLinks } from "./NavLinks.tsx";
+import { TeamSwitcher } from "./TeamSwitcher.tsx";
 
 export function Layout() {
   useQuestionAlerts();
@@ -43,6 +44,7 @@ export function Layout() {
             <span className="brand">{APP_NAME}</span>
             <LiveSign />
           </div>
+          <TeamSwitcher />
           <nav aria-label="Main">
             <NavLinks />
           </nav>

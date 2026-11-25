@@ -51,8 +51,10 @@ import { QuestionCard } from "./QuestionCard.tsx";
 import { RepliesPanel } from "./Replies.tsx";
 import { AgentWorking, RunCard } from "./RunCard.tsx";
 import { loadPickFacts, SuggestionList, type PickFacts } from "./Suggestions.tsx";
-import { ownerPath } from "../owner.ts";
+import { chatPath, ownerPath, teamOf } from "../owner.ts";
 import { overseerWords } from "../writer.ts";
+import { teamPath, useTeam } from "../team.tsx";
+import { ToTeamOfItem } from "../teamRoutes.tsx";
 
 // The prompt of a run is the first user message of the run.
 export type Entry =
@@ -90,16 +92,18 @@ export function RunRedirect() {
 
 function RunRedirectTo({ runId }: { runId: string }) {
   const client = useClient();
+  const watches = teamPath(useTeam(), "/watches");
   const { data, error } = useLive(() => client.runs.get(runId));
-  if (data) return <Navigate to={ownerPath(data) ?? "/watches"} replace />;
+  // A run with no issue gives the page with no team: it loads the watch or the chat and goes on to its team.
+  if (data) return <Navigate to={ownerPath(data, teamOf(data.issue)) ?? watches} replace />;
   // A run that is gone has no watch to go to: the watches list is the next best page.
-  if (error instanceof ApiRequestError && error.status === 404) return <Navigate to="/watches" replace />;
+  if (error instanceof ApiRequestError && error.status === 404) return <Navigate to={watches} replace />;
   return (
     <section className="page" aria-labelledby="page-title">
       <h1 id="page-title">Run</h1>
       {error ? (
         <p className="state state-error" role="alert">
-          Could not load: {error.message}. <Link to="/watches">Go to the watches</Link>
+          Could not load: {error.message}. <Link to={watches}>Go to the watches</Link>
         </p>
       ) : (
         <p className="state" role="status">
@@ -114,15 +118,16 @@ function RunRedirectTo({ runId }: { runId: string }) {
 // chat read shows as it is: the watch can be a chat that did not load.
 function MovedChat({ id }: { id: string }) {
   const client = useClient();
+  const team = useTeam();
   const { data, error } = useLive(() => client.chats.get(id));
-  if (data) return <Navigate to={`/chats/${encodeURIComponent(id)}`} replace />;
+  if (data) return <Navigate to={chatPath(id, data.team)} replace />;
   const notFound = error instanceof ApiRequestError && error.status === 404;
   return (
     <section className="page" aria-labelledby="page-title">
       <h1 id="page-title">Watch</h1>
       {error ? (
         <p className="state state-error" role="alert">
-          Could not load: {notFound ? "watch not found" : error.message}. <Link to="/watches">Go to the watches</Link>
+          Could not load: {notFound ? "watch not found" : error.message}. <Link to={teamPath(team, "/watches")}>Go to the watches</Link>
         </p>
       ) : (
         <p className="state" role="status">
@@ -136,6 +141,7 @@ function MovedChat({ id }: { id: string }) {
 type Tab = "messages" | "runs" | "inbox" | "checks" | "searches" | "activity" | "draft" | "actions";
 
 function WatchChat({ watchId }: { watchId: string }) {
+  const team = useTeam();
   const client = useClient();
   const openQuestions = useOpenQuestions();
   const unfiledExtractions = useUnfiledExtractions();
@@ -389,6 +395,8 @@ function WatchChat({ watchId }: { watchId: string }) {
   const usageLine = <UsageLine usage={state.data?.watch.usage ?? null} label="Tokens of all runs" />;
   // A chat moved from the watches to its own page (ADR 0038): the watch id of a moved chat is its chat id.
   if (!state.data && state.error instanceof ApiRequestError && state.error.status === 404) return <MovedChat id={watchId} />;
+  // The page of a watch of another team is under that team.
+  if (state.data && state.data.watch.team !== team) return <ToTeamOfItem team={state.data.watch.team} path={`/watches/${encodeURIComponent(watchId)}`} />;
   return (
     <section className="page" aria-labelledby="page-title">
       {/* A new header for each key, so the data of an old key does not show. */}

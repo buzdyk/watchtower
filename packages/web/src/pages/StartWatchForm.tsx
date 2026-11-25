@@ -3,6 +3,7 @@ import { ApiRequestError, CreateChat, CreateWatch } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { MAIN_TEAM, pickerTeams, useRunners, useTeams } from "../runners.tsx";
 import { unknownStartText } from "./startError.ts";
+import { chatPath, watchPath } from "../owner.ts";
 
 // The parent holds the prompt, "sending" and the error of the API, so that they can outlive the form. The error is the full
 // text of the alert.
@@ -69,9 +70,11 @@ export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChang
     const place = chat ? "Chats" : "Watches";
     onSendingChange(true);
     try {
-      const path = chat
-        ? `/chats/${encodeURIComponent((await client.chats.start({ prompt, ...(picker && { team: picked }) }, { timeoutMs: START_TIMEOUT_MS })).chat.id)}`
-        : `/watches/${encodeURIComponent((await client.watches.create({ prompt, issue: issueKey }, { timeoutMs: START_TIMEOUT_MS })).watch.id)}`;
+      // The page of the new item, under its team.
+      const item = chat
+        ? (await client.chats.start({ prompt, ...(picker && { team: picked }) }, { timeoutMs: START_TIMEOUT_MS })).chat
+        : (await client.watches.create({ prompt, issue: issueKey }, { timeoutMs: START_TIMEOUT_MS })).watch;
+      const path = chat ? chatPath(item.id, item.team) : watchPath(item.id, item.team);
       onPromptChange("");
       setKey("");
       onStarted(path);

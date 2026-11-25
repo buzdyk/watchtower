@@ -1,5 +1,8 @@
 import { isCanceled, isClosed, type InProgressWatch, type Issue, type Run, type RunKind, type RunStatus, type Sighting, type SightingStatus } from "@watchtower/contract";
 import map from "./processMap.json" with { type: "json" };
+import { watchPath } from "./owner.ts";
+import { teamOfIssue } from "./runners.tsx";
+import { issuePath, teamPath } from "./team.tsx";
 
 // The status machines of the Quint specs, from specs/quint/process_map.qnt. The specs check fails when
 // processMap.json is not the export of the spec.
@@ -177,7 +180,7 @@ export function liveItems(machines: Machine[], { watches, issues, sightings }: P
         id: run.id,
         label: watchLabel(watch),
         detail: kindName(run),
-        to: `/watches/${encodeURIComponent(watch.id)}`,
+        to: watchPath(watch.id, watch.team),
         title: watchTitle(watch),
         // The spec has no canceled state: a canceled run is failed with a stop, so it is in the state Failed.
         apiState: run.status,
@@ -196,7 +199,7 @@ export function liveItems(machines: Machine[], { watches, issues, sightings }: P
           id: i.key,
           label: i.key,
           detail: null,
-          to: `/issues/${encodeURIComponent(i.key)}`,
+          to: issuePath(i.key),
           title: i.title,
           apiState: i.status,
           state: specState(issueMachine, i.status),
@@ -218,7 +221,7 @@ export function liveItems(machines: Machine[], { watches, issues, sightings }: P
           id: s.id,
           label: s.issue,
           detail: null,
-          to: s.status === "open" ? "/inbox/routing" : s.watchId ? `/watches/${encodeURIComponent(s.watchId)}` : `/issues/${encodeURIComponent(s.issue)}`,
+          to: s.status === "open" ? teamPath(teamOfIssue(s.issue), "/inbox/routing") : s.watchId ? watchPath(s.watchId, teamOfIssue(s.issue)) : issuePath(s.issue),
           title: s.issueTitle ?? s.issue,
           apiState: s.status,
           state: specState(sightingMachine, s.status),
@@ -236,7 +239,7 @@ export function liveItems(machines: Machine[], { watches, issues, sightings }: P
         id: watch.id,
         label: watchLabel(watch),
         detail: run ? `${kindName(run)} ${runStatusName(run)}` : "no run",
-        to: `/watches/${encodeURIComponent(watch.id)}`,
+        to: watchPath(watch.id, watch.team),
         title: watchTitle(watch),
         apiState: pr,
         state: specState(prMachine, pr),

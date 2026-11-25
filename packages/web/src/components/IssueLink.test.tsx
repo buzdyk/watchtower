@@ -21,7 +21,7 @@ const synced = [issue({ key: "WT-12", title: "Store the runs" })];
 // The title shows right after the link of the key.
 function expectTitle(card: HTMLElement, key: string, title: string) {
   const link = within(card).getByRole("link", { name: key });
-  expect(link).toHaveAttribute("href", `/issues/${key}`);
+  expect(link).toHaveAttribute("href", `/${key.slice(0, key.indexOf("-")).toLowerCase()}/issues/${key}`);
   expect(link.nextElementSibling).toBe(within(card).getByText(title));
 }
 
@@ -83,7 +83,7 @@ describe("issue title next to the key", () => {
     await waitFor(() => expect(client.issues.titles).toHaveBeenCalled());
     await act(async () => {});
     expect(within(card).getAllByText("Store the runs")).toHaveLength(1);
-    expect(within(card).getByRole("link", { name: "Store the runs" })).toHaveAttribute("href", "/watches/w1");
+    expect(within(card).getByRole("link", { name: "Store the runs" })).toHaveAttribute("href", "/wt/watches/w1");
     expectNoTitle(within(card).getByRole("link", { name: "WT-12" }));
   });
 
@@ -115,7 +115,7 @@ describe("issue title next to the key", () => {
       issues: async () => synced,
       getIssue: async () => issue({ key: "WT-12", title: "Store the runs" }),
     });
-    const v = view(client, "/issues/WT-12");
+    const v = view(client, "/wt/issues/WT-12");
     expect(await v.findByRole("heading", { level: 1, name: /Store the runs/ })).toBeInTheDocument();
     // The answered questions are in the Answers tab.
     await user.click(await v.findByRole("tab", { name: "Answers" }));

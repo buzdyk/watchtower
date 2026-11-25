@@ -29,6 +29,7 @@ import { MAIN_TEAM, pickerTeams, useRunners, useTeams } from "../runners.tsx";
 import { formatMs } from "../time.ts";
 import { shortTokens } from "../usage.ts";
 import { useLive } from "../useLive.ts";
+import { teamOf, watchPath } from "../owner.ts";
 
 const TABS = [
   { key: "time", label: "Time" },
@@ -345,7 +346,7 @@ function GroupSection({ group, tab, by }: { group: Group; tab: Exclude<Tab, "jev
 function PrCell({ pr }: { pr: MetricsPr }) {
   return (
     <>
-      <Link to={`/watches/${encodeURIComponent(pr.watchId)}`}>{pr.issue ?? "Watch"}</Link> <PrLink url={pr.prUrl} />
+      <Link to={watchPath(pr.watchId, teamOf(pr.issue))}>{pr.issue ?? "Watch"}</Link> <PrLink url={pr.prUrl} />
     </>
   );
 }

@@ -3,7 +3,7 @@ import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
 import { ClientProvider } from "../client.tsx";
 import { issue } from "../test/fixtures.ts";
-import { fakeClient } from "../test/render.tsx";
+import { fakeClient, InTeam } from "../test/render.tsx";
 import { IssueHeader } from "./IssueHeader.tsx";
 
 // IssueHeader shows the PR icon link only on the title line, so the type rejects prUrl without
@@ -34,15 +34,17 @@ describe("IssueHeader underTitle", () => {
     render(
       <ClientProvider client={client}>
         <MemoryRouter>
-          {titleLine ? (
-            <IssueHeader issue="WT-12" titleLine prUrl={null} underTitle={<p>Under the title</p>}>
-              <p>The children</p>
-            </IssueHeader>
-          ) : (
-            <IssueHeader issue="WT-12" underTitle={<p>Under the title</p>}>
-              <p>The children</p>
-            </IssueHeader>
-          )}
+          <InTeam>
+            {titleLine ? (
+              <IssueHeader issue="WT-12" titleLine prUrl={null} underTitle={<p>Under the title</p>}>
+                <p>The children</p>
+              </IssueHeader>
+            ) : (
+              <IssueHeader issue="WT-12" underTitle={<p>Under the title</p>}>
+                <p>The children</p>
+              </IssueHeader>
+            )}
+          </InTeam>
         </MemoryRouter>
       </ClientProvider>,
     );

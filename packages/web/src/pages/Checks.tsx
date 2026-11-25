@@ -3,6 +3,7 @@ import type { Check } from "@watchtower/contract";
 import { WatchIconLink } from "../components/IconLinks.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { Time } from "../components/Time.tsx";
+import { watchPath } from "../owner.ts";
 
 // The release checks of a watch, oldest first (ADR 0024): the checks that its runs recorded, and on the watch of a
 // check run, the checks of that run. A check of another watch links to it.
@@ -44,7 +45,7 @@ function CheckCard({ check, other }: { check: Check; other: boolean }) {
             ended <Time at={check.doneAt} />
           </span>
         )}
-        {other && <WatchIconLink to={`/watches/${encodeURIComponent(check.watchId)}`} label="Open the watch of the check" size={14} />}
+        {other && <WatchIconLink to={watchPath(check.watchId)} label="Open the watch of the check" size={14} />}
       </p>
       <h2 id={`${id}-title`} className="card-title">
         {check.title}

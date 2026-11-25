@@ -374,6 +374,25 @@ a {
 
 /* Nav */
 
+/* The team of the pages, above the links of the nav. The select fills the rest of the line. */
+.team-switcher {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  padding: 0 var(--space-3);
+  font-size: var(--text-sm);
+  color: var(--gray-11);
+}
+
+.team-switcher select {
+  flex: 1;
+  min-width: 0;
+}
+
+.nav-popup .team-switcher {
+  padding-block: var(--space-2);
+}
+
 .nav-links {
   display: grid;
   /* One column, as wide as the nav: a long chat title cannot make it wider. */

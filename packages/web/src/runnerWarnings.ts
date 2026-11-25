@@ -1,4 +1,5 @@
 import type { CheckoutReport, DiskReport, RunnerReport, RunnerState } from "@watchtower/contract";
+import { teamPath } from "./team.tsx";
 
 // The warning tests of the lines of a runner row. Each place that warns of a runner state uses them, so all warn in
 // the same cases.
@@ -12,7 +13,7 @@ export const CHECKOUT_REPORT_MAX_AGE_MS = 5 * 60_000;
 export const DISK_REPORT_MAX_AGE_MS = 5 * 60_000;
 
 // The Ops page of the team, which has the runner row of the team.
-export const opsOf = (team: string) => `/ops?team=${encodeURIComponent(team)}`;
+export const opsOf = (team: string) => teamPath(team, `/ops?team=${encodeURIComponent(team)}`);
 
 // True when no runner holds the lease of the team: no lease, or a lease that is over.
 export const leaseOver = (runner: RunnerState | undefined, now: number): boolean => {

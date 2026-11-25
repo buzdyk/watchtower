@@ -51,7 +51,7 @@ describe("start form", () => {
     await findNoOpenChats(v);
     expect(promptBox(v)).toBeVisible();
     expect(v.queryByRole("textbox", { name: "Issue key" })).not.toBeInTheDocument();
-    expect(v.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(within(v.getByRole("main")).queryByRole("combobox")).not.toBeInTheDocument();
     expect(advanced(v)).toHaveAttribute("aria-expanded", "false");
 
     await user.click(advanced(v));

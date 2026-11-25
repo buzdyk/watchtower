@@ -6,6 +6,7 @@ import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
 import { issueUrl } from "./IssueLink.tsx";
 import { useScrollBox } from "./scrollBox.ts";
+import { issuePath } from "../team.tsx";
 
 const schemes = new Set(["http:", "https:", "mailto:"]);
 // The URL of a Linear issue of the workspace, without the key.
@@ -32,7 +33,7 @@ function allowed(href: string): boolean {
 // opens in a new tab. A link with a different scheme, or with no scheme, shows as text.
 function MessageLink({ href, children }: ComponentProps<"a">) {
   const issue = href ? linearIssue(href) : null;
-  if (issue) return <Link to={`/issues/${encodeURIComponent(issue)}`}>{children}</Link>;
+  if (issue) return <Link to={issuePath(issue)}>{children}</Link>;
   if (!href || !allowed(href)) return <>{children}</>;
   return (
     <a href={href} target="_blank" rel="noopener noreferrer">

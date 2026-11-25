@@ -30,10 +30,10 @@ describe("watches in progress", () => {
     expect(client.watches.list).not.toHaveBeenCalled();
     expect(within(unsynced).getByRole("heading", { level: 2 })).toHaveTextContent("Not synced from Linear yet");
 
-    expect(within(withIssue).getByRole("link", { name: "WT-1" })).toHaveAttribute("href", "/issues/WT-1");
+    expect(within(withIssue).getByRole("link", { name: "WT-1" })).toHaveAttribute("href", "/wt/issues/WT-1");
     expect(withIssue).toHaveTextContent("Linear status In Progress");
     const link = within(withIssue).getByRole("link", { name: "WT-1: Sync the issues" });
-    expect(link).toHaveAttribute("href", "/watches/w1");
+    expect(link).toHaveAttribute("href", "/wt/watches/w1");
     await user.click(link);
     expect(await v.findByRole("heading", { level: 1, name: "WT-1" })).toBeInTheDocument();
   });
@@ -69,8 +69,8 @@ describe("watches in progress", () => {
       "/watches/scoping",
     );
     const [ops, check] = (await v.findAllByRole("article")) as [HTMLElement, HTMLElement];
-    expect(within(ops).getByRole("link", { name: "No issue: Restart the runner" })).toHaveAttribute("href", "/watches/w4");
-    expect(within(check).getByRole("link", { name: "No issue: Release check" })).toHaveAttribute("href", "/watches/w5");
+    expect(within(ops).getByRole("link", { name: "No issue: Restart the runner" })).toHaveAttribute("href", "/wt/watches/w4");
+    expect(within(check).getByRole("link", { name: "No issue: Release check" })).toHaveAttribute("href", "/wt/watches/w5");
   });
 
   it("shows the blockers that hold the queued dev run of a watch", async () => {
@@ -78,7 +78,7 @@ describe("watches in progress", () => {
     const v = view(fakeClient({ inProgress: async () => [inProgressWatch({ latestRun })] }), "/watches/dev");
     const card = await v.findByRole("article");
     expect(card).toHaveTextContent("Waiting for WT-7, WT-8");
-    expect(within(card).getByRole("link", { name: "WT-8" })).toHaveAttribute("href", "/issues/WT-8");
+    expect(within(card).getByRole("link", { name: "WT-8" })).toHaveAttribute("href", "/wt/issues/WT-8");
   });
 
   it("shows the active check run that the queued check run of a watch waits for, with a link to its watch", async () => {
@@ -122,7 +122,7 @@ describe("watches in progress", () => {
     expect(within(header).getByRole("link", { name: "WT-12" })).toBeInTheDocument();
     const title = within(header).getByRole("heading", { level: 2 });
     expect(title).toHaveClass("row-title");
-    expect(within(title).getByRole("link")).toHaveAttribute("href", "/watches/w1");
+    expect(within(title).getByRole("link")).toHaveAttribute("href", "/wt/watches/w1");
     expect(header).toHaveTextContent(/^WT-12WT-12: .+Linear status In Progress/);
     expect(header).toHaveTextContent("Linear status In Progress");
     expect(within(header).getByText("3/5")).toHaveAttribute("aria-hidden", "true");
@@ -299,8 +299,8 @@ describe("done list", () => {
     expect(client.watches.list).not.toHaveBeenCalled();
 
     const [, doneWatch] = cards as HTMLElement[];
-    expect(within(doneWatch!).getByRole("link", { name: "WT-2" })).toHaveAttribute("href", "/issues/WT-2");
-    expect(within(doneWatch!).getByRole("link", { name: "WT-2: Not synced from Linear yet" })).toHaveAttribute("href", "/watches/w2");
+    expect(within(doneWatch!).getByRole("link", { name: "WT-2" })).toHaveAttribute("href", "/wt/issues/WT-2");
+    expect(within(doneWatch!).getByRole("link", { name: "WT-2: Not synced from Linear yet" })).toHaveAttribute("href", "/wt/watches/w2");
     expect(v.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
   });
 
@@ -318,7 +318,7 @@ describe("done list", () => {
     const header = withIssue.querySelector(".card-meta") as HTMLElement;
     expect(header).toHaveTextContent(/^WT-2WT-2: Store the runsLinear status Done3 runsDone /);
     expect(header.querySelector("time")).toHaveAttribute("dateTime", "2026-10-20T12:00:00.000Z");
-    expect(within(withIssue).getByRole("link", { name: "WT-2: Store the runs" })).toHaveAttribute("href", "/watches/w2");
+    expect(within(withIssue).getByRole("link", { name: "WT-2: Store the runs" })).toHaveAttribute("href", "/wt/watches/w2");
     expect(within(withIssue).getAllByText("Store the runs")).toHaveLength(1);
   });
 
@@ -395,7 +395,7 @@ describe("done list", () => {
       "/watches/done",
     );
     const [full, unsynced] = (await v.findAllByRole("article")) as [HTMLElement, HTMLElement];
-    expect(within(full).getByRole("link", { name: "WT-1: Store the runs" })).toHaveAttribute("href", "/watches/w1");
+    expect(within(full).getByRole("link", { name: "WT-1: Store the runs" })).toHaveAttribute("href", "/wt/watches/w1");
     expect(full).toHaveTextContent("Linear status Done");
     expect(full).toHaveTextContent("Took 2h 5m");
     // A duration is not a time: it is not a <time>, and the done date is the only time on the row.
@@ -425,10 +425,10 @@ describe("done list", () => {
     const [release, restart] = cards as [HTMLElement, HTMLElement];
     for (const card of cards) expect(within(card).queryByRole("heading")).not.toBeInTheDocument();
     expect(within(release).getByText("Ops")).toBeInTheDocument();
-    expect(within(release).getByRole("link", { name: "Release release-12" })).toHaveAttribute("href", "/watches/w1");
+    expect(within(release).getByRole("link", { name: "Release release-12" })).toHaveAttribute("href", "/wt/watches/w1");
     expect(within(release).getByText("done")).toHaveTextContent("Status done");
     expect(release.querySelector("time")).toHaveAttribute("dateTime", at);
-    expect(within(restart).getByRole("link", { name: "Restart the runner" })).toHaveAttribute("href", "/watches/w2");
+    expect(within(restart).getByRole("link", { name: "Restart the runner" })).toHaveAttribute("href", "/wt/watches/w2");
     expect(within(restart).getByText("failed")).toHaveTextContent("Status failed");
     for (const card of cards) expect(card).not.toHaveTextContent(/No prompt|No issue|Took|runs?\b|messages?\b/);
   });
@@ -443,8 +443,8 @@ describe("done list", () => {
     const v = view(fakeClient({ done: async () => [restart("w1", second), restart("w2", first)] }), "/watches/done");
     const newer = await v.findByRole("article", { name: `Restart the runner, done ${formatDate(second)}` });
     const older = v.getByRole("article", { name: `Restart the runner, done ${formatDate(first)}` });
-    expect(within(newer).getByRole("link", { name: "Restart the runner" })).toHaveAttribute("href", "/watches/w1");
-    expect(within(older).getByRole("link", { name: "Restart the runner" })).toHaveAttribute("href", "/watches/w2");
+    expect(within(newer).getByRole("link", { name: "Restart the runner" })).toHaveAttribute("href", "/wt/watches/w1");
+    expect(within(older).getByRole("link", { name: "Restart the runner" })).toHaveAttribute("href", "/wt/watches/w2");
   });
 
   it("shows a check row as one line: Release check, a Check badge, the done date and a link to the watch", async () => {
@@ -456,7 +456,7 @@ describe("done list", () => {
     const card = await v.findByRole("article", { name: `Release check, done ${formatDate(at)}` });
     expect(within(card).queryByRole("heading")).not.toBeInTheDocument();
     expect(within(card).getByText("Check")).toBeInTheDocument();
-    expect(within(card).getByRole("link", { name: "Release check" })).toHaveAttribute("href", "/watches/w1");
+    expect(within(card).getByRole("link", { name: "Release check" })).toHaveAttribute("href", "/wt/watches/w1");
     expect(card.querySelector("time")).toHaveAttribute("dateTime", at);
     expect(card).not.toHaveTextContent(/No prompt|No issue|Took/);
   });
@@ -474,7 +474,7 @@ describe("done list", () => {
       "/watches/done",
     );
     const withIssue = await v.findByRole("article", { name: "WT-2: Store the runs" });
-    expect(within(withIssue).getByRole("link", { name: "WT-2" })).toHaveAttribute("href", "/issues/WT-2");
+    expect(within(withIssue).getByRole("link", { name: "WT-2" })).toHaveAttribute("href", "/wt/issues/WT-2");
     expect(withIssue).toHaveTextContent("Linear status Done");
     expect(withIssue).toHaveTextContent("Marked done");
     expect(withIssue).toHaveTextContent("2 runs");
@@ -482,7 +482,7 @@ describe("done list", () => {
 
     const op = v.getByRole("article", { name: /^Op, done / });
     expect(within(op).getByText("Ops")).toBeInTheDocument();
-    expect(within(op).getByRole("link", { name: "Op" })).toHaveAttribute("href", "/watches/w3");
+    expect(within(op).getByRole("link", { name: "Op" })).toHaveAttribute("href", "/wt/watches/w3");
     expect(within(op).queryByRole("heading")).not.toBeInTheDocument();
   });
 
@@ -530,7 +530,7 @@ describe("done list", () => {
     expect(prs[0]).toHaveAttribute("target", "_blank");
 
     const key = within(card).getByRole("link", { name: "WT-50" });
-    expect(key).toHaveAttribute("href", "/issues/WT-50");
+    expect(key).toHaveAttribute("href", "/wt/issues/WT-50");
     await user.click(key);
     expect(await v.findByRole("heading", { level: 1, name: "WT-50" })).toBeInTheDocument();
   });
@@ -633,7 +633,7 @@ describe("done list", () => {
       });
       const v = view(client, "/watches/done");
       const to = await v.findByRole("link", { name: "2 stacks of done watches still up" });
-      expect(to).toHaveAttribute("href", "/ops?tab=stacks");
+      expect(to).toHaveAttribute("href", "/wt/ops?tab=stacks");
       // The line is above the done watches, and the page has no list of the stacks.
       const card = await v.findByRole("article", { name: "WT-2: Not synced from Linear yet" });
       expect(to.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -713,7 +713,7 @@ describe("done list", () => {
       );
       expect(await v.findByRole("article", { name: "WT-50" })).toBeInTheDocument();
       const to = await v.findByRole("link", { name: "Could not read the stacks" });
-      expect(to).toHaveAttribute("href", "/ops?tab=stacks");
+      expect(to).toHaveAttribute("href", "/wt/ops?tab=stacks");
       expect(link(v)).not.toBeInTheDocument();
       // A plain line, not an alert: the done list loaded.
       expect(v.queryByRole("alert")).not.toBeInTheDocument();
@@ -726,7 +726,7 @@ describe("done list", () => {
       });
       const v = view(client, "/watches/done");
       const to = await v.findByRole("link", { name: "Could not read the stacks" });
-      expect(to).toHaveAttribute("href", "/ops?tab=stacks");
+      expect(to).toHaveAttribute("href", "/wt/ops?tab=stacks");
       expect(link(v)).not.toBeInTheDocument();
     });
   });

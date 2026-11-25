@@ -29,6 +29,8 @@ import { topicsOf } from "../topics.ts";
 import { doneStillUp, OPS_ACTIONS, stacksAreOld } from "./OpsPage.tsx";
 import { HeldBy, RunHeartbeat, WaitsForCheck, WaitsForPrs } from "./RunCard.tsx";
 import { STAGES, type Stage, stageOf } from "../stages.ts";
+import { watchPath } from "../owner.ts";
+import { teamPath } from "../team.tsx";
 
 // The watches of one section that are not done, newest first. The API picks the rows and their order.
 // Scoping runs read the primary checkout of the runner of their team, so their pages show the state of each.
@@ -339,7 +341,7 @@ function StacksLine({ team, children }: { team: string; children: ReactNode }) {
   const query = team === MAIN_TEAM ? "tab=stacks" : `team=${encodeURIComponent(team)}&tab=stacks`;
   return (
     <p className="stacks-up">
-      <Link to={`/ops?${query}`}>{children}</Link>
+      <Link to={teamPath(team, `/ops?${query}`)}>{children}</Link>
     </p>
   );
 }
@@ -351,7 +353,7 @@ type WatchKind = "issue" | "ops" | "check";
 
 // The facts that give a watch its title and its kind. A row of the In progress list and a done watch both have them.
 // runKind: the kind of the first run. ops: the action of an ops watch, and the tag of its release.
-type TitleFacts = Pick<InProgressWatch, "id" | "issue" | "issueTitle"> & {
+type TitleFacts = Pick<InProgressWatch, "id" | "team" | "issue" | "issueTitle"> & {
   runKind: RunKind | null;
   ops: { action: OpsAction; tag: string | null } | null;
 };
@@ -397,7 +399,7 @@ function RowTitle({ watch }: { watch: TitleFacts }) {
   const name = watch.issue ?? "No issue";
   return (
     <h2 className="row-title">
-      <Link to={`/watches/${encodeURIComponent(watch.id)}`}>
+      <Link to={watchPath(watch.id, watch.team)}>
         <span className="visually-hidden">{name}:</span> {titleOf(watch)}
       </Link>
     </h2>
@@ -506,7 +508,7 @@ function DoneLine({ watch, facts, kind }: { watch: DoneWatch; facts: TitleFacts;
     <article className="row card-line" aria-label={watch.doneAt ? `${title}, done ${formatDate(watch.doneAt)}` : title}>
       <p className="card-meta">
         <span className="badge">{DONE_BADGES[kind]}</span>
-        <Link className="card-line-title" to={`/watches/${encodeURIComponent(watch.id)}`}>
+        <Link className="card-line-title" to={watchPath(watch.id, watch.team)}>
           {title}
         </Link>
         {watch.ops && (
