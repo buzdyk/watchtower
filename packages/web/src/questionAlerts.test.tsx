@@ -1,4 +1,4 @@
-import { act, waitFor } from "@testing-library/react";
+import { act, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Question } from "@watchtower/contract";
 import { resetDelivery } from "./questionAlerts.tsx";
@@ -88,9 +88,9 @@ describe("question alerts", () => {
     ];
     const v = view(fakeClient({ open, runners: async () => [runnerState("WT"), runnerState("NS")] }), "/wt/inbox/questions");
     await waitFor(() => expect(document.title).toBe("(1) Watch Tower"));
-    const switcher = v.getByRole("combobox", { name: "Team of the pages" });
-    await waitFor(() => expect(switcher.querySelectorAll("option")).toHaveLength(2));
-    await user.selectOptions(switcher, "NS");
+    const aside = within(v.getByRole("complementary"));
+    await user.click(aside.getByRole("button", { name: /^Team of the pages/ }));
+    await user.click(await within(aside.getByRole("list", { name: "Teams" })).findByRole("link", { name: "NS" }));
     await waitFor(() => expect(document.title).toBe("(2) Watch Tower"));
     await tick();
     expect(shown).toEqual([]);
