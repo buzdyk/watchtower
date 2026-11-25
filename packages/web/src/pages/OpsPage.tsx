@@ -17,6 +17,7 @@ import { CopyButton } from "../components/CopyButton.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { WatchIconLink } from "../components/IconLinks.tsx";
 import { RunnerRows } from "../components/RunnerRow.tsx";
+import { RunnerWarning } from "../components/RunnerWarning.tsx";
 import { MAIN_TEAM, pickerTeams, useRunners, useTeams } from "../runners.tsx";
 import { topicsOf } from "../topics.ts";
 import { Time } from "../components/Time.tsx";
@@ -45,12 +46,13 @@ export const RELEASES_PAGE = 10;
 // The rows of the Commands tab of a team other than WT: its supervisor has only the runner action (ADR 0033).
 const TEAM_COMMANDS: OpsAction[] = ["runner"];
 
-type Tab = "releases" | "commands" | "stacks" | "health";
+type Tab = "releases" | "commands" | "stacks" | "health" | "runners";
 const TABS: { key: Tab; label: string }[] = [
   { key: "releases", label: "Releases" },
   { key: "commands", label: "Commands" },
   { key: "stacks", label: "Stacks" },
   { key: "health", label: "Health" },
+  { key: "runners", label: "Runners" },
 ];
 // The releases exist only for WT (ADR 0033), so another team has no Releases tab.
 const tabsOf = (team: string) => (team === MAIN_TEAM ? TABS : TABS.filter((t) => t.key !== "releases"));
@@ -80,8 +82,8 @@ const teamOf = (params: URLSearchParams, teams: string[]): string => {
   return team && teams.includes(team) ? team : MAIN_TEAM;
 };
 
-// The ops of one team (ADR 0033), with a picker of the team when the api has two teams or more. Above the ops of the
-// team, one row for each team runner.
+// The ops of one team (ADR 0033), with a picker of the team when the api has two teams or more. The runner rows are in
+// the Runners tab.
 export function OpsPage() {
   const id = useId();
   const [params, setParams] = useSearchParams();
@@ -108,7 +110,6 @@ export function OpsPage() {
       <h1 id="page-title" tabIndex={-1}>
         Ops
       </h1>
-      <RunnerRows />
       {teams.length > 1 && (
         <div className="field ops-team">
           <label htmlFor={`${id}-team`}>Team</label>
@@ -139,7 +140,7 @@ export function OpsPage() {
 
 // The fixed ops actions of the team (ADR 0017, ADR 0023, ADR 0033), and for WT the list of the releases, in tabs.
 // Releases (WT only): the Release button and the releases. Commands: the rows of the other actions, only Restart the
-// runner for a team other than WT. Stacks and Health only read. Each button starts an ops run of the team, which the
+// runner for a team other than WT. Stacks, Health and Runners only read. Each button starts an ops run of the team, which the
 // supervisor of the team runs.
 // The buttons are disabled when that supervisor has no current report, and while an op of the team is active.
 function OpsTeam({ team }: { team: string }) {
@@ -168,6 +169,9 @@ function OpsTeam({ team }: { team: string }) {
     const step = event.key === "ArrowRight" ? 1 : -1;
     selectTab(tabs[(at + step + tabs.length) % tabs.length]!.key);
   };
+  const runnersParams = new URLSearchParams(params);
+  runnersParams.set("tab", "runners");
+  const runnersLink = `?${runnersParams.toString()}`;
   const state = useLive(() => client.ops.get({ team }), topicsOf("ops"));
   const releases = useLive(
     () => (team === MAIN_TEAM ? client.releases.list() : Promise.resolve([])),
@@ -269,13 +273,15 @@ function OpsTeam({ team }: { team: string }) {
           )}
         </p>
       )}
+      {/* The Runners tab has the row with the states of the runner, so the line does not show there. */}
+      {tab !== "runners" && <RunnerWarning team={team} to={runnersLink} onSee={() => selectTab("runners")} />}
       {error && (
         <p className="state state-error" role="alert">
           Could not start the op: {error}
         </p>
       )}
       {/* The supervisor line and the error of a start are above the tabs: they apply to the buttons of the Releases
-          and Commands tabs. The Stacks and Health tabs have no button. */}
+          and Commands tabs. The Stacks, Health and Runners tabs have no button. */}
       <div className="tabs" role="tablist" aria-label="Ops" onKeyDown={onKeyDown}>
         {tabs.map((t) => (
           <button
@@ -345,6 +351,7 @@ function OpsTeam({ team }: { team: string }) {
           {tab === t.key && t.key === "health" && (
             <HealthPanel health={health.data} loading={health.loading} error={health.error} />
           )}
+          {tab === t.key && t.key === "runners" && <RunnerRows />}
         </div>
       ))}
     </>

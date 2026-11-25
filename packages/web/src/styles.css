@@ -768,8 +768,9 @@ a {
   overflow-wrap: anywhere;
 }
 
-/* The supervisor line of the Ops page has space under it, before the tabs. */
-.ops-supervisor {
+/* The supervisor line and the runner warning line of the Ops page have space under them, before the tabs. */
+.ops-supervisor,
+.ops-runner-warn {
   margin-bottom: var(--space-4);
 }
 

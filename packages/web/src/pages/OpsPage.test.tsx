@@ -1,5 +1,16 @@
 import { act, render, within } from "@testing-library/react";
-import { type Health, type OpsState, type ReleaseListItem, type Run, type RunnerDrain, SUPERVISOR_STALE_MS } from "@watchtower/contract";
+import {
+  type CheckoutReport,
+  type DiskReport,
+  type Health,
+  type OpsState,
+  type ReleaseListItem,
+  type Run,
+  type RunnerDrain,
+  type RunnerReport,
+  type RunnerState,
+  SUPERVISOR_STALE_MS,
+} from "@watchtower/contract";
 import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChangesProvider } from "../changes.tsx";
@@ -9,7 +20,7 @@ import { run, runnerState, stackRow, stackRun, stacks } from "../test/fixtures.t
 import { mockClipboard } from "../test/clipboard.ts";
 import { OpsPage, RELEASES_PAGE } from "./OpsPage.tsx";
 import { STACK_REPORT_LIMIT_MS } from "./RunCard.tsx";
-import { changes, fakeClient, InTeam, reload, setupUser, view, type View } from "../test/render.tsx";
+import { changes, fakeClient, InTeam, reload, renderApp, setupUser, view, type View } from "../test/render.tsx";
 import { formatRelative } from "../time.ts";
 import { CLOCK_MS, FALLBACK_LOAD_MS } from "../useLive.ts";
 import { expectSmallIcons, expectWatchIcon } from "../test/iconLinks.ts";
@@ -984,14 +995,19 @@ describe("ops page", () => {
       expect(await within(page(v)).findByText("No stack report yet.")).toBeInTheDocument();
       await user.keyboard("{ArrowRight}");
       expect(tab(v, "Health")).toHaveAttribute("aria-selected", "true");
+      await user.keyboard("{ArrowRight}");
+      expect(tab(v, "Runners")).toHaveAttribute("aria-selected", "true");
+      expect(await within(page(v)).findByRole("list", { name: "Runners" })).toBeInTheDocument();
       // The arrows wrap at the ends.
       await user.keyboard("{ArrowRight}");
       expect(tab(v, "Releases")).toHaveAttribute("aria-selected", "true");
       expect(tab(v, "Releases")).toHaveFocus();
       expect(await releaseButton(v)).toBeInTheDocument();
       await user.keyboard("{ArrowLeft}");
+      expect(tab(v, "Runners")).toHaveAttribute("aria-selected", "true");
+      expect(tab(v, "Runners")).toHaveFocus();
+      await user.keyboard("{ArrowLeft}");
       expect(tab(v, "Health")).toHaveAttribute("aria-selected", "true");
-      expect(tab(v, "Health")).toHaveFocus();
       await user.keyboard("{ArrowLeft}");
       expect(tab(v, "Stacks")).toHaveAttribute("aria-selected", "true");
       expect(tab(v, "Stacks")).toHaveFocus();
@@ -1410,7 +1426,7 @@ describe("ops page", () => {
     it("opens from the URL, after Releases and Commands, and keeps the ARIA of the tabs", async () => {
       const v = open(async () => stacks());
       const panelEl = await within(page(v)).findByRole("tabpanel", { name: "Stacks" });
-      expect(within(page(v)).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Releases", "Commands", "Stacks", "Health"]);
+      expect(within(page(v)).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Releases", "Commands", "Stacks", "Health", "Runners"]);
       expect(tab(v, "Stacks")).toHaveAttribute("aria-selected", "true");
       expect(tab(v, "Stacks")).toHaveAttribute("tabindex", "0");
       expect(tab(v, "Releases")).toHaveAttribute("tabindex", "-1");
@@ -1777,5 +1793,189 @@ describe("ops page", () => {
       const v = view(fakeClient({ ops: async () => ops(), teamHealth: async () => Promise.reject(new Error("boom")) }), HEALTH);
       expect(await within(page(v)).findByRole("alert")).toHaveTextContent("Could not load the health: boom");
     });
+  });
+});
+
+// The runner row is in the Runners tab, the last tab. While the runner of the team has a state that needs action, a
+// line above the other tabs names the states and links to the Runners tab (WT-961).
+describe("the Runners tab and the runner warning line", () => {
+  const RUNNERS = "/ops?tab=runners";
+  const CONTRACT = "7";
+  const GIB = 1024 ** 3;
+  const runnerReport = (over: Partial<RunnerReport> = {}): RunnerReport => ({
+    claimStop: null,
+    usageLimit: null,
+    repo: "acme/watchtower",
+    contract: CONTRACT,
+    slots: null,
+    host: null,
+    code: null,
+    openPrs: null,
+    reportedAt: ago(30_000),
+    ...over,
+  });
+  const lease = { runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: ago(-60_000) };
+  const checkoutReport = (over: Partial<CheckoutReport> = {}): CheckoutReport => ({
+    status: "current",
+    base: "main",
+    commit: "abc1234def5678",
+    behind: 0,
+    reason: null,
+    reportedAt: ago(60_000),
+    ...over,
+  });
+  const diskReport = (over: Partial<DiskReport> = {}): DiskReport => ({
+    minFree: 5 * GIB,
+    disks: [{ path: "/var/lib/docker", free: 40 * GIB, size: 100 * GIB, error: null }],
+    held: false,
+    reportedAt: ago(60_000),
+    ...over,
+  });
+  // A runner of WT with no state that needs action: it holds the lease, has the contract of the api, a current
+  // checkout and free disks.
+  const healthy = (over: Parameters<typeof fakeClient>[0] = {}) =>
+    fakeClient({
+      ops: async () => ops(),
+      health: async () => ({ ok: true, contract: CONTRACT }),
+      runners: async () => [runnerState("WT", { lease, report: runnerReport() })],
+      checkout: async () => ({ report: checkoutReport() }),
+      disk: async () => ({ report: diskReport() }),
+      ...over,
+    });
+  const warning = (v: View) => within(page(v)).queryByText(/^Runner of /);
+  // The end of each load of the page, so that a line that does not show is not a line that waits for a load.
+  const settled = async (client: ReturnType<typeof fakeClient>) => {
+    await vi.waitFor(() => {
+      expect(client.runners.list).toHaveBeenCalled();
+      expect(client.checkout.get).toHaveBeenCalled();
+      expect(client.disk.get).toHaveBeenCalled();
+    });
+    await act(async () => {});
+  };
+
+  it("opens the first tab of the team with no tab, with no runner row", async () => {
+    const client = healthy();
+    const v = view(client, "/ops");
+    expect(await releaseButton(v)).toBeInTheDocument();
+    await settled(client);
+    expect(tab(v, "Releases")).toHaveAttribute("aria-selected", "true");
+    expect(within(page(v)).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Releases", "Commands", "Stacks", "Health", "Runners"]);
+    expect(within(page(v)).queryByRole("list", { name: "Runners" })).not.toBeInTheDocument();
+    expect(page(v).querySelector(".runner-row")).toBeNull();
+  });
+
+  it("opens the Runners tab with the runner row of the team: head, running runs, checkout, disks and claim", async () => {
+    const usageLimit = { since: ago(60 * 60_000), resetsAt: ago(-4 * 60 * 60_000), limit: "five_hour" };
+    const v = view(healthy({ runners: async () => [runnerState("WT", { lease, report: runnerReport({ usageLimit }) })] }), RUNNERS);
+    const panel = await within(page(v)).findByRole("tabpanel", { name: "Runners" });
+    expect(tab(v, "Runners")).toHaveAttribute("aria-selected", "true");
+    const row = await within(within(panel).getByRole("list", { name: "Runners" })).findByRole("article", { name: "WT" });
+    await vi.waitFor(() => expect(row.querySelector(".runner-head")).toHaveTextContent("Runner pid 40 holds the lease."));
+    expect(await within(row).findByText("No run running.")).toBeInTheDocument();
+    await vi.waitFor(() => expect(row).toHaveTextContent("Checkout at abc1234, current with origin/main."));
+    await vi.waitFor(() => expect(row).toHaveTextContent("No disk is below the limit."));
+    expect(within(row).getByText(/paused at a Claude usage limit/)).toBeInTheDocument();
+  });
+
+  const expired = { ...lease, expiresAt: ago(60_000) };
+  it.each([
+    ["no runner holds the lease", { runners: async () => [runnerState("WT", { report: runnerReport() })] }, "offline"],
+    ["the lease is over", { runners: async () => [runnerState("WT", { lease: expired, report: runnerReport() })] }, "offline"],
+    ["the team has no runner report", { runners: async () => [] }, "offline"],
+    ["the runner has an older contract", { runners: async () => [runnerState("WT", { lease, report: runnerReport({ contract: "6" }) })] }, "older contract"],
+    ["the checkout is behind", { checkout: async () => ({ report: checkoutReport({ status: "skipped", behind: 2, reason: "dirty" }) }) }, "checkout behind"],
+    ["the checkout skipped with no count", { checkout: async () => ({ report: checkoutReport({ status: "skipped", behind: null, reason: "the fetch failed" }) }) }, "checkout not updated"],
+    ["no checkout report came", { checkout: async () => ({ report: null }) }, "no checkout report"],
+    ["the checkout report is old", { checkout: async () => ({ report: checkoutReport({ reportedAt: ago(6 * 60_000) }) }) }, "no checkout report"],
+    ["a disk is below the limit", { disk: async () => ({ report: diskReport({ held: true, disks: [{ path: "/", free: GIB, size: 100 * GIB, error: null }] }) }) }, "disk below the limit"],
+    ["the runner could not read a disk", { disk: async () => ({ report: diskReport({ disks: [{ path: "/", free: null, size: null, error: "EACCES" }] }) }) }, "a disk not read"],
+    ["no disk report came", { disk: async () => ({ report: null }) }, "no disk report"],
+    ["the disk report is old", { disk: async () => ({ report: diskReport({ reportedAt: ago(6 * 60_000) }) }) }, "no disk report"],
+    [
+      "the claim stopped",
+      { runners: async () => [runnerState("WT", { lease, report: runnerReport({ claimStop: { reason: "a bad run", since: ago(60_000), retryAt: ago(-60_000) } }) })] },
+      "claim stopped",
+    ],
+    [
+      "the usage is paused",
+      { runners: async () => [runnerState("WT", { lease, report: runnerReport({ usageLimit: { since: ago(60_000), resetsAt: ago(-60 * 60_000), limit: "five_hour" } }) })] },
+      "paused at a usage limit",
+    ],
+  ] as const)("warns on the other tabs when %s", async (_, over, state) => {
+    for (const path of ["/ops", COMMANDS, STACKS, HEALTH]) {
+      const { container, unmount } = renderApp(healthy(over), path);
+      const status = await within(page(within(container))).findByText(`Runner of WT: ${state}.`);
+      expect(status).toHaveAttribute("role", "status");
+      unmount();
+    }
+  });
+
+  it.each([
+    ["the runners", { runners: async () => Promise.reject(new Error("down")) }],
+    ["the checkout", { checkout: async () => Promise.reject(new Error("down")) }],
+    ["the disks", { disk: async () => Promise.reject(new Error("down")) }],
+  ] as const)("shows no warning line when the load of %s fails", async (_, over) => {
+    const client = healthy(over);
+    const v = view(client, "/ops");
+    await releaseButton(v);
+    await settled(client);
+    expect(warning(v)).toBeNull();
+  });
+
+  it("does not blame the runner for a lease that ends after the refresh of the runners fails", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let load: () => Promise<RunnerState[]> = async () => [runnerState("WT", { lease: { ...lease, expiresAt: ago(-30_000) }, report: runnerReport() })];
+    const client = healthy({ runners: () => load() });
+    const v = view(client, "/ops");
+    await releaseButton(v);
+    await settled(client);
+    expect(warning(v)).toBeNull();
+    load = async () => Promise.reject(new Error("down"));
+    await reload(60_000);
+    await act(async () => {});
+    expect(warning(v)).toBeNull();
+  });
+
+  it("shows no warning line when no state needs action", async () => {
+    const client = healthy();
+    const v = view(client, "/ops");
+    await releaseButton(v);
+    await settled(client);
+    expect(warning(v)).toBeNull();
+    expect(within(page(v)).queryByRole("link", { name: "See Runners" })).toBeNull();
+  });
+
+  it("shows no warning line on the Runners tab: the row shows the states", async () => {
+    const client = healthy({ runners: async () => [], disk: async () => ({ report: null }) });
+    const v = view(client, RUNNERS);
+    await within(page(v)).findByRole("list", { name: "Runners" });
+    await settled(client);
+    expect(warning(v)).toBeNull();
+    expect(await within(page(v)).findByText(/^No disk report from the runner\.$/)).toBeInTheDocument();
+  });
+
+  it("names the states in one line above the tabs, and See Runners selects the Runners tab", async ({ signal }) => {
+    const user = setupUser(signal);
+    const held = diskReport({ held: true, disks: [{ path: "/", free: GIB, size: 100 * GIB, error: null }] });
+    const v = view(healthy({ runners: async () => [], disk: async () => ({ report: held }) }), "/ops");
+    const status = await within(page(v)).findByText("Runner of WT: offline, disk below the limit.");
+    expect(status).toHaveAttribute("role", "status");
+    const line = status.closest("p")!;
+    expect(line).toHaveTextContent(/^Runner of WT: offline, disk below the limit\. See Runners$/);
+    // The line is above the tabs.
+    expect(line.compareDocumentPosition(within(page(v)).getByRole("tablist")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const link = within(line).getByRole("link", { name: "See Runners" });
+    expect(link).toHaveAttribute("href", "/wt/ops?tab=runners");
+    await user.click(link);
+    expect(tab(v, "Runners")).toHaveAttribute("aria-selected", "true");
+    expect(tab(v, "Runners")).toHaveFocus();
+    expect(await within(page(v)).findByRole("list", { name: "Runners" })).toBeInTheDocument();
+    expect(warning(v)).toBeNull();
+  });
+
+  it("names the team of the page in the line, and keeps the team in the link", async () => {
+    const v = view(healthy({ runners: async () => [runnerState("WT", { lease, report: runnerReport() }), runnerState("NS", { report: runnerReport() })] }), "/ops?team=NS");
+    expect(await within(page(v)).findByText("Runner of NS: offline.")).toBeInTheDocument();
+    expect(within(page(v)).getByRole("link", { name: "See Runners" })).toHaveAttribute("href", "/wt/ops?team=NS&tab=runners");
   });
 });
