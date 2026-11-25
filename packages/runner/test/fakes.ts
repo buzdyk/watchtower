@@ -130,6 +130,7 @@ export function question(over: Partial<Question> = {}): Question {
     watchId: "w1",
     chatId: null,
     issue: "WT-12",
+    team: "WT",
     question: "SQLite or Postgres?",
     options: [
       { key: "a", label: "SQLite", description: null },

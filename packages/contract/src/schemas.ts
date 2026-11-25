@@ -15,6 +15,9 @@ export const IssueKey = z.string().regex(/^[A-Z][A-Z0-9]*-\d+$/, "Linear issue k
 // The key of a Linear team. The teams of the api are the teams that have a runner report (ADR 0033), not a fixed
 // list: the web app reads them from GET /runners.
 export const Team = z.string().regex(/^[A-Z][A-Z0-9]*$/);
+
+// The optional team of a list query: only the items of the team. No team: the items of all the teams.
+export const TeamFilter = z.object({ team: Team.optional() });
 // The key of a blocker. The blocker can be in a team that Watch Tower does not store.
 export const BlockerKey = IssueKey;
 // The largest value of an integer column of the store (a Postgres integer has 32 bits).
@@ -179,6 +182,8 @@ export const Question = z.object({
   chatId: Id.nullable(),
   // The issue of the watch of the run. Null in a watch without an issue and in a chat (ADR 0037).
   issue: IssueKey.nullable(),
+  // The team of the watch or the chat of the run.
+  team: Team,
   question: z.string(),
   options: z.array(QuestionOption),
   // Key of the recommended option.
@@ -256,7 +261,7 @@ export const UpdateQuestion = z.object({
 // open, so the filter needs no status.
 export const QuestionsQuery = Question.pick({ status: true, issue: true, runId: true })
   .partial()
-  .extend({ waits: z.literal("true").optional() });
+  .extend({ waits: z.literal("true").optional(), ...TeamFilter.shape });
 
 // --- Reviews -----------------------------------------------------------------
 
@@ -1359,6 +1364,7 @@ export const ChatListQuery = z.object({
     .enum(["true", "false"])
     .default("false")
     .transform((v) => v === "true"),
+  ...TeamFilter.shape,
 });
 
 export const ChatWithRuns = Chat.extend({
@@ -1681,11 +1687,11 @@ const IssueKeyList = z
 
 // GET /issues. status and keys both apply. keys: only the rows of these keys. A key without a row is not in the
 // result. No filter gives all the rows.
-export const IssueListQuery = z.object({ status: z.string().optional(), keys: IssueKeyList.optional() });
+export const IssueListQuery = z.object({ status: z.string().optional(), keys: IssueKeyList.optional() }).extend(TeamFilter.shape);
 
 // GET /watches, newest first. issue and issues both apply. issues: only the watches of these issues, in any state.
 // No filter gives all the watches.
-export const WatchListQuery = z.object({ issue: IssueKey.optional(), issues: IssueKeyList.optional() });
+export const WatchListQuery = z.object({ issue: IssueKey.optional(), issues: IssueKeyList.optional() }).extend(TeamFilter.shape);
 
 // Only the key and the title of a synced issue.
 export const IssueTitle = Issue.pick({ key: true, title: true });
@@ -2314,6 +2320,9 @@ export const PutPublish = z
 
 // --- In progress -------------------------------------------------------------
 
+// GET /in-progress.
+export const InProgressQuery = TeamFilter;
+
 // A row of the In progress list: a watch that is not done, and the facts that tell the user what it is
 // and what it waits for.
 export const InProgressWatch = Watch.extend({
@@ -2369,7 +2378,9 @@ export const DONE_LIMIT = 50;
 // The highest limit of a read of the Done list.
 export const DONE_MAX = 1000;
 
-export const DoneQuery = z.object({ limit: z.coerce.number().int().min(1).max(DONE_MAX).default(DONE_LIMIT) });
+export const DoneQuery = z
+  .object({ limit: z.coerce.number().int().min(1).max(DONE_MAX).default(DONE_LIMIT) })
+  .extend(TeamFilter.shape);
 
 // --- Extractions ----------------------------------------------------------
 
@@ -2510,6 +2521,7 @@ export const ExtractionListQuery = z.object({
     .optional(),
   limit: z.coerce.number().int().min(1).max(EXTRACTION_PAGE_MAX).optional(),
   cursor: z.string().min(1).optional(),
+  ...TeamFilter.shape,
 });
 
 // next: the cursor of the last row of the page when more rows come after it. Else null.
@@ -2585,6 +2597,9 @@ export const Ask = z.object({
   // When the user marked the ask done or dismissed it. Null for an open ask.
   closedAt: Timestamp.nullable(),
 });
+
+// GET /asks. status: only the asks with this status. team: the team of the watch or the chat of the run.
+export const AskListQuery = Ask.pick({ status: true }).partial().extend(TeamFilter.shape);
 
 // The URL of the page of an action: http: or https: only, so a link on the card cannot run code or open a file. No
 // user name or password: the card shows the URL to the user. The API stores the normalized URL, so "http:github.com/x"
@@ -2774,6 +2789,9 @@ export const Sighting = z.object({
   // The hint for the current updatedAt of the issue. Null until Jev answers, and after the issue changes.
   hint: SightingHint.nullable(),
 });
+
+// GET /sightings. status: only the sightings with this status. team: the prefix of the issue key.
+export const SightingListQuery = Sighting.pick({ status: true }).partial().extend(TeamFilter.shape);
 
 // Scope starts a watch on the issue with a scoping run, and dev with a dev run. A dev run needs the issue in
 // SIGHTING_DEV_STATUSES. Dismiss takes the sighting out of the inbox and starts nothing.
@@ -3005,10 +3023,12 @@ export const FEED_PAGE_MAX = 200;
 export const FEED_PAGE_DEFAULT = 50;
 
 // The query of GET /feed. before: the next of the page before. actor: only the events of this actor.
+// team: the events of the watches and of the chats of the team. An event with no watch and no chat is in each team.
 export const FeedQuery = z.object({
   before: z.string().min(1).optional(),
   limit: z.coerce.number().int().min(1).max(FEED_PAGE_MAX).default(FEED_PAGE_DEFAULT),
   actor: Actor.optional(),
+  ...TeamFilter.shape,
 });
 
 // The open questions first, then the other events, newest first. next: the cursor of the last event of the page
@@ -3293,6 +3313,10 @@ export type StartWatchRun = z.input<typeof StartWatchRun>;
 export type UpdateRun = z.input<typeof UpdateRun>;
 export type InterruptRun = z.input<typeof InterruptRun>;
 export type Team = z.infer<typeof Team>;
+export type TeamFilter = z.input<typeof TeamFilter>;
+export type InProgressQuery = z.input<typeof InProgressQuery>;
+export type AskListQuery = z.input<typeof AskListQuery>;
+export type SightingListQuery = z.input<typeof SightingListQuery>;
 export type TeamQuery = z.input<typeof TeamQuery>;
 export type IssuePr = z.infer<typeof IssuePr>;
 export type IssueBlocker = z.infer<typeof IssueBlocker>;

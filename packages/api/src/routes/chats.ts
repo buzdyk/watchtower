@@ -434,13 +434,13 @@ export function chatRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION
       const started = await db.write((tx) => startChat(tx, { ...input, team, ...startedBy(input.startedBy, writerOf(c)) }));
       return c.json(started satisfies StartedChat, 201);
     })
-    // The open chats, or the closed ones. Newest first.
+    // The open chats, or the closed ones. team: only the chats of the team. Newest first.
     .get("/", async (c) => {
-      const { closed } = validate(ChatListQuery, c.req.query());
+      const { closed, team } = validate(ChatListQuery, c.req.query());
       const rows = await db
         .select(chatFields)
         .from(chats)
-        .where(closed ? isNotNull(chats.closedAt) : isNull(chats.closedAt))
+        .where(and(closed ? isNotNull(chats.closedAt) : isNull(chats.closedAt), team ? eq(chats.team, team) : undefined))
         .orderBy(desc(chats.createdAt), desc(chats.seq));
       return c.json((await toListItems(db, rows)) satisfies ChatListItem[]);
     })

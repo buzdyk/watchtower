@@ -740,6 +740,19 @@ describe("the team of a route", () => {
       [(api) => api.issues.synced({ team: "NS" }), "http://api/issues/sync?team=NS"],
       [(api) => api.issues.syncStatus({ team: "NS" }), "http://api/issues/sync?team=NS"],
       [(api) => api.issues.setBlockers([], { team: "NS" }), "http://api/issues/blockers?team=NS"],
+      // The team filter of the list calls (TeamFilter).
+      [(api) => api.sightings.list({ team: "NS" }), "http://api/sightings?team=NS"],
+      [(api) => api.questions.list({ team: "NS" }), "http://api/questions?team=NS"],
+      [(api) => api.extractions.list({ team: "NS" }), "http://api/extractions?team=NS"],
+      [(api) => api.asks.list({ team: "NS" }), "http://api/asks?team=NS"],
+      [(api) => api.inProgress.list({ team: "NS" }), "http://api/in-progress?team=NS"],
+      [(api) => api.inProgress.list(), "http://api/in-progress"],
+      [(api) => api.watches.list({ team: "NS" }), "http://api/watches?team=NS"],
+      [(api) => api.done.list({ team: "NS" }), "http://api/done?team=NS"],
+      [(api) => api.chats.list({ team: "NS" }), "http://api/chats?team=NS"],
+      [(api) => api.chats.list({ closed: true, team: "NS" }), "http://api/chats?closed=true&team=NS"],
+      [(api) => api.feed({ team: "NS" }), "http://api/feed?team=NS"],
+      [(api) => api.issues.list({ team: "NS" }), "http://api/issues?team=NS"],
     ];
     for (const [send, url] of calls) {
       const { fetch, api } = client(200, {});
