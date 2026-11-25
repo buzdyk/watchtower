@@ -476,12 +476,51 @@ describe("merge prompts", () => {
     expect(prompt.indexOf("git merge --abort")).toBeLessThan(prompt.indexOf("3. Resolve each conflict."));
   });
 
+  it("run no tests after a clean merge, and the tests of the conflicted packages plus the type check after conflicts (WT-1011)", () => {
+    const prompt = mergePrompt(42, "main");
+    const step = prompt.slice(prompt.indexOf("5. "), prompt.indexOf("6. "));
+    expect(step).toContain("5. Run only the tests of the merge. AGENTS.md of the repo names the commands.");
+    expect(step).toContain("After a clean merge with no conflicts, run no tests: the merge check of the runner and CI cover it.");
+    expect(step).toContain(
+      "After you resolve conflicts, run the tests of each package that has a conflicted file or a file of the fix, plus the type check of the repo.",
+    );
+    expect(step).toContain("When a conflict is in a shell script or the `Makefile`, also run the shell test of that script.");
+    expect(step).toContain("Start each test once in the foreground and wait for its exit.");
+    expect(step).not.toContain("Run the checks of the repo.");
+  });
+
+  it("name the tests that ran in the reply, or say that a clean merge ran none", () => {
+    const prompt = mergePrompt(42, "main");
+    expect(prompt.slice(prompt.indexOf("7. Reply with"))).toContain(
+      "the tests that ran and their results, or that a clean merge ran no tests",
+    );
+  });
+
   it("add the merge lines, not the handoff lines, to a merge run", () => {
     const append = systemAppend(true, true, { pr: 42, merge: true });
     expect(append).toContain("This is a merge run on PR #42.");
     expect(append).toContain("do not rebase");
     expect(append).not.toContain("handoff run");
     expect(append).not.toContain("update_pr");
+  });
+});
+
+// The full suite takes longer than the limit of the Bash tool: a merge run and a dev run leave it to CI (WT-1011).
+describe("the tests of a run", () => {
+  it("tells the dev run to run the tests of the touched packages and their direct consumers, plus the type check", () => {
+    expect(issuePrompt("dev", issue())).toMatch(
+      /^5\. Run the tests of each package that the change touches and of their direct consumers, plus the type check of the repo\. AGENTS\.md of the repo names the commands\. Fix what fails\.$/m,
+    );
+    expect(issuePrompt("dev", issue())).not.toMatch(/^5\. Run the tests\. Fix what fails\.$/m);
+  });
+
+  it("tells no merge run and no dev run to run make test or the full suite", () => {
+    for (const prompt of [mergePrompt(42, "main"), issuePrompt("dev", issue()), issuePrompt("dev", issue(), { install: false })]) {
+      const lines = prompt.split("\n").filter((line) => /make test|pnpm test|full suite/.test(line));
+      expect(lines).toEqual([
+        "   Do not run the full suite, for example `make test` or the root `pnpm test`: it is the CI job of the PR. Start each test once in the foreground and wait for its exit.",
+      ]);
+    }
   });
 });
 
