@@ -75,7 +75,7 @@ describe("Chat on an ask", () => {
     const v = view(client, "/inbox/asks");
     const card = await v.findByRole("article", { name: "Merge PR #12" });
     await user.click(within(card).getByRole("button", { name: "Chat" }));
-    await user.click(v.getByRole("link", { name: "Dashboard" }));
+    await user.click(within(v.getByRole("complementary")).getByRole("link", { name: "Watch Tower, Dashboard" }));
     expect(await v.findByRole("heading", { level: 1, name: "Dashboard" })).toBeInTheDocument();
     await act(async () => answer.resolve(started({ askId: "k1" })));
     expect(v.queryByRole("heading", { level: 1, name: "Chat" })).not.toBeInTheDocument();
@@ -141,7 +141,7 @@ describe("Chat on an extraction", () => {
     const v = view(client, "/inbox/extractions");
     const card = await v.findByRole("article", { name: "Retry the Linear sync" });
     await user.click(within(card).getByRole("button", { name: "Chat" }));
-    await user.click(v.getByRole("link", { name: "Dashboard" }));
+    await user.click(within(v.getByRole("complementary")).getByRole("link", { name: "Watch Tower, Dashboard" }));
     expect(await v.findByRole("heading", { level: 1, name: "Dashboard" })).toBeInTheDocument();
     await act(async () => answer.resolve(started({ extractionId: "e1" })));
     expect(v.queryByRole("heading", { level: 1, name: "Chat" })).not.toBeInTheDocument();

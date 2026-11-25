@@ -283,7 +283,7 @@ describe("start popup", () => {
     await user.click(v.getByRole("dialog").parentElement!);
     expect(v.queryByRole("dialog")).not.toBeInTheDocument();
     // The prompt stays when the user goes to another page.
-    await user.click(v.getByRole("link", { name: "Dashboard" }));
+    await user.click(within(v.getByRole("complementary")).getByRole("link", { name: "Watch Tower, Dashboard" }));
     await user.click(v.getByRole("link", { name: "Chats" }));
     await openForm(user, v);
     expect(promptBox(v)).toHaveValue("Look into the logs");
@@ -518,7 +518,7 @@ describe("start popup", () => {
     await user.type(promptBox(v), "Look into the logs");
     await user.click(start(v));
     await user.click(within(v.getByRole("dialog")).getByRole("button", { name: "Close" }));
-    await user.click(v.getByRole("link", { name: "Dashboard" }));
+    await user.click(within(v.getByRole("complementary")).getByRole("link", { name: "Watch Tower, Dashboard" }));
     expect(v.queryByRole("heading", { level: 1, name: "Chats" })).not.toBeInTheDocument();
     await act(async () => resolve(startedChat("Look into the logs")));
     expect(await v.findByRole("heading", { name: "Chat" })).toBeInTheDocument();

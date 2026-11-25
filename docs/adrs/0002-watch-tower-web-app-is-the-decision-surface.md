@@ -4,6 +4,8 @@
 
 > The web app shows one team at a time (WT-874). The team is the first path segment. Only the open question counts and the runner health dots of the switcher cross teams. The Dashboard and the Ops page show the runner row of the current team only. This replaces "one runner row for each team" in this ADR.
 
+> The app name "Watch Tower" in the side menu and in the mobile menu bar links to the Dashboard of the current team (WT-962). The nav has no Dashboard item. This replaces "the first item of the nav" in this ADR.
+
 Status: accepted
 Date: 2026-10-23
 

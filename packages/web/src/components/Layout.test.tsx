@@ -11,6 +11,9 @@ afterEach(() => {
 
 const menuButton = (v: View) => v.getByRole("button", { name: "Menu" });
 const popup = (v: View) => v.queryByRole("navigation", { name: "Menu" });
+// The app name link in the side menu head or in the mobile menu bar.
+const appName = (v: View, place: ".sidebar-head" | ".topbar") =>
+  v.getAllByRole("link", { name: "Watch Tower, Dashboard" }).find((l) => l.closest(place) !== null)!;
 
 // The rules of styles.css with no comments, and the body of the rule of one selector.
 function stylesheet() {
@@ -130,7 +133,6 @@ describe("layout", () => {
     expect(v.getAllByText("Watch Tower").length).toBeGreaterThan(0);
     await within(side).findByRole("link", { name: /^Routing/ });
     expect(within(side).getAllByRole("link").map((l) => l.textContent)).toEqual([
-      "Dashboard",
       "Routing 1 open",
       "Questions",
       "Extractions",
@@ -166,7 +168,6 @@ describe("layout", () => {
   });
 
   for (const [path, name] of [
-    ["/", "Dashboard"],
     ["/inbox/routing", "Routing"],
     ["/inbox/questions", "Questions"],
     ["/inbox/extractions", "Extractions"],
@@ -187,6 +188,52 @@ describe("layout", () => {
       expect(await v.findByRole("heading", { level: 1, name })).toBeInTheDocument();
     });
   }
+
+  describe("the app name", () => {
+    // The name in the side menu head and in the mobile menu bar: the same link in both places.
+    const names = (v: View) => ({ side: appName(v, ".sidebar-head"), bar: appName(v, ".topbar") });
+
+    for (const place of ["side", "bar"] as const) {
+      it(`is a link to the Dashboard of the team in the ${place === "side" ? "side menu" : "mobile menu bar"}, with the name as its text`, () => {
+        const link = names(view(fakeClient()))[place];
+        expect(link).toHaveAttribute("href", "/wt");
+        expect(link).toHaveTextContent(/^Watch Tower$/);
+        expect(link).toHaveClass("brand");
+      });
+
+      it(`is the current page on the Dashboard in the ${place === "side" ? "side menu" : "mobile menu bar"}, and no nav link is`, async ({ signal }) => {
+        const v = view(fakeClient(), "/wt");
+        expect(names(v)[place]).toHaveAttribute("aria-current", "page");
+        expect(within(v.getByRole("navigation", { name: "Main" })).queryAllByRole("link", { current: "page" })).toEqual([]);
+        await setupUser(signal).click(menuButton(v));
+        expect(within(popup(v)!).queryAllByRole("link", { current: "page" })).toEqual([]);
+        expect(await v.findByRole("heading", { level: 1, name: "Dashboard" })).toBeInTheDocument();
+      });
+
+      it(`is not the current page on another page in the ${place === "side" ? "side menu" : "mobile menu bar"}`, () => {
+        const v = view(fakeClient(), "/wt/ops");
+        expect(names(v)[place]).not.toHaveAttribute("aria-current");
+      });
+
+      it(`goes to the Dashboard of the team on a click in the ${place === "side" ? "side menu" : "mobile menu bar"}`, async ({ signal }) => {
+        const v = view(fakeClient(), "/wt/ops");
+        await setupUser(signal).click(names(v)[place]);
+        expect(await v.findByRole("heading", { level: 1, name: "Dashboard" })).toBeInTheDocument();
+        expect(names(v)[place]).toHaveAttribute("aria-current", "page");
+      });
+    }
+
+    it("keeps the text look of the name, with no underline, also on hover, and the focus ring of all controls", () => {
+      const { css } = stylesheet();
+      const rule = /(^|\})\s*\.brand,\s*\.brand:hover\s*\{([^}]*)\}/m.exec(css)?.[2];
+      expect(rule).toMatch(/(^|[^-])color:\s*inherit/);
+      expect(rule).toMatch(/text-decoration:\s*none/);
+      // No rule of the name takes the outline away.
+      const brand = [...css.matchAll(/([^{}]*\.brand[^{}]*)\{([^}]*)\}/g)].map((m) => m[2]);
+      expect(brand.join("")).not.toMatch(/outline/);
+      expect(/(^|\})\s*:focus-visible\s*\{([^}]*)\}/m.exec(css)?.[2]).toMatch(/outline:\s*2px solid/);
+    });
+  });
 
   it("links from the not-found page to the Dashboard", async () => {
     const v = view(fakeClient(), "/nope");
@@ -647,6 +694,39 @@ describe("mobile menu", () => {
     expect(v.getByRole("heading", { level: 1, name: "Done" })).toBeInTheDocument();
     await user.click(menuButton(v));
     expect(within(popup(v)!).getByRole("link", { name: "Done" })).toHaveAttribute("aria-current", "page");
+  });
+
+  it("closes and goes to the Dashboard on a click on the name in the menu bar", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(fakeClient(), "/wt/ops");
+    await user.click(menuButton(v));
+    const name = appName(v, ".topbar");
+    await user.click(name);
+    expect(popup(v)).not.toBeInTheDocument();
+    expect(menuButton(v)).toHaveAttribute("aria-expanded", "false");
+    expect(await v.findByRole("heading", { level: 1, name: "Dashboard" })).toBeInTheDocument();
+  });
+
+  it("closes and goes to the Dashboard on Enter on the name in the menu bar", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(fakeClient(), "/wt/ops");
+    await user.click(menuButton(v));
+    const name = appName(v, ".topbar");
+    act(() => name.focus());
+    await user.keyboard("{Enter}");
+    expect(popup(v)).not.toBeInTheDocument();
+    expect(menuButton(v)).toHaveAttribute("aria-expanded", "false");
+    expect(await v.findByRole("heading", { level: 1, name: "Dashboard" })).toBeInTheDocument();
+  });
+
+  it("closes on Enter on the name in the menu bar also on the Dashboard", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(fakeClient(), "/wt");
+    await user.click(menuButton(v));
+    const name = appName(v, ".topbar");
+    act(() => name.focus());
+    await user.keyboard("{Enter}");
+    expect(popup(v)).not.toBeInTheDocument();
   });
 
   it("closes on a click outside the popup", async ({ signal }) => {

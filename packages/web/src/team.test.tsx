@@ -296,7 +296,7 @@ describe("a failed load of GET /runners", () => {
     await waitFor(() => expect(failed).toBe(true));
     await act(async () => {});
     expectTeam("NS");
-    expect(side().getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/ns");
+    expect(side().getByRole("link", { name: "Watch Tower, Dashboard" })).toHaveAttribute("href", "/ns");
   });
 
   it("the nav of an old URL of an item has the last team while the item loads", async () => {
@@ -314,7 +314,7 @@ describe("a failed load of GET /runners", () => {
     await act(async () => {});
     expect(at.path).toBe("/watches/w1");
     expectTeam("NS");
-    expect(side().getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/ns");
+    expect(side().getByRole("link", { name: "Watch Tower, Dashboard" })).toHaveAttribute("href", "/ns");
   });
 });
 
@@ -334,7 +334,7 @@ describe("a link to an item", () => {
     await expectAt(at, "/ns/watches/w2");
     expect(await screen.findByRole("heading", { level: 1, name: /NS-3/ })).toBeInTheDocument();
     expectTeam("NS");
-    expect(side().getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/ns");
+    expect(side().getByRole("link", { name: "Watch Tower, Dashboard" })).toHaveAttribute("href", "/ns");
     expect(localStorage.getItem(LAST_TEAM_KEY)).toBe("NS");
   });
 });

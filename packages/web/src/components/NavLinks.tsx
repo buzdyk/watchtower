@@ -56,11 +56,6 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <ul className="nav-links">
       <li>
-        <NavLink to={to("/")} end onClick={onNavigate}>
-          Dashboard
-        </NavLink>
-      </li>
-      <li>
         <span className="nav-title" id={`${id}-inbox`}>
           Inbox
         </span>

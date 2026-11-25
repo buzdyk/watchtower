@@ -1,11 +1,23 @@
 import { type MouseEvent, useRef } from "react";
-import { Outlet } from "react-router";
+import { NavLink, Outlet } from "react-router";
 import { APP_NAME, useQuestionAlerts } from "../questionAlerts.tsx";
 import { StartDraftProvider } from "../startDraft.tsx";
+import { teamPath, useTeam } from "../team.tsx";
 import { LiveSign } from "./LiveSign.tsx";
 import { MobileMenu } from "./MobileMenu.tsx";
 import { NavLinks } from "./NavLinks.tsx";
 import { TeamSwitcher } from "./TeamSwitcher.tsx";
+
+// The app name links to the Dashboard of the team, so the nav has no Dashboard item (ADR 0002). On the Dashboard,
+// the name is the current page.
+function Brand() {
+  const team = useTeam();
+  return (
+    <NavLink to={teamPath(team, "/")} end className="brand" aria-label={`${APP_NAME}, Dashboard`}>
+      {APP_NAME}
+    </NavLink>
+  );
+}
 
 export function Layout() {
   useQuestionAlerts();
@@ -35,13 +47,13 @@ export function Layout() {
       </a>
       <div className="shell">
         <header className="topbar">
-          <span className="brand">{APP_NAME}</span>
+          <Brand />
           <LiveSign />
           <MobileMenu />
         </header>
         <aside className="sidebar">
           <div className="sidebar-head">
-            <span className="brand">{APP_NAME}</span>
+            <Brand />
             <LiveSign />
           </div>
           <TeamSwitcher />
