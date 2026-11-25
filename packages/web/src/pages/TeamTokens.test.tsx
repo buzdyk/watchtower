@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiRequestError, ApiTimeoutError, type TeamToken, type TeamTokenCreate } from "@watchtower/contract";
+import { ApiRequestError, ApiTimeoutError, type TeamToken, type TeamTokenCreate, UnreadableBodyError } from "@watchtower/contract";
 import { mockClipboard } from "../test/clipboard.ts";
 import { teamToken } from "../test/fixtures.ts";
 import { changes, fakeClient, setupUser, view, type View } from "../test/render.tsx";
@@ -289,6 +289,27 @@ describe("tokens page", () => {
     // The insert sends a change of team_tokens: the list loads the row, which the user can revoke.
     await act(async () => changes.change("team_tokens"));
     expect((await rowsOf(v)).length).toBe(1);
+  });
+
+  it.for<{ answer: string; err: Error; hint: boolean }>([
+    { answer: "a 500", err: new ApiRequestError(500, { error: "internal" }), hint: true },
+    { answer: "a 502", err: new ApiRequestError(502, null), hint: true },
+    { answer: "a 201 with a body that does not parse", err: new UnreadableBodyError(201, new SyntaxError("Unexpected end of JSON input")), hint: true },
+    { answer: "a 409", err: new ApiRequestError(409, { error: "conflict" }), hint: false },
+  ])("a make that fails with $answer says to revoke the new row: $hint", async ({ err, hint }, { signal }) => {
+    const user = setupUser(signal);
+    const createTeamToken = vi.fn(async () => {
+      throw err;
+    });
+    const v = view(fakeClient({ createTeamToken }), "/settings/tokens");
+    const form = await main(v).findByRole("form", { name: "New token" });
+    await user.type(within(form).getByRole("textbox", { name: "Team key" }), "NS");
+    await user.type(within(form).getByRole("textbox", { name: "Repo" }), "buzdyk/nest-scout");
+    await user.click(within(form).getByRole("button", { name: "Make token" }));
+    const alert = await within(form).findByRole("alert");
+    expect(alert).toHaveTextContent(/^Could not make the token: /);
+    if (hint) expect(alert).toHaveTextContent(unseenHint({ team: "NS", repo: "buzdyk/nest-scout" }));
+    else expect(alert).not.toHaveTextContent("revoke");
   });
 
   it("takes WT too", async ({ signal }) => {
