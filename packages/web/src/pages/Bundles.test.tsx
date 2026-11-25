@@ -158,41 +158,25 @@ describe("bundles page", () => {
     expect(within(form).getByRole("option", { name: "wt" })).toBeEnabled();
   });
 
-  it("lists the teams of GET /runners, then each other team that a bundle has", async () => {
-    const v = view(
-      wt({ runners: async () => [runnerState("CD"), runnerState("WT")], bundles: async () => [bundle({ teams: ["WT", "AB"] })] }),
-      "/wt/settings/bundles",
-    );
-    const teams = await main(v).findByRole("table", { name: "Teams" });
-    await waitFor(() =>
-      expect(within(teams).getAllByRole("form").map((f) => f.getAttribute("aria-label"))).toEqual([
-        "Bundle of team CD",
-        "Bundle of team WT",
-        "Bundle of team AB",
-      ]),
-    );
-    expect(main(v).queryByRole("form", { name: "Bundle of team NS" })).not.toBeInTheDocument();
-    expect(main(v).queryByText(/^Could not load the teams/)).not.toBeInTheDocument();
-  });
-
-  it("says why the list has only WT and the teams of the bundles when the runners do not load", async () => {
+  it("has only the row of the team of the context, and all the bundles as options", async () => {
     const v = view(
       wt({
-        runners: async () => {
-          throw new Error("down");
-        },
+        runners: async () => [runnerState("NS"), runnerState("WT")],
+        bundles: async () => [bundle({ name: "ns", teams: ["NS"] }), bundle({ teams: ["WT"] })],
       }),
-      "/wt/settings/bundles",
+      "/ns/settings/bundles",
     );
-    expect(await main(v).findByText(/^Could not load the teams/)).toHaveTextContent(
-      "Could not load the teams: the list has only WT and the teams of the bundles.",
-    );
-    const teams = main(v).getByRole("table", { name: "Teams" });
-    expect(within(teams).getAllByRole("form").map((f) => f.getAttribute("aria-label"))).toEqual(["Bundle of team WT"]);
+    const teams = await main(v).findByRole("table", { name: "Teams" });
+    expect(within(teams).getAllByRole("form").map((f) => f.getAttribute("aria-label"))).toEqual(["Bundle of team NS"]);
+    const select = within(teams).getByRole("combobox", { name: "NS" });
+    expect(select).toHaveValue("ns");
+    expect(within(select).getAllByRole("option").map((o) => o.textContent)).toEqual(["ns", "wt"]);
+    // The cards list each bundle: a bundle is shared.
+    expect(within(main(v).getByRole("list", { name: "Bundles" })).getAllByRole("article")).toHaveLength(2);
   });
 
   it("a team with no bundle shows No bundle in its picker", async () => {
-    const v = view(wt({ runners: async () => [runnerState("NS"), runnerState("WT")] }), "/wt/settings/bundles");
+    const v = view(wt({ runners: async () => [runnerState("NS"), runnerState("WT")] }), "/ns/settings/bundles");
     const form = await main(v).findByRole("form", { name: "Bundle of team NS" });
     expect(within(form).getByRole("combobox", { name: "NS" })).toHaveDisplayValue("No bundle");
   });

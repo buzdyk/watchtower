@@ -1,16 +1,18 @@
 import { createContext, useContext, type ReactNode } from "react";
 import type { Question } from "@watchtower/contract";
 import { useClient } from "./client.tsx";
+import { useTeam } from "./team.tsx";
 import { useLive, type Live } from "./useLive.ts";
 import { topicsOf } from "./topics.ts";
 
-// One shared load of the questions that wait (Question.waits): the open question of a stopped run or a done watch
+// One shared load of the questions of the team of the context that wait (Question.waits): the open question of a stopped run or a done watch
 // does not count.
 const OpenQuestionsContext = createContext<Live<Question[]> | null>(null);
 
 export function OpenQuestionsProvider({ children }: { children: ReactNode }) {
   const client = useClient();
-  const live = useLive(() => client.questions.list({ waits: true }), topicsOf("questions"));
+  const team = useTeam();
+  const live = useLive(() => client.questions.list({ waits: true, team }), topicsOf("questions"), team);
   return <OpenQuestionsContext value={live}>{children}</OpenQuestionsContext>;
 }
 

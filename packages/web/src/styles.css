@@ -687,12 +687,6 @@ a {
   list-style: none;
 }
 
-/* The team picker of the Ops page, between the runner rows and the tabs. */
-.ops-team {
-  max-width: 12rem;
-  margin: var(--space-4) 0;
-}
-
 /* Under the title of a page, the line comes before the list. */
 .page h1 + .checkout-state {
   margin: 0 0 var(--space-4);
@@ -2560,16 +2554,7 @@ a.secondary {
   text-align: left;
 }
 
-/* Settings: the team picker, and the values of a version. */
-.settings-team {
-  margin-bottom: var(--space-3);
-}
-
-.settings-team .card-meta {
-  flex-basis: 100%;
-  margin: 0;
-}
-
+/* Settings: the values of a version. */
 /* On a wide screen the list of the versions is a column next to the form. */
 .settings-layout {
   display: grid;

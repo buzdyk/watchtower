@@ -5071,7 +5071,7 @@ describe("the disk hold on the watch page", () => {
       "Disk space is low: /var/lib/docker and / have less than 5.0 GiB free. No run starts or resumes, so a sent message or an answer waits until there is space again. See Ops.",
     );
     expect(line.closest("[role=status]")).not.toBeNull();
-    expect(within(line).getByRole("link", { name: "Ops" })).toHaveAttribute("href", "/wt/ops?team=WT");
+    expect(within(line).getByRole("link", { name: "Ops" })).toHaveAttribute("href", "/wt/ops");
   });
 
   it("shows no line when the runner does not hold the runs", async () => {
@@ -5301,6 +5301,20 @@ describe("watch checks", () => {
     const v = view(client, "/wt/watches/w1");
     return { client, v };
   }
+
+  // The release checks and the check runs are of WT only (ADR 0033).
+  it("has no Checks tab and loads no checks on a watch of a team other than WT", async () => {
+    const client = fakeClient({
+      runners: async () => [runnerState("WT"), runnerState("NS")],
+      getWatch: async () => ({ ...withRuns(run({ ...started, issue: "NS-1" })), team: "NS", issue: "NS-1" }),
+      checks: async () => [check({ id: "c1" })],
+    });
+    const v = view(client, "/ns/watches/w1");
+    await v.findByRole("log", { name: "Messages" });
+    await act(async () => {});
+    expect(v.queryByRole("tab", { name: /^Checks/ })).not.toBeInTheDocument();
+    expect(client.watches.checks).not.toHaveBeenCalled();
+  });
 
   it("has no Checks tab when the watch has no release checks", async () => {
     const { client, v } = checks(async () => []);

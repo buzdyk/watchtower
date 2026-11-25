@@ -8,12 +8,12 @@ import { ExtractionCount } from "../components/ExtractionCount.tsx";
 import { PageState } from "../components/PageBody.tsx";
 import { StartWatchDialog } from "../components/StartWatchDialog.tsx";
 import { Time } from "../components/Time.tsx";
-import { useTeams } from "../runners.tsx";
 import { topicsOf } from "../topics.ts";
 import { useLive } from "../useLive.ts";
 import { chatPath } from "../owner.ts";
+import { useTeam } from "../team.tsx";
 
-// The chats (ADR 0038), newest first: the open ones, or the closed ones. The filters are outside the keyed list, so a
+// The chats (ADR 0038) of the team of the context, newest first: the open ones, or the closed ones. The filters are outside the keyed list, so a
 // filter button keeps the focus when the list changes. On Open, the New chat card is the first card, in every state of
 // the list, and the page has no line for an empty list.
 export function ChatsPage() {
@@ -44,8 +44,8 @@ export function ChatsPage() {
 // or on no element (a disabled button loses the focus), so a slow action does not take the focus from the user.
 function ChatList({ closed }: { closed: boolean }) {
   const client = useClient();
-  const state = useLive(() => client.chats.list({ closed }), topicsOf("chats"));
-  const teams = useTeams();
+  const team = useTeam();
+  const state = useLive(() => client.chats.list({ closed, team }), topicsOf("chats"));
   const mounted = useRef(false);
   useEffect(() => {
     mounted.current = true;
@@ -67,7 +67,7 @@ function ChatList({ closed }: { closed: boolean }) {
         <ul className="stack" aria-label={closed ? "Closed chats" : "Open chats"}>
           {rows.map((chat) => (
             <li key={chat.id}>
-              <ChatRow chat={chat} showTeam={teams.length > 1} onDone={(button) => onDone(chat.id, button)} />
+              <ChatRow chat={chat} onDone={(button) => onDone(chat.id, button)} />
             </li>
           ))}
         </ul>
@@ -78,7 +78,7 @@ function ChatList({ closed }: { closed: boolean }) {
 
 // One chat: its title, the status of its latest run, its filed and total extractions and its start. An open
 // chat has a Close button, and a closed chat has an Open button.
-function ChatRow({ chat, showTeam, onDone }: { chat: ChatListItem; showTeam: boolean; onDone: (button: HTMLButtonElement | null) => void }) {
+function ChatRow({ chat, onDone }: { chat: ChatListItem; onDone: (button: HTMLButtonElement | null) => void }) {
   return (
     <article className="row" aria-label={chat.title}>
       <div className="row-head">
@@ -90,7 +90,6 @@ function ChatRow({ chat, showTeam, onDone }: { chat: ChatListItem; showTeam: boo
       <p className="card-meta">
         {chat.latestRun && <RunBadge run={chat.latestRun} />}
         <ExtractionCount extractions={chat.extractions} />
-        {showTeam && <span>{chat.team}</span>}
         <span>
           Started <Time at={chat.createdAt} />
         </span>

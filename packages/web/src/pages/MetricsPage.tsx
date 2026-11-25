@@ -25,11 +25,11 @@ import {
   type Spread,
   waitsByReason,
 } from "../metrics.ts";
-import { MAIN_TEAM, pickerTeams, useRunners, useTeams } from "../runners.tsx";
 import { formatMs } from "../time.ts";
 import { shortTokens } from "../usage.ts";
 import { useLive } from "../useLive.ts";
 import { teamOf, watchPath } from "../owner.ts";
+import { useTeam } from "../team.tsx";
 
 const TABS = [
   { key: "time", label: "Time" },
@@ -154,19 +154,12 @@ const groupTitle = (group: Group, by: GroupBy) =>
         ? group.key
         : `${group.key} · ${modelKeys(group.runs)}`;
 
-// The time to merge, the cost and the rework of the merged PRs, grouped by bundle version, or by bundle version and
+// The time to merge, the cost and the rework of the merged PRs of the team of the context, grouped by bundle version, or by bundle version and
 // settings version. The api gives the PRs and their runs. The page makes the groups, the days and the p50 and the p90.
 export function MetricsPage() {
   const id = useId();
   const [params, setParams] = useSearchParams();
-  const { live } = useRunners();
-  const teams = useTeams();
-  // A team in the URL can be in the list that is not loaded yet. The page waits for the list, so that it does not
-  // load the metrics of WT first. After a failed first load, the page does not know the team, so it shows no
-  // metrics. Only a list that loaded and does not have the team opens WT.
-  const named = params.get("team") || MAIN_TEAM;
-  const team = teams.includes(named) ? named : MAIN_TEAM;
-  const unknown = named !== MAIN_TEAM && !live.data;
+  const team = useTeam();
   const { from, to } = rangeOf(params);
   const tab: Tab = TABS.find((t) => t.key === params.get("tab"))?.key ?? "time";
   const by: GroupBy = params.get("group") === "model" ? "model" : "bundle";
@@ -195,18 +188,6 @@ export function MetricsPage() {
         Metrics
       </h1>
       <div className="metrics-filters">
-        {teams.length > 1 && (
-          <div className="field">
-            <label htmlFor={`${id}-team`}>Team</label>
-            <select id={`${id}-team`} value={team} onChange={(e) => set("team", e.target.value === MAIN_TEAM ? null : e.target.value)}>
-              {pickerTeams(teams).map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
         <div className="field">
           <label htmlFor={`${id}-from`}>{tab === "jev" ? "From (UTC)" : "Merged from (UTC)"}</label>
           <input id={`${id}-from`} type="date" value={from} max={to} onChange={(e) => e.target.value && set("from", e.target.value)} />
@@ -247,15 +228,7 @@ export function MetricsPage() {
         ))}
       </div>
       <div id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-${tab}-tab`}>
-        {unknown && live.error ? (
-          <p className="state state-error" role="alert">
-            Could not load the teams. The metrics of {named} do not show.
-          </p>
-        ) : unknown ? (
-          <p className="state" role="status">
-            Loading…
-          </p>
-        ) : from > to ? (
+        {from > to ? (
           // The api refuses this range. The page tells the reason and does not ask the api.
           <p className="state state-error" role="alert">
             The from day is after the to day.

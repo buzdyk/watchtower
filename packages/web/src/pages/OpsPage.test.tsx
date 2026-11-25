@@ -1679,8 +1679,9 @@ describe("ops page", () => {
     it("shows the slots, the failures, the restarts and the gaps of the team of the page", async () => {
       const teamHealth = vi.fn(async () => health());
       const client = fakeClient({ ops: async () => ops(), teamHealth, runners: async () => [runnerState("WT"), runnerState("NS")] });
-      const v = view(client, `${HEALTH}&team=NS`);
-      const rows = within(await within(page(v)).findByRole("table", { name: "Runs by kind" })).getAllByRole("row");
+      const v = view(client, `/ns${HEALTH}`);
+      // The page of NS waits for the load of the teams.
+      const rows = within(await within(await v.findByRole("region", { name: "Ops" })).findByRole("table", { name: "Runs by kind" })).getAllByRole("row");
       expect(teamHealth).toHaveBeenCalledWith("NS");
       expect(tab(v, "Health")).toHaveAttribute("aria-selected", "true");
       expect(rows.map((r) => [...r.children].map((c) => c.textContent))).toEqual([

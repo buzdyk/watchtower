@@ -2,7 +2,7 @@ import type { Run, RunnerReport } from "@watchtower/contract";
 import { useId } from "react";
 import { Link } from "react-router";
 import { useClient } from "../client.tsx";
-import { MAIN_TEAM, useRunners, useTeams, useTeamsFailed } from "../runners.tsx";
+import { useRunners, useTeams, useTeamsFailed } from "../runners.tsx";
 import { leaseOver, olderContract } from "../runnerWarnings.ts";
 import { topicsOf } from "../topics.ts";
 import { useLive, useNow } from "../useLive.ts";
@@ -15,7 +15,7 @@ import { ownerPath, teamOf } from "../owner.ts";
 import { teamPath } from "../team.tsx";
 
 // The Commands tab of the Ops page of the team, which has Restart the runner.
-export const restartLink = (team: string) => teamPath(team, `/ops?${team === MAIN_TEAM ? "" : `team=${encodeURIComponent(team)}&`}tab=commands`);
+export const restartLink = (team: string) => teamPath(team, "/ops?tab=commands");
 
 // The repo of the runner of a team, as an item of a card-meta line. A team with no runner report has no runner.
 // Nothing before the runners load, or after a failed first load: the repo is not known then.

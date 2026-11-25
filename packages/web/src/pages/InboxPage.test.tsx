@@ -1,5 +1,5 @@
 import { CLOCK_MS } from "../useLive.ts";
-import { act, waitFor, within } from "@testing-library/react";
+import { act, cleanup, waitFor, within } from "@testing-library/react";
 import { headingFaults, mockOverflow, watchAdditions, watchChanges } from "../test/a11y.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
@@ -49,7 +49,7 @@ describe("events", () => {
     expect(within(cards[0]!).getByText("needs answer")).toBeInTheDocument();
     expect(within(cards[0]!).getByRole("link", { name: "Answer in the watch" })).toHaveAttribute("href", "/wt/watches/w1");
     expect(within(cards[1]!).queryByText("needs answer")).not.toBeInTheDocument();
-    expect(client.feed).toHaveBeenCalledWith({ before: undefined, actor: undefined });
+    expect(client.feed).toHaveBeenCalledWith({ before: undefined, actor: undefined, team: "WT" });
     expect(client.runs.list).not.toHaveBeenCalled();
     expect(client.watches.list).not.toHaveBeenCalled();
   });
@@ -82,12 +82,12 @@ describe("events", () => {
     await user.click(v.getByRole("button", { name: "Older" }));
     expect(await v.findByRole("article", { name: "Store the runs: Second." })).toBeInTheDocument();
     expect(v.queryByRole("article", { name: "Store the runs: First." })).not.toBeInTheDocument();
-    expect(feed).toHaveBeenLastCalledWith({ before: "c2", actor: undefined });
+    expect(feed).toHaveBeenLastCalledWith({ before: "c2", actor: undefined, team: "WT" });
     expect(v.getByRole("heading", { level: 1, name: "Events" })).toHaveFocus();
 
     await user.click(v.getByRole("button", { name: "Older" }));
     expect(await v.findByRole("article", { name: "Store the runs: Third." })).toBeInTheDocument();
-    expect(feed).toHaveBeenLastCalledWith({ before: "c3", actor: undefined });
+    expect(feed).toHaveBeenLastCalledWith({ before: "c3", actor: undefined, team: "WT" });
     expect(v.queryByRole("button", { name: "Older" })).not.toBeInTheDocument();
 
     await user.click(v.getByRole("button", { name: "Newer" }));
@@ -101,7 +101,7 @@ describe("events", () => {
     const feed = pagedFeed({ c3: { events: [feedEvent({ id: "c", text: "Third." })], next: null } });
     const v = view(fakeClient({ feed }), "/events?actor=user&before=c2&before=c3");
     expect(await v.findByRole("article", { name: "Store the runs: Third." })).toBeInTheDocument();
-    expect(feed).toHaveBeenCalledWith({ before: "c3", actor: "user" });
+    expect(feed).toHaveBeenCalledWith({ before: "c3", actor: "user", team: "WT" });
     expect(v.getByRole("button", { name: "User" })).toHaveAttribute("aria-pressed", "true");
     expect(v.getByRole("button", { name: "Newer" })).toBeInTheDocument();
   });
@@ -149,13 +149,13 @@ describe("events", () => {
 
     await user.click(v.getByRole("button", { name: label }));
     expect(await v.findByRole("article", { name: "Store the runs: First." })).toBeInTheDocument();
-    expect(feed).toHaveBeenLastCalledWith({ before: undefined, actor });
+    expect(feed).toHaveBeenLastCalledWith({ before: undefined, actor, team: "WT" });
     expect(v.getByRole("button", { name: label })).toHaveAttribute("aria-pressed", "true");
     expect(v.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "false");
     expect(v.queryByRole("button", { name: "Newer" })).not.toBeInTheDocument();
 
     await user.click(v.getByRole("button", { name: "All" }));
-    await waitFor(() => expect(feed).toHaveBeenLastCalledWith({ before: undefined, actor: undefined }));
+    await waitFor(() => expect(feed).toHaveBeenLastCalledWith({ before: undefined, actor: undefined, team: "WT" }));
     expect(v.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
   });
 
@@ -313,7 +313,7 @@ describe("questions", () => {
     expect(cards.map((c) => within(c).getByRole("heading").textContent)).toEqual(["Which port?", "Which store holds agent messages?"]);
     // The questions come only from the shared load of the questions that wait, the same as the count in the nav.
     expect(client.questions.list).toHaveBeenCalledTimes(1);
-    expect(client.questions.list).toHaveBeenCalledWith({ waits: true });
+    expect(client.questions.list).toHaveBeenCalledWith({ waits: true, team: "WT" });
   });
 
   it("links the watch of a question of another team to the page under the team of its issue", async () => {
@@ -567,8 +567,9 @@ describe("routing", () => {
     expect(v.getByText(/Last issue sync of WT:/)).toHaveTextContent("Last issue sync of WT: just now.");
   });
 
-  // The page lists the sightings of each team, and the runner of each team syncs its issues: each team has its line.
-  it("shows the last issue sync of each team of GET /runners", async () => {
+  // The page lists the sightings of the team of the context, and the runner of each team syncs its issues: the line is
+  // of that team only.
+  it("shows the last issue sync of the team of the context only", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.setSystemTime(new Date("2026-10-20T12:00:00.000Z"));
     const fresh = new Date(Date.now() - 60_000).toISOString();
@@ -577,25 +578,26 @@ describe("routing", () => {
       runners: async () => [runnerState("WT"), runnerState("NS")],
       syncStatus: async ({ team }) => ({ lastSyncAt: team === "NS" ? old : fresh }),
     });
-    const v = view(client, "/inbox/routing");
+    const v = view(client, "/ns/inbox/routing");
     expect(await v.findByText(/Last issue sync of NS:/)).toHaveTextContent("Last issue sync of NS: 3 days ago.");
-    expect(v.getByText(/Last issue sync of WT:/)).toHaveTextContent("Last issue sync of WT: 1 minute ago.");
+    expect(v.queryByText(/issue sync of WT/)).not.toBeInTheDocument();
     expect(client.issues.syncStatus).toHaveBeenCalledWith({ team: "NS" });
+    expect(client.issues.syncStatus).not.toHaveBeenCalledWith({ team: "WT" });
   });
 
   it("shows a team with no sync, and a team whose sync status does not load", async () => {
-    const at = new Date(Date.now() - 5 * 60_000).toISOString();
     const client = fakeClient({
-      runners: async () => [runnerState("WT"), runnerState("NS"), runnerState("OPS")],
+      runners: async () => [runnerState("WT"), runnerState("NS"), runnerState("QA")],
       syncStatus: async ({ team }) => {
-        if (team === "OPS") throw new Error("HTTP 500");
-        return { lastSyncAt: team === "NS" ? null : at };
+        if (team === "QA") throw new Error("HTTP 500");
+        return { lastSyncAt: null };
       },
     });
-    const v = view(client, "/inbox/routing");
-    expect(await v.findByText("No successful issue sync of NS recorded yet.")).toBeInTheDocument();
-    expect(await v.findByRole("alert")).toHaveTextContent("Could not load the time of the last issue sync of OPS.");
-    expect(v.getByText(/Last issue sync of WT:/)).toHaveTextContent("Last issue sync of WT: 5 minutes ago.");
+    const ns = view(client, "/ns/inbox/routing");
+    expect(await ns.findByText("No successful issue sync of NS recorded yet.")).toBeInTheDocument();
+    cleanup();
+    const qa = view(client, "/qa/inbox/routing");
+    expect(await qa.findByRole("alert")).toHaveTextContent("Could not load the time of the last issue sync of QA.");
   });
 
   it("says that no successful issue sync is recorded yet", async () => {
@@ -631,7 +633,7 @@ describe("routing", () => {
     expect(within(card).getByRole("textbox", { name: "Message" })).toHaveValue("");
     expect(within(card).getAllByRole("button").map((b) => b.textContent)).toEqual(["Dismiss", "Scope", "Dev"]);
     expect(within(card).queryByText(/hint|dev \d|scoping \d/i)).not.toBeInTheDocument();
-    expect(client.sightings.list).toHaveBeenCalledWith({ status: "open" });
+    expect(client.sightings.list).toHaveBeenCalledWith({ status: "open", team: "WT" });
     expect(client.issues.get).not.toHaveBeenCalled();
   });
 
@@ -1379,125 +1381,36 @@ describe("the disk hold on the questions page", () => {
     );
     expect([...line.querySelectorAll("code")].map((c) => c.textContent)).toEqual(["/var/lib/docker", "/"]);
     expect(line.closest("[role=status]")).not.toBeNull();
-    expect(within(line).getByRole("link", { name: "Ops" })).toHaveAttribute("href", "/wt/ops?team=WT");
+    expect(within(line).getByRole("link", { name: "Ops" })).toHaveAttribute("href", "/wt/ops");
   });
 
-  it("shows the hold of the team of each open question, with the team in the line", async () => {
+  it("shows the hold of the team of the context, with the team in the line", async () => {
     const disk = vi.fn(async ({ team }: { team?: string } = {}) => held({ held: team === "NS" }));
-    const v = await page({ open: async () => [question({ issue: "NS-4", watchId: "w2", runId: "r2" })], disk });
+    const client = fakeClient({
+      runners: async () => [runnerState("WT"), runnerState("NS")],
+      open: async () => [question({ issue: "NS-4", team: "NS", watchId: "w2", runId: "r2" })],
+      disk,
+    });
+    const v = view(client, "/ns/inbox/questions");
     const line = (await v.findByText(/^Disk space of/)).closest("p")!;
     expect(line).toHaveTextContent(/^Disk space of NS is low: /);
     expect(disk).toHaveBeenCalledWith({ team: "NS" });
     expect(disk).not.toHaveBeenCalledWith({ team: "WT" });
   });
 
-  it("shows one line for each team that has an open question and a held disk, WT first", async () => {
-    const v = await page({
-      // The NS question is newer, so it is first on the page. The lines keep the order of the teams.
-      open: async () => [
-        question(),
-        question({ id: "q2", issue: "NS-4", watchId: "w2", runId: "r2", question: "Which port?", createdAt: "2026-10-20T11:00:00.000Z" }),
-      ],
-      disk: async () => held(),
-    });
-    await waitFor(() => expect(v.getAllByText(/^Disk space of/)).toHaveLength(2));
-    expect(v.getAllByText(/^Disk space of/).map((l) => l.closest("p")!.textContent!.slice(0, 16))).toEqual([
-      "Disk space of WT",
-      "Disk space of NS",
-    ]);
-  });
-
-  it("takes the team of an ops question from its watch", async () => {
+  // An ops watch can be of each team (ADR 0033): its question is of the team of its watch, so the page of that team has it.
+  it("shows the hold of the team of the context for an ops question with no issue", async () => {
     const disk = vi.fn(async ({ team }: { team?: string } = {}) => held({ held: team === "NS" }));
-    const watches = vi.fn(async () => [watch({ id: "w2", issue: null, team: "NS" })]);
-    const v = await page({ runs: async () => [run(), opsRun("r2", "w2")], open: async () => [question({ issue: null, watchId: "w2", runId: "r2" })], watches, disk });
+    const client = fakeClient({
+      runners: async () => [runnerState("WT"), runnerState("NS")],
+      runs: async () => [opsRun("r2", "w2")],
+      open: async () => [question({ issue: null, team: "NS", watchId: "w2", runId: "r2" })],
+      disk,
+    });
+    const v = view(client, "/ns/inbox/questions");
     expect(await v.findByText(/^Disk space of NS is low/)).toBeInTheDocument();
-    expect(watches).toHaveBeenCalled();
     expect(disk).not.toHaveBeenCalledWith({ team: "WT" });
-  });
-
-  // An ops watch can be of each team (ADR 0033): WT is not a team for the question.
-  it("shows no line for an ops question when the watches do not load", async () => {
-    const disk = vi.fn(async () => held());
-    const watches = vi.fn(async (): Promise<never> => {
-      throw new Error("down");
-    });
-    const v = await page({ runs: async () => [run(), opsRun("r2", "w2")], open: async () => [question({ issue: null, watchId: "w2", runId: "r2" })], watches, disk });
-    await waitFor(() => expect(watches).toHaveBeenCalled());
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 100)));
-    expect(disk).not.toHaveBeenCalledWith({ team: "WT" });
-    expect(hold(v)).toBeNull();
-  });
-
-  it("shows no line for an ops question whose watch is not in the loaded watches", async () => {
-    const disk = vi.fn(async () => held());
-    const watches = vi.fn(async () => [watch({ id: "w3", issue: null, team: "NS" })]);
-    const v = await page({ runs: async () => [run(), opsRun("r2", "w2")], open: async () => [question({ issue: null, watchId: "w2", runId: "r2" })], watches, disk });
-    await waitFor(() => expect(watches).toHaveBeenCalled());
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 100)));
-    expect(disk).not.toHaveBeenCalled();
-    expect(hold(v)).toBeNull();
-  });
-
-  it("keeps the line of a team when an ops question opens and the next disk load fails", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    let fail = false;
-    const disk = vi.fn(async () => {
-      if (fail) throw new Error("down");
-      return held();
-    });
-    let open = [question()];
-    const v = await page({ runs: async () => [run(), opsRun("r2", "w2")], open: async () => open, watches: async () => [watch({ id: "w2", issue: null })], disk });
-    const line = (await v.findByText(/^Disk space of WT is low/)).closest("p")!;
-    const loads = disk.mock.calls.length;
-    fail = true;
-    open = [question(), question({ id: "q2", issue: null, watchId: "w2", runId: "r2", question: "Which port?" })];
-    await act(async () => changes.change("questions"));
-    await v.findByRole("article", { name: "Which port?" });
-    await act(async () => {});
-    expect(disk.mock.calls.length).toBe(loads);
-    expect(v.getByText(/^Disk space of WT is low/).closest("p")).toBe(line);
-  });
-
-  it("waits for a new load of the watches for an ops question that opens after the last one left", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    const disk = vi.fn(async ({ team }: { team?: string } = {}) => held({ held: team === "WT" }));
-    let list = [watch({ id: "w2", issue: null, team: "NS" })];
-    let release: () => void = () => {};
-    let gate = Promise.resolve();
-    const watches = vi.fn(async () => {
-      await gate;
-      return list;
-    });
-    const opsQuestion = (id: string, watchId: string, text: string) => question({ id, issue: null, watchId, runId: `r-${id}`, question: text });
-    let open = [opsQuestion("q2", "w2", "Which port?")];
-    const runs = [run(), opsRun("r-q2", "w2"), opsRun("r-q3", "w3")];
-    const v = view(fakeClient({ runs: async () => runs, open: async () => open, watches, disk }), "/inbox/questions");
-    await v.findByRole("article", { name: "Which port?" });
-    await waitFor(() => expect(watches).toHaveBeenCalled());
-    await act(async () => {});
-    open = [];
-    await act(async () => changes.change("questions"));
-    expect(await v.findByText("No questions that wait.")).toBeInTheDocument();
-    // The next load of the watches waits, and the new ops question is on a watch of NS that the old list does not have.
-    gate = new Promise((r) => (release = r));
-    list = [...list, watch({ id: "w3", issue: null, team: "NS" })];
-    open = [opsQuestion("q3", "w3", "Which host?")];
-    await act(async () => changes.change("questions"));
-    await v.findByRole("article", { name: "Which host?" });
-    await act(async () => {});
-    expect(v.queryByText(/^Disk space of WT/)).toBeNull();
-    await act(async () => release());
-    await act(async () => {});
-    expect(v.queryByText(/^Disk space of WT/)).toBeNull();
-  });
-
-  it("loads no watches when each open question has an issue", async () => {
-    const watches = vi.fn(async () => []);
-    const disk = vi.fn(async () => held());
-    await page({ watches, disk });
-    await waitFor(() => expect(disk).toHaveBeenCalled());
-    expect(watches).not.toHaveBeenCalled();
+    expect(client.watches.list).not.toHaveBeenCalled();
   });
 
   it("shows no line when the runner does not hold the runs", async () => {

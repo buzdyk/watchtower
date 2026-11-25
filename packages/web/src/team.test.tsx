@@ -6,7 +6,7 @@ import { App } from "./App.tsx";
 import { ChangesProvider } from "./changes.tsx";
 import { ClientProvider } from "./client.tsx";
 import { LAST_TEAM_KEY, switchPath, teamPath } from "./team.tsx";
-import { chatWithRuns, inProgressWatch, run, runnerState, settingsVersion, watch } from "./test/fixtures.ts";
+import { chatWithRuns, run, runnerState, settingsVersion, watch } from "./test/fixtures.ts";
 import { changes, fakeClient, setupUser } from "./test/render.tsx";
 
 type Overrides = Parameters<typeof fakeClient>[0];
@@ -217,7 +217,7 @@ describe("a team that is not in the teams of GET /runners", () => {
     const { at } = renderAt("/xy/settings");
     const main = within(screen.getByRole("main"));
     expect(await main.findByRole("form", { name: "Settings of team XY" })).toBeInTheDocument();
-    expect(main.getByRole("combobox", { name: "Team" })).toHaveValue("XY");
+    expect(main.queryByRole("combobox", { name: "Team" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Page not found" })).not.toBeInTheDocument();
     expect(at.path).toBe("/xy/settings");
     expect(localStorage.getItem(LAST_TEAM_KEY)).toBe("NS");
@@ -314,16 +314,23 @@ describe("a failed load of GET /runners", () => {
 });
 
 describe("a link to an item", () => {
+  // The runner rows of the Ops page list the running runs of each team, also on a page of WT.
   it("goes to the page under the team of the item, so a link to an NS watch from a WT page switches to NS", async ({ signal }) => {
     const user = setupUser(signal);
     const { at } = renderAt(
-      "/wt/watches/scoping",
+      "/wt/ops",
       twoTeams({
-        inProgress: async () => [inProgressWatch({ id: "w2", team: "NS", issue: "NS-3", issueTitle: "Sync the NS issues" })],
+        // An online runner of NS: its row lists its running runs.
+        runners: async () => [
+          runnerState("NS", { lease: { runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: new Date(Date.now() + 30_000).toISOString() } }),
+          runnerState("WT"),
+        ],
+        runs: async (params) => (params?.team === "NS" ? [run({ id: "r2", watchId: "w2", issue: "NS-3", status: "running" })] : []),
         getWatch: async () => watchOf("NS", "w2"),
       }),
     );
-    const link = await within(screen.getByRole("main")).findByRole("link", { name: /Sync the NS issues/ });
+    const list = await within(screen.getByRole("main")).findByRole("list", { name: "Running runs of NS" });
+    const link = within(list).getByRole("link", { name: "NS-3" });
     expect(link).toHaveAttribute("href", "/ns/watches/w2");
     await user.click(link);
     await expectAt(at, "/ns/watches/w2");

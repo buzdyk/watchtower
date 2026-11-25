@@ -41,14 +41,14 @@ function titleOf(count: number | undefined, failed: boolean): string {
   return count ? `(${count}) ${APP_NAME}` : APP_NAME;
 }
 
-// Tells the user that a run waits: the count of the questions that wait in the document title, and a browser
-// notification for each new question that waits. The questions of the first load do not notify: the user
+// Tells the user that a run waits: the count of the questions of the team of the context that wait in the document
+// title, and a browser notification for each new question of that team that waits. The questions of the first load do not notify: the user
 // sees them on the page. A question that the agent auto-resolved never waits, so it does not notify.
 export function useQuestionAlerts() {
   const { data, error } = useOpenQuestions();
   const navigate = useNavigate();
   const team = useTeam();
-  const seen = useRef<Set<string> | null>(null);
+  const seen = useRef<{ team: string; ids: Set<string> } | null>(null);
 
   const title = titleOf(data?.length, error !== undefined);
   useEffect(() => {
@@ -60,10 +60,12 @@ export function useQuestionAlerts() {
   // notify for old questions.
   useEffect(() => {
     if (!data) return;
-    const first = seen.current === null;
-    seen.current ??= new Set();
-    const fresh = data.filter((q) => !seen.current!.has(q.id));
-    for (const q of fresh) seen.current.add(q.id);
+    // The first load of a team, also after a switch of the team, does not notify.
+    const first = seen.current?.team !== team;
+    if (first) seen.current = { team, ids: new Set() };
+    const ids = seen.current!.ids;
+    const fresh = data.filter((q) => !ids.has(q.id));
+    for (const q of fresh) ids.add(q.id);
     const api = notifications();
     if (first || !api || api.permission !== "granted") return;
     for (const q of fresh) {

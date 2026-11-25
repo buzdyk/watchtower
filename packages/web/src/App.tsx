@@ -1,10 +1,5 @@
 import { createRoutesFromChildren, Route, Routes } from "react-router";
 import { IssueTitlesProvider } from "./issueTitles.tsx";
-import { OpenAsksProvider } from "./openAsks.tsx";
-import { OpenChatsProvider } from "./openChats.tsx";
-import { OpenQuestionsProvider } from "./openQuestions.tsx";
-import { OpenSightingsProvider } from "./openSightings.tsx";
-import { OpenWatchesProvider } from "./openWatches.tsx";
 import { RunnersProvider } from "./runners.tsx";
 import { AsksPage } from "./pages/Asks.tsx";
 import { BundleDiffRoute } from "./pages/BundleDiff.tsx";
@@ -26,28 +21,15 @@ import { TeamTokensPage } from "./pages/TeamTokens.tsx";
 import { RunRedirect, WatchPage } from "./pages/WatchPage.tsx";
 import { DonePage, StagePage } from "./pages/WatchesPage.tsx";
 import { OldBundles, OldSettings, TeamNavigate, TeamRoute, TeamShell, ToIssueTeam, ToItemTeam, ToLastTeam } from "./teamRoutes.tsx";
-import { UnfiledExtractionsProvider } from "./unfiledExtractions.tsx";
 
 export function App() {
   return (
     <RunnersProvider>
-      <OpenQuestionsProvider>
-        <OpenSightingsProvider>
-          <UnfiledExtractionsProvider>
-            <OpenAsksProvider>
-              <OpenWatchesProvider>
-                <OpenChatsProvider>
-                  <IssueTitlesProvider>
-                    <Routes>
-                      <Route element={<TeamShell routes={SHELL_ROUTES} />}>{PAGES}</Route>
-                    </Routes>
-                  </IssueTitlesProvider>
-                </OpenChatsProvider>
-              </OpenWatchesProvider>
-            </OpenAsksProvider>
-          </UnfiledExtractionsProvider>
-        </OpenSightingsProvider>
-      </OpenQuestionsProvider>
+      <IssueTitlesProvider>
+        <Routes>
+          <Route element={<TeamShell routes={SHELL_ROUTES} />}>{PAGES}</Route>
+        </Routes>
+      </IssueTitlesProvider>
     </RunnersProvider>
   );
 }

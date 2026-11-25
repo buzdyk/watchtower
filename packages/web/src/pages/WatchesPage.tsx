@@ -20,7 +20,7 @@ import { PrLink } from "../components/PrLink.tsx";
 import { PrMergedBadge } from "../components/PrMergedBadge.tsx";
 import { RunStatusIcon } from "../components/RunStatusIcon.tsx";
 import { TeamCheckouts } from "../components/RunnerRow.tsx";
-import { MAIN_TEAM, useTeams, useTeamsFailed } from "../runners.tsx";
+import { useTeams, useTeamsFailed } from "../runners.tsx";
 import { formatDate, formatDuration } from "../time.ts";
 import { Time } from "../components/Time.tsx";
 import { type Live, useLive, useNow } from "../useLive.ts";
@@ -30,7 +30,7 @@ import { doneStillUp, OPS_ACTIONS, stacksAreOld } from "./OpsPage.tsx";
 import { HeldBy, RunHeartbeat, WaitsForCheck, WaitsForPrs } from "./RunCard.tsx";
 import { STAGES, type Stage, stageOf } from "../stages.ts";
 import { watchPath } from "../owner.ts";
-import { teamPath } from "../team.tsx";
+import { teamPath, useTeam } from "../team.tsx";
 
 // The watches of one section that are not done, newest first. The API picks the rows and their order.
 // Scoping runs read the primary checkout of the runner of their team, so their pages show the state of each.
@@ -224,20 +224,21 @@ function BulkMessage({ result }: { result: BulkResult }) {
   );
 }
 
-// The done watches, and the closed issues that have no watch, newest first. The API picks the rows and
+// The done watches, and the closed issues that have no watch, of the team of the context, newest first. The API picks the rows and
 // their order, and sends the limit newest. Show more adds DONE_LIMIT to the limit, and the load keeps it.
 export function DonePage() {
   const client = useClient();
+  const team = useTeam();
   const [limit, setLimit] = useState(DONE_LIMIT);
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreError, setMoreError] = useState<string>();
-  const state = useLive((): Promise<DoneRow[]> => client.done.list({ limit }), topicsOf("done"));
+  const state = useLive((): Promise<DoneRow[]> => client.done.list({ limit, team }), topicsOf("done"));
   const showMore = async () => {
     const next = Math.min(limit + DONE_LIMIT, DONE_MAX);
     setLoadingMore(true);
     setMoreError(undefined);
     try {
-      const rows = await client.done.list({ limit: next });
+      const rows = await client.done.list({ limit: next, team });
       setLimit(next);
       // Also drops a load with the old limit that is still loading.
       state.update(() => rows);
@@ -336,12 +337,11 @@ function StacksStillUp({ team, named, snapshot, error }: { team: string; named: 
   );
 }
 
-// The Ops page opens WT with no team in the URL, so the link of WT has none.
+// The Stacks tab of the Ops page of the team.
 function StacksLine({ team, children }: { team: string; children: ReactNode }) {
-  const query = team === MAIN_TEAM ? "tab=stacks" : `team=${encodeURIComponent(team)}&tab=stacks`;
   return (
     <p className="stacks-up">
-      <Link to={teamPath(team, `/ops?${query}`)}>{children}</Link>
+      <Link to={teamPath(team, "/ops?tab=stacks")}>{children}</Link>
     </p>
   );
 }

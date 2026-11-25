@@ -295,7 +295,7 @@ describe("done list", () => {
     expect(v.getByRole("heading", { level: 1, name: "Done" })).toBeInTheDocument();
     const cards = await v.findAllByRole("article");
     expect(cardLabels(cards)).toEqual(["WT-50", "WT-2: Not synced from Linear yet", "WT-51"]);
-    expect(client.done.list).toHaveBeenCalledWith({ limit: DONE_LIMIT });
+    expect(client.done.list).toHaveBeenCalledWith({ limit: DONE_LIMIT, team: "WT" });
     expect(client.watches.list).not.toHaveBeenCalled();
 
     const [, doneWatch] = cards as HTMLElement[];
@@ -552,7 +552,7 @@ describe("done list", () => {
     const v = view(client, "/watches/done");
     expect(await v.findAllByRole("article")).toHaveLength(DONE_LIMIT);
     await user.click(v.getByRole("button", { name: "Show more" }));
-    expect(client.done.list).toHaveBeenLastCalledWith({ limit: 2 * DONE_LIMIT });
+    expect(client.done.list).toHaveBeenLastCalledWith({ limit: 2 * DONE_LIMIT, team: "WT" });
     expect(await v.findAllByRole("article")).toHaveLength(DONE_LIMIT + 10);
     expect(v.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
   });
@@ -565,7 +565,7 @@ describe("done list", () => {
     await user.click(await v.findByRole("button", { name: "Show more" }));
     expect(await v.findAllByRole("article")).toHaveLength(2 * DONE_LIMIT);
     await act(async () => changes.change("watches"));
-    expect(client.done.list).toHaveBeenLastCalledWith({ limit: 2 * DONE_LIMIT });
+    expect(client.done.list).toHaveBeenLastCalledWith({ limit: 2 * DONE_LIMIT, team: "WT" });
     expect(v.getAllByRole("article")).toHaveLength(2 * DONE_LIMIT);
   });
 

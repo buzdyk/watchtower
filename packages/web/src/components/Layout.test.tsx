@@ -247,7 +247,7 @@ describe("layout", () => {
       expect(link.querySelector(".count-plain")).toHaveTextContent(`${count} ${word}`);
       expect(link.querySelector(".count")).toBeNull();
     }
-    expect(client.chats.list).toHaveBeenCalledWith({ closed: false });
+    expect(client.chats.list).toHaveBeenCalledWith({ closed: false, team: "WT" });
     // Vitest gives an empty string for a CSS import, so the test reads the file.
     const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
     const plain = /(^|\})\s*(\/\*[^*]*\*\/\s*)?\.count-plain\s*\{([^}]*)\}/.exec(css)?.[3];

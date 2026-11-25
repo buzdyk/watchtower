@@ -6,7 +6,6 @@ import { useClient } from "../client.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { NewCount } from "../components/Announce.tsx";
 import { DiskHold } from "../components/DiskHold.tsx";
-import { teamOfIssue, useTeams } from "../runners.tsx";
 import { NotifyButton } from "../questionAlerts.tsx";
 import { useOpenSightings } from "../openSightings.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
@@ -18,6 +17,7 @@ import { topicsOf } from "../topics.ts";
 import { QuestionCard } from "./QuestionCard.tsx";
 import { type Focus, SightingCard } from "./SightingCard.tsx";
 import { ownerPath, teamOf, watchPath } from "../owner.ts";
+import { useTeam } from "../team.tsx";
 
 // Moves the focus when a row leaves a list page. The focus goes to the next row, or to the
 // previous row when the row was the last, or to the page title when no row is left. `focus`
@@ -121,15 +121,12 @@ export function RoutingPage() {
 }
 
 // The sightings come from the copy of the Linear issues. The runner of each team syncs the issues of its team, and the
-// page lists the sightings of each team: so each team of GET /runners has its line, with the name of the team. When
-// every sync of a team fails, its line stays old, so the user can see that the copy of that team is stale.
+// page lists the sightings of the team of the context: so the line is of that team, with the name of the team. When
+// every sync of the team fails, its line stays old, so the user can see that the copy of the team is stale.
 function LastSync() {
-  const teams = useTeams();
   return (
     <div className="last-syncs">
-      {teams.map((team) => (
-        <TeamSync key={team} team={team} />
-      ))}
+      <TeamSync team={useTeam()} />
     </div>
   );
 }
@@ -163,15 +160,16 @@ function TeamSync({ team }: { team: string }) {
 // A question that waits, with the watch of its run. Its messages are on the watch page.
 type OpenQuestion = { question: Question; watchId: string | null };
 
-// The questions that wait, newest first. The user answers each one in its row, or on the page of its
+// The questions of the team of the context that wait, newest first. The user answers each one in its row, or on the page of its
 // watch. The list comes from the shared load of the questions that wait, so the page and the count in the
 // nav show the same list. The runs give the watch of each question, for the link to the watch page. A
 // failed load of the runs does not fail the page: a question with no loaded run shows no link to a
 // watch. A question answered on the watch page leaves the page on the next load.
 export function QuestionsPage() {
   const client = useClient();
+  const team = useTeam();
   const shared = useOpenQuestions();
-  const runs = useLive(() => client.runs.list(), topicsOf("runs"));
+  const runs = useLive(() => client.runs.list({ team }), topicsOf("runs"));
   const watchFor = new Map(runs.data?.map((r) => [r.id, r.watchId] as const));
   const shown = shared.data
     ?.toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))
@@ -191,10 +189,10 @@ export function QuestionsPage() {
         <>
           <NotifyButton />
           <NewCount list={shared.data} one="question" many="questions" words={["question that waits", "questions that wait"]} />
-          {/* The status is in the page before the holds, so a screen reader reads a line when its hold starts.
-              A hold loads the disks of its team only while the team has a question that waits: with none, no answer of
-              the team waits. */}
-          <div role="status">{shown && <QuestionHolds shown={shown} />}</div>
+          {/* The status is in the page before the hold, so a screen reader reads the line when the hold starts. An
+              answer waits on the disks of the runner of the team of its watch (ADR 0033): each question of the page is of
+              the team of the context. The hold loads the disks only while a question waits: with none, no answer waits. */}
+          <div role="status">{shown && shown.length > 0 && <DiskHold team={team} named />}</div>
         </>
       }
     >
@@ -224,54 +222,6 @@ export function QuestionsPage() {
   );
 }
 
-// The team of each loaded watch, or "failed" after a failed load of the watches.
-type WatchTeams = Map<string, string> | "failed";
-
-// The disk hold of each team that has an open question: an answer waits on the disks of the runner of the team of its
-// watch (ADR 0033). The key of a question gives its team. A question with no issue is of an ops or a check run, so the
-// page loads the watches for its team, only while such a question is open. The holds stay in one place, so the start or
-// the end of the watches load does not remove a line and show it again.
-function QuestionHolds({ shown }: { shown: OpenQuestion[] }) {
-  const [watchTeams, setWatchTeams] = useState<WatchTeams | null>(null);
-  const noIssue = shown.some((q) => !q.question.issue);
-  return (
-    <>
-      {noIssue && <WatchTeamsLoad onLoad={setWatchTeams} />}
-      <Holds shown={shown} watchTeams={watchTeams} />
-    </>
-  );
-}
-
-// The load ends with the last question with no issue, and its teams go: a new such question waits for a new load.
-function WatchTeamsLoad({ onLoad }: { onLoad: (teams: WatchTeams | null) => void }) {
-  const client = useClient();
-  const { data, error } = useLive(() => client.watches.list(), topicsOf("watches"));
-  useEffect(() => {
-    if (data) onLoad(new Map(data.map((w) => [w.id, w.team] as const)));
-    else if (error) onLoad("failed");
-  }, [data, error, onLoad]);
-  useEffect(() => () => onLoad(null), [onLoad]);
-  return null;
-}
-
-// The teams in the order of the teams of the runners. Only the loaded watches give the team of a question with no issue:
-// an ops watch can be of each team (ADR 0033). Before the first load of the watches, after a failed load, and for a
-// watch that is not in the list, the question has no team and gets no line.
-function Holds({ shown, watchTeams }: { shown: OpenQuestion[]; watchTeams: WatchTeams | null }) {
-  const teams = useTeams();
-  const of = new Set(
-    shown.flatMap(({ question }) => {
-      if (question.issue) return [teamOfIssue(question.issue)];
-      if (watchTeams === null || watchTeams === "failed" || question.watchId === null) return [];
-      const team = watchTeams.get(question.watchId);
-      return team ? [team] : [];
-    }),
-  );
-  return [...teams.filter((t) => of.has(t)), ...[...of].filter((t) => !teams.includes(t))].map((team) => (
-    <DiskHold key={team} team={team} named />
-  ));
-}
-
 const ACTOR_FILTERS: { key: Actor | null; label: string }[] = [
   { key: null, label: "All" },
   { key: "user", label: "User" },
@@ -285,7 +235,7 @@ const ACTOR_LABELS: Record<Actor, string> = { user: "User", agent: "Agent", watc
 // The key of a page of the feed: its actor filter and the cursors of the pages that the user went through to it.
 const pageKey = (actor: Actor | null, cursors: string[]) => JSON.stringify([actor, cursors]);
 
-// The feed of GET /feed, one page at a time: the questions that wait first, then the other events, newest first. The
+// The feed of GET /feed for the team of the context, one page at a time: the questions that wait first, then the other events, newest first. The
 // actor filter and the cursors of the page are in the URL: actor, and one before for each page after page 1 that
 // the user went to, oldest last. Older loads the page after the shown one, Newer the page before it. A change of
 // filter goes to page 1.
@@ -362,7 +312,8 @@ type EventPageProps = {
 // event that is two times in the page, or on a page before it, shows one time.
 function EventPage({ actor, cursor, earlier, empty, onSeen, onOlder, onNewer }: EventPageProps) {
   const client = useClient();
-  const state = useLive(() => client.feed({ before: cursor, actor: actor ?? undefined }), topicsOf("feed"));
+  const team = useTeam();
+  const state = useLive(() => client.feed({ before: cursor, actor: actor ?? undefined, team }), topicsOf("feed"));
   const page = state.data;
   const events = page?.events.filter((e, at, all) => !earlier.has(e.id) && all.findIndex((o) => o.id === e.id) === at);
   useEffect(() => {

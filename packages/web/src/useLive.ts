@@ -20,11 +20,17 @@ export type Live<T> = {
 // on each change of one of the topics, and after FALLBACK_LOAD_MS with no load. A load can take longer
 // than the next signal, so loads overlap and can finish out of order. Each load gets a number. Data from
 // a load older than the data on the page is dropped, and so is an error older than the data or the error.
-export function useLive<T>(load: () => Promise<T>, topics?: readonly ChangeTopic[]): Live<T> {
+// A change of key (the team of a shared load) drops the data and the error of the old key, and loads again.
+export function useLive<T>(load: () => Promise<T>, topics?: readonly ChangeTopic[], key?: string): Live<T> {
   const changes = useChanges();
   // The effect runs again when the topics change, not when the array is a new one with the same topics.
   const topicsKey = topics?.join(",");
   const [state, setState] = useState<{ data?: T; error?: Error }>({});
+  const [stateKey, setStateKey] = useState(key);
+  if (stateKey !== key) {
+    setStateKey(key);
+    setState({});
+  }
   const loadRef = useRef(load);
   const version = useRef(0);
   const started = useRef(0);
@@ -78,7 +84,7 @@ export function useLive<T>(load: () => Promise<T>, topics?: readonly ChangeTopic
       clearTimeout(fallback);
       unsubscribe();
     };
-  }, [changes, topicsKey]);
+  }, [changes, topicsKey, key]);
 
   const update = useCallback((change: (data: T) => T) => {
     version.current += 1;

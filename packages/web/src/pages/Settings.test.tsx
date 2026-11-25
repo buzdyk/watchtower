@@ -36,7 +36,7 @@ describe("settings page", () => {
   it("/settings goes to the settings of WT", async () => {
     const v = view(wt(), "/settings");
     expect(await main(v).findByRole("heading", { level: 1, name: "Settings" })).toBeInTheDocument();
-    expect(within(main(v).getByRole("form", { name: "Team" })).getByRole("combobox", { name: "Team" })).toHaveValue("WT");
+    expect(await form(v)).toBeInTheDocument();
     // The runner settings are the first tab of the settings, the bundles the second.
     const tabs = within(main(v).getByRole("navigation", { name: "Settings" })).getAllByRole("link");
     expect(tabs.map((t) => [t.textContent, t.getAttribute("href"), t.getAttribute("aria-current")])).toEqual([
@@ -54,20 +54,20 @@ describe("settings page", () => {
     expect(link.closest(".nav-minor")).not.toBeNull();
   });
 
-  it("the team picker is a select of the teams of GET /runners, and Open goes to the settings of the picked team", async ({ signal }) => {
-    const user = setupUser(signal);
-    const v = view(wt({ runners: async () => [runnerState("WT"), runnerState("NS")] }), "/settings/WT");
-    const picker = within(main(v).getByRole("form", { name: "Team" }));
-    const select = picker.getByRole("combobox", { name: "Team" });
-    await waitFor(() => expect(within(select).getAllByRole("option").map((o) => o.textContent)).toEqual(["WT", "NS"]));
-    expect(select).toHaveValue("WT");
-    expect(picker.getByRole("button", { name: "Open" })).toBeDisabled();
-    // A change of the select does not open the team: Open does.
-    await user.selectOptions(select, "NS");
-    expect(await form(v)).toBeInTheDocument();
-    await user.click(picker.getByRole("button", { name: "Open" }));
+  it("shows the settings of the team of the context, with no team picker", async () => {
+    const ns = settingsVersion({ team: "NS", number: 1 });
+    const client = wt({
+      runners: async () => [runnerState("WT"), runnerState("NS")],
+      settings: async (team) => (team === "NS" ? ns : v2),
+      settingsVersions: async (team) => (team === "NS" ? [ns] : [v2, v1]),
+    });
+    const v = view(client, "/ns/settings");
     expect(await form(v, "NS")).toBeInTheDocument();
-    expect(main(v).getByRole("combobox", { name: "Team" })).toHaveValue("NS");
+    expect(main(v).queryByRole("form", { name: "Settings of team WT" })).not.toBeInTheDocument();
+    expect(main(v).queryByRole("combobox", { name: "Team" })).not.toBeInTheDocument();
+    expect(client.settings.current).toHaveBeenCalledWith("NS");
+    expect(client.settings.current).not.toHaveBeenCalledWith("WT");
+    expect(client.settings.versions).not.toHaveBeenCalledWith("WT");
   });
 
   it("the form has a group with a heading for Merge, Flow, Review, Capacity, Release checks and Models, each with its fields", async () => {

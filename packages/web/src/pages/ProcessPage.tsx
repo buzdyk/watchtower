@@ -18,19 +18,25 @@ import { useOpenPrs } from "../runners.tsx";
 import { topicsOf } from "../topics.ts";
 import { LiveWork } from "./LiveWork.tsx";
 import { useLive } from "../useLive.ts";
+import { useTeam } from "../team.tsx";
 
 // The specs on GitHub: the intro of the Model section links to them.
 const SPECS_URL = "https://github.com/buzdyk/watchtower/tree/main/specs/quint";
 
-// The live work, the stuck watches first. Then the status machines of the Quint specs, with the live runs, issues,
-// sightings and PRs in their states (WT-43). The Model section shows a compact diagram of each machine on the desktop,
+// The live work of the team of the context, the stuck watches first. Then the status machines of the Quint specs, with the live runs, issues,
+// sightings and PRs of the team in their states (WT-43). The Model section shows a compact diagram of each machine on the desktop,
 // with the count of the live entities in each state. A click on a state opens its panel: its entities, the moves from
 // it and the steps that keep it. The phone shows a list of each machine, by state.
 export function ProcessPage() {
   const client = useClient();
+  const team = useTeam();
   const state = useLive(
     async (): Promise<ProcessData> => {
-      const [watches, issues, sightings] = await Promise.all([client.inProgress.list(), client.issues.list(), client.sightings.list()]);
+      const [watches, issues, sightings] = await Promise.all([
+        client.inProgress.list({ team }),
+        client.issues.list({ team }),
+        client.sightings.list({ team }),
+      ]);
       return { watches, issues, sightings };
     },
     topicsOf("inProgress", "issues", "sightings"),

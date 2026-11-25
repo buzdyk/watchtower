@@ -36,6 +36,7 @@ import { Time } from "../components/Time.tsx";
 import { floorPercent } from "../percent.ts";
 import { pickerTeams, useTeams, useTeamsFailed } from "../runners.tsx";
 import { topicsOf } from "../topics.ts";
+import { useTeam } from "../team.tsx";
 import { useUnfiledExtractions, withChange } from "../unfiledExtractions.tsx";
 import { useLive } from "../useLive.ts";
 import { chatPath, ownerPath, watchPath } from "../owner.ts";
@@ -68,7 +69,7 @@ const TABS: { key: Tab; label: string; status: ExtractionStatus[]; empty: string
   { key: "processed", label: "Processed", status: ["filed", "dropped", "fixed"], empty: "No processed extractions." },
 ];
 
-// The extractions of all the watches, in two tabs. Open: the unfiled and the fixing ones, which wait for the
+// The extractions of the team of the context (Extraction.team), in two tabs. Open: the unfiled and the fixing ones, which wait for the
 // user. Processed: the filed, dropped and fixed ones. The api gives the order and pages of EXTRACTION_PAGE_MAX
 // rows. Older loads the page after the shown one, Newer the page before it. A change of tab goes to page 1.
 export function ExtractionsPage() {
@@ -171,10 +172,13 @@ const EMPTY_LATER_PAGE = "No more extractions on this page.";
 // A live load reads the page again at its cursor, so page 1 shows a new row at once.
 function ExtractionPage({ status, cursor, empty, drafts, onDraft, onOlder, onNewer }: PageProps) {
   const client = useClient();
+  const team = useTeam();
   const shared = useUnfiledExtractions();
   const state = useLive(async (): Promise<{ list: WatchedExtraction[]; next: string | null; load: object }> => {
     const [page, watches, runs] = await Promise.all([
-      client.extractions.list({ status, limit: EXTRACTION_PAGE_MAX, cursor }),
+      // The extractions of the team of the context (Extraction.team). The watch of such an extraction can be of another
+      // team, so the watches and the runs are of all the teams.
+      client.extractions.list({ status, limit: EXTRACTION_PAGE_MAX, cursor, team }),
       client.watches.list(),
       client.runs.list(),
     ]);

@@ -1,5 +1,5 @@
 import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useParams } from "react-router";
 import {
   ApiRequestError,
   ApiTimeoutError,
@@ -18,7 +18,7 @@ import { useClient } from "../client.tsx";
 import { PageState } from "../components/PageBody.tsx";
 import { SettingsTabs } from "../components/SettingsTabs.tsx";
 import { Time } from "../components/Time.tsx";
-import { MAIN_TEAM, useTeams, useTeamsFailed } from "../runners.tsx";
+import { MAIN_TEAM } from "../runners.tsx";
 import {
   CHOICE_LABELS,
   changedKeys,
@@ -49,7 +49,7 @@ export function SettingsRoute() {
   return <SettingsPage key={team} team={team} />;
 }
 
-// The runner settings of a team (ADR 0036): a team picker, a form on the current version, and the list of the versions,
+// The runner settings of the team of the context (ADR 0036): a form on the current version, and the list of the versions,
 // in a side column on a wide screen. The form loads once, so a new version while it is open does not change its base:
 // the form tells about the new version, and a save then gets 409.
 function SettingsPage({ team }: { team: string }) {
@@ -73,7 +73,6 @@ function SettingsPage({ team }: { team: string }) {
         Settings
       </h1>
       <SettingsTabs current="runner" />
-      <TeamPicker team={team} />
       <div className="settings-layout">
         <div className="settings-main">
           <PageState state={start} empty="">
@@ -90,42 +89,6 @@ function SettingsPage({ team }: { team: string }) {
         </section>
       </div>
     </section>
-  );
-}
-
-// The teams of GET /runners (ADR 0033), and the team of the page when the list does not have it. A select and a button,
-// as the team selects of the Bundles tab: Open goes to the settings of the team. A change of the select does not open
-// the team, so it does not lose the edits of the form by surprise.
-function TeamPicker({ team }: { team: string }) {
-  const runners = useTeams();
-  const failed = useTeamsFailed();
-  const navigate = useNavigate();
-  const id = useId();
-  const teams = runners.includes(team) ? runners : [...runners, team];
-  const [picked, setPicked] = useState(team);
-  const open = (event: FormEvent) => {
-    event.preventDefault();
-    void navigate(settingsPath(picked));
-  };
-  return (
-    <form className="bundle-team settings-team" aria-label="Team" onSubmit={open}>
-      <label htmlFor={`${id}-team`}>Team</label>
-      <select id={`${id}-team`} value={picked} onChange={(e) => setPicked(e.target.value)}>
-        {teams.map((t) => (
-          <option key={t} value={t}>
-            {t}
-          </option>
-        ))}
-      </select>
-      <button type="submit" className="secondary" disabled={picked === team}>
-        Open
-      </button>
-      {failed && (
-        <p className="card-meta" role="status">
-          Could not load the teams: the list has only {MAIN_TEAM} and the team of this page.
-        </p>
-      )}
-    </form>
   );
 }
 

@@ -352,20 +352,14 @@ describe("Metrics page", () => {
     expect(await within(page(v)).findByText("No Jev answer with a final decision in this range.")).toBeVisible();
   });
 
-  it("shows no metrics when the URL has NS and the runners do not load, and does not load the metrics of WT", async () => {
+  it("loads the metrics of the team of the context only, with no team picker", async () => {
     const prs = vi.fn(() => Promise.resolve(METRICS_PRS));
-    const v = view(fakeClient({ metricsPrs: prs, runners: () => Promise.reject(new Error("down")) }), `${RANGE}&team=NS`);
-    expect(await within(page(v)).findByRole("alert")).toHaveTextContent("Could not load the teams. The metrics of NS do not show.");
-    await act(async () => {});
-    expect(prs).not.toHaveBeenCalled();
-  });
-
-  it("loads the metrics of NS only, when the URL has NS and the runners load with NS", async () => {
-    const prs = vi.fn(() => Promise.resolve(METRICS_PRS));
-    const v = view(fakeClient({ metricsPrs: prs, runners: async () => [runnerState("NS"), runnerState("WT")] }), `${RANGE}&team=NS`);
-    await within(page(v)).findByRole("region", { name: /^wt v1/ });
+    const v = view(fakeClient({ metricsPrs: prs, runners: async () => [runnerState("NS"), runnerState("WT")] }), `/ns${RANGE}`);
+    // The page of NS waits for the load of the teams.
+    await within(await v.findByRole("region", { name: "Metrics" })).findByRole("region", { name: /^wt v1/ });
     expect(prs).toHaveBeenCalledWith({ team: "NS", from: "2026-11-01T00:00:00.000Z", to: "2026-11-15T23:59:59.999Z" });
     expect(prs).not.toHaveBeenCalledWith(expect.objectContaining({ team: "WT" }));
+    expect(within(page(v)).queryByLabelText("Team")).not.toBeInTheDocument();
   });
 
   it("marks the time and the cost of a PR with a run that is not over as at least the value", async ({ signal }) => {
@@ -512,17 +506,6 @@ describe("Metrics page", () => {
     await within(page(v)).findByRole("region", { name: /^wt v1/ });
     expect(prs).toHaveBeenCalledWith({ team: "WT", from: "0001-01-01T00:00:00.000Z", to: "0001-01-05T23:59:59.999Z" });
     expect(v.getByLabelText("Merged from (UTC)")).toHaveValue("0001-01-01");
-  });
-
-  it("loads the metrics of the picked team, and puts the team in the URL", async ({ signal }) => {
-    const user = setupUser(signal);
-    const prs = vi.fn(() => Promise.resolve(METRICS_PRS));
-    const { v, at } = viewAt(fakeClient({ metricsPrs: prs, runners: async () => [runnerState("NS"), runnerState("WT")] }), RANGE);
-    const picker = await v.findByLabelText("Team");
-    expect(picker).toHaveValue("WT");
-    await user.selectOptions(picker, "NS");
-    await vi.waitFor(() => expect(prs).toHaveBeenLastCalledWith({ team: "NS", from: "2026-11-01T00:00:00.000Z", to: "2026-11-15T23:59:59.999Z" }));
-    expect(new URLSearchParams(at.current.split("?")[1]).get("team")).toBe("NS");
   });
 
   it("loads the last 30 days up to today with no range in the URL", async () => {

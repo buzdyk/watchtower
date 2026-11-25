@@ -2,7 +2,6 @@ import { type FormEvent, Fragment, useEffect, useId, useRef, useState } from "re
 import { Link, Navigate, useNavigate, useParams } from "react-router";
 import { ApiRequestError, type Bundle, BundleName, type Team } from "@watchtower/contract";
 import { bundlePath, diffPath, editPath, versionPath } from "../bundles.ts";
-import { useTeams, useTeamsFailed } from "../runners.tsx";
 import { useClient } from "../client.tsx";
 import { PageState } from "../components/PageBody.tsx";
 import { BundlesBack, SettingsTabs } from "../components/SettingsTabs.tsx";
@@ -14,7 +13,7 @@ import { useTeam } from "../team.tsx";
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 // The instruction bundles (ADR 0034): a card for each bundle with its current version and its teams, a table with the
-// bundle of each team, and a form for a new bundle.
+// bundle of the team of the context, and a form for a new bundle.
 export function BundlesPage() {
   const client = useClient();
   const state = useLive(() => client.bundles.list(), topicsOf("bundles"));
@@ -110,22 +109,15 @@ function BundleCard({ bundle }: { bundle: Bundle }) {
   );
 }
 
-// The bundle of each team. Set sends PUT /teams/:team/bundle. The teams are the teams of GET /runners (ADR 0033), then
-// each other team that a bundle has, so that the page still shows a team whose runner has no report.
+// The bundle of the team of the context. Set sends PUT /teams/:team/bundle. The list of the bundles stays whole: a
+// bundle is shared, and the select needs each bundle as an option.
 function TeamBundles({ bundles, onMoved }: { bundles: Bundle[]; onMoved: (bundle: Bundle) => void }) {
-  const runners = useTeams();
-  const failed = useTeamsFailed();
-  const teams = [...runners, ...[...new Set(bundles.flatMap((b) => b.teams))].filter((t) => !runners.includes(t)).toSorted()];
+  const team = useTeam();
   return (
     <section className="bundle-section" aria-labelledby="bundle-teams">
       <h2 id="bundle-teams" className="section-title">
         Teams
       </h2>
-      {failed && (
-        <p className="card-meta" role="status">
-          Could not load the teams: the list has only WT and the teams of the bundles.
-        </p>
-      )}
       <table className="bundle-teams" aria-labelledby="bundle-teams">
         <thead>
           <tr>
@@ -134,9 +126,7 @@ function TeamBundles({ bundles, onMoved }: { bundles: Bundle[]; onMoved: (bundle
           </tr>
         </thead>
         <tbody>
-          {teams.map((team) => (
-            <TeamRow key={team} team={team} bundles={bundles} onMoved={onMoved} />
-          ))}
+          <TeamRow team={team} bundles={bundles} onMoved={onMoved} />
         </tbody>
       </table>
     </section>
