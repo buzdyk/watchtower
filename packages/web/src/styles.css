@@ -64,6 +64,9 @@
      a popup needs a darker shadow to show on a dark page. */
   --shadow-popup: 0 8px 24px rgb(0 0 0 / 16%);
   --backdrop: rgb(0 0 0 / 40%);
+  /* The shade at an edge of a box that scrolls to the side, where content is hidden. Black with alpha, as the
+     shadow of a popup. In dark, the shade needs more alpha to show on a dark page. */
+  --shade-scroll: rgb(0 0 0 / 14%);
 
   color-scheme: light dark;
 }
@@ -107,6 +110,7 @@
     --neutral-emphasis: #656c76;
     --shadow-popup: 0 8px 24px rgb(0 0 0 / 60%);
     --backdrop: rgb(0 0 0 / 60%);
+    --shade-scroll: rgb(0 0 0 / 60%);
   }
 }
 
@@ -3547,24 +3551,31 @@ html:has(.bundle-save-bar) {
   color: var(--gray-11);
 }
 
+.metrics-caption {
+  margin: 0 0 var(--space-1);
+  color: var(--gray-11);
+  font-size: var(--text-sm);
+}
+
 .metrics-table {
   /* The box clips the hidden text of a mark, which has position: absolute. Else the page scrolls to the side. */
   position: relative;
   max-width: 100%;
   margin-bottom: var(--space-4);
   overflow-x: auto;
+  /* A shade at the right edge while columns are hidden at the right, also with an overlay scrollbar that does not
+     show. The shade stays at the edge of the box (scroll). A cover in the color of the page moves with the table
+     (local) and hides the shade at the end of the scroll and when the table is not wider than the box. The cells have
+     no background, so the shade shows through them. */
+  background:
+    linear-gradient(to left, var(--gray-1) 40%, transparent) right / 32px 100% no-repeat local,
+    linear-gradient(to left, var(--shade-scroll), transparent) right / 12px 100% no-repeat scroll;
 }
 
 .metrics-table table {
   width: 100%;
   border-collapse: collapse;
   font-size: var(--text-sm);
-}
-
-.metrics-table caption {
-  margin-bottom: var(--space-1);
-  color: var(--gray-11);
-  text-align: left;
 }
 
 .metrics-table :is(th, td) {
@@ -3579,6 +3590,44 @@ html:has(.bundle-save-bar) {
 .metrics-table th {
   color: var(--gray-11);
   font-weight: 600;
+}
+
+/* The first column (the PR, the day, the kind, the week) stays in view after a scroll to the side. Its background
+   is opaque, so the other columns go under it. */
+.metrics-table :is(th, td):first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--gray-1);
+}
+
+/* The sticky column covers the left edge of the box, so the shade at the left sits on the sticky column. It shows
+   while columns are hidden at the left. A browser with no scroll timeline shows no shade at the left. */
+@supports (animation-timeline: scroll()) {
+  .metrics-table :is(th, td):first-child::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: -1px;
+    left: 100%;
+    width: 12px;
+    background: linear-gradient(to right, var(--shade-scroll), transparent);
+    pointer-events: none;
+    opacity: 0;
+    animation: metrics-shade-left linear both;
+    animation-timeline: scroll(nearest inline);
+  }
+}
+
+@keyframes metrics-shade-left {
+  from {
+    opacity: 0;
+  }
+
+  5%,
+  to {
+    opacity: 1;
+  }
 }
 
 .metrics-estimate,
