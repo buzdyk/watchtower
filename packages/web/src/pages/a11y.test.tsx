@@ -29,6 +29,7 @@ import {
   stackRow,
   stackRun,
   stacks,
+  teamToken,
   usage,
   watch,
   chatListItem,
@@ -213,6 +214,8 @@ const states: Record<State, Overrides> = {
           }),
     settings: async () => settingsVersion(),
     settingsVersions: async () => [settingsVersion(), settingsVersion({ id: "sv1", number: 1, note: "Seed", settings: DEFAULT_TEAM_SETTINGS })],
+    // A token that is not revoked and one that is, so the list has a Revoke button and a Revoked at.
+    teamTokens: async () => [teamToken(), teamToken({ id: "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e", revokedAt: "2026-11-21T10:00:00.000Z" })],
     // Version 2 changed autoMerge. Version 1 has the defaults.
     settingsVersion: async (_team, number) =>
       number === 2 ? settingsVersion() : settingsVersion({ id: "sv1", number: 1, note: "Seed", settings: DEFAULT_TEAM_SETTINGS }),
@@ -273,6 +276,7 @@ const states: Record<State, Overrides> = {
     settings: down,
     settingsVersions: down,
     settingsVersion: down,
+    teamTokens: down,
   },
 };
 
@@ -352,6 +356,7 @@ const pages: Record<string, Shows> = {
     data: () => within(main()).findAllByRole("table", { name: /^(Extraction hint|Handoff shape): / }),
     error: alert,
   },
+  "/settings/tokens": { empty: text("No tokens yet."), data: () => within(main()).findByRole("table", { name: "Tokens" }), error: alert },
   "/settings/WT": { empty: text("No version yet."), data: () => within(main()).findByRole("list", { name: "Versions" }), error: alert },
   "/settings/NS": { empty: text("No version yet."), data: () => within(main()).findByRole("list", { name: "Versions" }), error: alert },
   "/settings/WT/versions/2": { empty: alert, data: () => within(main()).findByRole("list", { name: "Changed keys" }), error: alert },

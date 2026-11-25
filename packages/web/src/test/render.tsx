@@ -166,6 +166,10 @@ export function fakeClient(overrides: {
   // One settings version. Defaults to a 404.
   settingsVersion?: WebClient["settings"]["version"];
   writeSettings?: WebClient["settings"]["write"];
+  // The team tokens, newest first. Defaults to none.
+  teamTokens?: WebClient["teamTokens"]["list"];
+  createTeamToken?: WebClient["teamTokens"]["create"];
+  revokeTeamToken?: WebClient["teamTokens"]["revoke"];
 } = {}) {
   const open = overrides.open ?? (() => Promise.resolve([]));
   const answered = overrides.answered ?? (() => Promise.resolve([]));
@@ -389,6 +393,11 @@ export function fakeClient(overrides: {
         overrides.settingsVersion ?? (() => Promise.reject(new ApiRequestError(404, { error: "settings version not found" }))),
       ),
       write: vi.fn<WebClient["settings"]["write"]>(overrides.writeSettings ?? (() => Promise.reject(new Error("not stubbed")))),
+    },
+    teamTokens: {
+      list: vi.fn<WebClient["teamTokens"]["list"]>(overrides.teamTokens ?? (() => Promise.resolve([]))),
+      create: vi.fn<WebClient["teamTokens"]["create"]>(overrides.createTeamToken ?? (() => Promise.reject(new Error("not stubbed")))),
+      revoke: vi.fn<WebClient["teamTokens"]["revoke"]>(overrides.revokeTeamToken ?? (() => Promise.reject(new Error("not stubbed")))),
     },
   } satisfies WebClient;
 }

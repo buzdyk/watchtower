@@ -23,6 +23,7 @@ import { NotFoundPage } from "./pages/NotFoundPage.tsx";
 import { OpsPage } from "./pages/OpsPage.tsx";
 import { ProcessPage } from "./pages/ProcessPage.tsx";
 import { SettingsRoute, SettingsVersionRoute } from "./pages/Settings.tsx";
+import { TeamTokensPage } from "./pages/TeamTokens.tsx";
 import { RunRedirect, WatchPage } from "./pages/WatchPage.tsx";
 import { DonePage, StagePage } from "./pages/WatchesPage.tsx";
 import { UnfiledExtractionsProvider } from "./unfiledExtractions.tsx";
@@ -56,6 +57,7 @@ export function App() {
                         <Route path="settings/bundles/:name/versions/:number" element={<BundleVersionRoute />} />
                         <Route path="settings/bundles/:name/edit" element={<BundleEditRoute />} />
                         <Route path="settings/bundles/:name/diff" element={<BundleDiffRoute />} />
+                        <Route path="settings/tokens" element={<TeamTokensPage />} />
                         {/* Old links, as in the ADRs (/bundles/wt), go to the same page under the settings. */}
                         <Route path="bundles/*" element={<UnderSettings />} />
                         <Route path="settings/:team" element={<SettingsRoute />} />

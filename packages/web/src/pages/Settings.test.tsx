@@ -42,6 +42,7 @@ describe("settings page", () => {
     expect(tabs.map((t) => [t.textContent, t.getAttribute("href"), t.getAttribute("aria-current")])).toEqual([
       ["Runner", "/settings", "page"],
       ["Bundles", "/settings/bundles", null],
+      ["Tokens", "/settings/tokens", null],
     ]);
   });
 

@@ -118,6 +118,7 @@ describe("bundles page", () => {
     expect(tabs.map((t) => [t.textContent, t.getAttribute("href"), t.getAttribute("aria-current")])).toEqual([
       ["Runner", "/settings", null],
       ["Bundles", "/settings/bundles", "page"],
+      ["Tokens", "/settings/tokens", null],
     ]);
     // The main nav has no Bundles item: Settings is current on the pages of the bundles.
     const nav = v.getByRole("navigation", { name: "Main" });

@@ -1,11 +1,12 @@
 import { Link } from "react-router";
 import { BUNDLES_PATH } from "../bundles.ts";
 
-export type SettingsTab = "runner" | "bundles";
+export type SettingsTab = "runner" | "bundles" | "tokens";
 
 const TABS: { key: SettingsTab; label: string; to: string }[] = [
   { key: "runner", label: "Runner", to: "/settings" },
   { key: "bundles", label: "Bundles", to: BUNDLES_PATH },
+  { key: "tokens", label: "Tokens", to: "/settings/tokens" },
 ];
 
 // The tabs of the settings. Each tab is a page with its own URL, so the tabs are links in a nav, not a tablist.

@@ -2433,6 +2433,62 @@ a.secondary {
   font-weight: 400;
 }
 
+/* Tokens */
+
+.token-made {
+  padding: var(--space-4) var(--space-5);
+  margin-top: var(--space-5);
+  background: var(--accent-muted);
+  border: 1px solid var(--gray-6);
+  border-radius: var(--radius);
+}
+
+.token-made .section-title,
+.token-made .card-meta {
+  margin: 0 0 var(--space-3);
+}
+
+.token-value {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-2);
+}
+
+/* The token breaks at any character, so it does not widen the page. */
+.token-value code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.token-made .actions {
+  margin: 0;
+}
+
+/* On a phone the table scrolls, not the page. */
+.token-table {
+  overflow-x: auto;
+}
+
+.token-table .state-error {
+  margin: var(--space-1) 0 0;
+}
+
+/* The repo breaks after the "/" (a <wbr> of TeamTokens.tsx) or after a hyphen first. A word that is too long
+   for the cell breaks at any character, so that the table fits a narrow screen. */
+.token-table td.mono {
+  overflow-wrap: anywhere;
+}
+
+/* A hidden line with the text of the pending Revoke button (TeamTokens.tsx) gives the button the same width in both states. */
+.token-revoke::after {
+  display: block;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  content: "Revoking…";
+}
+
 /* The editor: the files at the left and the open file at the right on a wide screen, one column on a narrow one. */
 .bundle-editor {
   display: grid;

@@ -44,7 +44,17 @@ The api does not check the team of a run, a watch, a chat or a question that a r
 
 ## Make a token
 
-With the global token:
+In the web app: Settings → Tokens (`/settings/tokens`), the third tab after Runner and Bundles. The web proxy sends the global token, so the routes of `/team-tokens` work from the page.
+
+- Give the team key and the repo (`owner/name`), then click Make token. The api checks the form of both, and the page shows its 400 under the form.
+- When the make gets no answer in time, an answer that does not parse or a 5xx, the api can still have made the token. The error under the form then says to revoke the new token of that team and repo in the list, and to make the token again.
+- A box shows the token once, with a Copy button: "Copy it now. Watch Tower does not show it again." The box stays until the user closes it, leaves the page, or the list shows the token revoked. A reload does not show it.
+- The list has one row for each token, newest first: the team, the repo, the time of the make, and the time of the revoke or a Revoke button.
+- Revoke asks first ("The runner with this token stops at its next call."), then sends `DELETE /team-tokens/:id`. The row shows the time of the revoke.
+
+The form takes `WT` too. The `WT` runner keeps the global token.
+
+With curl and the global token:
 
 ```sh
 curl -sS -X POST "$API/team-tokens" -H "authorization: Bearer $WATCHTOWER_TOKEN" \
