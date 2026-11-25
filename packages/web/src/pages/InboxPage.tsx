@@ -17,7 +17,7 @@ import { Time } from "../components/Time.tsx";
 import { topicsOf } from "../topics.ts";
 import { QuestionCard } from "./QuestionCard.tsx";
 import { type Focus, SightingCard } from "./SightingCard.tsx";
-import { ownerPath } from "../owner.ts";
+import { ownerPath, teamOf, watchPath } from "../owner.ts";
 
 // Moves the focus when a row leaves a list page. The focus goes to the next row, or to the
 // previous row when the row was the last, or to the page title when no row is left. `focus`
@@ -212,7 +212,7 @@ export function QuestionsPage() {
                 links={
                   watchId &&
                   question.issue && (
-                    <WatchIconLink to={`/watches/${encodeURIComponent(watchId)}`} label="Open the watch" size={14} />
+                    <WatchIconLink to={watchPath(watchId, teamOf(question.issue))} label="Open the watch" size={14} />
                   )
                 }
               />
@@ -403,7 +403,7 @@ function EventPage({ actor, cursor, earlier, empty, onSeen, onOlder, onNewer }: 
 
 function EventCard({ event }: { event: FeedEvent }) {
   // The page of the watch or the chat of the event (ADR 0038).
-  const watchLink = ownerPath(event);
+  const watchLink = ownerPath(event, teamOf(event.issue));
   return (
     <article className="row event" aria-label={event.watchTitle ? `${event.watchTitle}: ${event.text}` : event.text}>
       <p className="card-meta">

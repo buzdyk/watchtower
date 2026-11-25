@@ -22,8 +22,9 @@ import { Time } from "../components/Time.tsx";
 import { useLive, useNow } from "../useLive.ts";
 import { HealthPanel } from "./HealthPanel.tsx";
 import { STACK_REPORT_LIMIT_MS } from "./RunCard.tsx";
-import { ownerPath } from "../owner.ts";
+import { ownerPath, runPath, teamOf as issueTeam, watchPath } from "../owner.ts";
 import { formatDuration } from "../time.ts";
+import { teamPath, useTeam } from "../team.tsx";
 
 
 // The label of the button of each action.
@@ -433,7 +434,7 @@ function DrainLine({
           ) : (
             <>
               From the op{" "}
-              <Link to={`/runs/${encodeURIComponent(drain.opsRunId)}`}>{action ? OPS_ACTIONS[action] : "Open the op"}</Link>
+              <Link to={runPath(drain.opsRunId)}>{action ? OPS_ACTIONS[action] : "Open the op"}</Link>
             </>
           )}
         </span>
@@ -452,7 +453,7 @@ function DrainLine({
           <ul className="release-prs" aria-labelledby={`${id}-runs`}>
             {running.map((run) => (
               <li key={run.id}>
-                <Link to={`/runs/${encodeURIComponent(run.id)}`}>{run.issue ?? "No issue"}</Link> {run.kind ?? "run"}
+                <Link to={runPath(run.id, issueTeam(run.issue))}>{run.issue ?? "No issue"}</Link> {run.kind ?? "run"}
               </li>
             ))}
           </ul>
@@ -572,7 +573,7 @@ function StackCard({ stack, old }: { stack: StackRow; old: boolean }) {
         <code>{stack.project}</code>
         {run ? (
           <>
-            <Link to={`/watches/${encodeURIComponent(run.watchId)}`}>{run.issue ?? "No issue"}</Link>
+            <Link to={watchPath(run.watchId, issueTeam(run.issue))}>{run.issue ?? "No issue"}</Link>
             <span>{run.kind ?? "from status"}</span>
             <span className={`badge badge-${run.status}`}>{run.status}</span>
             {stillUp ? (
@@ -725,7 +726,7 @@ function ReleaseLine({ release }: { release: ReleaseListItem }) {
             {release.failedStep ? `Failed step: ${release.failedStep}` : "No step recorded"}
           </span>
         )}
-        <WatchIconLink to={`/runs/${encodeURIComponent(release.runId)}`} label="Open the watch" size={14} />
+        <WatchIconLink to={runPath(release.runId)} label="Open the watch" size={14} />
       </p>
       <ReleaseSummary summary={release.summary} />
     </article>
@@ -759,7 +760,7 @@ function ReleaseRow({ release, op }: { release: ReleaseListItem; op: Run | null 
       <p className="card-meta">
         {release.sha && <CopyButton text={release.sha} label="Copy SHA" size={14} />}
         {/* The run of a release is an ops run: /runs/:id opens its watch. */}
-        <WatchIconLink to={`/runs/${encodeURIComponent(release.runId)}`} label="Open the watch" size={14} />
+        <WatchIconLink to={runPath(release.runId)} label="Open the watch" size={14} />
       </p>
       {release.status === "running" && <ReleaseState op={op} runId={release.runId} />}
       {release.status === "done" && <ReleasePublish release={release} />}
@@ -884,6 +885,7 @@ type CardProps = {
 };
 
 function OpsCard({ action, lastOp = true, run, followUp, disabled, onStart }: CardProps) {
+  const pageTeam = useTeam();
   const id = useId();
   return (
     <article className="row" aria-labelledby={`${id}-title`}>
@@ -896,7 +898,7 @@ function OpsCard({ action, lastOp = true, run, followUp, disabled, onStart }: Ca
             <span>Last op</span>
             <span className={`badge badge-${run.status}`}>{run.status}</span>
             <Time at={run.createdAt} />
-            <WatchIconLink to={ownerPath(run) ?? "/watches"} label="Open the watch" size={14} />
+            <WatchIconLink to={ownerPath(run, issueTeam(run.issue)) ?? teamPath(pageTeam, "/watches")} label="Open the watch" size={14} />
           </p>
           {/* The supervisor gives a failed op the error as its summary too: the row shows that text once, as the error. */}
           {run.summary && run.summary !== run.error && <p className="run-summary">{run.summary}</p>}

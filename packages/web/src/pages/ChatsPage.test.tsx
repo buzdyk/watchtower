@@ -51,7 +51,7 @@ describe("start form", () => {
     await findNoOpenChats(v);
     expect(promptBox(v)).toBeVisible();
     expect(v.queryByRole("textbox", { name: "Issue key" })).not.toBeInTheDocument();
-    expect(v.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(within(v.getByRole("main")).queryByRole("combobox")).not.toBeInTheDocument();
     expect(advanced(v)).toHaveAttribute("aria-expanded", "false");
 
     await user.click(advanced(v));
@@ -171,6 +171,15 @@ describe("start form", () => {
     const form = v.getByRole("form", { name: "New chat" });
     expect(await within(form).findByRole("alert")).toHaveTextContent(message);
     expect(keyField(v)).toHaveValue("WT-12");
+  });
+});
+
+describe("the chat list", () => {
+  it("links a chat of another team to the chat page under the team of the chat", async () => {
+    const client = fakeClient({ chats: async (params) => (params?.closed ? [] : [chatListItem({ id: "c4", team: "NS", title: "NS chat" })]) });
+    const v = view(client, "/wt/chats");
+    const row = await v.findByRole("article", { name: "NS chat" });
+    expect(within(row).getByRole("link", { name: "NS chat" })).toHaveAttribute("href", "/ns/chats/c4");
   });
 });
 

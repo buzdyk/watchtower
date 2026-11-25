@@ -7,7 +7,7 @@ import { ChangesProvider } from "./changes.tsx";
 import { ClientProvider } from "./client.tsx";
 import { mockClipboard } from "./test/clipboard.ts";
 import { run, sighting, stacks, stackRow, stackRun, watch } from "./test/fixtures.ts";
-import { changes, fakeClient, findNoOpenChats, reload, setupUser, type View, view } from "./test/render.tsx";
+import { changes, fakeClient, findNoOpenChats, InTeam, reload, setupUser, type View, view } from "./test/render.tsx";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -207,7 +207,7 @@ describe.each(["/ops"])("the runner rows on %s", (path) => {
       expect(head(ns)).toHaveTextContent("The runner has an older contract and claims no run until Restart the runner."),
     );
     expect(head(ns)).toHaveClass("runner-warn");
-    expect(within(ns).getByRole("link", { name: "Restart the runner" })).toHaveAttribute("href", "/ops?team=NS&tab=commands");
+    expect(within(ns).getByRole("link", { name: "Restart the runner" })).toHaveAttribute("href", "/ns/ops?team=NS&tab=commands");
     expect(head(await row(v, "WT"))).toHaveTextContent("Version current.");
   });
 
@@ -339,7 +339,7 @@ describe.each(["/ops"])("the heartbeat, the host, the code and the runs of a run
     const v = view(fakeClient(twoTeams({ runners: async () => [runner("NS"), runner("WT", { heartbeatAt: ago(1000) })], runs })), path);
     const list = await within(await row(v, "WT")).findByRole("list", { name: "Running runs of WT" });
     expect([...list.children].map((li) => li.textContent)).toEqual(["WT-553 dev", "Chat"]);
-    expect(within(list).getByRole("link", { name: "WT-553" })).toHaveAttribute("href", "/watches/w1");
+    expect(within(list).getByRole("link", { name: "WT-553" })).toHaveAttribute("href", "/wt/watches/w1");
     expect(within(list).getByRole("link", { name: "Chat c1" })).toHaveAttribute("href", "/chats/c1");
     expect(runs).toHaveBeenCalledWith({ team: "WT", status: "running" });
     // NS is online with no running run.
@@ -493,19 +493,21 @@ describe("the team of the Ops page", () => {
         <ClientProvider client={fakeClient(twoTeams({ ops: async () => ops }))}>
           <ChangesProvider source={changes}>
             <MemoryRouter initialEntries={["/ops"]}>
-              <App />
-              <Probe />
+              <InTeam>
+                <App />
+                <Probe />
+              </InTeam>
             </MemoryRouter>
           </ChangesProvider>
         </ClientProvider>,
       ).container,
     );
     await waitFor(() => expect(picker(v)).toHaveValue("WT"));
-    expect(at).toBe("/ops");
+    expect(at).toBe("/wt/ops");
     await user.selectOptions(picker(v)!, "NS");
-    expect(at).toBe("/ops?team=NS");
+    expect(at).toBe("/wt/ops?team=NS");
     await user.selectOptions(picker(v)!, "WT");
-    expect(at).toBe("/ops");
+    expect(at).toBe("/wt/ops");
   });
 
   it("shows no ops when the URL has NS and the runners do not load, and does not read or start the ops of WT", async () => {
@@ -719,9 +721,9 @@ describe("the stacks of done watches on the Done page", () => {
     );
     const v = view(client, "/watches/done");
     const ns = await v.findByRole("link", { name: "2 stacks of done watches of NS still up" });
-    expect(ns).toHaveAttribute("href", "/ops?team=NS&tab=stacks");
+    expect(ns).toHaveAttribute("href", "/ns/ops?team=NS&tab=stacks");
     const wt = await v.findByRole("link", { name: "1 stack of done watches of WT still up" });
-    expect(wt).toHaveAttribute("href", "/ops?tab=stacks");
+    expect(wt).toHaveAttribute("href", "/wt/ops?tab=stacks");
     // The order of GET /runners: NS, then WT.
     expect(ns.compareDocumentPosition(wt) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(client.stacks.get).toHaveBeenCalledWith({ team: "NS" });
@@ -734,7 +736,7 @@ describe("the stacks of done watches on the Done page", () => {
     );
     const v = view(client, "/watches/done");
     const ns = await v.findByRole("link", { name: "Could not read the stacks of NS" });
-    expect(ns).toHaveAttribute("href", "/ops?team=NS&tab=stacks");
+    expect(ns).toHaveAttribute("href", "/ns/ops?team=NS&tab=stacks");
     expect(await v.findByRole("link", { name: "1 stack of done watches of WT still up" })).toBeInTheDocument();
   });
 });

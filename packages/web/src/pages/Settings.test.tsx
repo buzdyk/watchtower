@@ -40,9 +40,9 @@ describe("settings page", () => {
     // The runner settings are the first tab of the settings, the bundles the second.
     const tabs = within(main(v).getByRole("navigation", { name: "Settings" })).getAllByRole("link");
     expect(tabs.map((t) => [t.textContent, t.getAttribute("href"), t.getAttribute("aria-current")])).toEqual([
-      ["Runner", "/settings", "page"],
-      ["Bundles", "/settings/bundles", null],
-      ["Tokens", "/settings/tokens", null],
+      ["Runner", "/wt/settings", "page"],
+      ["Bundles", "/wt/settings/bundles", null],
+      ["Tokens", "/wt/settings/tokens", null],
     ]);
   });
 
@@ -50,7 +50,7 @@ describe("settings page", () => {
     const v = view(wt(), "/");
     const nav = v.getByRole("navigation", { name: "Main" });
     const link = within(nav).getByRole("link", { name: "Settings" });
-    expect(link).toHaveAttribute("href", "/settings");
+    expect(link).toHaveAttribute("href", "/wt/settings");
     expect(link.closest(".nav-minor")).not.toBeNull();
   });
 
@@ -217,7 +217,7 @@ describe("settings page", () => {
     const list = await main(v).findByRole("list", { name: "Versions" });
     const rows = within(list).getAllByRole("listitem");
     expect(rows).toHaveLength(2);
-    expect(within(rows[0]!).getByRole("link", { name: "v2" })).toHaveAttribute("href", "/settings/WT/versions/2");
+    expect(within(rows[0]!).getByRole("link", { name: "v2" })).toHaveAttribute("href", "/wt/settings/versions/2");
     expect(rows[0]).toHaveTextContent("Merge by the rules");
     expect(rows[0]).toHaveTextContent("Changed: Auto merge");
     expect(within(rows[0]!).getByRole("time")).toHaveAttribute("dateTime", v2.createdAt);
@@ -232,7 +232,7 @@ describe("settings page", () => {
     const writeSettings = vi.fn(async (_team: string, input: { note: string; settings: SettingsVersion["settings"] }) =>
       settingsVersion({ team: "NS", number: 1, note: input.note, settings: input.settings }),
     );
-    const v = view(fakeClient({ writeSettings }), "/settings/NS");
+    const v = view(fakeClient({ writeSettings, runners: async () => [runnerState("NS")] }), "/settings/NS");
     const f = within(await form(v, "NS"));
     expect(main(v).getByText("default")).toHaveClass("badge");
     expect(main(v).getByText("No version yet. The form shows the default settings.")).toBeInTheDocument();
@@ -280,7 +280,7 @@ describe("settings page", () => {
     expect(await f.findByRole("status")).toHaveTextContent("Saved version 3.");
     const current = main(v).getByRole("region", { name: "Current settings" });
     expect(within(current).getByText("current")).toHaveClass("badge");
-    expect(within(current).getByRole("link", { name: "v3" })).toHaveAttribute("href", "/settings/WT/versions/3");
+    expect(within(current).getByRole("link", { name: "v3" })).toHaveAttribute("href", "/wt/settings/versions/3");
     expect(f.getByRole("textbox", { name: "Note" })).toHaveValue("");
     expect(save(v)).toBeDisabled();
     const rows = within(main(v).getByRole("list", { name: "Versions" })).getAllByRole("listitem");
@@ -319,7 +319,7 @@ describe("settings page", () => {
     list = [v3, v2, v1];
     await act(async () => changes.change("team_settings_versions"));
     await waitFor(() => expect(current).toHaveTextContent("v3 is now the current version."));
-    expect(within(current).getByRole("link", { name: "v3" })).toHaveAttribute("href", "/settings/WT/versions/3");
+    expect(within(current).getByRole("link", { name: "v3" })).toHaveAttribute("href", "/wt/settings/versions/3");
     expect(within(current).getByRole("link", { name: "v2" })).toBeInTheDocument();
   });
 
@@ -334,7 +334,7 @@ describe("settings page", () => {
     list = [v3, v2, v1];
     await act(async () => changes.change("team_settings_versions"));
     await waitFor(() => expect(status).toHaveTextContent("v3 is now the current version."));
-    expect(within(status).getByRole("link", { name: "v3" })).toHaveAttribute("href", "/settings/WT/versions/3");
+    expect(within(status).getByRole("link", { name: "v3" })).toHaveAttribute("href", "/wt/settings/versions/3");
   });
 
   it("a 409 for base names the current version and links it; the form takes its values and keeps the edits; the next Save has that base", async ({ signal }) => {
@@ -354,7 +354,7 @@ describe("settings page", () => {
     const alert = await main(v).findByRole("alert");
     expect(alert).toHaveTextContent("Version 3 is now the current version of WT. The form shows its values and keeps your changes.");
     expect(alert).not.toHaveTextContent("also changed");
-    expect(within(alert).getByRole("link", { name: "See v3" })).toHaveAttribute("href", "/settings/WT/versions/3");
+    expect(within(alert).getByRole("link", { name: "See v3" })).toHaveAttribute("href", "/wt/settings/versions/3");
     // The other writer changed Merge main, and this form did not: the form takes its value.
     expect(f.getByRole("combobox", { name: "Merge main" })).toHaveValue("always");
     expect(f.getByRole("textbox", { name: "Max runs" })).toHaveValue("8");
@@ -412,7 +412,7 @@ describe("settings page", () => {
     expect(main(v).queryByRole("alert")).not.toBeInTheDocument();
     expect(main(v).queryByText(/a new Save writes/)).not.toBeInTheDocument();
     const current3 = main(v).getByRole("region", { name: "Current settings" });
-    expect(within(current3).getByRole("link", { name: "v3" })).toHaveAttribute("href", "/settings/WT/versions/3");
+    expect(within(current3).getByRole("link", { name: "v3" })).toHaveAttribute("href", "/wt/settings/versions/3");
     expect(f.getByRole("textbox", { name: "Max runs" })).toHaveValue("8");
     expect(save(v)).toBeDisabled();
   });
@@ -529,7 +529,7 @@ describe("settings page", () => {
   });
 
   it("the hint of the merge hold paths of another team does not tell the check of WT", async () => {
-    const v = view(wt({ settings: async () => ({ ...v2, team: "NS" }), settingsVersions: async () => [] }), "/settings/NS");
+    const v = view(wt({ settings: async () => ({ ...v2, team: "NS" }), settingsVersions: async () => [], runners: async () => [runnerState("NS")] }), "/settings/NS");
     const globs = within(await form(v, "NS")).getByRole("textbox", { name: "Merge hold paths" });
     expect(globs).not.toHaveAccessibleDescription(expect.stringContaining("default hold path"));
   });
@@ -736,7 +736,7 @@ describe("settings page", () => {
   });
 
   it("releaseCheckWrites of a team that is not WT has the note that only the WT runner uses it; the hint names the branch", async () => {
-    const ns = view(fakeClient(), "/settings/NS");
+    const ns = view(fakeClient({ runners: async () => [runnerState("NS")] }), "/settings/NS");
     const nsField = within(await form(ns, "NS")).getByRole("combobox", { name: "Check run writes" });
     expect(nsField).toHaveAccessibleDescription(expect.stringContaining("Only the WT runner uses this setting."));
     const wtField = within(await form(view(wt(), "/settings/WT"))).getByRole("combobox", { name: "Check run writes" });
@@ -747,7 +747,7 @@ describe("settings page", () => {
 
 describe("settings version page", () => {
   it("shows each key that changed from the version before, with its old and new value, and all the values", async () => {
-    const v = view(wt(), "/settings/WT/versions/2");
+    const v = view(wt(), "/wt/settings/versions/2");
     const changes = await main(v).findByRole("list", { name: "Changed keys" });
     expect(main(v).getByRole("heading", { level: 2, name: "Changes from v1" })).toBeInTheDocument();
     const items = within(changes).getAllByRole("listitem");
@@ -770,7 +770,7 @@ describe("settings version page", () => {
     const v3 = settingsVersion({ id: "sv3", number: 3, settings: { ...v2.settings, maxOpenPrs: null, releaseCheckWrites: true } });
     const v = view(
       wt({ settingsVersions: async () => [v3, v2, v1], settingsVersion: async (_team, number) => ({ 1: v1, 2: v2, 3: v3 })[number]! }),
-      "/settings/WT/versions/3",
+      "/wt/settings/versions/3",
     );
     const values = await main(v).findByRole("region", { name: "Values" });
     expect(values).toHaveTextContent("Max open PRsno limit");
@@ -778,7 +778,7 @@ describe("settings version page", () => {
   });
 
   it("version 1 shows all keys, with only the new value", async () => {
-    const v = view(wt(), "/settings/WT/versions/1");
+    const v = view(wt(), "/wt/settings/versions/1");
     const changes = await main(v).findByRole("list", { name: "Changed keys" });
     expect(within(changes).getAllByRole("listitem", { name: /./ }).map((i) => i.getAttribute("aria-label"))).toEqual([
       "Merge main",
@@ -810,7 +810,7 @@ describe("run models of a version", () => {
     });
     const v = view(
       wt({ settingsVersions: async () => [v3, v2, v1], settingsVersion: async (_team, number) => ({ 1: v1, 2: v2, 3: v3 })[number]! }),
-      "/settings/WT/versions/3",
+      "/wt/settings/versions/3",
     );
     const changes = await main(v).findByRole("list", { name: "Changed keys" });
     expect(within(changes).getByRole("listitem", { name: "Run models" })).toHaveTextContent(
@@ -829,7 +829,7 @@ describe("run models of a version", () => {
     });
     const v = view(
       wt({ settingsVersions: async () => [v3, v2, v1], settingsVersion: async (_team, number) => ({ 1: v1, 2: v2, 3: v3 })[number]! }),
-      "/settings/WT/versions/3",
+      "/wt/settings/versions/3",
     );
     const kinds = (box: HTMLElement) => within(box).getAllByText(/^(scoping|dev|handoff|merge|answer|chat|check):/).map((c) => c.textContent!.split(":")[0]);
     const changes = await main(v).findByRole("list", { name: "Changed keys" });

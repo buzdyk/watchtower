@@ -11,11 +11,18 @@ import { useLive } from "../useLive.ts";
 import { topicsOf } from "../topics.ts";
 import { Decision, newestFirst } from "./Decision.tsx";
 import { NotFoundPage } from "./NotFoundPage.tsx";
+import { teamOf, watchPath } from "../owner.ts";
+import { teamOfIssue } from "../runners.tsx";
+import { useTeam } from "../team.tsx";
+import { ToTeamOfItem } from "../teamRoutes.tsx";
 
 // The key resets the page state, so a move to another issue does not show the data of the last one.
 export function IssueRoute() {
+  const team = useTeam();
   const { key = "" } = useParams();
   if (!IssueKey.safeParse(key).success) return <NotFoundPage />;
+  // The page of an issue of another team is under that team.
+  if (teamOfIssue(key) !== team) return <ToTeamOfItem team={teamOfIssue(key)} path={`/issues/${encodeURIComponent(key)}`} />;
   return <IssuePage key={key} issue={key} />;
 }
 
@@ -148,7 +155,7 @@ export function IssuePage({ issue }: { issue: string }) {
                 }
                 links={(() => {
                   const watchId = watchOf(data, q);
-                  return watchId && <WatchIconLink to={`/watches/${encodeURIComponent(watchId)}`} label="Open the watch" size={14} />;
+                  return watchId && <WatchIconLink to={watchPath(watchId, teamOf(q.issue))} label="Open the watch" size={14} />;
                 })()}
               />
             )}
@@ -174,8 +181,8 @@ function watchOf(data: IssueData, question: Question): string | undefined {
   return data.watchOf.get(question.runId);
 }
 
-function WatchLink({ watchId, children }: { watchId: string; children: ReactNode }) {
-  return <Link to={`/watches/${encodeURIComponent(watchId)}`}>{children}</Link>;
+function WatchLink({ watchId, issue, children }: { watchId: string; issue: string | null; children: ReactNode }) {
+  return <Link to={watchPath(watchId, teamOf(issue))}>{children}</Link>;
 }
 
 // The user answers a question that waits on the page of its watch. The page shows no answer form. An open question
@@ -186,7 +193,7 @@ function OpenQuestion({ question, watchId }: { question: Question; watchId: stri
       <h2 className="card-title">{question.question}</h2>
       {watchId && (
         <p className="run-links">
-          <WatchLink watchId={watchId}>{question.waits ? "Answer in the watch" : "Open the watch"}</WatchLink>
+          <WatchLink watchId={watchId} issue={question.issue}>{question.waits ? "Answer in the watch" : "Open the watch"}</WatchLink>
         </p>
       )}
     </article>
@@ -218,7 +225,7 @@ function StartDevRun({ issue }: { issue: string }) {
         if (!(err instanceof ApiRequestError && err.status === 409 && err.body?.error === "the watch is done")) throw err;
         watchId = await newWatch();
       }
-      navigate(`/watches/${encodeURIComponent(watchId)}`);
+      navigate(watchPath(watchId, teamOf(issue)));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setSending(false);
@@ -255,7 +262,7 @@ function WatchItem({ watch, run }: { watch: Watch; run: Run | null }) {
   const status = run && (isCanceled(run) ? "canceled" : run.status);
   return (
     <>
-      <Link to={`/watches/${encodeURIComponent(watch.id)}`} aria-describedby={describedBy}>
+      <Link to={watchPath(watch.id, watch.team)} aria-describedby={describedBy}>
         Watch started <Time at={watch.createdAt} />
       </Link>
       {run && (

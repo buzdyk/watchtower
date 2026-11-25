@@ -9,7 +9,7 @@ import { run, runnerState, stackRow, stackRun, stacks } from "../test/fixtures.t
 import { mockClipboard } from "../test/clipboard.ts";
 import { OpsPage, RELEASES_PAGE } from "./OpsPage.tsx";
 import { STACK_REPORT_LIMIT_MS } from "./RunCard.tsx";
-import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
+import { changes, fakeClient, InTeam, reload, setupUser, view, type View } from "../test/render.tsx";
 import { formatRelative } from "../time.ts";
 import { CLOCK_MS, FALLBACK_LOAD_MS } from "../useLive.ts";
 import { expectSmallIcons, expectWatchIcon } from "../test/iconLinks.ts";
@@ -83,7 +83,7 @@ describe("ops page", () => {
     const links = within(side(v)).getAllByRole("link").map((l) => l.textContent);
     expect(links.slice(links.indexOf("Ops"))).toEqual(["Ops", "Metrics", "Settings"]);
     expect(within(side(v)).getByRole("link", { name: "Ops" }).querySelector("svg")).toBeNull();
-    expect(within(side(v)).getByRole("link", { name: "Ops" })).toHaveAttribute("href", "/ops");
+    expect(within(side(v)).getByRole("link", { name: "Ops" })).toHaveAttribute("href", "/wt/ops");
   });
 
   it("shows a card with a button for each action, enabled while the supervisor reports", async () => {
@@ -488,7 +488,7 @@ describe("ops page", () => {
     const prs = within(within(done).getByRole("list", { name: "PRs" })).getAllByRole("listitem");
     expect(prs.map((pr) => pr.textContent)).toEqual(["#281 Add the release WT-639", "#280 A PR with no watch No issue"]);
     expect(within(prs[0]!).getByRole("link", { name: "#281" })).toHaveAttribute("href", "https://github.com/o/r/pull/281");
-    expect(within(prs[0]!).getByRole("link", { name: "WT-639" })).toHaveAttribute("href", "/issues/WT-639");
+    expect(within(prs[0]!).getByRole("link", { name: "WT-639" })).toHaveAttribute("href", "/wt/issues/WT-639");
     expectWatchIcon(done, "Open the watch", "/runs/op1");
   });
 
@@ -975,8 +975,10 @@ describe("ops page", () => {
             <ChangesProvider source={changes}>
               <RunnersProvider>
                 <MemoryRouter initialEntries={["/ops"]}>
-                  <OpsPage />
-                  <Probe />
+                  <InTeam>
+                    <OpsPage />
+                    <Probe />
+                  </InTeam>
                 </MemoryRouter>
               </RunnersProvider>
             </ChangesProvider>
@@ -1065,8 +1067,8 @@ describe("ops page", () => {
       const list = await within(region).findByRole("list", { name: "The restart waits for these runs:" });
       const links = within(list).getAllByRole("link");
       expect(links.map((l) => [l.textContent, l.getAttribute("href")])).toEqual([
-        ["WT-1", "/runs/r1"],
-        ["WT-2", "/runs/r2"],
+        ["WT-1", "/wt/runs/r1"],
+        ["WT-2", "/wt/runs/r2"],
       ]);
       expect(within(region).getByText(/^\d+m \d+s left$/)).toHaveTextContent(/^(8m 5\ds|9m 0s) left$/);
       expect(within(region).getByRole("button", { name: "Go on now" })).toBeEnabled();
@@ -1277,11 +1279,11 @@ describe("ops page", () => {
       const [a, b, c] = await rows(v);
       expect(a).toHaveAccessibleName("wt-a");
       expect(within(a!).getByText("wt-a", { selector: "code" })).toBeInTheDocument();
-      expect(within(a!).getByRole("link", { name: "WT-2" })).toHaveAttribute("href", "/watches/w2");
+      expect(within(a!).getByRole("link", { name: "WT-2" })).toHaveAttribute("href", "/wt/watches/w2");
       expect(a).toHaveTextContent("handoff");
       expect(within(a!).getByText("running", { selector: ".badge" })).toBeInTheDocument();
       expect(a).toHaveTextContent("Open watch");
-      expect(within(b!).getByRole("link", { name: "WT-3" })).toHaveAttribute("href", "/watches/w3");
+      expect(within(b!).getByRole("link", { name: "WT-3" })).toHaveAttribute("href", "/wt/watches/w3");
       expect(b).toHaveTextContent("Done watch");
       expect(b).not.toHaveTextContent("still up");
       expect(c).toHaveAccessibleName("wt-c");
@@ -1289,6 +1291,12 @@ describe("ops page", () => {
       expect(within(c!).queryByRole("link")).not.toBeInTheDocument();
       // The tab only reads: it has no button.
       expect(within(panel(v)).queryByRole("button")).not.toBeInTheDocument();
+    });
+
+    it("links the watch of a stack of another team to the watch page under the team of its issue", async () => {
+      const v = open(async () => stacks({ stacks: [stackRow({ run: stackRun({ watchId: "w4", issue: "NS-4" }) })] }));
+      const [row] = await rows(v);
+      expect(within(row!).getByRole("link", { name: "NS-4" })).toHaveAttribute("href", "/ns/watches/w4");
     });
 
     it("links a run with no issue as No issue to its watch, and says from status for a run with no kind", async () => {

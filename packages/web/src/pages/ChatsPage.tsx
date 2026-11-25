@@ -11,6 +11,7 @@ import { Time } from "../components/Time.tsx";
 import { useTeams } from "../runners.tsx";
 import { topicsOf } from "../topics.ts";
 import { useLive } from "../useLive.ts";
+import { chatPath } from "../owner.ts";
 
 // The chats (ADR 0038), newest first: the open ones, or the closed ones. The filters are outside the keyed list, so a
 // filter button keeps the focus when the list changes. On Open, the New chat card is the first card, in every state of
@@ -82,7 +83,7 @@ function ChatRow({ chat, showTeam, onDone }: { chat: ChatListItem; showTeam: boo
     <article className="row" aria-label={chat.title}>
       <div className="row-head">
         <h2 className="row-title">
-          <Link to={`/chats/${encodeURIComponent(chat.id)}`}>{chat.title}</Link>
+          <Link to={chatPath(chat.id, chat.team)}>{chat.title}</Link>
         </h2>
         <ChatAction chat={chat} action={chat.closedAt ? "open" : "close"} onDone={onDone} />
       </div>

@@ -162,8 +162,8 @@ describe("the live items", () => {
       sightings: [],
     });
     expect(items.run).toEqual([
-      { id: "r1", label: "WT-12", detail: "scoping", to: "/watches/w1", title: "Sync the issues", apiState: "waiting", state: "Waiting", note: "1 question that waits" },
-      { id: "r2", label: "WT-14", detail: "scoping", to: "/watches/w2", title: "Not synced from Linear yet", apiState: "done", state: "Done", note: null },
+      { id: "r1", label: "WT-12", detail: "scoping", to: "/wt/watches/w1", title: "Sync the issues", apiState: "waiting", state: "Waiting", note: "1 question that waits" },
+      { id: "r2", label: "WT-14", detail: "scoping", to: "/wt/watches/w2", title: "Not synced from Linear yet", apiState: "done", state: "Done", note: null },
     ]);
   });
 
@@ -217,9 +217,9 @@ describe("the live items", () => {
       sightings: [],
     });
     expect(items.pr.map((i) => [i.label, i.detail, i.apiState, i.state, i.to])).toEqual([
-      ["WT-12", "handoff running", "open", "PrOpen", "/watches/w1"],
-      ["WT-13", "merge done", "merged", "PrMerged", "/watches/w2"],
-      ["WT-15", "no run", "open", "PrOpen", "/watches/w4"],
+      ["WT-12", "handoff running", "open", "PrOpen", "/wt/watches/w1"],
+      ["WT-13", "merge done", "merged", "PrMerged", "/wt/watches/w2"],
+      ["WT-15", "no run", "open", "PrOpen", "/wt/watches/w4"],
     ]);
   });
 
@@ -247,10 +247,10 @@ describe("the live items", () => {
       sightings: [],
     });
     expect(items.issue.map((i) => [i.label, i.state, i.to])).toEqual([
-      ["WT-1", "Todo", "/issues/WT-1"],
-      ["WT-3", "IssueDone", "/issues/WT-3"],
+      ["WT-1", "Todo", "/wt/issues/WT-1"],
+      ["WT-3", "IssueDone", "/wt/issues/WT-3"],
       // Not in the spec: the page shows it in red.
-      ["WT-5", null, "/issues/WT-5"],
+      ["WT-5", null, "/wt/issues/WT-5"],
     ]);
   });
 
@@ -266,8 +266,27 @@ describe("the live items", () => {
       ],
     });
     expect(items.sighting.map((i) => [i.id, i.state, i.to])).toEqual([
-      ["s2", "Watched", "/watches/w7"],
-      ["s4", "SightingOpen", "/inbox/routing"],
+      ["s2", "Watched", "/wt/watches/w7"],
+      ["s4", "SightingOpen", "/wt/inbox/routing"],
+    ]);
+  });
+
+  it("links each item of another team under the team of the item", () => {
+    const items = liveItems(MACHINES, {
+      watches: [inProgressWatch({ id: "w1", team: "NS", issue: "NS-12", latestRun: run({ id: "r1", issue: "NS-12" }) })],
+      issues: [issue({ key: "NS-3", status: "Todo", closedAt: null }), issue({ key: "NS-4", status: "Todo", closedAt: null })],
+      sightings: [
+        sighting({ id: "s1", issue: "NS-3", status: "watched", watchId: "w7" }),
+        sighting({ id: "s2", issue: "NS-4", status: "dismissed" }),
+        sighting({ id: "s3", issue: "NS-9", status: "open" }),
+      ],
+    });
+    expect(items.run.map((i) => i.to)).toEqual(["/ns/watches/w1"]);
+    expect(items.issue.map((i) => i.to)).toEqual(["/ns/issues/NS-3", "/ns/issues/NS-4"]);
+    expect(items.sighting.map((i) => [i.id, i.to])).toEqual([
+      ["s1", "/ns/watches/w7"],
+      ["s2", "/ns/issues/NS-4"],
+      ["s3", "/ns/inbox/routing"],
     ]);
   });
 });

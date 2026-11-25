@@ -44,7 +44,7 @@ The api does not check the team of a run, a watch, a chat or a question that a r
 
 ## Make a token
 
-In the web app: Settings → Tokens (`/settings/tokens`), the third tab after Runner and Bundles. The web proxy sends the global token, so the routes of `/team-tokens` work from the page.
+In the web app: Settings → Tokens (`/<team>/settings/tokens`, for example `/wt/settings/tokens`), the third tab after Runner and Bundles. The web proxy sends the global token, so the routes of `/team-tokens` work from the page.
 
 - Give the team key and the repo (`owner/name`), then click Make token. The api checks the form of both, and the page shows its 400 under the form.
 - When the make gets no answer in time, an answer that does not parse or a 5xx, the api can still have made the token. The error under the form then says to revoke the new token of that team and repo in the list, and to make the token again.

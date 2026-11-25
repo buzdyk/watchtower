@@ -12,6 +12,7 @@ import { RUN_STATUS_ICONS, RunStatusIcon } from "./components/RunStatusIcon.tsx"
 import { MARK_ICONS } from "./pages/LiveWork.tsx";
 import { RunHeartbeat, WaitsForCheck } from "./pages/RunCard.tsx";
 import { run } from "./test/fixtures.ts";
+import { InTeam } from "./test/render.tsx";
 
 const sources = (dir: string): string[] =>
   readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
@@ -135,7 +136,9 @@ describe("copy button size", () => {
     const waitsForCheck = { runId: "r0", watchId: "w0", release: { id: "rel1", sha } };
     render(
       <MemoryRouter>
-        <WaitsForCheck run={run({ kind: "check", issue: null, waitsForCheck })} />
+        <InTeam>
+          <WaitsForCheck run={run({ kind: "check", issue: null, waitsForCheck })} />
+        </InTeam>
       </MemoryRouter>,
     );
     const button = screen.getByRole("button", { name: "Copy SHA" });
@@ -169,7 +172,11 @@ describe("icon with no text", () => {
     ["issue icon link", <IssueIconLink issue="WT-1" />, "link", "Issue WT-1"],
     ["PR icon link", <PrIconLink url="https://github.com/o/r/pull/3" />, "link", "Pull request #3"],
   ] as const)("names the %s by its aria-label, with a 16 px icon", (_name, element, role, label) => {
-    render(<MemoryRouter>{element}</MemoryRouter>);
+    render(
+      <MemoryRouter>
+        <InTeam>{element}</InTeam>
+      </MemoryRouter>,
+    );
     const control = screen.getByRole(role, { name: label });
     expect(control).toHaveAttribute("aria-label", label);
     expect(control.querySelector("svg")).toHaveAttribute("width", "16");

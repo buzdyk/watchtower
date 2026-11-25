@@ -4,6 +4,7 @@ import { type Health, RunKind } from "@watchtower/contract";
 import { Time } from "../components/Time.tsx";
 import { formatDuration } from "../time.ts";
 import { useNow } from "../useLive.ts";
+import { runPath } from "../owner.ts";
 
 // The live state of the runner of the team: the slots, the failures of the last hour, the restarts and the
 // heartbeat gaps of the last 24 h. The tab only reads. It is not a live region: a screen reader does not announce a
@@ -105,7 +106,7 @@ function Failures({ groups }: { groups: Health["failedLastHour"] }) {
               </p>
               <p className="card-meta">
                 {group.runIds.map((runId) => (
-                  <Link key={runId} to={`/runs/${encodeURIComponent(runId)}`}>
+                  <Link key={runId} to={runPath(runId)}>
                     {runId.slice(0, 8)}
                   </Link>
                 ))}

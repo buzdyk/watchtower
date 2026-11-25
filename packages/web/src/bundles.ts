@@ -1,5 +1,6 @@
-import { BundlePath, type BundleFile, clashingPaths } from "@watchtower/contract";
+import { BundlePath, type BundleFile, clashingPaths, type Team } from "@watchtower/contract";
 import { type DiffLine, lineDiff } from "./diff.ts";
+import { teamPath } from "./team.tsx";
 
 // The change of one file from a version to another. A changed file has a change of its content, of its executable
 // flag, or of both. lines: the line diff of the content, empty when only the flag changed. The line diff does not show
@@ -76,10 +77,11 @@ export function pathErrors(paths: string[]): (string | null)[] {
   });
 }
 
-// The bundles are a tab of the settings. The URL of the list, of a bundle, of its editor, of a version page, and of
-// the diff of two versions.
-export const BUNDLES_PATH = "/settings/bundles";
-export const bundlePath = (bundle: string) => `${BUNDLES_PATH}/${encodeURIComponent(bundle)}`;
-export const editPath = (bundle: string) => `${bundlePath(bundle)}/edit`;
-export const versionPath = (bundle: string, number: number) => `${bundlePath(bundle)}/versions/${number}`;
-export const diffPath = (bundle: string, from: number, to: number) => `${bundlePath(bundle)}/diff?from=${from}&to=${to}`;
+// The bundles are a tab of the settings, under the team of the page. The URL of the list, of a bundle, of its editor,
+// of a version page, and of the diff of two versions.
+export const bundlesPath = (team: Team) => teamPath(team, "/settings/bundles");
+export const bundlePath = (team: Team, bundle: string) => `${bundlesPath(team)}/${encodeURIComponent(bundle)}`;
+export const editPath = (team: Team, bundle: string) => `${bundlePath(team, bundle)}/edit`;
+export const versionPath = (team: Team, bundle: string, number: number) => `${bundlePath(team, bundle)}/versions/${number}`;
+export const diffPath = (team: Team, bundle: string, from: number, to: number) =>
+  `${bundlePath(team, bundle)}/diff?from=${from}&to=${to}`;

@@ -47,7 +47,7 @@ describe("events", () => {
       "Store the runs: Scoping run started.",
     ]);
     expect(within(cards[0]!).getByText("needs answer")).toBeInTheDocument();
-    expect(within(cards[0]!).getByRole("link", { name: "Answer in the watch" })).toHaveAttribute("href", "/watches/w1");
+    expect(within(cards[0]!).getByRole("link", { name: "Answer in the watch" })).toHaveAttribute("href", "/wt/watches/w1");
     expect(within(cards[1]!).queryByText("needs answer")).not.toBeInTheDocument();
     expect(client.feed).toHaveBeenCalledWith({ before: undefined, actor: undefined });
     expect(client.runs.list).not.toHaveBeenCalled();
@@ -215,8 +215,8 @@ describe("events", () => {
     const v = view(client, "/events");
     const card = await v.findByRole("article", { name: "Fix the sync: Done." });
     const link = within(card).getByRole("link", { name: "Fix the sync" });
-    expect(link).toHaveAttribute("href", "/watches/w7");
-    expect(within(card).getByRole("link", { name: "WT-12" })).toHaveAttribute("href", "/issues/WT-12");
+    expect(link).toHaveAttribute("href", "/wt/watches/w7");
+    expect(within(card).getByRole("link", { name: "WT-12" })).toHaveAttribute("href", "/wt/issues/WT-12");
     await user.click(link);
     expect(await v.findByRole("heading", { level: 1, name: "WT-12" })).toBeInTheDocument();
     expect(client.watches.get).toHaveBeenCalledWith("w7");
@@ -316,6 +316,13 @@ describe("questions", () => {
     expect(client.questions.list).toHaveBeenCalledWith({ waits: true });
   });
 
+  it("links the watch of a question of another team to the page under the team of its issue", async () => {
+    const v = view(fakeClient({ runs: async () => runs, open: async () => [question({ issue: "NS-4" })] }), "/wt/inbox/questions");
+    const open = await card(v);
+    expectWatchIcon(open, "Open the watch", "/ns/watches/w1");
+    expect(within(open).getByRole("link", { name: "NS-4" })).toHaveAttribute("href", "/ns/issues/NS-4");
+  });
+
   it("does not show an auto-resolved question: the agent decided it, and it does not wait for the user", async () => {
     const decided = question({ id: "q3", question: "Which shell?", status: "answered", answer: { ...answer("agent"), text: "Bash is there." } });
     const v = view(fakeClient({ runs: async () => runs, open: async () => [question()], answered: async () => [decided] }), "/inbox/questions");
@@ -340,7 +347,7 @@ describe("questions", () => {
     // The eye button of the chat boxes is not on the cards of the inbox.
     expect(within(open).queryByRole("button", { name: /^(Minimize|Show)$/ })).not.toBeInTheDocument();
     expect(within(open).getByRole("button", { name: "Confirm answer" })).toBeDisabled();
-    expectWatchIcon(open, "Open the watch", "/watches/w1");
+    expectWatchIcon(open, "Open the watch", "/wt/watches/w1");
     expect(within(open).getByRole("link", { name: "Open the watch" }).querySelector("svg")).toHaveClass("lucide-tower-control");
   });
 
@@ -613,7 +620,7 @@ describe("routing", () => {
     const card = cards[0]!;
     expect(within(card).queryByText("needs decision")).not.toBeInTheDocument();
     const issue = within(card).getByRole("link", { name: "Issue WT-30" });
-    expect(issue).toHaveAttribute("href", "/issues/WT-30");
+    expect(issue).toHaveAttribute("href", "/wt/issues/WT-30");
     expect(issue).toHaveClass("icon-link");
     expect(issue.parentElement?.lastElementChild).toBe(issue);
     expect(within(card).getByRole("heading", { name: "Show the new issues in the inbox" })).toBeInTheDocument();
@@ -651,7 +658,7 @@ describe("routing", () => {
       "WT-29 Sync the relations open",
       "NS-8 Done",
     ]);
-    expect(within(dialog).getByRole("link", { name: "WT-28" })).toHaveAttribute("href", "/issues/WT-28");
+    expect(within(dialog).getByRole("link", { name: "WT-28" })).toHaveAttribute("href", "/wt/issues/WT-28");
     expect(within(dialog).getByRole("button", { name: "Close" })).toHaveFocus();
 
     await user.keyboard("{Escape}");
@@ -1372,7 +1379,7 @@ describe("the disk hold on the questions page", () => {
     );
     expect([...line.querySelectorAll("code")].map((c) => c.textContent)).toEqual(["/var/lib/docker", "/"]);
     expect(line.closest("[role=status]")).not.toBeNull();
-    expect(within(line).getByRole("link", { name: "Ops" })).toHaveAttribute("href", "/ops?team=WT");
+    expect(within(line).getByRole("link", { name: "Ops" })).toHaveAttribute("href", "/wt/ops?team=WT");
   });
 
   it("shows the hold of the team of each open question, with the team in the line", async () => {

@@ -6,6 +6,7 @@ import { useClient } from "../client.tsx";
 import { PageState } from "../components/PageBody.tsx";
 import { BundlesBack } from "../components/SettingsTabs.tsx";
 import { useLive } from "../useLive.ts";
+import { useTeam } from "../team.tsx";
 
 export function BundleEditRoute() {
   const { name = "" } = useParams();
@@ -55,6 +56,7 @@ type Rebased = { number: number; kept: string[] };
 
 // The edits stay in the page until Save. One Save sends all the files and the note as one new version.
 function Editor({ name, start: first }: { name: string; start: Start }) {
+  const team = useTeam();
   const client = useClient();
   const navigate = useNavigate();
   const id = useId();
@@ -120,7 +122,7 @@ function Editor({ name, start: first }: { name: string; start: Start }) {
     setRebased(null);
     try {
       const version = await client.bundles.write(name, { base: start.base, note, files: plain });
-      navigate(versionPath(name, version.number));
+      navigate(versionPath(team, name, version.number));
     } catch (err) {
       const message = errorMessage(err);
       const now = err instanceof ApiRequestError && err.status === 409 ? await currentNumber(client, name) : null;
@@ -227,7 +229,7 @@ function Editor({ name, start: first }: { name: string; start: Start }) {
             Version {conflict} is now the current version of {name}. Your edits are kept.{" "}
             {/* In a new tab: the edits stay in this page. */}
             {start.base !== null && (
-              <Link to={diffPath(name, start.base, conflict)} target="_blank" rel="noopener">
+              <Link to={diffPath(team, name, start.base, conflict)} target="_blank" rel="noopener">
                 See the diff from v{start.base} to v{conflict}
               </Link>
             )}{" "}

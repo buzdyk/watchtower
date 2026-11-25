@@ -1,11 +1,13 @@
 import { act, type BoundFunctions, type queries, render, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router";
 import { expect, vi } from "vitest";
 import { ApiRequestError, type Ask, type ChangeTopic, type Extraction, type Question, type Run, type Sighting } from "@watchtower/contract";
 import { App } from "../App.tsx";
 import { type ChangeSignal, type ChangeSource, ChangesProvider } from "../changes.tsx";
 import { ClientProvider, type WebClient } from "../client.tsx";
+import { TeamContext } from "../team.tsx";
 import { CLOCK_MS } from "../useLive.ts";
 
 // A stream of GET /events that the test drives.
@@ -397,6 +399,11 @@ export function fakeClient(overrides: {
       revoke: vi.fn<WebClient["teamTokens"]["revoke"]>(overrides.revokeTeamToken ?? (() => Promise.reject(new Error("not stubbed")))),
     },
   } satisfies WebClient;
+}
+
+// A component outside the routes of the App, in the context of a team (WT by default).
+export function InTeam({ team = "WT", children }: { team?: string; children: ReactNode }) {
+  return <TeamContext value={team}>{children}</TeamContext>;
 }
 
 export function renderApp(client: WebClient, path = "/") {

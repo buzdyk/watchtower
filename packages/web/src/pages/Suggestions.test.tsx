@@ -111,7 +111,7 @@ describe("suggestion cards", () => {
   it("shows the key, the title, a link to the issue page, the Linear status and the summary", async () => {
     const { v } = page([suggestion()], { issues: async () => [issue({ key: "WT-20", title: "Prove runs", status: "Todo" })] });
     const c = await card(v, "WT-20");
-    expect(within(c).getByRole("link", { name: "WT-20" })).toHaveAttribute("href", "/issues/WT-20");
+    expect(within(c).getByRole("link", { name: "WT-20" })).toHaveAttribute("href", "/wt/issues/WT-20");
     expect(await within(c).findByText("Prove runs")).toBeInTheDocument();
     expect(within(c).getByText("Todo")).toBeInTheDocument();
     expect(within(c).getByText("It unblocks the proofs in runs.")).toBeInTheDocument();
@@ -165,7 +165,7 @@ describe("suggestion cards", () => {
     await user.click(within(c).getByRole("button", { name: "Starting…" }));
     resolve();
     const link = await within(c).findByRole("link", { name: "Go to the watch of WT-20" });
-    expect(link).toHaveAttribute("href", "/watches/w9");
+    expect(link).toHaveAttribute("href", "/wt/watches/w9");
     expect(within(c).queryByRole("button")).not.toBeInTheDocument();
     expect(client.watches.create).toHaveBeenCalledTimes(1);
   });
@@ -184,7 +184,7 @@ describe("suggestion cards", () => {
     const c = await card(v, "WT-20");
     expect(await within(c).findByRole("link", { name: "Go to the watch of WT-20" })).toHaveAttribute(
       "href",
-      "/watches/w5",
+      "/wt/watches/w5",
     );
     expect(within(c).queryByRole("button")).not.toBeInTheDocument();
   });
@@ -214,7 +214,7 @@ describe("suggestion cards", () => {
     const prove = (await v.findAllByRole("article", { name: "WT-20 suggestion" }))[0]!;
     expect(within(prove).getByText("Prove runs")).toBeInTheDocument();
     expect(within(prove).getByText("Todo")).toBeInTheDocument();
-    expect(within(prove).getByRole("link", { name: "Go to the watch of WT-20" })).toHaveAttribute("href", "/watches/w5");
+    expect(within(prove).getByRole("link", { name: "Go to the watch of WT-20" })).toHaveAttribute("href", "/wt/watches/w5");
     // IssueTitlesProvider reads all the issues with no params. That read is not the read of the rows.
     expect(client.issues.list).toHaveBeenCalledWith({ keys: ["WT-20", "WT-7"] });
     expect(client.issues.list.mock.calls.filter(([params]) => params !== undefined)).toEqual([[{ keys: ["WT-20", "WT-7"] }]]);
@@ -262,7 +262,7 @@ describe("suggestion cards", () => {
     held.resolve();
     expect(await within(second!).findByRole("link", { name: "Go to the watch of WT-20" })).toHaveAttribute(
       "href",
-      "/watches/w9",
+      "/wt/watches/w9",
     );
     expect(within(first!).getByRole("link", { name: "Go to the watch of WT-20" })).toBeInTheDocument();
     expect(within(second!).queryByRole("button")).not.toBeInTheDocument();
@@ -646,7 +646,7 @@ describe("suggestion cards", () => {
     await reload();
     expect(await within(c).findByRole("link", { name: "Go to the watch of WT-20" })).toHaveAttribute(
       "href",
-      "/watches/w5",
+      "/wt/watches/w5",
     );
     expect(within(c).queryByRole("alert")).not.toBeInTheDocument();
     open = [watch({ id: "w5", issue: "WT-20", doneAt: "2026-10-25T10:00:00.000Z" })];

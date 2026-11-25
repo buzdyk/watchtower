@@ -7,6 +7,7 @@ import { IssueLink } from "../components/IssueLink.tsx";
 import { formatDate } from "../time.ts";
 import { Time } from "../components/Time.tsx";
 import { unknownStartText } from "./startError.ts";
+import { watchPath } from "../owner.ts";
 
 // What the rows need besides the list: the synced issues, the watch that is not done of each issue, and the issues
 // with a watch in any state. keys: the keys of the load. loadId: each load gives a new id. A copy of the facts, for
@@ -201,7 +202,7 @@ function SuggestionCard({ item, issue, openWatch: watch, facts, onStarted, onFai
       <p className="message-text">{item.summary}</p>
       {watch && (
         <p className="actions">
-          <Link ref={link} to={`/watches/${encodeURIComponent(watch.id)}`}>Go to the watch of {item.issue}</Link>
+          <Link ref={link} to={watchPath(watch.id, watch.team)}>Go to the watch of {item.issue}</Link>
         </p>
       )}
       {start && (
