@@ -157,7 +157,7 @@ function NewToken({ onMade }: { onMade: (created: TeamTokenCreated) => void }) {
   );
 }
 
-// The token of the last make, with a Copy button. It stays until the user closes it or leaves the page.
+// The token of the last make, with a Copy button. It stays until the user closes it, leaves the page, or the list shows it revoked.
 function MadeToken({ token, onClose, onFocusIn }: { token: TeamTokenCreated; onClose: () => void; onFocusIn: (inside: boolean) => void }) {
   // The heading of the box gets the focus after each make, so a screen reader reads the new token next.
   const heading = useRef<HTMLHeadingElement>(null);

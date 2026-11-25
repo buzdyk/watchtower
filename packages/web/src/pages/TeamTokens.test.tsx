@@ -10,7 +10,7 @@ const main = (v: View) => within(v.getByRole("main"));
 const TOKEN = "wtp.eyJ2IjoxLCJ0ZWFtIjoiTlMiLCJyZXBvIjoiYnV6ZHlrL25lc3Qtc2NvdXQifQ.c2VjcmV0";
 const made = { ...teamToken({ id: "0a7b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", createdAt: "2026-11-24T09:00:00.000Z" }), token: TOKEN };
 
-// A store of the tokens: the make adds a row, the revoke sets revokedAt, the list gives the rows newest first.
+// A store of the tokens: the make puts its row first, the revoke sets revokedAt, the list gives the rows in store order.
 function store(rows: TeamToken[] = []) {
   let list = [...rows];
   return {
