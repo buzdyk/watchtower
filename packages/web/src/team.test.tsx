@@ -6,7 +6,7 @@ import { App } from "./App.tsx";
 import { ChangesProvider } from "./changes.tsx";
 import { ClientProvider } from "./client.tsx";
 import { LAST_TEAM_KEY, switchPath, teamPath } from "./team.tsx";
-import { chatWithRuns, inProgressWatch, run, runnerState, watch } from "./test/fixtures.ts";
+import { chatWithRuns, inProgressWatch, run, runnerState, settingsVersion, watch } from "./test/fixtures.ts";
 import { changes, fakeClient, setupUser } from "./test/render.tsx";
 
 type Overrides = Parameters<typeof fakeClient>[0];
@@ -210,6 +210,29 @@ describe("a team that is not in the teams of GET /runners", () => {
     renderAt("/xx/inbox/questions");
     expect(await screen.findByRole("heading", { level: 1, name: "Page not found" })).toBeInTheDocument();
     expect(within(screen.getByRole("main")).getByRole("link", { name: "Go to Dashboard" })).toHaveAttribute("href", "/wt");
+  });
+
+  it("/xy/settings shows the settings form of XY, a team with no runner report, and keeps the last team", async () => {
+    localStorage.setItem(LAST_TEAM_KEY, "NS");
+    const { at } = renderAt("/xy/settings");
+    const main = within(screen.getByRole("main"));
+    expect(await main.findByRole("form", { name: "Settings of team XY" })).toBeInTheDocument();
+    expect(main.getByRole("combobox", { name: "Team" })).toHaveValue("XY");
+    expect(screen.queryByRole("heading", { name: "Page not found" })).not.toBeInTheDocument();
+    expect(at.path).toBe("/xy/settings");
+    expect(localStorage.getItem(LAST_TEAM_KEY)).toBe("NS");
+  });
+
+  it("/xy/settings/versions/1 shows the version page of XY, a team with no runner report", async () => {
+    const v1 = settingsVersion({ team: "XY", number: 1 });
+    renderAt("/xy/settings/versions/1", twoTeams({ settingsVersion: async () => v1, settingsVersions: async () => [v1] }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Settings of XY v1" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Page not found" })).not.toBeInTheDocument();
+  });
+
+  it("/xy/settings/tokens of a team with no runner report shows the not found page", async () => {
+    renderAt("/xy/settings/tokens");
+    expect(await screen.findByRole("heading", { level: 1, name: "Page not found" })).toBeInTheDocument();
   });
 
   it("shows the page of a team of GET /runners", async () => {

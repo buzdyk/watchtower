@@ -8,8 +8,12 @@ import { MAIN_TEAM, useRunners, useTeams, useTeamsFailed } from "./runners.tsx";
 import { isItemPath, issuePath, TeamContext, teamPath, useLastTeam, useTeam, writeLastTeam } from "./team.tsx";
 import { useLive } from "./useLive.ts";
 
+// The settings of a team: the form and a version. A lowercase key of a team with no runner report also shows them, so
+// the user can write the settings of a new team before its first runner report.
+const SETTINGS_PATTERNS = ["/:team/settings", "/:team/settings/versions/:number"];
+
 // The team of the first segment of the path, the lowercase key: a team of GET /runners, or any team on the page of an
-// item. A watch of a team with no runner report has no other page. team is null for another path.
+// item or of the settings. A watch of a team with no runner report has no other page. team is null for another path.
 // After a failed first load of GET /runners, the teams are not known: unknown is true for a team that is not WT, and
 // team is that team, so the nav of the page has it.
 function useTeamOfPath(): { team: Team | null; known: boolean; unknown: boolean } {
@@ -20,7 +24,7 @@ function useTeamOfPath(): { team: Team | null; known: boolean; unknown: boolean 
   const team = segment.toUpperCase();
   const lower = segment === segment.toLowerCase() && TeamSchema.safeParse(team).success;
   const known = lower && teams.includes(team);
-  const item = lower && isItemPath(pathname);
+  const item = lower && (isItemPath(pathname) || SETTINGS_PATTERNS.some((p) => matchPath(p, pathname)));
   const unknown = lower && !known && !item && failed;
   return { team: known || item || unknown ? team : null, known, unknown };
 }
@@ -37,7 +41,8 @@ export function TeamShell() {
   );
 }
 
-// The routes under /:team. A team that is not in the teams after the load of GET /runners shows the not found page.
+// The routes under /:team. A team that is not in the teams after the load of GET /runners shows the not found page,
+// but the page of an item and the settings of a team show under each valid lowercase key.
 // Before the load, the web app knows only WT, so the page of another team waits for the load. After a failed first
 // load, the page of another team shows the error, and shows the page after a later load that has the team. Each page
 // of a team of GET /runners writes the team to the last team of the browser after a load of the teams, not before it

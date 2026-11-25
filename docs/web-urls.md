@@ -5,7 +5,7 @@
 Each page of the web app is under a team. The first segment of the path is the Linear key of the team, in lowercase: `/wt/inbox/questions`, `/ns/ops`. The routes are in `packages/web/src/App.tsx`, and the team routes are in `packages/web/src/teamRoutes.tsx`.
 
 - The teams are the teams of `GET /runners`. `WT` is always a team, also before its first runner report.
-- A lowercase key that is not in the teams after the load of `GET /runners` shows the not found page. An uppercase key (`/WT/ops`) also shows it.
+- A lowercase key that is not in the teams after the load of `GET /runners` shows the not found page. The pages of items and the settings of a team are exceptions: see below. An uppercase key (`/WT/ops`) also shows the not found page.
 - Before the load, the page of a team other than `WT` shows `Loading…`.
 - After a failed first load, the page of a team other than `WT` shows the error of the load. A later good load shows the page.
 
@@ -13,7 +13,7 @@ The switcher in the nav lists the teams. On a list page, a pick goes to the same
 
 ## The last team of the browser
 
-The browser keeps the last team in `localStorage`, at the key `watchtower.team`. Each page of a team of `GET /runners` writes the team after a good load of the teams. The not found page, the page of an item under a team with no runner report, and a page before a good load write nothing.
+The browser keeps the last team in `localStorage`, at the key `watchtower.team`. Each page of a team of `GET /runners` writes the team after a good load of the teams. The not found page, the page of an item or the settings under a team with no runner report, and a page before a good load write nothing.
 
 An old URL of a list goes to the last team. With no last team, it goes to `WT`. A last team that is not in the teams after the load gives `WT`. After a failed first load, the last team stays.
 
@@ -22,6 +22,10 @@ An old URL of a list goes to the last team. With no last team, it goes to `WT`. 
 The page of a watch, a chat, a run or an issue shows under each valid lowercase key. A watch of a team with no runner report has no other page. When the team of the URL is not the team of the item, the page goes to the same path under the team of the item.
 
 A link to an item uses the team of the item: `/ns/watches/w1` from a page of `WT`. A link with no team for its item uses the old URL, and that URL loads the item to find its team.
+
+## The settings of a team
+
+The settings of a team (`/:team/settings`) and a version of them (`/:team/settings/versions/:number`) show under each valid lowercase key, as the pages of items. Thus the user can write the settings of a new team before its first runner report. The team picker of the settings adds the team of the URL. The lists under the settings (`/:team/settings/tokens`, `/:team/settings/bundles`) show the not found page for a team that is not in the teams.
 
 ## The old URLs
 
