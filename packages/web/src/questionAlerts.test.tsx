@@ -1,8 +1,8 @@
-import { act, waitFor } from "@testing-library/react";
+import { act, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Question } from "@watchtower/contract";
 import { resetDelivery } from "./questionAlerts.tsx";
-import { question } from "./test/fixtures.ts";
+import { question, runnerState } from "./test/fixtures.ts";
 import { fakeClient, renderApp, reload, setupUser, view, type View } from "./test/render.tsx";
 
 // A fake of the browser API. Each notification goes in `shown`.
@@ -72,6 +72,26 @@ describe("question alerts", () => {
     const { client } = loaded([question({ id: "q1" })]);
     renderApp(client);
     await waitFor(() => expect(document.title).toBe("(1) Watch Tower"));
+    await tick();
+    expect(shown).toEqual([]);
+  });
+
+  // The alerts are of the team of the context: a switch counts the questions of the new team, and its first load does
+  // not notify.
+  it("counts the questions of the team of the context, and does not notify for the first load after a switch", async ({ signal }) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = setupUser(signal, { advanceTimers: vi.advanceTimersByTime });
+    const open = async () => [
+      question({ id: "q1", team: "WT", issue: "WT-1" }),
+      question({ id: "q2", team: "NS", issue: "NS-1" }),
+      question({ id: "q3", team: "NS", issue: "NS-2" }),
+    ];
+    const v = view(fakeClient({ open, runners: async () => [runnerState("WT"), runnerState("NS")] }), "/wt/inbox/questions");
+    await waitFor(() => expect(document.title).toBe("(1) Watch Tower"));
+    const aside = within(v.getByRole("complementary"));
+    await user.click(aside.getByRole("button", { name: /^Team [A-Z]+(\.|$)/ }));
+    await user.click(await within(aside.getByRole("list", { name: "Teams" })).findByRole("link", { name: /^NS,/ }));
+    await waitFor(() => expect(document.title).toBe("(2) Watch Tower"));
     await tick();
     expect(shown).toEqual([]);
   });

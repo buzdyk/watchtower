@@ -1,12 +1,13 @@
 import { act, type BoundFunctions, type queries, render, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, useLocation } from "react-router";
 import { expect, vi } from "vitest";
 import { ApiRequestError, type Ask, type ChangeTopic, type Extraction, type Question, type Run, type Sighting } from "@watchtower/contract";
 import { App } from "../App.tsx";
 import { type ChangeSignal, type ChangeSource, ChangesProvider } from "../changes.tsx";
 import { ClientProvider, type WebClient } from "../client.tsx";
+import { teamOfIssue } from "../runners.tsx";
 import { TeamContext } from "../team.tsx";
 import { CLOCK_MS } from "../useLive.ts";
 
@@ -40,8 +41,17 @@ export const reload = (ms = CLOCK_MS) =>
     changes.ready();
   });
 
+// The rows of the team of a list query, as the api gives them (TeamFilter). No team: all the rows. A row whose team the
+// fake cannot tell stays.
+const ofTeam = <T,>(rows: T[], team: string | undefined, teamOfRow: (row: T) => string | null): T[] =>
+  team === undefined ? rows : rows.filter((row) => [null, team].includes(teamOfRow(row)));
+const keyTeam = (key: string | null) => (key === null ? null : teamOfIssue(key));
+
+type QuestionsParams = NonNullable<Parameters<WebClient["questions"]["list"]>[0]>;
+
 export function fakeClient(overrides: {
-  open?: () => Promise<Question[]>;
+  // The query of the list, so that a test can tell the load of the team from the load of the switcher with no team.
+  open?: (params: QuestionsParams) => Promise<Question[]>;
   answered?: () => Promise<Question[]>;
   answer?: WebClient["questions"]["answer"];
   getQuestion?: WebClient["questions"]["get"];
@@ -173,18 +183,21 @@ export function fakeClient(overrides: {
   createTeamToken?: WebClient["teamTokens"]["create"];
   revokeTeamToken?: WebClient["teamTokens"]["revoke"];
 } = {}) {
-  const open = overrides.open ?? (() => Promise.resolve([]));
+  const open = overrides.open ?? ((_: QuestionsParams) => Promise.resolve([]));
   const answered = overrides.answered ?? (() => Promise.resolve([]));
   return {
     health: vi.fn<WebClient["health"]>(overrides.health ?? (() => Promise.resolve({ ok: true as const }))),
     questions: {
       list: vi.fn<WebClient["questions"]["list"]>(async (params = {}) => {
-        if (params.runId) return (overrides.ofRun ?? (() => Promise.resolve([])))(params);
-        if (params.issue && overrides.ofIssue) return overrides.ofIssue(params);
-        if (params.status === "answered") return answered();
-        // waits=true gives open questions only (QuestionsQuery).
-        if (params.status === "open" || params.waits) return open();
-        return overrides.all ? overrides.all() : [...(await open()), ...(await answered())];
+        const rows = await (async () => {
+          if (params.runId) return (overrides.ofRun ?? (() => Promise.resolve([])))(params);
+          if (params.issue && overrides.ofIssue) return overrides.ofIssue(params);
+          if (params.status === "answered") return answered();
+          // waits=true gives open questions only (QuestionsQuery).
+          if (params.status === "open" || params.waits) return open(params);
+          return overrides.all ? overrides.all() : [...(await open(params)), ...(await answered())];
+        })();
+        return ofTeam(rows, params.team, (q) => q.team);
       }),
       get: vi.fn<WebClient["questions"]["get"]>(
         overrides.getQuestion ?? (() => Promise.reject(new Error("not stubbed"))),
@@ -209,7 +222,9 @@ export function fakeClient(overrides: {
       startNow: vi.fn<WebClient["runs"]["startNow"]>(overrides.startNow ?? (() => Promise.reject(new Error("not stubbed")))),
     },
     chats: {
-      list: vi.fn<WebClient["chats"]["list"]>(overrides.chats ?? (() => Promise.resolve([]))),
+      list: vi.fn<WebClient["chats"]["list"]>(async (params) =>
+        ofTeam(await (overrides.chats ?? (() => Promise.resolve([])))(params), params?.team, (c) => c.team),
+      ),
       get: vi.fn<WebClient["chats"]["get"]>(
         overrides.getChat ?? (() => Promise.reject(new ApiRequestError(404, { error: "chat not found" }))),
       ),
@@ -226,7 +241,9 @@ export function fakeClient(overrides: {
       ),
     },
     watches: {
-      list: vi.fn<WebClient["watches"]["list"]>(overrides.watches ?? (() => Promise.resolve([]))),
+      list: vi.fn<WebClient["watches"]["list"]>(async (params) =>
+        ofTeam(await (overrides.watches ?? (() => Promise.resolve([])))(params), params?.team, (w) => w.team),
+      ),
       get: vi.fn<WebClient["watches"]["get"]>(overrides.getWatch ?? (() => Promise.reject(new Error("not stubbed")))),
       create: vi.fn<WebClient["watches"]["create"]>(
         overrides.createWatch ?? (() => Promise.reject(new Error("not stubbed"))),
@@ -268,8 +285,8 @@ export function fakeClient(overrides: {
     extractions: {
       list: vi.fn<WebClient["extractions"]["list"]>(
         overrides.listExtractions ??
-          (async ({ status } = {}) => {
-            const all = await (overrides.allExtractions ?? (() => Promise.resolve([])))();
+          (async ({ status, team } = {}) => {
+            const all = ofTeam(await (overrides.allExtractions ?? (() => Promise.resolve([])))(), team, (e) => e.team);
             return { items: status ? all.filter((e) => status.includes(e.status)) : all, next: null };
           }),
       ),
@@ -299,7 +316,16 @@ export function fakeClient(overrides: {
     },
     asks: {
       list: vi.fn<WebClient["asks"]["list"]>(async (params = {}) => {
-        const all = await (overrides.allAsks ?? (() => Promise.resolve([])))();
+        // The team of the watch or of the chat of the ask, as in the api (ownedByTeam), from the watches and the chats.
+        // An ask whose watch or chat is in neither list gets the team of the key of its watch.
+        const [watched, open, closed] = await Promise.all([
+          overrides.watches?.() ?? [],
+          overrides.chats?.({ closed: false }) ?? [],
+          overrides.chats?.({ closed: true }) ?? [],
+        ]);
+        const ownerTeam = (a: Ask) =>
+          watched.find((w) => w.id === a.watchId)?.team ?? [...open, ...closed].find((c) => c.id === a.chatId)?.team ?? keyTeam(a.watchIssue);
+        const all = ofTeam(await (overrides.allAsks ?? (() => Promise.resolve([])))(), params.team, ownerTeam);
         return params.status ? all.filter((a) => a.status === params.status) : all;
       }),
       // One ask of allAsks. An unknown ID gives a 404.
@@ -313,13 +339,17 @@ export function fakeClient(overrides: {
       chat: vi.fn<WebClient["asks"]["chat"]>(overrides.chatAsk ?? (() => Promise.reject(new Error("not stubbed")))),
     },
     sightings: {
-      list: vi.fn<WebClient["sightings"]["list"]>(overrides.sightings ?? (() => Promise.resolve([]))),
+      list: vi.fn<WebClient["sightings"]["list"]>(async (params) =>
+        ofTeam(await (overrides.sightings ?? (() => Promise.resolve([])))(), params?.team, (s) => keyTeam(s.issue)),
+      ),
       decide: vi.fn<WebClient["sightings"]["decide"]>(
         overrides.decide ?? (() => Promise.reject(new Error("not stubbed"))),
       ),
     },
     issues: {
-      list: vi.fn<WebClient["issues"]["list"]>(overrides.issues ?? (() => Promise.resolve([]))),
+      list: vi.fn<WebClient["issues"]["list"]>(async (params) =>
+        ofTeam(await (overrides.issues ?? (() => Promise.resolve([])))(params), params?.team, (i) => keyTeam(i.key)),
+      ),
       // From the issues override, so that a test sets its issues once for list and titles.
       titles: vi.fn<WebClient["issues"]["titles"]>(async () =>
         (overrides.issues ? await overrides.issues() : []).map(({ key, title }) => ({ key, title })),
@@ -332,10 +362,16 @@ export function fakeClient(overrides: {
       ),
     },
     inProgress: {
-      list: vi.fn<WebClient["inProgress"]["list"]>(overrides.inProgress ?? (() => Promise.resolve([]))),
+      list: vi.fn<WebClient["inProgress"]["list"]>(async (params) =>
+        ofTeam(await (overrides.inProgress ?? (() => Promise.resolve([])))(params), params?.team, (w) => w.team),
+      ),
     },
     done: {
-      list: vi.fn<WebClient["done"]["list"]>(overrides.done ?? (() => Promise.resolve([]))),
+      list: vi.fn<WebClient["done"]["list"]>(async (params) =>
+        ofTeam(await (overrides.done ?? (() => Promise.resolve([])))(params), params?.team, (r) =>
+          r.kind === "watch" ? r.watch.team : keyTeam(r.issue.key),
+        ),
+      ),
     },
     drafts: {
       get: vi.fn<WebClient["drafts"]["get"]>(
@@ -419,6 +455,29 @@ export function renderApp(client: WebClient, path = "/") {
       </ChangesProvider>
     </ClientProvider>,
   );
+}
+
+// The App at path, and the path and the search of the URL after each change.
+export function viewAt(client: WebClient, path: string): { v: View; at: { current: string } } {
+  const at = { current: "" };
+  const Probe = () => {
+    const location = useLocation();
+    at.current = location.pathname + location.search;
+    return null;
+  };
+  const v = within(
+    render(
+      <ClientProvider client={client}>
+        <ChangesProvider source={changes}>
+          <MemoryRouter initialEntries={[path]}>
+            <App />
+            <Probe />
+          </MemoryRouter>
+        </ChangesProvider>
+      </ClientProvider>,
+    ).container,
+  );
+  return { v, at };
 }
 
 // The queries of the container of one test. A test that passes its timeout goes on after vitest cleans up and

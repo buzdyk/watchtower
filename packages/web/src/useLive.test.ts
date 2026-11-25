@@ -225,6 +225,24 @@ describe("useLive", () => {
     unmount();
     expect(source.listeners).toBe(0);
   });
+
+  it("a change of key drops the data of the old key and a late load of the old key", async () => {
+    const late = deferred<string>();
+    const b = deferred<string>();
+    const load = vi.fn().mockResolvedValueOnce("A").mockReturnValueOnce(late.promise).mockReturnValueOnce(b.promise);
+    const { result, rerender } = renderHook(({ key }) => useLive(load, ["runs"], key), { wrapper, initialProps: { key: "A" } });
+    await act(async () => {});
+    expect(result.current.data).toBe("A");
+    await act(async () => source.change("runs"));
+    rerender({ key: "B" });
+    expect(result.current.data).toBeUndefined();
+    expect(result.current.loading).toBe(true);
+    expect(load).toHaveBeenCalledTimes(3);
+    await act(async () => late.resolve("late A"));
+    expect(result.current.data).toBeUndefined();
+    await act(async () => b.resolve("B"));
+    expect(result.current.data).toBe("B");
+  });
 });
 
 describe("useNow", () => {

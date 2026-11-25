@@ -522,10 +522,10 @@ describe("the Chats page", () => {
     expect(count.querySelector("svg")).toHaveClass("lucide-notebook-pen");
     expect(row).not.toHaveTextContent("unfiled");
     expect(row).toHaveTextContent("waiting");
-    expect(client.chats.list).toHaveBeenCalledWith({ closed: false });
+    expect(client.chats.list).toHaveBeenCalledWith({ closed: false, team: "WT" });
     await user.click(v.getByRole("button", { name: "Closed" }));
     expect(await v.findByRole("article", { name: "Old chat" })).toBeInTheDocument();
-    expect(client.chats.list).toHaveBeenCalledWith({ closed: true });
+    expect(client.chats.list).toHaveBeenCalledWith({ closed: true, team: "WT" });
     // The filter button keeps the focus when the list changes.
     expect(v.getByRole("button", { name: "Closed" })).toHaveFocus();
     expect(v.getByRole("button", { name: "Closed" })).toHaveAttribute("aria-pressed", "true");
@@ -544,7 +544,7 @@ describe("the Chats page", () => {
     await user.click(v.getByRole("button", { name: "New chat" }));
     await user.type(v.getByRole("textbox", { name: "Prompt" }), "Look into the logs");
     await user.click(v.getByRole("button", { name: "Start chat" }));
-    expect(client.chats.start).toHaveBeenCalledWith({ prompt: "Look into the logs" }, { timeoutMs: 30_000 });
+    expect(client.chats.start).toHaveBeenCalledWith({ prompt: "Look into the logs", team: "WT" }, { timeoutMs: 30_000 });
     expect(client.watches.create).not.toHaveBeenCalled();
     expect(await v.findByRole("heading", { level: 1, name: "Chat" })).toBeInTheDocument();
     await act(async () => {});

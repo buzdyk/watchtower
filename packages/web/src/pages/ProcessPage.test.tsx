@@ -538,30 +538,24 @@ describe("process page", () => {
       expect(runCell("WT-2")).toBe("dev · failed · 2m 0s ");
     });
 
-    it("filters by team, only with more than one team", async ({ signal }) => {
-      const user = setupUser(signal);
-      const one = view(fakeClient({ inProgress: async () => [inProgressWatch({ id: "w1", issue: "WT-1" })] }), "/process");
-      await within(page(one)).findByRole("table");
-      expect(within(liveWork(one)).queryByRole("combobox", { name: "Team" })).toBeNull();
-      cleanup();
-
-      const v = view(
-        fakeClient({
-          inProgress: async () => [
-            inProgressWatch({ id: "w1", issue: "WT-1", team: "WT" }),
-            inProgressWatch({ id: "w2", issue: "ACME-2", team: "ACME" }),
-          ],
-        }),
-        "/process",
-      );
-      await within(page(v)).findByRole("table");
-      const team = within(liveWork(v)).getByRole("combobox", { name: "Team" });
-      expect(within(team).getAllByRole("option").map((o) => o.textContent)).toEqual(["All teams", "ACME", "WT"]);
-      expect(liveKeys(v)).toHaveLength(2);
-      await user.selectOptions(team, "ACME");
+    it("lists only the watches, the issues and the sightings of the team of the context", async () => {
+      const client = fakeClient({
+        runners: async () => [runnerState("WT"), runnerState("ACME")],
+        inProgress: async () => [
+          inProgressWatch({ id: "w1", issue: "WT-1", team: "WT" }),
+          inProgressWatch({ id: "w2", issue: "ACME-2", team: "ACME" }),
+        ],
+        sightings: async () => [sighting({ id: "s1", issue: "WT-30" }), sighting({ id: "s2", issue: "ACME-31" })],
+      });
+      const v = view(client, "/acme/process");
+      await within(await v.findByRole("region", { name: "Process" })).findByRole("table");
       expect(liveKeys(v)).toEqual(["ACME-2"]);
-      await user.selectOptions(team, "All teams");
-      expect(liveKeys(v)).toHaveLength(2);
+      expect(within(liveWork(v)).getByRole("link", { name: "1 open sighting" })).toHaveAttribute("href", "/acme/inbox/routing");
+      // One team: the live work has no team filter.
+      expect(within(liveWork(v)).queryByRole("combobox", { name: "Team" })).toBeNull();
+      expect(client.inProgress.list).toHaveBeenCalledWith({ team: "ACME" });
+      expect(client.issues.list).toHaveBeenCalledWith({ team: "ACME" });
+      expect(client.sightings.list).toHaveBeenCalledWith({ team: "ACME" });
     });
 
     it("shows only the rows with a mark with Only stuck, and says when nothing is stuck", async ({ signal }) => {

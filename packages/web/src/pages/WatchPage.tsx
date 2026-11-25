@@ -53,6 +53,7 @@ import { AgentWorking, RunCard } from "./RunCard.tsx";
 import { loadPickFacts, SuggestionList, type PickFacts } from "./Suggestions.tsx";
 import { chatPath, ownerPath, teamOf } from "../owner.ts";
 import { overseerWords } from "../writer.ts";
+import { MAIN_TEAM } from "../runners.tsx";
 import { teamPath, useTeam } from "../team.tsx";
 import { ToTeamOfItem } from "../teamRoutes.tsx";
 
@@ -175,7 +176,8 @@ function WatchChat({ watchId }: { watchId: string }) {
   });
   const extractions = useLive(() => client.watches.extractions(watchId), topicsOf("extractions"));
   const asks = useLive(() => client.watches.asks(watchId), topicsOf("asks"));
-  const checks = useLive(() => client.watches.checks(watchId), topicsOf("checks"));
+  // The release checks and their check runs are of WT only (ADR 0033): a watch of another team loads none.
+  const checks = useLive(() => (team === MAIN_TEAM ? client.watches.checks(watchId) : Promise.resolve([])), topicsOf("checks"));
   const documents = useLive(() => client.watches.documents(watchId), topicsOf("documents"));
   const activity = useLive(() => client.watches.activity(watchId), topicsOf("activity"));
   const rounds = useLive(() => client.watches.replyRounds(watchId), topicsOf("replyRounds"));
@@ -207,7 +209,7 @@ function WatchChat({ watchId }: { watchId: string }) {
   // message, so Mark done can stop waiting. The watch tells if it waits, as after a sent message.
   const changed = (extraction: Extraction) => {
     extractions.update((list) => list.map((e) => (e.id === extraction.id ? extraction : e)));
-    unfiledExtractions.update((list) => withChange(list, extraction));
+    unfiledExtractions.update((list) => withChange(list, extraction, team));
     if (extraction.status !== "fixing" && extraction.status !== "unfiled") return;
     reloadWatch();
   };
@@ -252,7 +254,7 @@ function WatchChat({ watchId }: { watchId: string }) {
         </>
       ),
     },
-    // Only a watch with release checks, or whose list did not load, has the tab (ADR 0024).
+    // Only a watch of WT with release checks, or whose list did not load, has the tab (ADR 0024).
     ...(checks.data?.length || (!checks.data && checks.error)
       ? [
           {

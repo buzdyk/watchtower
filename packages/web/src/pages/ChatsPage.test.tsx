@@ -1,7 +1,7 @@
 import { act, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, ApiTimeoutError, CANCELED_BY_USER, StartedChat, UnreadableBodyError } from "@watchtower/contract";
-import { chatListItem, run, watch } from "../test/fixtures.ts";
+import { chatListItem, run, runnerState, watch } from "../test/fixtures.ts";
 import { changes, fakeClient, findNoOpenChats, setupUser, type View, view } from "../test/render.tsx";
 
 afterEach(() => {
@@ -68,7 +68,7 @@ describe("start form", () => {
     await user.type(promptBox(v), "Look into the logs");
     await user.click(start(v));
 
-    expect(client.chats.start).toHaveBeenCalledWith({ prompt: "Look into the logs" }, { timeoutMs: 30_000 });
+    expect(client.chats.start).toHaveBeenCalledWith({ prompt: "Look into the logs", team: "WT" }, { timeoutMs: 30_000 });
     expect(await v.findByRole("heading", { name: "Chat" })).toBeInTheDocument();
     // The heading shows before the effect of the page loads the watch.
     await waitFor(() => expect(client.chats.get).toHaveBeenCalledWith("c9"));
@@ -156,7 +156,7 @@ describe("start form", () => {
     await user.click(advanced(v));
     await user.type(promptBox(v), "Look into the logs");
     await user.click(start(v));
-    expect(client.chats.start).toHaveBeenCalledWith({ prompt: "Look into the logs" }, { timeoutMs: 30_000 });
+    expect(client.chats.start).toHaveBeenCalledWith({ prompt: "Look into the logs", team: "WT" }, { timeoutMs: 30_000 });
   });
 
   it("shows the API message on a 409 and keeps the key", async ({ signal }) => {
@@ -175,11 +175,15 @@ describe("start form", () => {
 });
 
 describe("the chat list", () => {
-  it("links a chat of another team to the chat page under the team of the chat", async () => {
-    const client = fakeClient({ chats: async (params) => (params?.closed ? [] : [chatListItem({ id: "c4", team: "NS", title: "NS chat" })]) });
-    const v = view(client, "/wt/chats");
+  it("lists only the chats of the team of the context, each with a link under that team", async () => {
+    const chats = [chatListItem({ id: "c4", team: "NS", title: "NS chat" }), chatListItem({ id: "c5", team: "WT", title: "WT chat" })];
+    const client = fakeClient({ runners: async () => [runnerState("WT"), runnerState("NS")], chats: async (params) => (params?.closed ? [] : chats) });
+    const v = view(client, "/ns/chats");
     const row = await v.findByRole("article", { name: "NS chat" });
     expect(within(row).getByRole("link", { name: "NS chat" })).toHaveAttribute("href", "/ns/chats/c4");
+    expect(v.queryByRole("article", { name: "WT chat" })).not.toBeInTheDocument();
+    expect(client.chats.list).toHaveBeenCalledWith({ closed: false, team: "NS" });
+    expect(client.chats.list).toHaveBeenLastCalledWith({ closed: false, team: "NS" });
   });
 });
 
@@ -198,7 +202,7 @@ describe("start a chat", () => {
     await user.clear(keyField(v));
     await user.type(promptBox(v), "Write an ADR");
     await user.click(v.getByRole("button", { name: "Start chat" }));
-    expect(client.chats.start).toHaveBeenCalledWith({ prompt: "Write an ADR" }, { timeoutMs: 30_000 });
+    expect(client.chats.start).toHaveBeenCalledWith({ prompt: "Write an ADR", team: "WT" }, { timeoutMs: 30_000 });
   });
 
 });
@@ -337,7 +341,7 @@ describe("start popup", () => {
     await openForm(user, v);
     await user.type(promptBox(v), "Look into the logs");
     await user.click(start(v));
-    expect(client.chats.start).toHaveBeenCalledWith({ prompt: "Look into the logs" }, { timeoutMs: 30_000 });
+    expect(client.chats.start).toHaveBeenCalledWith({ prompt: "Look into the logs", team: "WT" }, { timeoutMs: 30_000 });
     await user.click(within(v.getByRole("dialog")).getByRole("button", { name: "Close" }));
     await openForm(user, v);
     expect(v.getByRole("button", { name: "Starting…" })).toBeDisabled();

@@ -24,7 +24,7 @@ describe("asks page", () => {
     expect(cards.map((c) => within(c).getByRole("heading").textContent)).toEqual(["Newest", "Older"]);
     expect(cards.map((c) => within(c).getByRole("link", { name: /^WT-\d/ }).getAttribute("href"))).toEqual(["/wt/watches/w2", "/wt/watches/w1"]);
     expect(within(page(v)).queryByRole("link", { name: "Open the watch" })).not.toBeInTheDocument();
-    expect(client.asks.list).toHaveBeenCalledWith({ status: "open" });
+    expect(client.asks.list).toHaveBeenCalledWith({ status: "open", team: "WT" });
   });
 
   it("shows the action link with its label first in the links, then the line of the watch that asked", async () => {
@@ -222,7 +222,7 @@ describe("the new count on the asks page", () => {
     await reload();
     await waitFor(() => expect(client.asks.list.mock.calls.length).toBeGreaterThan(before));
     await act(() => vi.advanceTimersByTimeAsync(0));
-    expect(client.asks.list).toHaveBeenLastCalledWith({ status: "open" });
+    expect(client.asks.list).toHaveBeenLastCalledWith({ status: "open", team: "WT" });
     expect(within(page(v)).queryByRole("article", { name: "Closed" })).not.toBeInTheDocument();
     expect(status).toBeEmptyDOMElement();
 

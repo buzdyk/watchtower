@@ -1,13 +1,9 @@
-import { act, cleanup, render, waitFor, within } from "@testing-library/react";
+import { act, cleanup, waitFor, within } from "@testing-library/react";
 import type { CheckoutReport, DiskReport, RunnerState } from "@watchtower/contract";
-import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { App } from "./App.tsx";
-import { ChangesProvider } from "./changes.tsx";
-import { ClientProvider } from "./client.tsx";
 import { mockClipboard } from "./test/clipboard.ts";
 import { run, sighting, stacks, stackRow, stackRun, watch } from "./test/fixtures.ts";
-import { changes, fakeClient, findNoOpenChats, InTeam, reload, setupUser, type View, view } from "./test/render.tsx";
+import { fakeClient, findNoOpenChats, reload, setupUser, type View, view, viewAt } from "./test/render.tsx";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -80,9 +76,8 @@ const rowsOf = async (v: View) => within(await v.findByRole("list", { name: "Run
 // The row of a team. A page shows only the row of the team of the pages, so a test of two teams renders the page of
 // each team (pagesOf) and looks for the row in the document.
 const row = async (v: View, team: string) => v.findByRole("article", { name: team });
-// The page of NS. The Runners tab of Ops shows the row of the team that the page picks (?team=), so the Ops page of NS
-// picks NS.
-const nsPage = (path: string) => `/ns${path.replace("?tab=", "?team=NS&tab=")}`;
+// The page of NS.
+const nsPage = (path: string) => `/ns${path}`;
 const pagesOf = (client: ReturnType<typeof fakeClient>, path: string): View => {
   view(client, `/wt${path}`);
   view(client, nsPage(path));
@@ -219,7 +214,7 @@ describe.each(["/ops?tab=runners", ""])("the runner rows on %s", (path) => {
       expect(head(ns)).toHaveTextContent("The runner has an older contract and claims no run until Restart the runner."),
     );
     expect(head(ns)).toHaveClass("runner-warn");
-    expect(within(ns).getByRole("link", { name: "Restart the runner" })).toHaveAttribute("href", "/ns/ops?team=NS&tab=commands");
+    expect(within(ns).getByRole("link", { name: "Restart the runner" })).toHaveAttribute("href", "/ns/ops?tab=commands");
     expect(head(await row(v, "WT"))).toHaveTextContent("Version current.");
   });
 
@@ -260,14 +255,6 @@ describe.each(["/ops?tab=runners", ""])("the runner rows on %s", (path) => {
 
 // The head of the runner row of WT-553: Online or Offline with the last heartbeat, the host and the code, and the running
 // runs of an online runner.
-// The Runners tab shows the row of the picked team of Ops, the team of the warning line above the tabs, also when it
-// is not the team of the pages.
-it("shows the row of the picked team in the Runners tab of Ops", async () => {
-  const client = fakeClient(twoTeams());
-  const v = view(client, "/wt/ops?team=NS&tab=runners");
-  await waitFor(async () => expect((await rowsOf(v)).map((r) => head(r).firstChild!.textContent)).toEqual(["NS"]));
-});
-
 describe.each(["/ops?tab=runners", ""])("the heartbeat, the host, the code and the runs of a runner row on %s", (path) => {
   const commit = "0123456789abcdef0123456789abcdef01234567";
   const digest = "fedcba9876543210".repeat(4);
@@ -425,33 +412,18 @@ describe("the team of the Ops page", () => {
   const picker = (v: View) => v.queryByRole("combobox", { name: "Team" });
   const tabs = (v: View) => v.getAllByRole("tab").map((t) => t.textContent);
 
-  it("has a picker with WT first and picked, and reads the ops and the stacks of WT", async () => {
+  it("reads the ops, the releases and the stacks of WT on /wt/ops, with no team picker", async () => {
     const client = fakeClient(twoTeams({ ops: async () => ops }));
-    const v = view(client, "/ops");
-    await waitFor(() => expect(picker(v)).not.toBeNull());
-    expect(within(picker(v)!).getAllByRole("option").map((o) => o.textContent)).toEqual(["WT", "NS"]);
-    expect(picker(v)).toHaveValue("WT");
+    const v = view(client, "/wt/ops");
+    expect(await v.findByRole("tab", { name: "Releases" })).toBeInTheDocument();
     expect(tabs(v)).toEqual(["Releases", "Commands", "Stacks", "Health", "Runners"]);
-    expect(client.ops.get).toHaveBeenCalledWith({ team: "WT" });
-    expect(client.ops.get).not.toHaveBeenCalledWith({ team: "NS" });
-  });
-
-  it("has no picker with one team", async () => {
-    const client = fakeClient({ ops: async () => ops });
-    const v = view(client, "/ops");
-    await v.findByRole("tab", { name: "Releases" });
-    await act(async () => {});
     expect(picker(v)).toBeNull();
+    await waitFor(() => expect(client.ops.get).toHaveBeenCalledWith({ team: "WT" }));
+    expect(client.ops.get).not.toHaveBeenCalledWith({ team: "NS" });
+    expect(client.releases.list).toHaveBeenCalled();
   });
 
-  it.each(["/ops", "/ops?team=XY"])("opens WT for %s", async (path) => {
-    const client = fakeClient(twoTeams({ ops: async () => ops }));
-    const v = view(client, path);
-    await waitFor(() => expect(picker(v)).toHaveValue("WT"));
-    expect(client.ops.get).toHaveBeenCalledWith({ team: "WT" });
-  });
-
-  it("reads the team from the URL, and has only the tabs Commands, Stacks, Health and Runners and the button Restart the runner for NS", async ({ signal }) => {
+  it("has only the tabs Commands, Stacks, Health and Runners and the button Restart the runner on /ns/ops, and no release", async ({ signal }) => {
     const user = setupUser(signal);
     const client = fakeClient(
       twoTeams({
@@ -460,11 +432,14 @@ describe("the team of the Ops page", () => {
         startOps: async () => ({ started: true, run: run({ id: "op1", watchId: "w9", issue: null, kind: "ops", opsAction: "runner", status: "queued" }) }),
       }),
     );
-    const v = view(client, "/ops?team=NS");
+    const v = view(client, "/ns/ops");
     const list = await v.findByRole("list", { name: "Ops actions" });
-    expect(picker(v)).toHaveValue("NS");
+    expect(picker(v)).toBeNull();
     expect(tabs(v)).toEqual(["Commands", "Stacks", "Health", "Runners"]);
     expect(within(list).getAllByRole("button").map((b) => b.textContent)).toEqual(["Restart the runner"]);
+    expect(v.queryByRole("button", { name: "Release" })).toBeNull();
+    expect(v.queryByRole("list", { name: "Releases" })).toBeNull();
+    expect(v.queryByText(/Published/)).toBeNull();
     expect(client.ops.get).toHaveBeenCalledWith({ team: "NS" });
     expect(client.ops.get).not.toHaveBeenCalledWith({ team: "WT" });
     expect(client.releases.list).not.toHaveBeenCalled();
@@ -476,80 +451,64 @@ describe("the team of the Ops page", () => {
     expect(client.stacks.get).not.toHaveBeenCalledWith({ team: "WT" });
   });
 
-  it("puts the picked team in the URL and reads the ops of that team", async ({ signal }) => {
+  it("reads the ops of the team of the switcher after a switch", async ({ signal }) => {
     const user = setupUser(signal);
-    const client = fakeClient(twoTeams({ ops: async ({ team }) => ({ ...ops, last: { ...ops.last, runner: team === "NS" ? run({ id: "op2", watchId: "w8", issue: null, kind: "ops", opsAction: "runner", status: "running" }) : null } }) }));
-    const v = view(client, "/ops?tab=commands");
-    await waitFor(() => expect(picker(v)).toHaveValue("WT"));
-    await user.selectOptions(picker(v)!, "NS");
-    expect(picker(v)).toHaveValue("NS");
+    const active = run({ id: "op2", watchId: "w8", issue: null, kind: "ops", opsAction: "runner", status: "running" });
+    const client = fakeClient(twoTeams({ ops: async ({ team }) => ({ ...ops, last: { ...ops.last, runner: team === "NS" ? active : null } }) }));
+    const v = view(client, "/wt/ops?tab=commands");
+    await v.findByRole("list", { name: "Ops actions" });
+    const aside = within(v.getByRole("complementary"));
+    await user.click(aside.getByRole("button", { name: /^Team [A-Z]+(\.|$)/ }));
+    await user.click(await within(aside.getByRole("list", { name: "Teams" })).findByRole("link", { name: /^NS,/ }));
     const list = await v.findByRole("list", { name: "Ops actions" });
     // The active op of NS disables its button. The active-op check reads that team only.
     expect(await within(list).findByText("running")).toBeInTheDocument();
+    expect(within(list).getAllByRole("button").map((b) => b.textContent)).toEqual(["Restart the runner"]);
     expect(within(list).getByRole("button", { name: "Restart the runner" })).toBeDisabled();
-    expect(client.ops.get).toHaveBeenCalledWith({ team: "NS" });
+    expect(client.ops.get).toHaveBeenLastCalledWith({ team: "NS" });
   });
 
-  it("writes the picked team in the URL, and takes it out for WT", async ({ signal }) => {
-    const user = setupUser(signal);
-    let at = "";
-    const Probe = () => {
-      const location = useLocation();
-      at = location.pathname + location.search;
-      return null;
-    };
-    const v = within(
-      render(
-        <ClientProvider client={fakeClient(twoTeams({ ops: async () => ops }))}>
-          <ChangesProvider source={changes}>
-            <MemoryRouter initialEntries={["/ops"]}>
-              <InTeam>
-                <App />
-                <Probe />
-              </InTeam>
-            </MemoryRouter>
-          </ChangesProvider>
-        </ClientProvider>,
-      ).container,
-    );
-    await waitFor(() => expect(picker(v)).toHaveValue("WT"));
-    expect(at).toBe("/wt/ops");
-    await user.selectOptions(picker(v)!, "NS");
-    expect(at).toBe("/wt/ops?team=NS");
-    await user.selectOptions(picker(v)!, "WT");
-    expect(at).toBe("/wt/ops");
-  });
-
-  it("shows no ops when the URL has NS and the runners do not load, and does not read or start the ops of WT", async () => {
+  it("does not read or start the ops of WT on /ns/ops when the runners do not load", async () => {
     const client = fakeClient(twoTeams({ runners: down, ops: async () => ops }));
-    const v = view(client, "/ops?team=NS&tab=commands");
-    expect(await v.findByText(/^Could not load the teams\. The ops/)).toHaveTextContent("Could not load the teams. The ops of NS do not show.");
-    expect(v.getByText(/^Could not load the teams\. The ops/)).toHaveAttribute("role", "alert");
+    const v = view(client, "/ns/ops?tab=commands");
+    expect(await v.findByText(/^Could not load the teams/)).toHaveAttribute("role", "alert");
     await act(async () => {});
     expect(v.queryByRole("list", { name: "Ops actions" })).toBeNull();
-    expect(v.queryByRole("button", { name: "Restart the runner" })).toBeNull();
-    expect(client.ops.get).not.toHaveBeenCalledWith({ team: "WT" });
+    expect(client.ops.get).not.toHaveBeenCalled();
     expect(client.ops.start).not.toHaveBeenCalled();
   });
 
-  it("opens WT for an empty team in the URL when the runners do not load", async () => {
-    const client = fakeClient(twoTeams({ runners: down, ops: async () => ops }));
-    const v = view(client, "/ops?team=");
-    expect(await v.findByRole("tab", { name: "Releases" })).toBeInTheDocument();
-    await waitFor(() => expect(client.ops.get).toHaveBeenCalledWith({ team: "WT" }));
-    expect(v.queryByText(/^Could not load the teams\. The ops/)).toBeNull();
+  // The removed team pickers of Ops and Metrics wrote the team in the query. An old URL with ?team= goes to the same
+  // path and query under that team, and the page of the team of the path does not load.
+  it.each(["/wt/ops?team=NS&tab=commands", "/ops?team=NS&tab=commands", "/wt/ops?team=ns&tab=commands"])(
+    "goes from %s to /ns/ops?tab=commands, and reads the ops of NS only",
+    async (path) => {
+      const client = fakeClient(twoTeams({ ops: async () => ops }));
+      const { v, at } = viewAt(client, path);
+      expect(await v.findByRole("list", { name: "Ops actions" })).toBeInTheDocument();
+      expect(at.current).toBe("/ns/ops?tab=commands");
+      expect(tabs(v)).toEqual(["Commands", "Stacks", "Health", "Runners"]);
+      expect(client.ops.get).toHaveBeenCalledWith({ team: "NS" });
+      expect(client.ops.get).not.toHaveBeenCalledWith({ team: "WT" });
+    },
+  );
+
+  it("goes from /wt/metrics?team=NS to /ns/metrics", async () => {
+    const { v, at } = viewAt(fakeClient(twoTeams()), "/wt/metrics?team=NS");
+    expect(await v.findByRole("heading", { level: 1, name: "Metrics" })).toBeInTheDocument();
+    expect(at.current).toBe("/ns/metrics");
   });
 
-  it("opens WT when the URL has NS and the list loaded with no NS", async () => {
-    const client = fakeClient(twoTeams({ runners: async () => [runner("AB"), runner("WT")], ops: async () => ops }));
-    const v = view(client, "/ops?team=NS");
-    expect(await v.findByRole("tab", { name: "Releases" })).toBeInTheDocument();
-    await waitFor(() => expect(client.ops.get).toHaveBeenCalledWith({ team: "WT" }));
-    expect(client.ops.get).not.toHaveBeenCalledWith({ team: "NS" });
+  it("drops a team that is not in the teams from the query, and stays on the team of the path", async () => {
+    const client = fakeClient(twoTeams({ ops: async () => ops }));
+    const { v, at } = viewAt(client, "/wt/ops?team=XX&tab=commands");
+    expect(await v.findByRole("list", { name: "Ops actions" })).toBeInTheDocument();
+    expect(at.current).toBe("/wt/ops?tab=commands");
+    expect(client.ops.get).toHaveBeenCalledWith({ team: "WT" });
   });
 
   it("opens the Commands tab of NS for a Releases tab in the URL", async () => {
-    const v = view(fakeClient(twoTeams({ ops: async () => ops })), "/ops?team=NS&tab=releases");
+    const v = view(fakeClient(twoTeams({ ops: async () => ops })), "/ns/ops?tab=releases");
     expect(await v.findByRole("list", { name: "Ops actions" })).toBeInTheDocument();
     expect(tabs(v)).toEqual(["Commands", "Stacks", "Health", "Runners"]);
     expect(v.getByRole("tab", { name: "Commands" })).toHaveAttribute("aria-selected", "true");
@@ -557,12 +516,12 @@ describe("the team of the Ops page", () => {
 
   it("tells to start the devcontainer of a team other than WT again when its supervisor is stale", async () => {
     const stale = { ...ops, supervisor: { pid: 42, reportedAt: ago(10 * 60_000) } };
-    const v = view(fakeClient(twoTeams({ ops: async () => stale })), "/ops?team=NS");
+    const v = view(fakeClient(twoTeams({ ops: async () => stale })), "/ns/ops");
     const line = (await v.findByText(/^Supervisor of NS not running/)).closest("p")!;
     expect(line).toHaveTextContent("Supervisor of NS not running: start its devcontainer again. Last report 10 minutes ago.");
     expect(line).not.toHaveTextContent("make supervisor");
 
-    const w = view(fakeClient(twoTeams({ ops: async () => stale })), "/ops?tab=commands");
+    const w = view(fakeClient(twoTeams({ ops: async () => stale })), "/wt/ops?tab=commands");
     expect(await w.findByText(/^Supervisor not running/)).toHaveTextContent("Supervisor not running: run make supervisor.");
   });
 });
@@ -579,75 +538,23 @@ describe("the team of a chat", () => {
     await user.click(v.getByRole("button", { name: "New chat" }));
   };
 
-  it("has a picker with WT first and picked, and sends the picked team", async ({ signal }) => {
+  it.for(["WT", "NS"])("starts the chat in the team of the context, %s, with no team picker", async (team, { signal }) => {
     const user = setupUser(signal);
-    const client = fakeClient(twoTeams({ startChat: async () => started }));
-    const v = view(client, "/chats");
-    await open(user, v);
-    await waitFor(() => expect(picker(v)).not.toBeNull());
-    expect(within(picker(v)!).getAllByRole("option").map((o) => o.textContent)).toEqual(["WT", "NS"]);
-    expect(picker(v)).toHaveValue("WT");
-    await user.type(promptBox(v), "Look into the logs");
-    await user.click(v.getByRole("button", { name: "Start chat" }));
-    expect(client.chats.start).toHaveBeenCalledWith({ prompt: "Look into the logs", team: "WT" }, { timeoutMs: 30_000 });
-  });
-
-  it("sends NS when the user picks NS", async ({ signal }) => {
-    const user = setupUser(signal);
-    const client = fakeClient(twoTeams({ startChat: async () => started }));
-    const v = view(client, "/chats");
-    await open(user, v);
-    await waitFor(() => expect(picker(v)).not.toBeNull());
-    await user.selectOptions(picker(v)!, "NS");
-    await user.type(promptBox(v), "Look into the logs");
-    await user.click(v.getByRole("button", { name: "Start chat" }));
-    expect(client.chats.start).toHaveBeenCalledWith({ prompt: "Look into the logs", team: "NS" }, { timeoutMs: 30_000 });
-  });
-
-  it("has no picker with one team, and sends no team", async ({ signal }) => {
-    const user = setupUser(signal);
-    const client = fakeClient({ runners: async () => [runner("WT")], startChat: async () => started });
-    const v = view(client, "/chats");
+    const client = fakeClient(twoTeams({ startChat: async () => ({ ...started, chat: { ...started.chat, team } }) }));
+    const v = view(client, `/${team.toLowerCase()}/chats`);
     await open(user, v);
     await act(async () => {});
     expect(picker(v)).toBeNull();
     await user.type(promptBox(v), "Look into the logs");
     await user.click(v.getByRole("button", { name: "Start chat" }));
-    expect(client.chats.start).toHaveBeenCalledWith({ prompt: "Look into the logs" }, { timeoutMs: 30_000 });
+    expect(client.chats.start).toHaveBeenCalledWith({ prompt: "Look into the logs", team }, { timeoutMs: 30_000 });
   });
 
-  it("says that the chat starts in WT when the runners do not load", async ({ signal }) => {
-    const user = setupUser(signal);
-    const v = view(fakeClient(twoTeams({ runners: down })), "/chats");
-    await open(user, v);
-    expect(await v.findByText("Could not load the teams: the chat starts in WT.")).toHaveAttribute("role", "status");
-    expect(picker(v)).toBeNull();
-  });
-
-  it("picks WT again when the picked team leaves the list, and sends WT", async ({ signal }) => {
-    const user = setupUser(signal);
-    let list = [runner("NS"), runner("AB"), runner("WT")];
-    const client = fakeClient(twoTeams({ runners: async () => list, startChat: async () => started }));
-    const v = view(client, "/chats");
-    await open(user, v);
-    await waitFor(() => expect(picker(v)).not.toBeNull());
-    expect(within(picker(v)!).getAllByRole("option")).toHaveLength(3);
-    await user.selectOptions(picker(v)!, "NS");
-    list = [runner("AB"), runner("WT")];
-    await act(async () => changes.ready());
-    await waitFor(() => expect(within(picker(v)!).getAllByRole("option").map((o) => o.textContent)).toEqual(["WT", "AB"]));
-    expect(picker(v)).toHaveValue("WT");
-    await user.type(promptBox(v), "Look into the logs");
-    await user.click(v.getByRole("button", { name: "Start chat" }));
-    expect(client.chats.start).toHaveBeenCalledWith({ prompt: "Look into the logs", team: "WT" }, { timeoutMs: 30_000 });
-  });
-
-  it("has no picker for a watch with an issue key, and sends no team", async ({ signal }) => {
+  it("sends no team for a watch with an issue key", async ({ signal }) => {
     const user = setupUser(signal);
     const client = fakeClient(twoTeams({ createWatch: async () => ({ watch: watch({ id: "w9", issue: "NS-4" }), run: run({ id: "r9", watchId: "w9", issue: "NS-4" }) }) }));
-    const v = view(client, "/chats");
+    const v = view(client, "/ns/chats");
     await open(user, v);
-    await waitFor(() => expect(picker(v)).not.toBeNull());
     await user.click(v.getByRole("button", { name: "Advanced ›" }));
     await user.type(v.getByRole("textbox", { name: "Issue key" }), "NS-4");
     expect(picker(v)).toBeNull();
@@ -659,14 +566,15 @@ describe("the team of a chat", () => {
 describe("the team of a sighting and of a watch", () => {
   const meta = (el: HTMLElement) => el.querySelector(".card-meta")!;
 
-  it("shows the team of the key and the repo of its runner on a sighting, and no runner for a team with no report", async () => {
+  // A team with no runner report has no list pages, so its sightings show on no page.
+  it("shows the team of the key and the repo of its runner on a sighting, and only the sightings of the team of the context", async () => {
     const v = view(
       fakeClient(twoTeams({ runners: async () => [runner("NS")], sightings: async () => [sighting({ id: "s1", issue: "NS-4" }), sighting({ id: "s2", issue: "AB2-7" })] })),
-      "/inbox/routing",
+      "/ns/inbox/routing",
     );
     const ns = await v.findByRole("article", { name: "NS-4 New issue" });
     await waitFor(() => expect(parts(meta(ns))).toEqual(expect.arrayContaining(["Team NS", "acme/ns"])));
-    expect(parts(meta(v.getByRole("article", { name: "AB2-7 New issue" })))).toEqual(expect.arrayContaining(["Team AB2", "no runner"]));
+    expect(v.queryByRole("article", { name: "AB2-7 New issue" })).not.toBeInTheDocument();
   });
 
   const withRuns = (over: Partial<ReturnType<typeof watch>>) => ({
@@ -731,7 +639,7 @@ describe("the stacks of done watches on the Done page", () => {
     );
     const v = view(client, "/watches/done");
     const ns = await v.findByRole("link", { name: "2 stacks of done watches of NS still up" });
-    expect(ns).toHaveAttribute("href", "/ns/ops?team=NS&tab=stacks");
+    expect(ns).toHaveAttribute("href", "/ns/ops?tab=stacks");
     const wt = await v.findByRole("link", { name: "1 stack of done watches of WT still up" });
     expect(wt).toHaveAttribute("href", "/wt/ops?tab=stacks");
     // The order of GET /runners: NS, then WT.
@@ -746,7 +654,7 @@ describe("the stacks of done watches on the Done page", () => {
     );
     const v = view(client, "/watches/done");
     const ns = await v.findByRole("link", { name: "Could not read the stacks of NS" });
-    expect(ns).toHaveAttribute("href", "/ns/ops?team=NS&tab=stacks");
+    expect(ns).toHaveAttribute("href", "/ns/ops?tab=stacks");
     expect(await v.findByRole("link", { name: "1 stack of done watches of WT still up" })).toBeInTheDocument();
   });
 });

@@ -9,7 +9,7 @@ import { switcherName } from "./components/TeamSwitcher.tsx";
 import { ChangesProvider } from "./changes.tsx";
 import { ClientProvider } from "./client.tsx";
 import { LAST_TEAM_KEY, switchPath, teamPath } from "./team.tsx";
-import { chatWithRuns, inProgressWatch, question, run, runnerState, settingsVersion, watch } from "./test/fixtures.ts";
+import { chatWithRuns, extraction, inProgressWatch, question, run, runnerState, settingsVersion, watch } from "./test/fixtures.ts";
 import { changes, fakeClient, setupUser } from "./test/render.tsx";
 
 type Overrides = Parameters<typeof fakeClient>[0];
@@ -233,7 +233,7 @@ describe("a team that is not in the teams of GET /runners", () => {
     const { at } = renderAt("/xy/settings");
     const main = within(screen.getByRole("main"));
     expect(await main.findByRole("form", { name: "Settings of team XY" })).toBeInTheDocument();
-    expect(main.getByRole("combobox", { name: "Team" })).toHaveValue("XY");
+    expect(main.queryByRole("combobox", { name: "Team" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Page not found" })).not.toBeInTheDocument();
     expect(at.path).toBe("/xy/settings");
     expect(localStorage.getItem(LAST_TEAM_KEY)).toBe("NS");
@@ -330,23 +330,25 @@ describe("a failed load of GET /runners", () => {
 });
 
 describe("a link to an item", () => {
-  it("goes to the page under the team of the item, so a link to an NS watch from a WT page switches to NS", async ({ signal }) => {
+  // The Extractions page of a team lists the extractions that file into the team, also from a watch of another team.
+  it("goes to the page under the team of the item, so a link to a WT watch from an NS page switches to WT", async ({ signal }) => {
     const user = setupUser(signal);
     const { at } = renderAt(
-      "/wt/watches/scoping",
+      "/ns/inbox/extractions",
       twoTeams({
-        inProgress: async () => [inProgressWatch({ id: "w2", team: "NS", issue: "NS-3", issueTitle: "Sync the NS issues" })],
-        getWatch: async () => watchOf("NS", "w2"),
+        // A run of the WT watch w1 found work for NS.
+        allExtractions: async () => [extraction({ id: "e1", watchId: "w1", team: "NS", title: "Work for NS" })],
+        watches: async () => [watch({ id: "w1", team: "WT", issue: "WT-3" })],
+        getWatch: async () => watchOf("WT", "w1"),
       }),
     );
-    const link = await within(screen.getByRole("main")).findByRole("link", { name: /Sync the NS issues/ });
-    expect(link).toHaveAttribute("href", "/ns/watches/w2");
-    await user.click(link);
-    await expectAt(at, "/ns/watches/w2");
-    expect(await screen.findByRole("heading", { level: 1, name: /NS-3/ })).toBeInTheDocument();
-    expectTeam("NS");
-    expect(side().getByRole("link", { name: "Watch Tower, Dashboard" })).toHaveAttribute("href", "/ns/dashboard");
-    expect(localStorage.getItem(LAST_TEAM_KEY)).toBe("NS");
+    const card = await within(screen.getByRole("main")).findByRole("article", { name: "Work for NS" });
+    await user.click(within(card).getByRole("link", { name: "Open the watch" }));
+    await expectAt(at, "/wt/watches/w1");
+    expect(await screen.findByRole("heading", { level: 1, name: /WT-3/ })).toBeInTheDocument();
+    expectTeam("WT");
+    expect(side().getByRole("link", { name: "Watch Tower, Dashboard" })).toHaveAttribute("href", "/wt/dashboard");
+    expect(localStorage.getItem(LAST_TEAM_KEY)).toBe("WT");
   });
 });
 
@@ -532,7 +534,8 @@ describe("the signals of the switcher", () => {
     expect(await nameOf("NS")).toBe("NS, 2 questions wait, runner online");
     expect(within(teamLink("NS")).getByText("2")).toHaveClass("count");
     expect(client.questions.list).toHaveBeenCalledWith({ waits: true });
-    expect(client.questions.list).not.toHaveBeenCalledWith(expect.objectContaining({ team: expect.anything() }));
+    // The counts of the nav have their own load, of the team of the pages only.
+    expect(client.questions.list).toHaveBeenCalledWith({ waits: true, team: "WT" });
   });
 
   it("says 1 question waits for one question", async () => {

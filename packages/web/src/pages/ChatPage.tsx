@@ -74,7 +74,7 @@ function ChatView({ chatId }: { chatId: string }) {
 
   const changed = (extraction: Extraction) => {
     extractions.update((list) => list.map((e) => (e.id === extraction.id ? extraction : e)));
-    unfiledExtractions.update((list) => withChange(list, extraction));
+    unfiledExtractions.update((list) => withChange(list, extraction, team));
   };
   // A sent message shows at once, and the chat then tells that a message waits.
   const sent = (message: Message) => {

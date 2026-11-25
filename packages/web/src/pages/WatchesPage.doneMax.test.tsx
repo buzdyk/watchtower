@@ -29,7 +29,7 @@ describe("done list at DONE_MAX", () => {
     for (let limit = DONE_LIMIT; limit < DONE_MAX; limit += DONE_LIMIT) {
       await user.click(await v.findByRole("button", { name: "Show more" }));
     }
-    expect(client.done.list).toHaveBeenLastCalledWith({ limit: DONE_MAX });
+    expect(client.done.list).toHaveBeenLastCalledWith({ limit: DONE_MAX, team: "WT" });
     expect(await v.findAllByRole("article")).toHaveLength(DONE_MAX);
     expect(v.getByText(`The ${DONE_MAX} newest are shown.`)).toBeInTheDocument();
     expect(v.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();

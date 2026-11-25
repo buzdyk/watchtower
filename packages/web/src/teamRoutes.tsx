@@ -3,9 +3,15 @@ import { IssueKey, Team as TeamSchema, type Team } from "@watchtower/contract";
 import { matchPath, matchRoutes, Navigate, Outlet, type RouteObject, useLocation, useParams } from "react-router";
 import { useClient } from "./client.tsx";
 import { Layout } from "./components/Layout.tsx";
+import { OpenAsksProvider } from "./openAsks.tsx";
+import { OpenChatsProvider } from "./openChats.tsx";
+import { OpenQuestionsProvider } from "./openQuestions.tsx";
+import { OpenSightingsProvider } from "./openSightings.tsx";
+import { OpenWatchesProvider } from "./openWatches.tsx";
 import { NotFoundPage } from "./pages/NotFoundPage.tsx";
 import { MAIN_TEAM, useRunners, useTeams, useTeamsFailed } from "./runners.tsx";
 import { isItemPath, issuePath, TeamContext, teamPath, useLastTeam, useTeam, writeLastTeam } from "./team.tsx";
+import { UnfiledExtractionsProvider } from "./unfiledExtractions.tsx";
 import { useLive } from "./useLive.ts";
 
 // The settings of a team: the form and a version. A lowercase key of a team with no runner report also shows them, so
@@ -13,26 +19,29 @@ import { useLive } from "./useLive.ts";
 const SETTINGS_PATTERNS = ["/:team/settings", "/:team/settings/versions/:number"];
 
 // The team of the first segment of the path, the lowercase key: a team of GET /runners, or any team on the page of an
-// item or of the settings. A watch of a team with no runner report has no other page. team is null for another path.
-// After a failed first load of GET /runners, the teams are not known: unknown is true for a team that is not WT, and
-// team is that team, so the nav of the page has it. The values apply only when the :team route has the path: the
-// first segment of an old URL (/issues/-1, /watches/w1) is not a team.
-function useTeamOfPath(): { team: Team | null; known: boolean; unknown: boolean } {
+// item or of the settings (a watch of a team with no runner report has no other page), else null. For a team that is
+// not WT, unknown is true after a failed first load of GET /runners, and pending is true before the first load. Then
+// team is that team too, so the nav and its counts are of the team of the path. The values apply only when the :team
+// route has the path: the first segment of an old URL (/issues/-1, /watches/w1) is not a team.
+function useTeamOfPath(): { team: Team | null; known: boolean; unknown: boolean; pending: boolean } {
   const { pathname } = useLocation();
   const teams = useTeams();
   const failed = useTeamsFailed();
+  const { live } = useRunners();
   const segment = matchPath("/:team/*", pathname)?.params.team ?? "";
   const team = segment.toUpperCase();
   const lower = segment === segment.toLowerCase() && TeamSchema.safeParse(team).success;
   const known = lower && teams.includes(team);
   const item = lower && (isItemPath(pathname) || SETTINGS_PATTERNS.some((p) => matchPath(p, pathname)));
   const unknown = lower && !known && !item && failed;
-  return { team: known || item || unknown ? team : null, known, unknown };
+  const pending = lower && !known && !item && !failed && !live.data;
+  return { team: known || item || unknown || pending ? team : null, known, unknown, pending };
 }
 
 // The shell of each page: the team of the path, else the last team, and the nav of that team. The old URLs with no
 // team go to a URL with a team in the same shell. routes are the routes in the shell: the shell uses the team of the
-// path only when the :team route has the path. An old URL shows the nav of the last team.
+// path only when the :team route has the path. An old URL shows the nav of the last team. The shared loads of the nav
+// counts are of the team of the shell.
 export function TeamShell({ routes }: { routes: RouteObject[] }) {
   const { pathname } = useLocation();
   const { team } = useTeamOfPath();
@@ -40,7 +49,19 @@ export function TeamShell({ routes }: { routes: RouteObject[] }) {
   const page = matchRoutes(routes, pathname)?.[0]?.route.path === ":team" ? team : null;
   return (
     <TeamContext value={page ?? last ?? MAIN_TEAM}>
-      <Layout />
+      <OpenQuestionsProvider>
+        <OpenSightingsProvider>
+          <UnfiledExtractionsProvider>
+            <OpenAsksProvider>
+              <OpenWatchesProvider>
+                <OpenChatsProvider>
+                  <Layout />
+                </OpenChatsProvider>
+              </OpenWatchesProvider>
+            </OpenAsksProvider>
+          </UnfiledExtractionsProvider>
+        </OpenSightingsProvider>
+      </OpenQuestionsProvider>
     </TeamContext>
   );
 }
@@ -52,13 +73,27 @@ export function TeamShell({ routes }: { routes: RouteObject[] }) {
 // of a team of GET /runners writes the team to the last team of the browser after a load of the teams, not before it
 // and not after a failed first load.
 export function TeamRoute() {
-  const { team, known, unknown } = useTeamOfPath();
+  const { team, known, unknown, pending } = useTeamOfPath();
   const { live } = useRunners();
+  const teams = useTeams();
+  const failed = useTeamsFailed();
+  const { pathname, search, hash } = useLocation();
   const loaded = live.data !== undefined;
-  const segment = useParams().team ?? "";
+  const asked = new URLSearchParams(search).get("team");
   useEffect(() => {
-    if (known && loaded && team) writeLastTeam(team);
-  }, [known, loaded, team]);
+    if (asked === null && known && loaded && team) writeLastTeam(team);
+  }, [asked, known, loaded, team]);
+  // An old URL of a team picker (/wt/ops?team=NS): the same path and query under the team of the query, with no team in
+  // the query. A team that is not in the teams after the load, or after a failed first load, drops the query only.
+  if (asked !== null) {
+    const to = asked.toUpperCase();
+    if (!teams.includes(to) && !loaded && !failed) return <Loading />;
+    const params = new URLSearchParams(search);
+    params.delete("team");
+    const query = params.toString();
+    const path = teams.includes(to) ? teamPath(to, pathname.replace(/^\/[^/]+/, "") || "/") : pathname;
+    return <Navigate to={`${path}${query ? `?${query}` : ""}${hash}`} replace />;
+  }
   if (unknown)
     return (
       <section className="page">
@@ -68,9 +103,10 @@ export function TeamRoute() {
         </p>
       </section>
     );
-  if (team) return <Outlet />;
-  const lower = segment === segment.toLowerCase() && TeamSchema.safeParse(segment.toUpperCase()).success;
-  return !live.data && live.error === undefined && lower ? <Loading /> : <NotFoundPage />;
+  if (pending) return <Loading />;
+  // A new team mounts the page again: its loads, its filters and its pages of rows are of the new team.
+  if (team) return <Outlet key={team} />;
+  return <NotFoundPage />;
 }
 
 // A path under the team of the page, with the query and the hash of the URL.

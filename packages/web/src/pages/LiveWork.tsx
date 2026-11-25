@@ -34,15 +34,8 @@ export function LiveWork({ watches, sightings, stale }: { watches: InProgressWat
   const pageTeam = useTeam();
   const now = useNow();
   const id = useId();
-  const [team, setTeam] = useState<string | null>(null);
   const [onlyStuck, setOnlyStuck] = useState(false);
-  const teams = [...new Set(watches.map((w) => w.team))].sort();
-  // A team that has no watch now shows all the teams.
-  const picked = team !== null && teams.includes(team) ? team : null;
-  const rows = liveRows(
-    watches.filter((w) => picked === null || w.team === picked),
-    stale ? null : now,
-  ).filter((r) => !onlyStuck || r.marks.length > 0);
+  const rows = liveRows(watches, stale ? null : now).filter((r) => !onlyStuck || r.marks.length > 0);
   const open = sightings.filter((s) => s.status === "open").length;
 
   return (
@@ -51,24 +44,9 @@ export function LiveWork({ watches, sightings, stale }: { watches: InProgressWat
       <div className="live-bar">
         <Link to={teamPath(pageTeam, "/inbox/routing")}>{plural(open, "open sighting", "open sightings")}</Link>
         {watches.length > 0 && (
-          <>
-            {teams.length > 1 && (
-              <label>
-                Team{" "}
-                <select value={picked ?? ""} onChange={(e) => setTeam(e.target.value || null)}>
-                  <option value="">All teams</option>
-                  {teams.map((t) => (
-                    <option key={t} value={t}>
-                      {t}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            <label>
-              <input type="checkbox" checked={onlyStuck} onChange={(e) => setOnlyStuck(e.target.checked)} /> Only stuck
-            </label>
-          </>
+          <label>
+            <input type="checkbox" checked={onlyStuck} onChange={(e) => setOnlyStuck(e.target.checked)} /> Only stuck
+          </label>
         )}
       </div>
       {/* The count of the rows, for a screen reader: a filter changes the rows with no other announcement. */}

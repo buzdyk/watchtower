@@ -10,7 +10,7 @@ import { Time } from "../components/Time.tsx";
 import { chatPath, ownerPath, teamOf } from "../owner.ts";
 import { teamPath, useTeam } from "../team.tsx";
 
-// The open asks of all the watches, newest first: the actions that only the user can do. Done and Dismiss take
+// The open asks of the team of the context, newest first: the actions that only the user can do. Done and Dismiss take
 // a row out of the list. Then the page title gets the focus, and the status element tells the new state.
 export function AsksPage() {
   const state = useOpenAsks();

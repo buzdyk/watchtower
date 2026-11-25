@@ -1717,8 +1717,9 @@ describe("ops page", () => {
     it("shows the slots, the failures, the restarts and the gaps of the team of the page", async () => {
       const teamHealth = vi.fn(async () => health());
       const client = fakeClient({ ops: async () => ops(), teamHealth, runners: async () => [runnerState("WT"), runnerState("NS")] });
-      const v = view(client, `${HEALTH}&team=NS`);
-      const rows = within(await within(page(v)).findByRole("table", { name: "Runs by kind" })).getAllByRole("row");
+      const v = view(client, `/ns${HEALTH}`);
+      // The page of NS waits for the load of the teams.
+      const rows = within(await within(await v.findByRole("region", { name: "Ops" })).findByRole("table", { name: "Runs by kind" })).getAllByRole("row");
       expect(teamHealth).toHaveBeenCalledWith("NS");
       expect(tab(v, "Health")).toHaveAttribute("aria-selected", "true");
       expect(rows.map((r) => [...r.children].map((c) => c.textContent))).toEqual([
@@ -1999,9 +2000,11 @@ describe("the Runners tab and the runner warning line", () => {
     expect(css).toMatch(/\.ops-runner-warn a \{[^}]*white-space: nowrap;/);
   });
 
-  it("names the team of the page in the line, and keeps the team in the link", async () => {
-    const v = view(healthy({ runners: async () => [runnerState("WT", { lease, report: runnerReport() }), runnerState("NS", { report: runnerReport() })] }), "/ops?team=NS");
-    expect(await within(page(v)).findByText("Runner of NS: offline.")).toBeInTheDocument();
-    expect(within(page(v)).getByRole("link", { name: "See Runners" })).toHaveAttribute("href", "/wt/ops?team=NS&tab=runners");
+  it("names the team of the page in the line, and the link stays under the team", async () => {
+    const v = view(healthy({ runners: async () => [runnerState("WT", { lease, report: runnerReport() }), runnerState("NS", { report: runnerReport() })] }), "/ns/ops");
+    // The route of the team waits for the teams of GET /runners before the page shows.
+    const region = await v.findByRole("region", { name: "Ops" });
+    expect(await within(region).findByText("Runner of NS: offline.")).toBeInTheDocument();
+    expect(within(page(v)).getByRole("link", { name: "See Runners" })).toHaveAttribute("href", "/ns/ops?tab=runners");
   });
 });

@@ -26,7 +26,18 @@ Another team also shows the count of its questions that wait, from one load of `
 
 The switcher is closed when the page loads. Its button shows the team of the pages, then a summary of the other teams: the total of their open questions as a count, and a ring when the runner of another team is not online. The name of the button has both, for example "Team WT. 2 open questions and 1 stopped runner in other teams". With no open question in the other teams and each other runner online, the button shows only the team. Before a load and after a failed load, the summary has no part of that load.
 
-The dots and the counts of the switcher are the only signals of one team on the pages of another team. The Questions count of the nav, the title of the page and the notifications count the questions that wait of all the teams.
+The dots and the counts of the switcher are the only signals of one team on the pages of another team. The Questions count of the nav, the title of the page and the notifications count only the questions of the team of the pages (see [The lists of a team](#the-lists-of-a-team)).
+
+## The lists of a team
+
+Each list page and each count of the nav load only the items of the team of the URL, through the `team` filter of the api. So no page of `/wt/...` lists an item of `NS`, and the reverse.
+
+- The counts of the nav: the open sightings, the questions that wait, the unfiled extractions, the open asks, the open watches of each stage and the open chats. The title of the browser tab and the notifications count the questions of the team only.
+- The pages: the Dashboard, Routing, Questions, Extractions, Asks, Events, Process, the stages of the watches, Done, Chats and Metrics. Extractions lists the extractions by the team that they file into (`extraction.team`), also from a watch of another team.
+- Settings, Bundles, Ops, Metrics and the start of a chat use the team of the URL, with no team picker. The Bundles page lists each bundle, but its team table has only the row of the team of the URL.
+- Only `WT` has the release (the Releases tab of Ops), the release checks and their check runs (the Checks tab of a watch). In another team, Ops has only the `runner` action.
+
+A change of the team mounts the page again, so its filters and its pages of rows start again. Before the first load of `GET /runners`, the nav of a page of a team other than `WT` already has the team of the URL, so the counts do not load the items of the last team.
 
 ## The last team of the browser
 
@@ -42,7 +53,7 @@ A link to an item uses the team of the item: `/ns/watches/w1` from a page of `WT
 
 ## The settings of a team
 
-The settings of a team (`/:team/settings`) and a version of them (`/:team/settings/versions/:number`) show under each valid lowercase key, as the pages of items. Thus the user can write the settings of a new team before its first runner report. The team picker of the settings adds the team of the URL. The lists under the settings (`/:team/settings/tokens`, `/:team/settings/bundles`) show the not found page for a team that is not in the teams.
+The settings of a team (`/:team/settings`) and a version of them (`/:team/settings/versions/:number`) show under each valid lowercase key, as the pages of items. Thus the user can write the settings of a new team before its first runner report. The settings page has no team picker: the URL gives the team. The lists under the settings (`/:team/settings/tokens`, `/:team/settings/bundles`) show the not found page for a team that is not in the teams.
 
 ## The old URLs
 
@@ -57,3 +68,4 @@ The old URLs have no team. Each one goes to a URL with a team, except an issue k
 | `/bundles/*` | `/<last team>/settings/bundles/*` |
 | `/watches/:id`, `/chats/:id` | The page under the team of the item. When the load of the item fails, the page under the last team. It shows the error. A watch ID that no watch has can be a chat ID: then the watch page goes on to the chat |
 | `/issues/:key` | `/<team of the key>/issues/:key`. A key that is not an issue key shows the not found page |
+| A URL with a team in the query, from the old team pickers of Ops and Metrics (`/wt/ops?team=NS&tab=commands`, `/wt/metrics?team=NS`, `/ops?team=NS`) | The same path and query under the team of the query, with no team in the query: `/ns/ops?tab=commands`. The key can be in lowercase. A team that is not in the teams after the load of `GET /runners`, or after a failed first load, goes to the same URL with no team in the query |

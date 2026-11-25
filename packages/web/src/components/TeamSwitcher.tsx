@@ -1,11 +1,12 @@
 import { ChevronRight } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { Link, useLocation } from "react-router";
-import { useOpenQuestions } from "../openQuestions.tsx";
+import { useClient } from "../client.tsx";
 import { runnerDot, type RunnerDot } from "../runnerWarnings.ts";
 import { useRunners, useTeams } from "../runners.tsx";
 import { switchPath, useTeam } from "../team.tsx";
-import { useNow } from "../useLive.ts";
+import { topicsOf } from "../topics.ts";
+import { useLive, useNow } from "../useLive.ts";
 import { FailedMark } from "./FailedMark.tsx";
 
 // The words of each state of the dot, for the name of the link. unknown: before the load of the runners, after a
@@ -41,15 +42,16 @@ export const switcherName = (team: string, questions: number, stopped: number): 
 // The team of the pages, and a change of it: the teams of GET /runners, and the team of the page when the list does
 // not have it. A button shows the links of the teams, as More of the nav does: the team changes only on a click or
 // Enter on a link (WCAG 3.2.2). The links show the signals of each team apart (WT-874): the dot of the runner of each
-// team, and the count of the questions that wait of each other team, from the shared load of the questions that wait
-// with no team.
+// team, and the count of the questions that wait of each other team, from a load of the questions that wait with no
+// team. The shared load of the questions that wait has only the team of the pages, so the switcher has its own load.
 export function TeamSwitcher({ onNavigate }: { onNavigate?: () => void }) {
   const team = useTeam();
   const runners = useTeams();
   const teams = runners.includes(team) ? runners : [...runners, team];
   const { pathname, search } = useLocation();
   const { live, contract } = useRunners();
-  const questions = useOpenQuestions();
+  const client = useClient();
+  const questions = useLive(() => client.questions.list({ waits: true }), topicsOf("questions"));
   const now = useNow();
   const known = live.data !== undefined && live.error === undefined;
   // Before the load of the questions, and after a failed load, which keeps an old list, the count is unknown.

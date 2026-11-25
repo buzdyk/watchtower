@@ -18,7 +18,7 @@ import { IssueLink } from "../components/IssueLink.tsx";
 import { WatchIconLink } from "../components/IconLinks.tsx";
 import { TeamRunnerRow } from "../components/RunnerRow.tsx";
 import { RunnerWarning } from "../components/RunnerWarning.tsx";
-import { MAIN_TEAM, pickerTeams, useRunners, useTeams } from "../runners.tsx";
+import { MAIN_TEAM, useRunners } from "../runners.tsx";
 import { topicsOf } from "../topics.ts";
 import { Time } from "../components/Time.tsx";
 import { useLive, useNow } from "../useLive.ts";
@@ -75,65 +75,15 @@ const pendingFollowUp = (state: OpsState, run: Run | null): OpsAction | null => 
   return later && Date.parse(later.createdAt) > Date.parse(run.createdAt) ? null : followUp;
 };
 
-// The team is in the URL (?team=NS), so that a link can open it. With no team, or a team that is not in the list of
-// the teams, the page opens WT.
-const teamOf = (params: URLSearchParams, teams: string[]): string => {
-  const team = params.get("team");
-  return team && teams.includes(team) ? team : MAIN_TEAM;
-};
-
-// The ops of one team (ADR 0033), with a picker of the team when the api has two teams or more. The runner row of the
-// picked team is in the Runners tab.
+// The ops of the team of the context (ADR 0033). The runner row of the team is in the Runners tab.
 export function OpsPage() {
-  const id = useId();
-  const [params, setParams] = useSearchParams();
-  const { live } = useRunners();
-  const teams = useTeams();
-  const team = teamOf(params, teams);
-  // A team in the URL can be in the list that is not loaded yet. The page waits for the list, so that it does not
-  // load the ops of WT first. After a failed first load, the page does not know the team, so it shows no ops: the
-  // buttons of WT must not show for a team in the URL. Only a list that loaded and does not have the team opens WT.
-  const named = params.get("team") || MAIN_TEAM;
-  const unknown = named !== MAIN_TEAM && !live.data;
-  const pick = (next: string) =>
-    setParams(
-      (was) => {
-        const to = new URLSearchParams(was);
-        if (next === MAIN_TEAM) to.delete("team");
-        else to.set("team", next);
-        return to;
-      },
-      { replace: true },
-    );
+  const team = useTeam();
   return (
     <section className="page" aria-labelledby="page-title">
       <h1 id="page-title" tabIndex={-1}>
         Ops
       </h1>
-      {teams.length > 1 && (
-        <div className="field ops-team">
-          <label htmlFor={`${id}-team`}>Team</label>
-          <select id={`${id}-team`} value={team} onChange={(e) => pick(e.target.value)}>
-            {pickerTeams(teams).map((t) => (
-              <option key={t} value={t}>
-                {t}
-              </option>
-            ))}
-          </select>
-        </div>
-      )}
-      {unknown && live.error ? (
-        <p className="state state-error" role="alert">
-          Could not load the teams. The ops of {named} do not show.
-        </p>
-      ) : unknown ? (
-        <p className="state" role="status">
-          Loading…
-        </p>
-      ) : (
-        // A new body for each team, so that the loads, the error of a start and the announcement are of that team.
-        <OpsTeam key={team} team={team} />
-      )}
+      <OpsTeam team={team} />
     </section>
   );
 }

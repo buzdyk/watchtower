@@ -1,15 +1,17 @@
 import { createContext, useContext, type ReactNode } from "react";
 import type { Ask } from "@watchtower/contract";
 import { useClient } from "./client.tsx";
+import { useTeam } from "./team.tsx";
 import { topicsOf } from "./topics.ts";
 import { useLive, type Live } from "./useLive.ts";
 
-// One shared load of the open asks of all the watches.
+// One shared load of the open asks of the team of the context.
 const OpenAsksContext = createContext<Live<Ask[]> | null>(null);
 
 export function OpenAsksProvider({ children }: { children: ReactNode }) {
   const client = useClient();
-  const live = useLive(() => client.asks.list({ status: "open" }), topicsOf("asks"));
+  const team = useTeam();
+  const live = useLive(() => client.asks.list({ status: "open", team }), topicsOf("asks"), team);
   return <OpenAsksContext value={live}>{children}</OpenAsksContext>;
 }
 

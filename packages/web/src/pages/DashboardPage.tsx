@@ -1,18 +1,19 @@
 import { useClient } from "../client.tsx";
 import { TeamRunnerRow } from "../components/RunnerRow.tsx";
-import { MAIN_TEAM } from "../runners.tsx";
+import { useTeam } from "../team.tsx";
 import { useLive } from "../useLive.ts";
 
 // The days of the chart, today included.
 export const MERGED_DAYS = 30;
 
-// The start page: the runner row of the team of the pages, and the PRs of the main team that merged on each of the
-// last MERGED_DAYS days (UTC).
+// The start page: the runner row of the team of the pages, and the PRs of the team that merged on each of the last
+// MERGED_DAYS days (UTC).
 export function DashboardPage() {
   const client = useClient();
+  const team = useTeam();
   const days = lastDays(MERGED_DAYS, new Date());
   const live = useLive(() =>
-    client.metrics.prs({ team: MAIN_TEAM, from: `${days[0]}T00:00:00.000Z`, to: `${days.at(-1)}T23:59:59.999Z` }),
+    client.metrics.prs({ team, from: `${days[0]}T00:00:00.000Z`, to: `${days.at(-1)}T23:59:59.999Z` }),
   );
   const counts = days.map((day) => ({ day, count: live.data?.filter((pr) => pr.mergedAt.slice(0, 10) === day).length ?? 0 }));
   return (

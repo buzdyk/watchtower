@@ -32,7 +32,7 @@ describe("extractions page", () => {
       expectWatchIcon(cards[i]!, "Open the watch", href);
       expect(within(cards[i]!).getByRole("link", { name: "Open the watch" }).querySelector("svg")).toHaveClass("lucide-tower-control");
     }
-    expect(client.extractions.list).toHaveBeenCalledWith({ status: ["unfiled", "fixing"], limit: 50, cursor: undefined });
+    expect(client.extractions.list).toHaveBeenCalledWith({ status: ["unfiled", "fixing"], limit: 50, cursor: undefined, team: "WT" });
   });
 
   it("shows the filed, dropped and fixed extractions on the Processed tab, each with its badge, issue, started watch and sha", async ({ signal }) => {
@@ -62,7 +62,7 @@ describe("extractions page", () => {
     expect(within(page(v)).getByRole("tab", { name: "Processed" })).toHaveAttribute("aria-selected", "true");
     const panel = within(page(v)).getByRole("tabpanel", { name: "Processed" });
     const cards = await within(panel).findAllByRole("article");
-    expect(client.extractions.list).toHaveBeenLastCalledWith({ status: ["filed", "dropped", "fixed"], limit: 50, cursor: undefined });
+    expect(client.extractions.list).toHaveBeenLastCalledWith({ status: ["filed", "dropped", "fixed"], limit: 50, cursor: undefined, team: "WT" });
     expect(cards.map((c) => within(c).getByRole("heading").textContent)).toEqual(["Filed", "Fixed", "Dropped"]);
     ["filed", "fixed", "dropped"].forEach((badge, at) => expect(within(cards[at]!).getByText(badge)).toBeInTheDocument());
     expect(within(cards[0]!).getByRole("link", { name: "WT-40" })).toHaveAttribute("href", "/wt/issues/WT-40");
@@ -133,7 +133,7 @@ describe("extractions page", () => {
       await titles(v, "e3", "e4");
       client.extractions.list.mockClear();
       await act(async () => changes.change("extractions"));
-      await waitFor(() => expect(client.extractions.list).toHaveBeenCalledWith({ status: ["unfiled", "fixing"], limit: 50, cursor: "c1" }));
+      await waitFor(() => expect(client.extractions.list).toHaveBeenCalledWith({ status: ["unfiled", "fixing"], limit: 50, cursor: "c1", team: "WT" }));
       expect(client.extractions.list).not.toHaveBeenCalledWith(expect.objectContaining({ limit: 50, cursor: undefined }));
       await titles(v, "e3", "e4");
     });
@@ -189,7 +189,7 @@ describe("extractions page", () => {
       await user.keyboard("{ArrowRight}");
       expect(tab(v, "Processed")).toHaveFocus();
       expect(tab(v, "Processed")).toHaveAttribute("aria-selected", "true");
-      expect(client.extractions.list).toHaveBeenLastCalledWith({ status: ["filed", "dropped", "fixed"], limit: 50, cursor: undefined });
+      expect(client.extractions.list).toHaveBeenLastCalledWith({ status: ["filed", "dropped", "fixed"], limit: 50, cursor: undefined, team: "WT" });
       await titles(v, "e1", "e2");
       expect(button(v, "Newer")).toBeNull();
       await user.keyboard("{ArrowRight}");
@@ -256,7 +256,7 @@ describe("extractions page", () => {
     const side = v.getByRole("navigation", { name: "Main" });
     expect(await within(side).findByRole("link", { name: /^Extractions\s*2\s*open$/ })).toBeInTheDocument();
     // The nav count reads all the unfiled extractions, with no limit.
-    expect(client.extractions.list).toHaveBeenCalledWith({ status: ["unfiled"] });
+    expect(client.extractions.list).toHaveBeenCalledWith({ status: ["unfiled"], team: "WT" });
     const [first] = await within(page(v)).findAllByRole("article");
     await user.click(within(first!).getByRole("button", { name: "Drop" }));
     expect(client.extractions.drop).toHaveBeenCalledWith("e1");

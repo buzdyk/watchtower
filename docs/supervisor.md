@@ -16,9 +16,9 @@ The supervisor reports `PUT /supervisor` with its pid and its team each minute. 
 
 ## The team on the Ops page
 
-The Runners tab of the Ops page has the runner row of the picked team (see [runner.md](runner.md#the-runner-rows-of-the-web-app)). The dot of the team switcher shows the state of the runner of each team (see [web-urls.md](web-urls.md#the-team-is-the-first-segment)). With two teams or more, a Team picker selects the team of the ops, and the URL keeps it (`/wt/ops?team=NS`). No team, or a team that is not in the list of `GET /runners`, opens `WT`. When the URL names a team other than `WT` and `GET /runners` does not load, the page shows that the ops of that team do not show, and no buttons.
+The Runners tab of the Ops page has the runner row of the team of the URL (see [runner.md](runner.md#the-runner-rows-of-the-web-app)). The dot of the team switcher shows the state of the runner of each team (see [web-urls.md](web-urls.md#the-team-is-the-first-segment)). The ops are of the team of the URL (`/ns/ops`): the page has no team picker (see [web-urls.md](web-urls.md)).
 
-The supervisor line, the buttons, the active-op check, the Stacks tab and the Health tab read the picked team only.
+The supervisor line, the buttons, the active-op check, the Stacks tab and the Health tab read the team of the URL only.
 
 - `WT`: the tabs Releases, Commands, Stacks, Health and Runners. Commands has the actions `runner`, `pull` and `up` (Restart the runner, Pull main, Docker up). With no current report, the line says "Supervisor not running: run make supervisor."
 - Another team: the tabs Commands, Stacks, Health and Runners, and only the action `runner` (Restart the runner). With no current report, the line says "Supervisor of NS not running: start its devcontainer again.", because the supervisor of a project devcontainer starts with the devcontainer.

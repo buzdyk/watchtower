@@ -1,9 +1,9 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { ApiRequestError, CreateChat, CreateWatch } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
-import { MAIN_TEAM, pickerTeams, useRunners, useTeams } from "../runners.tsx";
 import { unknownStartText } from "./startError.ts";
 import { chatPath, watchPath } from "../owner.ts";
+import { useTeam } from "../team.tsx";
 
 // The parent holds the prompt, "sending" and the error of the API, so that they can outlive the form. The error is the full
 // text of the alert.
@@ -24,8 +24,8 @@ type Errors = { prompt?: string; issue?: string };
 export const START_TIMEOUT_MS = 30_000;
 
 // Starts a chat without an issue key (POST /chats, ADR 0038), and a watch with a scoping run with one. The issue key is optional,
-// under "Advanced ›". A chat gets the team that the user picks, WT by default, when the api has two teams or more
-// (ADR 0033). The key of an issue gives the team of its watch, so a watch with a key has no picker.
+// under "Advanced ›". A chat starts in the team of the context (ADR 0033). The key of an issue gives the team of its
+// watch.
 export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChange, error, onErrorChange, onStarted }: Props) {
   const client = useClient();
   const id = useId();
@@ -37,14 +37,7 @@ export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChang
   // A closed "Advanced ›" sends no issue key.
   const issueKey = advanced ? key.trim().toUpperCase() : "";
   const chat = issueKey === "";
-  const teams = useTeams();
-  const [team, setTeam] = useState(MAIN_TEAM);
-  const picker = chat && teams.length > 1;
-  // A picked team that left the list (its runner report is gone) goes back to WT.
-  const picked = teams.includes(team) ? team : MAIN_TEAM;
-  // After a failed first load of the runners, the form knows only WT, so it has no picker. It tells why.
-  const { live } = useRunners();
-  const noTeams = chat && !live.data && live.error !== undefined;
+  const team = useTeam();
 
   // Moves focus to the first invalid field, so that a screen reader reads its error.
   useEffect(() => {
@@ -54,9 +47,8 @@ export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChang
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    // With one team, the start sends no team: the api gives WT.
     const parsed = chat
-      ? CreateChat.safeParse({ prompt, ...(picker && { team: picked }) })
+      ? CreateChat.safeParse({ prompt, team })
       : CreateWatch.safeParse({ prompt, issue: issueKey });
     onErrorChange(null);
     if (!parsed.success) {
@@ -72,7 +64,7 @@ export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChang
     try {
       // The page of the new item, under its team.
       const item = chat
-        ? (await client.chats.start({ prompt, ...(picker && { team: picked }) }, { timeoutMs: START_TIMEOUT_MS })).chat
+        ? (await client.chats.start({ prompt, team }, { timeoutMs: START_TIMEOUT_MS })).chat
         : (await client.watches.create({ prompt, issue: issueKey }, { timeoutMs: START_TIMEOUT_MS })).watch;
       const path = chat ? chatPath(item.id, item.team) : watchPath(item.id, item.team);
       onPromptChange("");
@@ -112,23 +104,6 @@ export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChang
             </span>
           )}
         </div>
-        {picker && (
-          <div className="field">
-            <label htmlFor={`${id}-team`}>Team</label>
-            <select id={`${id}-team`} value={picked} onChange={(e) => setTeam(e.target.value)}>
-              {pickerTeams(teams).map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-        {noTeams && (
-          <p className="card-meta" role="status">
-            Could not load the teams: the chat starts in WT.
-          </p>
-        )}
         <button
           type="button"
           className="link-button"

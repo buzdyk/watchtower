@@ -1,0 +1,30 @@
+import { cleanup, render, screen, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
+import { afterEach, describe, expect, it } from "vitest";
+import { inProgressWatch } from "../test/fixtures.ts";
+import { TeamContext } from "../team.tsx";
+import { LiveWork } from "./LiveWork.tsx";
+
+afterEach(cleanup);
+
+describe("LiveWork", () => {
+  // The Process page loads only the watches of the team of the context (WT-1000): the live work has no team filter, and
+  // it lists each watch that it gets.
+  it("has no team filter, also with the watches of two teams", () => {
+    render(
+      <MemoryRouter>
+        <TeamContext.Provider value="WT">
+          <LiveWork
+            watches={[inProgressWatch({ id: "w1", issue: "WT-1", team: "WT" }), inProgressWatch({ id: "w2", issue: "NS-2", team: "NS" })]}
+            sightings={[]}
+            stale={false}
+          />
+        </TeamContext.Provider>
+      </MemoryRouter>,
+    );
+    const live = screen.getByRole("region", { name: "Live work" });
+    expect(within(live).queryByRole("combobox")).toBeNull();
+    expect(within(live).getByRole("link", { name: "WT-1" })).toBeInTheDocument();
+    expect(within(live).getByRole("link", { name: "NS-2" })).toBeInTheDocument();
+  });
+});
