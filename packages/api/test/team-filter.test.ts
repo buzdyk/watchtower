@@ -150,6 +150,14 @@ describe("GET /done with a team", () => {
     expect(sorted((await client.done.list({ team: "WT" })).map(key))).toEqual(["issue WT-9", "watch WT-1"]);
     expect(await client.done.list()).toHaveLength(4);
   });
+
+  it("filters the watches by the team before the limit", async () => {
+    const { client, db, wtRun, nsRun } = await twoTeams();
+    await db.update(watches).set({ doneAt: AT }).where(eq(watches.id, nsRun.watchId!));
+    await db.update(watches).set({ doneAt: "2026-10-02T00:00:00.000Z" }).where(eq(watches.id, wtRun.watchId!));
+    const rows = await client.done.list({ team: "NS", limit: 1 });
+    expect(rows.map((row) => (row.kind === "watch" ? row.watch.id : row.issue.key))).toEqual([nsRun.watchId]);
+  });
 });
 
 describe("GET /chats with a team", () => {
