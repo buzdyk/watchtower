@@ -16,7 +16,7 @@ The supervisor reports `PUT /supervisor` with its pid and its team each minute. 
 
 ## The team on the Ops page
 
-The Runners tab of the Ops page has one runner row for each team (see [runner.md](runner.md#the-runner-rows-of-the-web-app)). The ops are of the team of the URL (`/ns/ops`): the page has no team picker (see [web-urls.md](web-urls.md)).
+The Runners tab of the Ops page has the runner row of the team of the URL (see [runner.md](runner.md#the-runner-rows-of-the-web-app)). The dot of the team switcher shows the state of the runner of each team (see [web-urls.md](web-urls.md#the-team-is-the-first-segment)). The ops are of the team of the URL (`/ns/ops`): the page has no team picker (see [web-urls.md](web-urls.md)).
 
 The supervisor line, the buttons, the active-op check, the Stacks tab and the Health tab read the team of the URL only.
 

@@ -13,6 +13,21 @@ The Dashboard of a team is at `/:team/dashboard`. The path `/:team` goes to it, 
 
 The switcher in the nav lists the teams. On a list page, a pick goes to the same path under the picked team. On the page of an item, a pick goes to the Dashboard of the picked team.
 
+Each team of the switcher is a link with a dot for the state of its runner:
+
+- online: it holds the lease.
+- stopped: a released or expired lease, or no report.
+- contract stop: it holds the lease, but its contract is not the contract of the api.
+- unknown: before the load of `GET /runners`, and after a failed load. Also when the runner reports a contract and the contract of `GET /health` is unknown, unless its claim stop is a contract stop.
+
+Each state also has a shape, so that the color is not the only sign of the state: a solid dot for online, a ring for stopped, a square for a contract stop and a dashed ring for unknown.
+
+Another team also shows the count of its questions that wait, from one load of `GET /questions?waits=true` with no team. Before that load and after a failed load, the name of the link says that the count of the questions is unknown. After a failed load, the link shows the failed mark and no count. The link of the team of the pages stays on the page.
+
+The switcher is closed when the page loads. Its button shows the team of the pages, then a summary of the other teams: the total of their open questions as a count, and a ring when the runner of another team is not online. The name of the button has both, for example "Team WT. 2 open questions and 1 stopped runner in other teams". With no open question in the other teams and each other runner online, the button shows only the team. Before a load and after a failed load, the summary has no part of that load.
+
+The dots and the counts of the switcher are the only signals of one team on the pages of another team. The Questions count of the nav, the title of the page and the notifications count only the questions of the team of the pages (see [The lists of a team](#the-lists-of-a-team)).
+
 ## The lists of a team
 
 Each list page and each count of the nav load only the items of the team of the URL, through the `team` filter of the api. So no page of `/wt/...` lists an item of `NS`, and the reverse.

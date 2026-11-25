@@ -16,7 +16,7 @@ import { useClient } from "../client.tsx";
 import { CopyButton } from "../components/CopyButton.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { WatchIconLink } from "../components/IconLinks.tsx";
-import { RunnerRows } from "../components/RunnerRow.tsx";
+import { TeamRunnerRow } from "../components/RunnerRow.tsx";
 import { RunnerWarning } from "../components/RunnerWarning.tsx";
 import { MAIN_TEAM, useRunners } from "../runners.tsx";
 import { topicsOf } from "../topics.ts";
@@ -75,7 +75,7 @@ const pendingFollowUp = (state: OpsState, run: Run | null): OpsAction | null => 
   return later && Date.parse(later.createdAt) > Date.parse(run.createdAt) ? null : followUp;
 };
 
-// The ops of the team of the context (ADR 0033). The runner rows are in the Runners tab.
+// The ops of the team of the context (ADR 0033). The runner row of the team is in the Runners tab.
 export function OpsPage() {
   const team = useTeam();
   return (
@@ -301,7 +301,7 @@ function OpsTeam({ team }: { team: string }) {
           {tab === t.key && t.key === "health" && (
             <HealthPanel health={health.data} loading={health.loading} error={health.error} />
           )}
-          {tab === t.key && t.key === "runners" && <RunnerRows />}
+          {tab === t.key && t.key === "runners" && <TeamRunnerRow team={team} />}
         </div>
       ))}
     </>

@@ -1,11 +1,13 @@
 import { useClient } from "../client.tsx";
+import { TeamRunnerRow } from "../components/RunnerRow.tsx";
 import { useTeam } from "../team.tsx";
 import { useLive } from "../useLive.ts";
 
 // The days of the chart, today included.
 export const MERGED_DAYS = 30;
 
-// The start page: the PRs of the team of the context that merged on each of the last MERGED_DAYS days (UTC).
+// The start page: the runner row of the team of the pages, and the PRs of the team that merged on each of the last
+// MERGED_DAYS days (UTC).
 export function DashboardPage() {
   const client = useClient();
   const team = useTeam();
@@ -19,6 +21,7 @@ export function DashboardPage() {
       <h1 id="page-title" tabIndex={-1}>
         Dashboard
       </h1>
+      <TeamRunnerRow />
       <h2 id="merged-title">PRs merged per day</h2>
       {live.error && !live.data ? (
         <p className="state-error" role="alert">
