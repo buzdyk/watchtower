@@ -276,6 +276,41 @@ describe("a failed load of GET /runners", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Questions" })).toBeInTheDocument();
     await waitFor(() => expect(localStorage.getItem(LAST_TEAM_KEY)).toBe("NS"));
   });
+
+  it("the first segment of an old URL is not a team: the nav has the last team", async () => {
+    localStorage.setItem(LAST_TEAM_KEY, "NS");
+    let failed = false;
+    const down = {
+      runners: () => {
+        failed = true;
+        return Promise.reject(new Error("the api is down"));
+      },
+    };
+    renderAt("/issues/-1", down);
+    expect(await screen.findByRole("heading", { level: 1, name: "Page not found" })).toBeInTheDocument();
+    await waitFor(() => expect(failed).toBe(true));
+    await act(async () => {});
+    expect(switcher()).toHaveValue("NS");
+    expect(side().getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/ns");
+  });
+
+  it("the nav of an old URL of an item has the last team while the item loads", async () => {
+    localStorage.setItem(LAST_TEAM_KEY, "NS");
+    let failed = false;
+    const down = {
+      runners: () => {
+        failed = true;
+        return Promise.reject(new Error("the api is down"));
+      },
+      getWatch: () => new Promise<never>(() => {}),
+    };
+    const { at } = renderAt("/watches/w1", down);
+    await waitFor(() => expect(failed).toBe(true));
+    await act(async () => {});
+    expect(at.path).toBe("/watches/w1");
+    expect(switcher()).toHaveValue("NS");
+    expect(side().getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/ns");
+  });
 });
 
 describe("a link to an item", () => {

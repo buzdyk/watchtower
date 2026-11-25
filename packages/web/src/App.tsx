@@ -1,4 +1,4 @@
-import { Route, Routes } from "react-router";
+import { createRoutesFromChildren, Route, Routes } from "react-router";
 import { IssueTitlesProvider } from "./issueTitles.tsx";
 import { OpenAsksProvider } from "./openAsks.tsx";
 import { OpenChatsProvider } from "./openChats.tsx";
@@ -39,57 +39,7 @@ export function App() {
                 <OpenChatsProvider>
                   <IssueTitlesProvider>
                     <Routes>
-                      <Route element={<TeamShell />}>
-                        {/* Each page is under its team: /wt/inbox/questions. */}
-                        <Route path=":team" element={<TeamRoute />}>
-                          <Route index element={<DashboardPage />} />
-                          <Route path="inbox/routing" element={<RoutingPage />} />
-                          <Route path="inbox/questions" element={<QuestionsPage />} />
-                          <Route path="inbox/extractions" element={<ExtractionsPage />} />
-                          <Route path="inbox/asks" element={<AsksPage />} />
-                          <Route path="events" element={<EventsPage />} />
-                          <Route path="inbox/events" element={<TeamNavigate to="/events" />} />
-                          <Route path="process" element={<ProcessPage />} />
-                          <Route path="ops" element={<OpsPage />} />
-                          <Route path="metrics" element={<MetricsPage />} />
-                          <Route path="settings" element={<SettingsRoute />} />
-                          <Route path="settings/versions/:number" element={<SettingsVersionRoute />} />
-                          {/* The bundles are a tab of the settings. */}
-                          <Route path="settings/bundles" element={<BundlesPage />} />
-                          <Route path="settings/bundles/:name" element={<BundleRedirect />} />
-                          <Route path="settings/bundles/:name/versions/:number" element={<BundleVersionRoute />} />
-                          <Route path="settings/bundles/:name/edit" element={<BundleEditRoute />} />
-                          <Route path="settings/bundles/:name/diff" element={<BundleDiffRoute />} />
-                          <Route path="settings/tokens" element={<TeamTokensPage />} />
-                          <Route path="watches" element={<TeamNavigate to="/watches/scoping" />} />
-                          <Route path="watches/scoping" element={<StagePage key="scoping" stage="scoping" />} />
-                          <Route path="watches/dev" element={<StagePage key="dev" stage="dev" />} />
-                          <Route path="watches/handoff" element={<StagePage key="handoff" stage="handoff" />} />
-                          <Route path="watches/chats" element={<TeamNavigate to="/chats" />} />
-                          <Route path="chats" element={<ChatsPage />} />
-                          <Route path="chats/:id" element={<ChatPage />} />
-                          <Route path="watches/done" element={<DonePage />} />
-                          <Route path="watches/:id" element={<WatchPage />} />
-                          {/* A run shows only on the page of its watch. Old links go to the watches. */}
-                          <Route path="runs" element={<TeamNavigate to="/watches" />} />
-                          <Route path="runs/:id" element={<RunRedirect />} />
-                          <Route path="decisions" element={<TeamNavigate to="/watches" />} />
-                          <Route path="agents" element={<TeamNavigate to="/watches" />} />
-                          <Route path="issues/:key" element={<IssueRoute />} />
-                          <Route path="*" element={<NotFoundPage />} />
-                        </Route>
-                        {/* The old URLs, with no team. A static segment wins over :team. */}
-                        {LIST_PATHS.map((path) => (
-                          <Route key={path} path={path} element={<ToLastTeam />} />
-                        ))}
-                        <Route path="settings/:team" element={<OldSettings />} />
-                        <Route path="settings/:team/versions/:number" element={<OldSettings />} />
-                        {/* Old links, as in the ADRs (/bundles/wt), go to the same page under the settings. */}
-                        <Route path="bundles/*" element={<OldBundles />} />
-                        <Route path="watches/:id" element={<ToItemTeam kind="watches" />} />
-                        <Route path="chats/:id" element={<ToItemTeam kind="chats" />} />
-                        <Route path="issues/:key" element={<ToIssueTeam />} />
-                      </Route>
+                      <Route element={<TeamShell routes={SHELL_ROUTES} />}>{PAGES}</Route>
                     </Routes>
                   </IssueTitlesProvider>
                 </OpenChatsProvider>
@@ -129,3 +79,59 @@ const LIST_PATHS = [
   "decisions",
   "agents",
 ];
+
+// The pages in the shell. The shell matches the same routes, so it knows when the :team route has the path.
+const PAGES = (
+  <>
+    {/* Each page is under its team: /wt/inbox/questions. */}
+    <Route path=":team" element={<TeamRoute />}>
+      <Route index element={<DashboardPage />} />
+      <Route path="inbox/routing" element={<RoutingPage />} />
+      <Route path="inbox/questions" element={<QuestionsPage />} />
+      <Route path="inbox/extractions" element={<ExtractionsPage />} />
+      <Route path="inbox/asks" element={<AsksPage />} />
+      <Route path="events" element={<EventsPage />} />
+      <Route path="inbox/events" element={<TeamNavigate to="/events" />} />
+      <Route path="process" element={<ProcessPage />} />
+      <Route path="ops" element={<OpsPage />} />
+      <Route path="metrics" element={<MetricsPage />} />
+      <Route path="settings" element={<SettingsRoute />} />
+      <Route path="settings/versions/:number" element={<SettingsVersionRoute />} />
+      {/* The bundles are a tab of the settings. */}
+      <Route path="settings/bundles" element={<BundlesPage />} />
+      <Route path="settings/bundles/:name" element={<BundleRedirect />} />
+      <Route path="settings/bundles/:name/versions/:number" element={<BundleVersionRoute />} />
+      <Route path="settings/bundles/:name/edit" element={<BundleEditRoute />} />
+      <Route path="settings/bundles/:name/diff" element={<BundleDiffRoute />} />
+      <Route path="settings/tokens" element={<TeamTokensPage />} />
+      <Route path="watches" element={<TeamNavigate to="/watches/scoping" />} />
+      <Route path="watches/scoping" element={<StagePage key="scoping" stage="scoping" />} />
+      <Route path="watches/dev" element={<StagePage key="dev" stage="dev" />} />
+      <Route path="watches/handoff" element={<StagePage key="handoff" stage="handoff" />} />
+      <Route path="watches/chats" element={<TeamNavigate to="/chats" />} />
+      <Route path="chats" element={<ChatsPage />} />
+      <Route path="chats/:id" element={<ChatPage />} />
+      <Route path="watches/done" element={<DonePage />} />
+      <Route path="watches/:id" element={<WatchPage />} />
+      {/* A run shows only on the page of its watch. Old links go to the watches. */}
+      <Route path="runs" element={<TeamNavigate to="/watches" />} />
+      <Route path="runs/:id" element={<RunRedirect />} />
+      <Route path="decisions" element={<TeamNavigate to="/watches" />} />
+      <Route path="agents" element={<TeamNavigate to="/watches" />} />
+      <Route path="issues/:key" element={<IssueRoute />} />
+      <Route path="*" element={<NotFoundPage />} />
+    </Route>
+    {/* The old URLs, with no team. A static segment wins over :team. */}
+    {LIST_PATHS.map((path) => (
+      <Route key={path} path={path} element={<ToLastTeam />} />
+    ))}
+    <Route path="settings/:team" element={<OldSettings />} />
+    <Route path="settings/:team/versions/:number" element={<OldSettings />} />
+    {/* Old links, as in the ADRs (/bundles/wt), go to the same page under the settings. */}
+    <Route path="bundles/*" element={<OldBundles />} />
+    <Route path="watches/:id" element={<ToItemTeam kind="watches" />} />
+    <Route path="chats/:id" element={<ToItemTeam kind="chats" />} />
+    <Route path="issues/:key" element={<ToIssueTeam />} />
+  </>
+);
+const SHELL_ROUTES = createRoutesFromChildren(PAGES);

@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { IssueKey, Team as TeamSchema, type Team } from "@watchtower/contract";
-import { matchPath, Navigate, Outlet, useLocation, useParams } from "react-router";
+import { matchPath, matchRoutes, Navigate, Outlet, type RouteObject, useLocation, useParams } from "react-router";
 import { useClient } from "./client.tsx";
 import { Layout } from "./components/Layout.tsx";
 import { NotFoundPage } from "./pages/NotFoundPage.tsx";
@@ -15,7 +15,8 @@ const SETTINGS_PATTERNS = ["/:team/settings", "/:team/settings/versions/:number"
 // The team of the first segment of the path, the lowercase key: a team of GET /runners, or any team on the page of an
 // item or of the settings. A watch of a team with no runner report has no other page. team is null for another path.
 // After a failed first load of GET /runners, the teams are not known: unknown is true for a team that is not WT, and
-// team is that team, so the nav of the page has it.
+// team is that team, so the nav of the page has it. The values apply only when the :team route has the path: the
+// first segment of an old URL (/issues/-1, /watches/w1) is not a team.
 function useTeamOfPath(): { team: Team | null; known: boolean; unknown: boolean } {
   const { pathname } = useLocation();
   const teams = useTeams();
@@ -30,12 +31,15 @@ function useTeamOfPath(): { team: Team | null; known: boolean; unknown: boolean 
 }
 
 // The shell of each page: the team of the path, else the last team, and the nav of that team. The old URLs with no
-// team go to a URL with a team in the same shell.
-export function TeamShell() {
+// team go to a URL with a team in the same shell. routes are the routes in the shell: the shell uses the team of the
+// path only when the :team route has the path. An old URL shows the nav of the last team.
+export function TeamShell({ routes }: { routes: RouteObject[] }) {
+  const { pathname } = useLocation();
   const { team } = useTeamOfPath();
   const last = useLastTeam();
+  const page = matchRoutes(routes, pathname)?.[0]?.route.path === ":team" ? team : null;
   return (
-    <TeamContext value={team ?? last ?? MAIN_TEAM}>
+    <TeamContext value={page ?? last ?? MAIN_TEAM}>
       <Layout />
     </TeamContext>
   );

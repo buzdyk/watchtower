@@ -29,7 +29,7 @@ The settings of a team (`/:team/settings`) and a version of them (`/:team/settin
 
 ## The old URLs
 
-The old URLs have no team. Each one goes to a URL with a team:
+The old URLs have no team. Each one goes to a URL with a team, except an issue key that is not valid. The page of an old URL has the nav of the last team: the first segment of an old URL (`/issues/-1`, `/watches/w1`) is not a team.
 
 | Old URL | Goes to |
 | --- | --- |
