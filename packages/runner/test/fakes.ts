@@ -918,7 +918,7 @@ export function fakeClient() {
         if (lease.holder?.runner === input.runner) lease.holder = null;
       }),
       drain: vi.fn(async (input: StartDrain, _options?: unknown): Promise<RunnerDrain> => {
-        drain.record = { ...input, since: now, until: new Date(Date.parse(now) + DRAIN_MS).toISOString() };
+        drain.record = { ...input, since: now, until: new Date(Date.parse(now) + DRAIN_MS).toISOString(), stopAt: null };
         return drain.record;
       }),
       // As the API: with since, only the record with that since goes.

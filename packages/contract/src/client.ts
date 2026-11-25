@@ -661,6 +661,9 @@ export function createClient(options: ClientOptions) {
       endDrain: async ({ team, since }: s.EndDrainQuery): Promise<void> => {
         await request("DELETE", `/runner/drain${query({ team, since })}`);
       },
+      // Stops the drain record of the team with that since: the api sets its stopAt, and the drain of the ops run ends
+      // with no restart (WT-997). 404 when no record has that since, 409 when the record has no ops run.
+      stopDrain: ({ team, since }: s.StopDrainQuery) => call("POST", `/runner/drain/stop${query({ team, since })}`, s.RunnerDrain),
     },
     ops: {
       // A new watch without an issue and its queued ops run. A 409 is no error: the result has started false and

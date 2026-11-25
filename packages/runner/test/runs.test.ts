@@ -2698,7 +2698,7 @@ describe("dev runs", () => {
   // at the claim claims no run.
   describe("a drain of the runner during the turn", () => {
     const NOTE = "The changes are committed on the branch. Next: open the PR.";
-    const drainRecord = () => ({ opsRunId: null, runner: RUNNER_ID, since: new Date().toISOString(), until: new Date(Date.now() + DRAIN_MS).toISOString() });
+    const drainRecord = () => ({ opsRunId: null, runner: RUNNER_ID, since: new Date().toISOString(), until: new Date(Date.now() + DRAIN_MS).toISOString(), stopAt: null });
     const signal = new AbortController().signal;
     const toolResult = (over: Record<string, unknown> = {}) =>
       ({ hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: {}, tool_response: "", tool_use_id: "toolu_1", ...over }) as never;
@@ -10038,6 +10038,7 @@ describe("chats", () => {
         shared.drain.record = {
           opsRunId: null,
           runner: RUNNER_ID,
+          stopAt: null,
           since: new Date().toISOString(),
           until: new Date(Date.now() + DRAIN_MS).toISOString(),
         };
@@ -10080,6 +10081,7 @@ describe("chats", () => {
         shared.drain.record = {
           opsRunId: null,
           runner: RUNNER_ID,
+          stopAt: null,
           since: new Date().toISOString(),
           until: new Date(Date.now() + DRAIN_MS).toISOString(),
         };

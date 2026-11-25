@@ -353,8 +353,10 @@ function OpsTeam({ team }: { team: string }) {
 }
 
 // The drain before a restart of the runner (WT-818): the ops run that drains, the running runs of the team, and the
-// time left. "Go on now" removes the drain record, and the restart runs at once. The ops runs of the team are not in
-// the list: the drain does not wait for them.
+// time left. Force removes the drain record, and the restart runs at once. Stop, only for the drain of an op, sets
+// stopAt of the record: the drain of the op ends, and the op ends failed with no restart (WT-997). After Stop, the
+// line says so and has no button until the op removes the record. The ops runs of the team are not in the list: the
+// drain does not wait for them.
 function DrainLine({
   team,
   drain,
@@ -369,10 +371,11 @@ function DrainLine({
   const id = useId();
   const section = useRef<HTMLElement>(null);
   const button = useRef<HTMLButtonElement>(null);
+  const stopButton = useRef<HTMLButtonElement>(null);
   const mounted = useRef(false);
-  // True while the request of "Go on now" has no response.
+  // True while the request of Force or Stop has no response.
   const pending = useRef(false);
-  // The line goes after "Go on now", or at a load or at until. When the focus is in the line, the tab panel of the
+  // The line goes after Force, or at a load or at until. When the focus is in the line, the tab panel of the
   // line gets the focus. The line is still in the page when this cleanup runs. A browser moves the focus from the
   // disabled button to the body. When the line goes before the response, the tab panel gets that focus too.
   useLayoutEffect(() => {
@@ -388,14 +391,15 @@ function DrainLine({
   const { live } = useRunners();
   const now = useNow();
   const runs = useLive(() => client.runs.list({ status: "running", team }), topicsOf("runs"));
-  const [ending, setEnding] = useState(false);
+  // True while a press of Force or Stop has no response: both buttons are disabled.
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const running = runs.data?.filter((run) => run.kind !== "ops") ?? [];
   // The action of the ops run that drains, when it is the last op of its action.
   const action = (Object.keys(OPS_ACTIONS) as OpsAction[]).find((a) => ops?.last[a]?.id === drain.opsRunId);
 
-  const end = async () => {
-    setEnding(true);
+  const force = async () => {
+    setBusy(true);
     setError(null);
     // A screen reader reads the status only when its text changes. The same text again must first go away.
     announce("");
@@ -415,11 +419,39 @@ function DrainLine({
       pending.current = false;
       // The button must be enabled before it can get the focus.
       flushSync(() => {
-        setError(err instanceof Error ? err.message : String(err));
-        setEnding(false);
+        setError(`Could not end the drain: ${err instanceof Error ? err.message : String(err)}`);
+        setBusy(false);
       });
       // A browser moves the focus from the disabled button to the body. Then the button gets the focus again.
       if (document.activeElement === null || document.activeElement === document.body) button.current?.focus();
+    }
+  };
+
+  const stop = async () => {
+    setBusy(true);
+    setError(null);
+    announce("");
+    pending.current = true;
+    try {
+      const stopped = await client.runners.stopDrain({ team, since: drain.since });
+      pending.current = false;
+      // The line shows the stop now, not at the load of the change event. It has no button then, so the focus goes to
+      // the tab panel.
+      flushSync(() => {
+        setBusy(false);
+        live.update((list) => list.map((r) => (r.team === team && r.drain?.since === drain.since ? { ...r, drain: stopped } : r)));
+      });
+      if (mounted.current) {
+        if (document.activeElement === null || document.activeElement === document.body) section.current?.closest<HTMLElement>("[role=tabpanel]")?.focus();
+        announce("The drain stopped. The op ends with no restart.");
+      }
+    } catch (err) {
+      pending.current = false;
+      flushSync(() => {
+        setError(`Could not stop the drain: ${err instanceof Error ? err.message : String(err)}`);
+        setBusy(false);
+      });
+      if (document.activeElement === null || document.activeElement === document.body) stopButton.current?.focus();
     }
   };
 
@@ -460,14 +492,24 @@ function DrainLine({
       )}
       {error && (
         <p className="run-error" role="alert">
-          Could not end the drain: {error}
+          {error}
         </p>
       )}
-      <div className="actions">
-        <button ref={button} type="button" className="primary" disabled={ending} onClick={() => void end()}>
-          Go on now
-        </button>
-      </div>
+      {drain.stopAt ? (
+        <p>Stopped. The op ends with no restart.</p>
+      ) : (
+        <div className="actions">
+          <button ref={button} type="button" className="primary" disabled={busy} onClick={() => void force()}>
+            Force
+          </button>
+          {/* A drain of make runner or make up in a console reads no stop (409). */}
+          {drain.opsRunId !== null && (
+            <button ref={stopButton} type="button" disabled={busy} onClick={() => void stop()}>
+              Stop
+            </button>
+          )}
+        </div>
+      )}
     </section>
   );
 }

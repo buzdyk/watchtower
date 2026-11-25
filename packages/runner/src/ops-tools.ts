@@ -23,7 +23,7 @@ import {
   pullFollowUp,
   serviceProblem,
 } from "./ops.ts";
-import { DRAIN_POLL_MS, type DrainEnd, drainRunner } from "./drain.ts";
+import { DRAIN_POLL_MS, type DrainEnd, drainRunner, RESUME_AFTER_CUT } from "./drain.ts";
 import { unreadableLine } from "./errors.ts";
 import { maskStrings } from "./run-env.ts";
 import { teamClient } from "./team.ts";
@@ -37,8 +37,10 @@ export const OP_FINISH = "op_finish";
 // The only tools of the ops agent (ADR 0017).
 export const OPS_TOOLS = [OP_CHECK, OP_EXECUTE, OP_HEALTH, ASK_QUESTION, OP_FINISH] as const;
 
-// The option keys of the question before runner, up or release while runs are running. Only an answer with GO_ON or
-// DRAIN lets op_execute run. DRAIN: op_execute drains the runner just before the command that restarts it (WT-818).
+// The option keys of the go-on question of an older op, before runner, up or release while runs were running (WT-818).
+// Since WT-997, op_execute drains with no question, just before the command that restarts the runner. An op that
+// started before then can still have the question: op_execute reads its newest answer. GO_ON: no drain. DRAIN: the
+// drain. STOP: op_execute refuses. No answer: the drain.
 export const GO_ON = "go-on";
 export const DRAIN = "drain";
 export const STOP = "stop";
@@ -208,9 +210,11 @@ export function lockCleanupLine(cleanup: LockCleanup, step: string | null): stri
 // How a drain of op_execute ended. failed: the drain threw, and the restart ran at once.
 type OpsDrainEnd = DrainEnd | { end: "failed"; error: string };
 
-// The answer was DRAIN, and no step restarted the runner: a release with no follow-up, or a step before the restart
-// failed.
-const NO_DRAIN_LINE = "The answer was drain, and no step restarted the runner, so no drain ran.";
+// No step restarted the runner: a release with no follow-up, or a step before the restart failed.
+const NO_DRAIN_LINE = "No step restarted the runner, so no drain ran.";
+
+// The summary of the agent after a person stopped the drain (WT-997).
+export const STOPPED_SUMMARY = "Stopped by the user.";
 
 // up and release: the list of the running runs of other teams after the drain failed. The timeline line and the
 // summary line.
@@ -231,9 +235,11 @@ export function drainEndLine(d: OpsDrainEnd): string {
         ? `The drain ended at its until, with no list of the running runs. The restart cut each of these runs of the last list that was still in a turn: ${d.interrupted.join("; ")}.`
         : "The drain ended at its until, with no list of the running runs. No run of the last list was still in a turn.";
     case "removed":
-      // drainRunner ends so when a person removes the drain record, and when another drain replaces it. The timeline
-      // has the cause.
-      return "The drain record was removed or replaced. Then the restart ran.";
+      // drainRunner ends so when a person presses Force, and when another drain replaces it. The timeline has the
+      // cause.
+      return "The drain record was removed or replaced, for example by Force on the Ops page. Then the restart ran.";
+    case "stopped":
+      return "A person stopped the drain on the Ops page, so the restart did not run.";
     case "aborted":
       return "The drain stopped before its end.";
     case "failed":
@@ -299,9 +305,10 @@ export function createOpsTools({
   // runner in a project: the contract that op_execute installs in this turn. Null until op_execute runs the steps. A
   // restart of the supervisor loses it, as executed.
   let installedContract: string | null = null;
-  // True when op_execute read the answer DRAIN to the go-on question of this run.
-  let drainAnswer = false;
-  // How the drain of op_execute ended. Null when no drain ran: the answer is not DRAIN, or no step restarted the runner.
+  // True when op_execute drains before the restart: runner, up and release, unless the newest answer to the go-on
+  // question of an older op is GO_ON.
+  let drains = false;
+  // How the drain of op_execute ended. Null when no drain ran: drains is false, or no step restarted the runner.
   let drained: OpsDrainEnd | null = null;
   // A restart by make up: the running runs of other teams after the drain, just before the restart. The drain waits only
   // for the runs of the team of the supervisor, so make up stops the turns of these runs. The summary names them.
@@ -341,12 +348,6 @@ export function createOpsTools({
   // A running run as the drain lines name it.
   const runLabel = (x: RunningRun) => `${x.id ?? "a run without an ID"} (${x.kind ?? "no kind"}, ${x.issue ?? "no issue"}${x.unreadable ? ", unreadable" : ""})`;
 
-  // A running run as the refusal of op_execute names it. up and release add whether the drain waits for it.
-  const drainNote = (w: boolean | null | undefined) =>
-    w === undefined ? "" : w === null ? ", team not known, the drain can wait for it or not" : w ? `, of team ${team}, the drain waits for it` : ", of another team, the drain does not wait for it";
-  const refusalLabel = (x: RunningRun) =>
-    `${x.id ?? "a run without an ID"} (${x.kind ?? "no kind"}, ${x.issue ?? "no issue"}${x.unreadable ? ", unreadable" : ""}${drainNote(x.drainWaits)})`;
-
   // Why the pull must not run: another branch, changed tracked files, a merge in progress, or the index lock. Commits
   // that origin/main does not have are no blocker: the pull merges origin/main into them and pushes main (ADR 0035).
   const pulls = action === "pull" || action === "release";
@@ -357,13 +358,14 @@ export function createOpsTools({
     ...indexLockBlockers(c.indexLock),
   ];
 
-  // The newest answer to a question of this run when it is GO_ON or DRAIN, else null. A newer answer STOP thus
-  // overrides an older GO_ON or DRAIN.
-  const approval = async (): Promise<typeof GO_ON | typeof DRAIN | null> => {
+  // The newest answer to a question of this run when it is GO_ON, DRAIN or STOP: the go-on question of an op that
+  // started before WT-997. Else null, also with no answer.
+  const goOnAnswer = async (): Promise<typeof GO_ON | typeof DRAIN | typeof STOP | null> => {
     const [newest] = (await client.questions.list({ runId: r.id, status: "answered" }))
       .flatMap((q) => (q.runId === r.id && q.answer ? [q.answer] : []))
       .sort((a, b) => Date.parse(b.answeredAt) - Date.parse(a.answeredAt));
-    return newest?.optionKey === GO_ON || newest?.optionKey === DRAIN ? newest.optionKey : null;
+    const key = newest?.optionKey;
+    return key === GO_ON || key === DRAIN || key === STOP ? key : null;
   };
 
   // The running runs of other teams: the runs with drainWaits false. A run with no ID has drainWaits null, so it is
@@ -373,7 +375,8 @@ export function createOpsTools({
   // The drain of the runner of the team, just before the restart step (WT-818). Its messages go to the timeline of this
   // run, in order. A drain that throws does not stop the restart. Only make up stops the runs of other teams: then the
   // timeline names them at the start of the drain and after it. make runner restarts only the runner of the team.
-  const drain = async (step: string) => {
+  // False when a person stopped the drain: then the restart does not run (WT-997).
+  const drain = async (step: string): Promise<boolean> => {
     const stopsOthers = everyTeam && step === "make up";
     let said: Promise<void> = Promise.resolve();
     const say = (text: string) => {
@@ -407,6 +410,10 @@ export function createOpsTools({
       drained = { end: "failed", error: (err as Error).message };
       say(`The drain failed: ${sentence((err as Error).message)} The restart runs at once.`);
     }
+    if (drained.end === "stopped") {
+      await said;
+      return false;
+    }
     if (stopsOthers) {
       const after = await listOthers("after it");
       if (after === null) {
@@ -417,6 +424,20 @@ export function createOpsTools({
       if (notDrained.length) say(`The restart stops the turns of these running runs of other teams: ${notDrained.join(", ")}.`);
     }
     await said;
+    return true;
+  };
+
+  // The text of the op_execute result about the drain: what the drain did, and what the agent says in its summary
+  // (WT-997). It was the context of the go-on question before. Only make up stops the turns of runs of other teams.
+  const drainNote = (d: OpsDrainEnd): string => {
+    if (d.end === "stopped") {
+      return `A person stopped the drain on the Ops page, so the restart and each step after it did not run (stopped true). Call op_finish with status failed and the summary "${STOPPED_SUMMARY}"`;
+    }
+    const lines = [
+      `The drain asks the running runs of team ${team} to stop at a safe point, and waits for them at most 20 minutes before the restart. A run that is still in a turn then is cut. ${RESUME_AFTER_CUT}`,
+      ...(everyTeam ? ["The drain does not wait for the runs of other teams: drainWaits false in op_check. make up stops their turns. make runner does not."] : []),
+    ];
+    return lines.join(" ");
   };
 
   // True when a turn of this run posted the note of the command, with or without local commits.
@@ -537,18 +558,14 @@ export function createOpsTools({
           ahead = checkout.ahead;
         }
         if (action !== "pull") {
-          const running = await runningRuns();
-          // The answer is read also with no running run: a run can start before the restart, and on DRAIN the drain
-          // then waits for it. drainRunner lists the runs again, and skips the drain when none runs. So drainAnswer,
-          // the drain field of the result and the drain line of the summary follow the answer, whatever the count.
-          const answer = await approval();
-          if (running.length && !answer) {
-            const list = running.map(refusalLabel).join(", ");
-            return refuse(
-              `${opsCommandText(action, ahead, team)} does not run: these runs are running: ${list}. Ask the user with the options ${GO_ON}, ${DRAIN} and ${STOP} first. Nothing ran.`,
-            );
+          // runner, up and release drain with no question (WT-997). An op that started before then keeps the answer
+          // to its go-on question: go-on gives no drain, and stop ends the op. drainRunner lists the running runs just
+          // before the restart, and skips the drain when none runs.
+          const answer = await goOnAnswer();
+          if (answer === STOP) {
+            return refuse(`${opsCommandText(action, ahead, team)} does not run: the user answered ${STOP}. Call op_finish with status failed and the summary "${STOPPED_SUMMARY}" Nothing ran.`);
           }
-          drainAnswer = answer === DRAIN;
+          drains = answer !== GO_ON;
           if (action === "runner" || action === "release") leaseBefore = (await client.runner.get()).lease;
         }
         // The follow-up of a release comes from the files since the previous SHA of its row (ADR 0023). A row that
@@ -566,14 +583,19 @@ export function createOpsTools({
         }
         await client.runs.addMessage(r.id, { text: executeNote(action, ahead, team) });
         installedContract = contract;
-        const beforeRestart = drainAnswer ? drain : undefined;
+        const beforeRestart = drains ? drain : undefined;
         executed = contract !== null ? await ops.executeProjectRunner(contract, beforeRestart) : await ops.execute(action, releaseRow?.prevSha ?? null, ahead, beforeRestart);
       } finally {
         executing = null;
         done();
       }
       const followUp = action === "pull" ? finishFollowUp() : undefined;
-      return ok({ ...executed, ...(followUp !== undefined ? { followUp } : {}), ...(drainAnswer ? { drain: drained } : {}) });
+      return ok({
+        ...executed,
+        ...(followUp !== undefined ? { followUp } : {}),
+        ...(drains ? { drain: drained } : {}),
+        ...(drained ? { drainNote: drainNote(drained) } : {}),
+      });
     },
   );
 
@@ -675,6 +697,7 @@ export function createOpsTools({
       const { status, summary } = parsed.data;
       if (status === "done") {
         if (!executed) return refuse("done needs a result of op_execute in this turn. Call op_finish with status failed and the reason.");
+        if (executed.stopped) return refuse(`A person stopped the drain, so \`${executed.stoppedStep}\` did not run. Use status failed with the summary "${STOPPED_SUMMARY}"`);
         if (executed.exitCode !== 0) return refuse(`done needs exit code 0. The command exited with ${executed.exitCode}. Use status failed.`);
         if (action !== "pull" && lastHealth?.healthy !== true) {
           return refuse(lastHealth ? `done needs a healthy op_health. ${lastHealth.problem} Use status failed.` : "Call op_health before done.");
@@ -682,7 +705,7 @@ export function createOpsTools({
       }
       // A release after each step exited 0 fails only on a health that op_health read and that is not healthy: the
       // report then names op_health as the failed step.
-      if (status === "failed" && action === "release" && executed?.exitCode === 0) {
+      if (status === "failed" && action === "release" && executed?.exitCode === 0 && !executed.stopped) {
         if (!lastHealth) return refuse("Each step exited 0. Call op_health before failed: a failed release after the steps needs a health that is not healthy.");
         if (lastHealth.healthy === true) return refuse("Each step exited 0 and op_health is healthy, so the release succeeded. Call op_finish with status done.");
       }
@@ -713,8 +736,11 @@ export function createOpsTools({
   }
 
   // pull: the follow-up of the files of the merge. When git cannot read the files after the merge, whatever its exit
-  // code, the follow-up is up, as for a release (ADR 0017). Null when the merge did not move HEAD.
+  // code, the follow-up is up, as for a release (ADR 0017). Null when the merge did not move HEAD. release: the
+  // follow-up that did not run because a person stopped the drain before it (WT-997), so that the card of the release
+  // shows its button. The checkout stays pulled.
   function finishFollowUp(): OpsFollowUp | null {
+    if (action === "release" && executed?.stopped) return executed.followUp ?? null;
     if (action !== "pull" || !executed || !(executed.exitCode === 0 || executed.headMoved !== false)) return null;
     return executed.changedFiles ? pullFollowUp(executed.changedFiles) : "up";
   }
@@ -768,6 +794,8 @@ export function createOpsTools({
   async function failedStepOf(): Promise<{ step: string | null; error?: string }> {
     if (executed) {
       if (executed.exitCode !== 0) return { step: executed.failedStep };
+      // A person stopped the drain: the follow-up did not run.
+      if (executed.stopped) return { step: executed.stoppedStep ?? null };
       return { step: lastHealth && lastHealth.healthy !== true ? "op_health" : "op_finish" };
     }
     try {
@@ -807,6 +835,17 @@ export function createOpsTools({
     }
     if (!executed) {
       if (pulls && lastCheck?.blockers.length) out.push(`The ${action} did not run. ${lastCheck.blockers.join(" ")}`);
+      out.push(...supervisorLines());
+      return out;
+    }
+    if (executed.stopped) {
+      // A person stopped the drain (WT-997). Each step before the restart exited 0. A release keeps its pulled
+      // checkout, and its follow-up waits for its button.
+      if (action === "release" && executed.followUp) {
+        out.push(`The pull and make install happened. The follow-up ${executed.followUp} did not run. Nothing was reset or rolled back. Start the follow-up with its button on the Ops page.`);
+      }
+      out.push(...pauseLines(executed));
+      out.push(...drainLines());
       out.push(...supervisorLines());
       return out;
     }
@@ -923,10 +962,11 @@ export function createOpsTools({
     return out;
   }
 
-  // How the drain of op_execute ended, for the summary. None when the answer is not DRAIN, or when op_execute ran no steps.
-  // Only a drain before make up sets notDrained and notDrainedUnknown, so only make up names the runs of other teams.
+  // How the drain of op_execute ended, for the summary. None when op_execute does not drain (pull, or the answer go-on of
+  // an older op), or ran no steps. Only a drain before make up sets notDrained and notDrainedUnknown, so only make up
+  // names the runs of other teams.
   function drainLines(): string[] {
-    if (!drainAnswer || !executed) return [];
+    if (!drains || !executed) return [];
     if (!drained) return [NO_DRAIN_LINE];
     const others = notDrained.length ? [`The drain did not wait for these running runs of other teams, and the restart stopped their turns: ${notDrained.join(", ")}.`] : [];
     if (notDrainedUnknown) others.push(OTHERS_UNKNOWN_SUMMARY);

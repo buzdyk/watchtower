@@ -25,7 +25,7 @@ function fakeApi({
       get: vi.fn(async (_options?: { team?: string }) => ({ team: "WT", report: null, lease, drain: state.drain })),
       drain: vi.fn(async (input: { opsRunId: string | null; runner: string }, _options?: { team?: string }) => {
         const since = Date.now();
-        state.drain = { ...input, since: iso(since), until: iso(since + lengthMs) };
+        state.drain = { ...input, since: iso(since), until: iso(since + lengthMs), stopAt: null };
         return state.drain;
       }),
       endDrain: vi.fn(async ({ since }: { team?: string; since?: string } = {}) => {
@@ -214,7 +214,7 @@ describe("drainRunner", () => {
     const { said, say } = lines();
     const drained = drainRunner({ client, team: "WT", opsRunId: null, say, pollMs: 5 });
     await vi.waitFor(() => expect(state.drain).not.toBeNull());
-    // "Go on now" on the Ops page.
+    // Force on the Ops page.
     state.drain = null;
     expect(await drained).toEqual({ end: "removed" });
     expect(fake.runner.endDrain).not.toHaveBeenCalled();
@@ -225,7 +225,7 @@ describe("drainRunner", () => {
     const r1 = run({ id: "r1", issue: "WT-1", kind: "handoff", status: "running" });
     const ended = { r1: { ...r1, status: "interrupted" as const, error: drainedError("Step 3: the fix.") } };
     const { fake, state, client } = fakeApi({ lists: [[r1], []], ended });
-    // "Go on now" before the first poll: the record is gone at the first read.
+    // Force before the first poll: the record is gone at the first read.
     const write = fake.runner.drain.getMockImplementation()!;
     fake.runner.drain.mockImplementationOnce(async (...args) => {
       const record = await write(...args);
@@ -236,6 +236,37 @@ describe("drainRunner", () => {
     expect(await drainRunner({ client, team: "WT", opsRunId: null, say, pollMs: 1 })).toEqual({ end: "removed" });
     expect(fake.runner.endDrain).not.toHaveBeenCalled();
     expect(said.slice(-2)).toEqual(["Stopped at a safe point: r1 WT-1 handoff. Note: Step 3: the fix.", "A person ended the drain."]);
+  });
+
+  // Stop on the Ops page (WT-997): the api sets stopAt. The drain removes its own record, also while runs are running.
+  it("ends stopped at the first read with stopAt, removes the record, and lists no runs", async () => {
+    const { fake, state, client } = fakeApi();
+    const { said, say } = lines();
+    const drained = drainRunner({ client, team: "WT", opsRunId: OPS_RUN, say, pollMs: 5 });
+    await vi.waitFor(() => expect(state.drain).not.toBeNull());
+    const since = state.drain!.since;
+    const lists = fake.runs.listReadable.mock.calls.length;
+    state.drain = { ...state.drain!, stopAt: iso(Date.now()) };
+    expect(await drained).toEqual({ end: "stopped" });
+    expect(fake.runner.endDrain).toHaveBeenCalledExactlyOnceWith({ team: "WT", since });
+    expect(state.drain).toBeNull();
+    expect(fake.runs.listReadable.mock.calls.length).toBe(lists);
+    expect(said.at(-1)).toBe("A person stopped the drain. The restart does not run.");
+  });
+
+  it("a record with stopAt null, or with no stopAt from an older api, does not stop the drain", async () => {
+    for (const stopAt of [null, undefined]) {
+      const r1 = run({ id: "r1", issue: "WT-1", kind: "dev", status: "running" });
+      const { fake, state, client } = fakeApi({ lists: [[r1], [r1], []] });
+      const write = fake.runner.drain.getMockImplementation()!;
+      fake.runner.drain.mockImplementationOnce(async (...args) => {
+        const record = await write(...args);
+        state.drain = { ...record, stopAt } as RunnerDrain;
+        return state.drain;
+      });
+      const { say } = lines();
+      expect(await drainRunner({ client, team: "WT", opsRunId: OPS_RUN, say, pollMs: 1 })).toEqual({ end: "idle" });
+    }
   });
 
   it("ends at once when a new record replaced it, and does not remove it", async () => {
@@ -298,7 +329,7 @@ describe("drainRunner", () => {
     fake.runner.drain.mockImplementationOnce(async (input) => {
       await gate;
       if (fail) throw fail;
-      state.drain = { ...input, since: iso(Date.now()), until: iso(Date.now() + DRAIN_MS) };
+      state.drain = { ...input, since: iso(Date.now()), until: iso(Date.now() + DRAIN_MS), stopAt: null };
       stored = performance.now();
       return state.drain;
     });
@@ -376,7 +407,7 @@ describe("drainRunner", () => {
 
   it("sends no removal and goes on with the restart when the write of the record gets no answer", async () => {
     const { fake, state, client } = fakeApi();
-    const other = { opsRunId: OPS_RUN, runner: RUNNER, since: iso(Date.now()), until: iso(Date.now() + DRAIN_MS) };
+    const other = { opsRunId: OPS_RUN, runner: RUNNER, since: iso(Date.now()), until: iso(Date.now() + DRAIN_MS), stopAt: null };
     state.drain = other;
     fake.runner.drain.mockRejectedValueOnce(new Error("fetch failed"));
     const { said, say } = lines();
@@ -392,7 +423,7 @@ describe("drainRunner", () => {
   it("sends no removal when the write times out after the api stored the record, and the record stays until its until", async () => {
     const { fake, state, client } = fakeApi();
     fake.runner.drain.mockImplementationOnce(async (input) => {
-      state.drain = { ...input, since: iso(Date.now()), until: iso(Date.now() + DRAIN_MS) };
+      state.drain = { ...input, since: iso(Date.now()), until: iso(Date.now() + DRAIN_MS), stopAt: null };
       throw new ApiTimeoutError(30_000);
     });
     const { said, say } = lines();
@@ -406,7 +437,7 @@ describe("drainRunner", () => {
 
   it("does not remove a record when the api refuses the write", async () => {
     const { fake, state, client } = fakeApi();
-    const other = { opsRunId: OPS_RUN, runner: RUNNER, since: iso(Date.now()), until: iso(Date.now() + DRAIN_MS) };
+    const other = { opsRunId: OPS_RUN, runner: RUNNER, since: iso(Date.now()), until: iso(Date.now() + DRAIN_MS), stopAt: null };
     state.drain = other;
     fake.runner.drain.mockRejectedValueOnce(new ApiRequestError(400, { error: "run x is not the active ops run of team WT" }));
     const { say } = lines();

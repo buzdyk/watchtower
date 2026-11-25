@@ -180,9 +180,13 @@ const MERGE_HEAD_READ = ["rev-parse", "-q", "--verify", "MERGE_HEAD"];
 // The read of the full sha of HEAD.
 const HEAD_READ = ["rev-parse", "HEAD"];
 // The steps that restart the runner. Their env has DRAIN=0: the supervisor drains in op_execute, so make does not drain
-// a second time, or after the answer go-on (WT-818). The drain hook of execute and executeProjectRunner runs just
-// before each of these steps.
+// a second time, or after the answer go-on of an older op (WT-818, WT-997). The drain hook of execute and
+// executeProjectRunner runs just before each of these steps.
 const RESTART_STEPS = ["make runner", "make up", "watchtower runner"];
+
+// The drain hook of execute and executeProjectRunner: runs just before a step of RESTART_STEPS, with that step. False
+// skips that step and each step after it: a person stopped the drain (WT-997). The result then has stopped true.
+export type BeforeRestart = (step: string) => Promise<boolean>;
 export const RESTART_ENV = { DRAIN: "0" };
 
 // The env of the push: git asks for no user name or password. The push uses the git credentials of the checkout.
@@ -278,8 +282,12 @@ export type ExecuteResult = {
   // release: the previous SHA, the SHA of the newest done release. Null for the first release.
   prevSha?: string | null;
   // release: the follow-up of the files since the previous SHA, up when the files are not known, null for none. It
-  // ran when each step before it exited 0.
+  // ran when each step before it exited 0, and a person did not stop the drain before it.
   followUp?: OpsFollowUp | null;
+  // True when a person stopped the drain before the restart step (WT-997): that step and each step after it did not
+  // run. exitCode is then 0 and failedStep null: each step that ran exited 0. stoppedStep is the step that did not run.
+  stopped?: true;
+  stoppedStep?: string;
 };
 
 export type OpsPort = ReturnType<typeof createOps>;
@@ -316,8 +324,8 @@ export function commandEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 
 // The env of the commands of the supervisor: commandEnv, with DRAIN=0, also over a DRAIN of the shell. make runner
-// and make up of an ops run, and of the follow-up of a release, do not drain: the person answered the go-on question
-// of the ops run before the command (WT-822). commandEnv passes a DRAIN of its env on unchanged.
+// and make up of an ops run, and of the follow-up of a release, do not drain: op_execute drains before the command
+// (WT-822, WT-997). commandEnv passes a DRAIN of its env on unchanged.
 export function opsEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return { ...commandEnv(env), DRAIN: "0" };
 }
@@ -507,8 +515,8 @@ export function createOps({
   // ahead: the commits of main that origin/main does not have, after the fetch. With more than 0, the steps merge
   // origin/main into them and push main (ADR 0035).
   // beforeRestart: runs just before the step that restarts the runner, with that step. A release calls it only before
-  // its follow-up, after the pull and make install.
-  async function execute(action: OpsAction, prevSha: string | null = null, ahead = 0, beforeRestart?: (step: string) => Promise<void>): Promise<ExecuteResult> {
+  // its follow-up, after the pull and make install. When it gives false, the steps end there (BeforeRestart).
+  async function execute(action: OpsAction, prevSha: string | null = null, ahead = 0, beforeRestart?: BeforeRestart): Promise<ExecuteResult> {
     const pulls = action === "pull" || action === "release";
     let output = "";
     // A parsed git read that exits 0 with a warning on stderr: its command line and the warning go in the output.
@@ -526,6 +534,8 @@ export function createOps({
     // True when git cannot read HEAD after the merge.
     let headUnknown = false;
     let followUp: OpsFollowUp | null = null;
+    // The restart step that did not run: a person stopped the drain before it. Null when no stop.
+    let stoppedStep: string | null = null;
     let stopped: Pick<ExecuteResult, "conflicts" | "aborted"> = {};
     // True when MERGE_HEAD did not exist before the merge step. Only then is a merge in progress after a failed merge
     // the merge of this run, which the supervisor aborts. A merge of a person stays.
@@ -556,7 +566,11 @@ export function createOps({
       for (const [file, ...args] of list) {
         const step = [file, ...args].join(" ");
         const env = step === PUSH_STEP ? { ...options.env, ...PUSH_ENV } : RESTART_STEPS.includes(step) ? { ...options.env, ...RESTART_ENV } : options.env;
-        if (beforeRestart && RESTART_STEPS.includes(step)) await beforeRestart(step);
+        if (beforeRestart && RESTART_STEPS.includes(step) && !(await beforeRestart(step))) {
+          output += `$ ${step}\nA person stopped the drain, so ${step} did not run.\n`;
+          stoppedStep = step;
+          return { exitCode: 0, output: "", step: null };
+        }
         if (pulls && step === MERGE_STEP) {
           // git rev-parse -q --verify exits 1 when MERGE_HEAD does not exist. Each other exit code that is not 0: git
           // cannot read the checkout. Then the merge does not run, and the merge step fails with the output of the read.
@@ -634,6 +648,7 @@ export function createOps({
       exitCode: end.exitCode,
       outputTail: tail(output),
       failedStep: end.step,
+      ...(stoppedStep !== null ? { stopped: true as const, stoppedStep } : {}),
       // The files of a release are the files since prevSha, not the files of the merge.
       ...(action === "release" ? { ...facts, ...release, prevSha, followUp } : { ...facts, ...(mergeFiles ? { changedFiles: mergeFiles } : {}) }),
     };
@@ -949,8 +964,9 @@ export function createOps({
 
   // Runs the steps of runner in a project, step by step, as execute does. Throws, and runs nothing, for a contract
   // that does not match CONTRACT_PATTERN.
-  // beforeRestart: runs after the install and before watchtower runner, with that step.
-  async function executeProjectRunner(contract: string, beforeRestart?: (step: string) => Promise<void>): Promise<ExecuteResult> {
+  // beforeRestart: runs after the install and before watchtower runner, with that step. When it gives false,
+  // watchtower runner does not run (BeforeRestart).
+  async function executeProjectRunner(contract: string, beforeRestart?: BeforeRestart): Promise<ExecuteResult> {
     checkContract(contract);
     return runSteps(projectRunnerSteps(contract), beforeRestart);
   }
@@ -974,14 +990,17 @@ export function createOps({
   }
 
   // The steps of runner in a project, or a part of them, one after the other. The first step that fails ends them.
-  async function runSteps(steps: readonly Step[], beforeRestart?: (step: string) => Promise<void>): Promise<ExecuteResult> {
+  async function runSteps(steps: readonly Step[], beforeRestart?: BeforeRestart): Promise<ExecuteResult> {
     let output = "";
     for (const [file, ...args] of steps) {
       const step = [file, ...args].join(" ");
       // The line of the install has the contract, so STEP_TIMEOUTS has no key for it. watchtower runner has no
       // timeout, as make runner.
       const install = file === "watchtower" && args[0] === "install";
-      if (beforeRestart && RESTART_STEPS.includes(step)) await beforeRestart(step);
+      if (beforeRestart && RESTART_STEPS.includes(step) && !(await beforeRestart(step))) {
+        output += `$ ${step}\nA person stopped the drain, so ${step} did not run.\n`;
+        return { exitCode: 0, outputTail: tail(output), failedStep: null, stopped: true, stoppedStep: step };
+      }
       const result = await exec(file, args, install ? { ...options, timeout: INSTALL_TIMEOUT_MS } : { ...options, env: { ...options.env, ...RESTART_ENV } });
       output += `$ ${step}\n${result.output}`;
       if (result.exitCode !== 0) return { exitCode: result.exitCode, outputTail: tail(output), failedStep: step };

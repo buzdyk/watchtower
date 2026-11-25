@@ -726,6 +726,14 @@ describe("the team of a route", () => {
       ["http://api/runner/drain?team=WT", "DELETE"],
     ]);
 
+    // The stop of a person (WT-997): a POST with the since of the record. The parse gives stopAt null to a record of an
+    // older api with no stopAt.
+    const record = { opsRunId: null, runner: lease.runner, since: "2026-10-26T10:00:00.000Z", until: "2026-10-26T10:20:00.000Z" };
+    const stopped = client(200, { ...record, stopAt: "2026-10-26T10:01:00.000Z" });
+    expect(await stopped.api.runner.stopDrain({ team: "NS", since: record.since })).toEqual({ ...record, stopAt: "2026-10-26T10:01:00.000Z" });
+    expect(stopped.fetch.mock.calls.map((c) => [c[0], c[1]?.method])).toEqual([["http://api/runner/drain/stop?team=NS&since=2026-10-26T10%3A00%3A00.000Z", "POST"]]);
+    expect(await client(200, record).api.runner.stopDrain({ team: "WT", since: record.since })).toEqual({ ...record, stopAt: null });
+
     // Only the url is under test: the client sends the input as it is, and a response that its schema refuses
     // does not change the url.
     const input = {} as never;

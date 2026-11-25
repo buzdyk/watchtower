@@ -1978,12 +1978,17 @@ export const DRAIN_MS = 20 * 60_000;
 // up in a console. runner: TakeLease.runner of the runner to drain.
 export const StartDrain = z.object({ opsRunId: z.uuid().nullable(), runner: z.uuid() });
 
-// The API sets since with its own clock, and until to since plus DRAIN_MS.
-export const RunnerDrain = StartDrain.extend({ since: Timestamp, until: Timestamp });
+// The API sets since with its own clock, and until to since plus DRAIN_MS. stopAt: the time, by the clock of the API,
+// when a person pressed Stop on the drain line of the Ops page (POST /runner/drain/stop). Null until then. The drain of
+// the ops run then ends and the restart does not run (WT-997).
+export const RunnerDrain = StartDrain.extend({ since: Timestamp, until: Timestamp, stopAt: Timestamp.nullable().default(null) });
 
 // The query of DELETE /runner/drain. since: RunnerDrain.since of the record that the caller wrote. With since, only
 // that record goes: a late end of an older drain does not remove a newer record. With no since, any record goes.
 export const EndDrainQuery = z.object({ since: Timestamp.optional(), team: Team });
+
+// The query of POST /runner/drain/stop. since: RunnerDrain.since of the record to stop.
+export const StopDrainQuery = z.object({ since: Timestamp, team: Team });
 
 // The runner of one team (ADR 0033). report: null before the first report of the team. The runner reports when it
 // starts and when its claim stops or starts again. lease: the holder of the runner lease of the team, also when it
@@ -3328,6 +3333,7 @@ export type ReleaseLease = z.infer<typeof ReleaseLease>;
 export type RunnerLease = z.infer<typeof RunnerLease>;
 export type StartDrain = z.infer<typeof StartDrain>;
 export type EndDrainQuery = z.input<typeof EndDrainQuery>;
+export type StopDrainQuery = z.input<typeof StopDrainQuery>;
 export type RunnerDrain = z.infer<typeof RunnerDrain>;
 // The result of a take. held: false when another runner holds the lease and it did not expire: lease is
 // that holder.
