@@ -18,8 +18,8 @@ const DOT_WORDS: Record<RunnerDot, string> = {
 const waitWords = (count: number) => (count === 1 ? "1 question waits" : `${count} questions wait`);
 
 // The team of the pages, and a change of it: the teams of GET /runners, and the team of the page when the list does
-// not have it. Only the signals of the switcher cross teams (WT-874): the dot of the runner of each team, and the count
-// of the questions that wait of each other team, from the shared load of the questions that wait with no team.
+// not have it. The switcher shows the signals of each team apart (WT-874): the dot of the runner of each team, and the
+// count of the questions that wait of each other team, from the shared load of the questions that wait with no team.
 export function TeamSwitcher({ onNavigate }: { onNavigate?: () => void }) {
   const team = useTeam();
   const runners = useTeams();

@@ -11,7 +11,16 @@ Each page of the web app is under a team. The first segment of the path is the L
 
 The switcher in the nav lists the teams. On a list page, a pick goes to the same path under the picked team. On the page of an item, a pick goes to the Dashboard of the picked team.
 
-Each team of the switcher is a link with a dot for the state of its runner: online (it holds the lease), stopped (a released or expired lease, or no report), or contract stop (it holds the lease, but its contract is not the contract of the api). Another team also shows the count of its questions that wait, from one load of `GET /questions?waits=true` with no team. These are the only signals that cross teams.
+Each team of the switcher is a link with a dot for the state of its runner:
+
+- online: it holds the lease.
+- stopped: a released or expired lease, or no report.
+- contract stop: it holds the lease, but its contract is not the contract of the api.
+- unknown: before the load of `GET /runners`, and after a failed load. Also when the runner reports a contract and the contract of `GET /health` is unknown, unless its claim stop is a contract stop.
+
+Another team also shows the count of its questions that wait, from one load of `GET /questions?waits=true` with no team. Before that load and after a failed load, the name of the link says that the count of the questions is unknown. After a failed load, the link shows the failed mark and no count. The link of the team of the pages stays on the page.
+
+The dots and the counts of the switcher are the only signals of one team on the pages of another team. The Questions count of the nav, the title of the page and the notifications count the questions that wait of all the teams.
 
 ## The last team of the browser
 
