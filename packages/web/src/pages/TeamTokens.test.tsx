@@ -385,6 +385,41 @@ describe("tokens page", () => {
     await waitFor(() => expect(within(table).queryByRole("button", { name: /^Revok/ })).toBeNull());
   });
 
+  it("a failed revoke gives the focus back to the Revoke button after the disabled button lost it", async ({ signal }) => {
+    const user = setupUser(signal);
+    const revokeTeamToken = vi.fn(async () => {
+      // A real browser blurs the disabled Revoke button: the focus is on no element.
+      (document.activeElement as HTMLElement | null)?.blur();
+      throw new ApiRequestError(404, { error: "team token not found" });
+    });
+    const v = view(fakeClient({ teamTokens: async () => [teamToken()], revokeTeamToken }), "/settings/tokens");
+    const table = await main(v).findByRole("table", { name: "Tokens" });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    await user.click(within(table).getByRole("button", { name: /^Revoke/ }));
+    await within(table).findByRole("alert");
+    expect(within(table).getByRole("button", { name: "Revoke the token of NS for buzdyk/nest-scout" })).toHaveFocus();
+  });
+
+  it("a revoke does not take the focus from a field that the user moved to while it was pending", async ({ signal }) => {
+    const user = setupUser(signal);
+    const tokens = store([teamToken()]);
+    let answer = () => {};
+    const sent = new Promise<void>((resolve) => (answer = resolve));
+    const revokeTeamToken = vi.fn(async (id: string) => {
+      await sent;
+      return tokens.revokeTeamToken(id);
+    });
+    const v = view(fakeClient({ ...tokens, revokeTeamToken }), "/settings/tokens");
+    const table = await main(v).findByRole("table", { name: "Tokens" });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    await user.click(within(table).getByRole("button", { name: /^Revoke/ }));
+    const team = within(main(v).getByRole("form", { name: "New token" })).getByRole("textbox", { name: "Team key" });
+    act(() => team.focus());
+    await act(async () => answer());
+    await waitFor(() => expect(within(table).queryByRole("button", { name: /^Revok/ })).toBeNull());
+    expect(team).toHaveFocus();
+  });
+
   it("shows the error of a failed revoke in the row", async ({ signal }) => {
     const user = setupUser(signal);
     const revokeTeamToken = vi.fn(async () => {
