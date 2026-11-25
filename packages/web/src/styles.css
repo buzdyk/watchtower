@@ -218,9 +218,14 @@ a {
   min-height: 100vh;
 }
 
-.brand {
+/* The app name is the link to the Dashboard. It keeps the look of the name: the text color, with no underline, also
+   on hover and on the Dashboard. The focus ring is the one of all controls. */
+.brand,
+.brand:hover {
   font-weight: 650;
   letter-spacing: 0.01em;
+  color: inherit;
+  text-decoration: none;
 }
 
 /* The lists use the full width of the content area. Prose has its own maximum width. */
