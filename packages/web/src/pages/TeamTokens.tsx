@@ -81,6 +81,9 @@ function NewToken({ onMade }: { onMade: (created: TeamTokenCreated) => void }) {
   const [repo, setRepo] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const teamInput = useRef<HTMLInputElement>(null);
+  const repoInput = useRef<HTMLInputElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setSending(true);
@@ -91,7 +94,16 @@ function NewToken({ onMade }: { onMade: (created: TeamTokenCreated) => void }) {
       setTeam("");
       setRepo("");
     } catch (err) {
-      setError(`Could not make the token: ${errorText(err)}${refused(err) ? "" : ` ${unseenHint(input)}`}`);
+      // The disabled button lost the focus. The focus moves only from the button or from no element.
+      const active = document.activeElement;
+      const focused = active === null || active === document.body || active === button.current;
+      flushSync(() => {
+        setError(`Could not make the token: ${errorText(err)}${refused(err) ? "" : ` ${unseenHint(input)}`}`);
+        setSending(false);
+      });
+      // The field that the 400 names first gets the focus, else the Repo field.
+      const named = err instanceof ApiRequestError ? err.body?.issues?.[0]?.path : undefined;
+      if (focused) (named === "team" ? teamInput : repoInput).current?.focus();
     } finally {
       setSending(false);
     }
@@ -106,6 +118,7 @@ function NewToken({ onMade }: { onMade: (created: TeamTokenCreated) => void }) {
           <label htmlFor={`${id}-team`}>Team key</label>
           <input
             id={`${id}-team`}
+            ref={teamInput}
             className="mono"
             value={team}
             onChange={(e) => setTeam(e.target.value)}
@@ -119,6 +132,7 @@ function NewToken({ onMade }: { onMade: (created: TeamTokenCreated) => void }) {
           <label htmlFor={`${id}-repo`}>Repo</label>
           <input
             id={`${id}-repo`}
+            ref={repoInput}
             className="mono"
             value={repo}
             onChange={(e) => setRepo(e.target.value)}
@@ -134,7 +148,7 @@ function NewToken({ onMade }: { onMade: (created: TeamTokenCreated) => void }) {
           </p>
         )}
         <div className="actions">
-          <button type="submit" className="primary" disabled={sending || team.trim() === "" || repo.trim() === ""}>
+          <button ref={button} type="submit" className="primary" disabled={sending || team.trim() === "" || repo.trim() === ""}>
             {sending ? "Making…" : "Make token"}
           </button>
         </div>

@@ -249,6 +249,25 @@ describe("tokens page", () => {
     expect(alert).not.toHaveTextContent("revoke");
   });
 
+  it("a failed make gives the focus to the field that the 400 names, after the disabled button lost it", async ({ signal }) => {
+    const user = setupUser(signal);
+    const createTeamToken = vi.fn(async () => {
+      // A real browser blurs the disabled Make token button: the focus is on no element.
+      (document.activeElement as HTMLElement | null)?.blur();
+      throw new ApiRequestError(400, {
+        error: "validation failed",
+        issues: [{ path: "repo", message: "Invalid string: must match pattern /^[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+$/" }],
+      });
+    });
+    const v = view(fakeClient({ createTeamToken }), "/settings/tokens");
+    const form = await main(v).findByRole("form", { name: "New token" });
+    await user.type(within(form).getByRole("textbox", { name: "Team key" }), "NS");
+    await user.type(within(form).getByRole("textbox", { name: "Repo" }), "nest-scout");
+    await user.click(within(form).getByRole("button", { name: "Make token" }));
+    await within(form).findByRole("alert");
+    expect(within(form).getByRole("textbox", { name: "Repo" })).toHaveFocus();
+  });
+
   it("a make that times out after the api made the token says to revoke the new row of the list", async ({ signal }) => {
     const user = setupUser(signal);
     const tokens = store();
