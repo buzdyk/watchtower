@@ -19,11 +19,10 @@ import { useLive } from "./useLive.ts";
 const SETTINGS_PATTERNS = ["/:team/settings", "/:team/settings/versions/:number"];
 
 // The team of the first segment of the path, the lowercase key: a team of GET /runners, or any team on the page of an
-// item or of the settings. A watch of a team with no runner report has no other page. team is null for another path.
-// After a failed first load of GET /runners, the teams are not known: unknown is true for a team that is not WT, and
-// team is that team, so the nav of the page has it. Before the first load, pending is true for a team that is not WT,
-// and team is that team too: the nav counts load only the items of the team of the path. The values apply only when
-// the :team route has the path: the first segment of an old URL (/issues/-1, /watches/w1) is not a team.
+// item or of the settings (a watch of a team with no runner report has no other page), else null. For a team that is
+// not WT, unknown is true after a failed first load of GET /runners, and pending is true before the first load. Then
+// team is that team too, so the nav and its counts are of the team of the path. The values apply only when the :team
+// route has the path: the first segment of an old URL (/issues/-1, /watches/w1) is not a team.
 function useTeamOfPath(): { team: Team | null; known: boolean; unknown: boolean; pending: boolean } {
   const { pathname } = useLocation();
   const teams = useTeams();

@@ -2582,7 +2582,6 @@ a.secondary {
   text-align: left;
 }
 
-/* Settings: the values of a version. */
 /* On a wide screen the list of the versions is a column next to the form. */
 .settings-layout {
   display: grid;
