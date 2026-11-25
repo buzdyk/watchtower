@@ -110,6 +110,9 @@ describe("team tokens", () => {
     const res = await call("GET", "/questions?team=WT", undefined, token);
     expect(res.status).toBe(200);
     expect(res.body.map((q: { id: string }) => q.id)).toEqual([question.id]);
+    for (const path of ["/sightings", "/questions", "/extractions", "/asks", "/in-progress", "/watches", "/done", "/chats", "/feed", "/issues"]) {
+      expect((await call("GET", `${path}?team=WT`, undefined, token)).status, path).toBe(200);
+    }
     expect(await call("GET", "/runs?team=WT", undefined, token)).toEqual(forTeam("NS"));
   });
 
