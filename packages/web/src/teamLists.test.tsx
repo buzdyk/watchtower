@@ -117,9 +117,9 @@ describe("the nav counts", () => {
     const v = view(client, "/wt/inbox/questions");
     const side = within(v.getByRole("navigation", { name: "Main" }));
     expect(await side.findByRole("link", { name: /^Questions\s*1\s*that waits$/ })).toBeInTheDocument();
-    const switcher = v.getByRole("combobox", { name: "Team of the pages" });
-    await waitFor(() => expect(within(switcher).getAllByRole("option")).toHaveLength(2));
-    await user.selectOptions(switcher, "NS");
+    const aside = within(v.getByRole("complementary"));
+    await user.click(aside.getByRole("button", { name: /^Team of the pages/ }));
+    await user.click(await within(aside.getByRole("list", { name: "Teams" })).findByRole("link", { name: "NS" }));
     expect(await side.findByRole("link", { name: /^Questions\s*2\s*that wait$/ })).toBeInTheDocument();
     expect(await main(v).findByRole("article", { name: "NS question?" })).toBeInTheDocument();
     expect(main(v).queryByRole("article", { name: "WT question?" })).not.toBeInTheDocument();

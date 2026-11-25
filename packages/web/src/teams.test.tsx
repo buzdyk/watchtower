@@ -456,8 +456,9 @@ describe("the team of the Ops page", () => {
     const client = fakeClient(twoTeams({ ops: async ({ team }) => ({ ...ops, last: { ...ops.last, runner: team === "NS" ? active : null } }) }));
     const v = view(client, "/wt/ops?tab=commands");
     await v.findByRole("list", { name: "Ops actions" });
-    await waitFor(() => expect(within(v.getByRole("combobox", { name: "Team of the pages" })).getAllByRole("option")).toHaveLength(2));
-    await user.selectOptions(v.getByRole("combobox", { name: "Team of the pages" }), "NS");
+    const aside = within(v.getByRole("complementary"));
+    await user.click(aside.getByRole("button", { name: /^Team of the pages/ }));
+    await user.click(await within(aside.getByRole("list", { name: "Teams" })).findByRole("link", { name: "NS" }));
     const list = await v.findByRole("list", { name: "Ops actions" });
     // The active op of NS disables its button. The active-op check reads that team only.
     expect(await within(list).findByText("running")).toBeInTheDocument();
