@@ -486,7 +486,7 @@ describe("the team of the Ops page", () => {
       const { v, at } = viewAt(client, path);
       expect(await v.findByRole("list", { name: "Ops actions" })).toBeInTheDocument();
       expect(at.current).toBe("/ns/ops?tab=commands");
-      expect(tabs(v)).toEqual(["Commands", "Stacks", "Health"]);
+      expect(tabs(v)).toEqual(["Commands", "Stacks", "Health", "Runners"]);
       expect(client.ops.get).toHaveBeenCalledWith({ team: "NS" });
       expect(client.ops.get).not.toHaveBeenCalledWith({ team: "WT" });
     },

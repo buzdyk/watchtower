@@ -2000,9 +2000,11 @@ describe("the Runners tab and the runner warning line", () => {
     expect(css).toMatch(/\.ops-runner-warn a \{[^}]*white-space: nowrap;/);
   });
 
-  it("names the team of the page in the line, and keeps the team in the link", async () => {
-    const v = view(healthy({ runners: async () => [runnerState("WT", { lease, report: runnerReport() }), runnerState("NS", { report: runnerReport() })] }), "/ops?team=NS");
-    expect(await within(page(v)).findByText("Runner of NS: offline.")).toBeInTheDocument();
-    expect(within(page(v)).getByRole("link", { name: "See Runners" })).toHaveAttribute("href", "/wt/ops?team=NS&tab=runners");
+  it("names the team of the page in the line, and the link stays under the team", async () => {
+    const v = view(healthy({ runners: async () => [runnerState("WT", { lease, report: runnerReport() }), runnerState("NS", { report: runnerReport() })] }), "/ns/ops");
+    // The route of the team waits for the teams of GET /runners before the page shows.
+    const region = await v.findByRole("region", { name: "Ops" });
+    expect(await within(region).findByText("Runner of NS: offline.")).toBeInTheDocument();
+    expect(within(page(v)).getByRole("link", { name: "See Runners" })).toHaveAttribute("href", "/ns/ops?tab=runners");
   });
 });
