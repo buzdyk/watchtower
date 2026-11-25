@@ -12,6 +12,16 @@
 - After a merge of the base that brings a new migration, follow `docs/migrations.md`.
 - Commit and push only when the user asks.
 
+## Tests in a run
+
+A run of the runner runs only the tests of what it changed, plus the type check. The full suite
+(`make test`, the root `pnpm test`) is the CI job of the PR: a run does not run it.
+
+- The tests of `packages/<name>`: `pnpm --filter @watchtower/<name> test`.
+- The type check: `pnpm typecheck`.
+- A shell test of the root `pnpm test` list: `bash <test>`, with the environment that the list
+  gives it. For the `Makefile`: `WATCHTOWER_RUN=1 bash test/make.sh`.
+
 ## Work tracking
 
 Issues, specs and plans live in Linear, team `WT`. See `docs/agents/issue-tracker.md`.
