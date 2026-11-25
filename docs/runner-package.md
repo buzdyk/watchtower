@@ -88,7 +88,8 @@ supervisor do not get it. So a `watchtower runner` of the supervisor also hands 
 | `WATCHTOWER_STOP_WAIT`, `WATCHTOWER_API_WAIT`, `WATCHTOWER_INSTALL_WAIT` | The waits of the stop of the runner (30 s), of `start` for the api (60 s) and of an install for another install (600 s). |
 
 So with a team token, the bin needs only `WATCHTOWER_API_URL` and `WATCHTOWER_TOKEN` of the Watch Tower keys, and
-`GH_TOKEN` for the clone.
+`GH_TOKEN` for the clone, with `gh` on the `PATH`. The clone has the credential helper of `gh` in its local config, so
+the host needs no `gh auth setup-git`.
 
 ### An install is atomic
 

@@ -37,12 +37,12 @@ app stay in the watchtower devcontainer. The template of a project devcontainer 
 | `GH_TOKEN` | A GitHub token for the repo of the project only. |
 | `LINEAR_TOKEN` | A Linear API key for the team of the project only. |
 | `WATCHTOWER_TOKEN` | A team token of the team of the project ([team-tokens.md](team-tokens.md)), or the `WATCHTOWER_TOKEN` of the `.env` of the watchtower devcontainer. Empty when the api has no token. |
-| `WATCHTOWER_TEAM` | The key of the Linear team, for example `NS`. With a team token, it must be the team of the token. |
+| `WATCHTOWER_TEAM` | The key of the Linear team, for example `NS`. With a team token, it can stay empty. When it is set, it must be the team of the token. |
 | `WATCHTOWER_REPO` | `/workspace/repos/<name>`. `repos.sh` of `post-create.sh` clones into it, and exits 1 when it is not a path in `/workspace/repos/`. |
 
-The runner and the bin can read the team and the repo from a team token, with no `WATCHTOWER_TEAM` and no
-`WATCHTOWER_REPO` ([runner.md](runner.md#the-team-and-the-repo-of-a-team-token)). But the template still needs both
-keys: `repos.sh` needs `WATCHTOWER_REPO`. `containerEnv` gives `WATCHTOWER_API_URL`. The template sets
+The runner and the supervisor read the team and the repo from a team token, with no `WATCHTOWER_TEAM` and no
+`WATCHTOWER_REPO` ([runner.md](runner.md#the-team-and-the-repo-of-a-team-token)). The template still needs
+`WATCHTOWER_REPO`, because `repos.sh` needs it. With a team token, `WATCHTOWER_TEAM` can stay empty. `containerEnv` gives `WATCHTOWER_API_URL`. The template sets
 `WATCHTOWER_WORKSPACE` to `/workspace`, so `.data/` stays there.
 
 Rebuild the container after a change of `.env`.
