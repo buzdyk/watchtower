@@ -215,19 +215,22 @@ describe("replies panel", () => {
     expect(await panel.findByRole("alert")).toHaveTextContent("Could not send the replies: No reply to send.");
   });
 
-  it("shows each issue of a 400 as path: message", async ({ signal }) => {
+  it("shows each issue of a 400 of PATCH /replies/:id as path: message", async ({ signal }) => {
     const { user, panel } = await show(signal, replyRound(), {
-      sendReplyRound: async () => {
+      // The body of the 400 of readBody for an UpdateReply with a body and a dropped of the wrong type.
+      updateReply: async () => {
         throw new ApiRequestError(400, {
           error: "validation failed",
           issues: [
-            { path: "id", message: "Invalid UUID" },
-            { path: "force", message: "Expected boolean" },
+            { path: "body", message: "Invalid input: expected string, received number" },
+            { path: "dropped", message: "Invalid input: expected boolean, received string" },
           ],
         });
       },
     });
-    await user.click(panel.getByRole("button", { name: "Send" }));
-    expect(await panel.findByRole("alert")).toHaveTextContent("Could not send the replies: id: Invalid UUID; force: Expected boolean");
+    await user.click(panel.getByRole("button", { name: "Drop" }));
+    expect(await panel.findByRole("alert")).toHaveTextContent(
+      "Could not change the reply: body: Invalid input: expected string, received number; dropped: Invalid input: expected boolean, received string",
+    );
   });
 });
