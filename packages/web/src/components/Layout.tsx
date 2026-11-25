@@ -13,7 +13,7 @@ import { TeamSwitcher } from "./TeamSwitcher.tsx";
 function Brand() {
   const team = useTeam();
   return (
-    <NavLink to={teamPath(team, "/")} end className="brand" aria-label={`${APP_NAME}, Dashboard`}>
+    <NavLink to={teamPath(team, "/dashboard")} end className="brand" aria-label={`${APP_NAME}, Dashboard`}>
       {APP_NAME}
     </NavLink>
   );

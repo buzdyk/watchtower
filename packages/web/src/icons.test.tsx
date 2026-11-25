@@ -62,6 +62,7 @@ describe("icon size and stroke", () => {
         "pages/ChatPage.tsx",
         "pages/ChatsPage.tsx",
         "pages/LiveWork.tsx",
+        "pages/OpsPage.tsx",
         "pages/RunCard.tsx",
       ].sort(),
     );

@@ -493,8 +493,8 @@ a {
   }
 }
 
-/* The New chat card of the Chats page: a placeholder card above the chats, as wide as the list. A target of at least
-   2rem (32px) high, more than the 24px minimum of WCAG 2.5.8. */
+/* A placeholder card above a list, as wide as the list. A target of at least 2rem (32px) high, more than the 24px
+   minimum of WCAG 2.5.8. */
 .start-card {
   display: flex;
   gap: var(--space-2);
@@ -513,10 +513,15 @@ a {
   border-radius: var(--radius);
 }
 
-.start-card:hover,
+.start-card:hover:not(:disabled),
 .start-card[aria-expanded="true"] {
   color: var(--accent-fg);
   background: var(--accent-muted);
+}
+
+.start-card:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 
 .modal-backdrop {
