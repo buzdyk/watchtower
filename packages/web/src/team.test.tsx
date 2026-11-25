@@ -363,6 +363,16 @@ describe("the switcher", () => {
     await expectAt(at, "/ns");
   });
 
+  it("the link of the team of the pages stays on the page and keeps its query", async ({ signal }) => {
+    const user = setupUser(signal);
+    const { at } = renderAt("/wt/watches/w1?tab=runs", twoTeams({ getWatch: async () => watchOf("WT") }));
+    await screen.findByRole("heading", { level: 1, name: /WT-3/ });
+    await waitFor(() => expect(within(switcher()).getAllByRole("link")).toHaveLength(2));
+    await user.click(teamLink("WT"));
+    await act(async () => {});
+    expect(at.path).toBe("/wt/watches/w1?tab=runs");
+  });
+
   it("is in the mobile menu too, and a pick closes the menu", async ({ signal }) => {
     const user = setupUser(signal);
     const { at } = renderAt("/wt/ops");
@@ -440,6 +450,7 @@ describe("the signals of the switcher", () => {
     renderAt("/wt", withSignals());
     await waitFor(() => expect(dotOf("NS")).toHaveClass("runner-dot-online"));
     expect(dotOf("NS")).toHaveAttribute("aria-hidden", "true");
+    expect(await nameOf("NS")).toBe("NS, runner online");
   });
 
   it.each([
@@ -460,7 +471,8 @@ describe("the signals of the switcher", () => {
   });
 
   it.each([
-    ["CONTRACT_STOP", { claimStop: { reason: `${CONTRACT_STOP_LEAD} Restart the runner: make runner, or the runner action of the Ops page`, since: new Date().toISOString(), retryAt: new Date().toISOString() } }],
+    // PROJECT_CONTRACT_STOP of the runner, the reason of the contract stop of a team other than WT.
+    ["PROJECT_CONTRACT_STOP", { claimStop: { reason: `${CONTRACT_STOP_LEAD} The supervisor installs the runner package of the api when no run of the team runs, or run the runner action of the Ops page`, since: new Date().toISOString(), retryAt: new Date().toISOString() } }],
     ["an older contract", { contract: "6" }],
   ])("shows a contract stop for a runner with %s", async (_, over) => {
     renderAt("/wt", withSignals({ runners: async () => [online("NS", over), online("WT")] }));
@@ -469,9 +481,52 @@ describe("the signals of the switcher", () => {
   });
 
   it("shows online for a runner with a claim stop of another reason: its runner row tells the stop", async () => {
-    const claimStop = { reason: "A disk is below the limit", since: new Date().toISOString(), retryAt: new Date().toISOString() };
+    // A reason of the runner for a claim response body that it cannot read.
+    const reason = "The claim response body cannot be read as JSON: Unexpected end of JSON input";
+    const claimStop = { reason, since: new Date().toISOString(), retryAt: new Date().toISOString() };
     renderAt("/wt", withSignals({ runners: async () => [online("NS", { claimStop }), online("WT")] }));
     await waitFor(() => expect(dotOf("NS")).toHaveClass("runner-dot-online"));
+    expect(await nameOf("NS")).toBe("NS, runner online");
+  });
+
+  it("says that the state of the runner is unknown when the runner reports a contract and the contract of the api does not load", async () => {
+    renderAt("/wt", withSignals({ runners: async () => [online("NS", { contract: "6" }), online("WT")], health: async () => { throw new Error("down"); } }));
+    await waitFor(() => expect(dotOf("NS")).toHaveClass("runner-dot-unknown"));
+    expect(dotOf("NS")).not.toHaveClass("runner-dot-online");
+    expect(await nameOf("NS")).toBe("NS, runner state unknown");
+  });
+
+  it("says that the state of the runner is unknown after a failed reload of the runners", async () => {
+    let runners = async () => [online("NS"), online("WT")];
+    renderAt("/wt", withSignals({ runners: () => runners() }));
+    await waitFor(() => expect(dotOf("NS")).toHaveClass("runner-dot-online"));
+    runners = async () => {
+      throw new Error("down");
+    };
+    await act(async () => changes.ready());
+    await waitFor(() => expect(dotOf("NS")).toHaveClass("runner-dot-unknown"));
+    expect(await nameOf("NS")).toBe("NS, runner state unknown");
+  });
+
+  it("says that the count of the questions is unknown when the questions do not load", async () => {
+    renderAt("/wt", withSignals({ open: async () => { throw new Error("down"); } }));
+    await waitFor(() => expect(within(teamLink("NS")).getByText("could not load")).toBeInTheDocument());
+    expect(await nameOf("NS")).toBe("NS, question count unknown, runner online");
+    expect(await nameOf("WT")).toBe("WT, runner online");
+  });
+
+  it("says that the count of the questions is unknown after a failed reload, and does not show the old count", async () => {
+    let open = async () => [question({ id: "q1", team: "NS", issue: "NS-1" }), question({ id: "q2", team: "NS", issue: "NS-2" })];
+    renderAt("/wt", withSignals({ open: () => open() }));
+    await waitFor(() => expect(teamLink("NS")).toHaveTextContent("NS2"));
+    expect(await nameOf("NS")).toBe("NS, 2 questions wait, runner online");
+    open = async () => {
+      throw new Error("down");
+    };
+    await act(async () => changes.ready());
+    await waitFor(() => expect(within(teamLink("NS")).getByText("could not load")).toBeInTheDocument());
+    expect(await nameOf("NS")).toBe("NS, question count unknown, runner online");
+    expect(teamLink("NS")).not.toHaveTextContent("NS2");
   });
 
   it("says that the state of the runner is unknown when the runners do not load", async () => {

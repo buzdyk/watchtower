@@ -4,10 +4,11 @@ import { runnerDot, type RunnerDot } from "../runnerWarnings.ts";
 import { useRunners, useTeams } from "../runners.tsx";
 import { switchPath, useTeam } from "../team.tsx";
 import { useNow } from "../useLive.ts";
+import { FailedMark } from "./FailedMark.tsx";
 
-// The words of each state of the dot, for the name of the link. unknown: before the load of the runners, and after a
-// failed load, which keeps an old list.
-const DOT_WORDS: Record<RunnerDot | "unknown", string> = {
+// The words of each state of the dot, for the name of the link. unknown: before the load of the runners, after a
+// failed load, which keeps an old list, and while the contract of the api is unknown.
+const DOT_WORDS: Record<RunnerDot, string> = {
   online: "runner online",
   stopped: "runner stopped",
   contract: "runner stopped at a contract change",
@@ -23,11 +24,13 @@ export function TeamSwitcher({ onNavigate }: { onNavigate?: () => void }) {
   const team = useTeam();
   const runners = useTeams();
   const teams = runners.includes(team) ? runners : [...runners, team];
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const { live, contract } = useRunners();
-  const questions = useOpenQuestions().data;
+  const questions = useOpenQuestions();
   const now = useNow();
   const known = live.data !== undefined && live.error === undefined;
+  // Before the load of the questions, and after a failed load, which keeps an old list, the count is unknown.
+  const countKnown = questions.data !== undefined && questions.error === undefined;
   return (
     <div className="team-switcher">
       {/* The team pickers of the pages have the label Team: the name of this one tells it apart, and starts with the
@@ -38,12 +41,15 @@ export function TeamSwitcher({ onNavigate }: { onNavigate?: () => void }) {
       <ul aria-label="Team of the pages">
         {teams.map((t) => {
           const dot = known ? runnerDot(live.data!.find((r) => r.team === t), contract, now) : "unknown";
-          const count = t === team ? 0 : (questions?.filter((q) => q.team === t).length ?? 0);
-          const label = [t, ...(count > 0 ? [waitWords(count)] : []), DOT_WORDS[dot]].join(", ");
+          const other = t !== team;
+          const count = other && countKnown ? questions.data!.filter((q) => q.team === t).length : 0;
+          const countWords = !other ? [] : !countKnown ? ["question count unknown"] : count > 0 ? [waitWords(count)] : [];
+          const label = [t, ...countWords, DOT_WORDS[dot]].join(", ");
           return (
             <li key={t}>
+              {/* The link of the team of the pages stays on the page. */}
               <Link
-                to={switchPath(pathname, t)}
+                to={other ? switchPath(pathname, t) : pathname + search}
                 aria-current={t === team ? "true" : undefined}
                 aria-label={label}
                 title={label}
@@ -56,6 +62,7 @@ export function TeamSwitcher({ onNavigate }: { onNavigate?: () => void }) {
                     {count}
                   </span>
                 )}
+                {other && questions.error && <FailedMark />}
               </Link>
             </li>
           );
