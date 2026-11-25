@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { questions, sightings, watches } from "../src/db/schema.ts";
+import { questions, releases, sightings, watches } from "../src/db/schema.ts";
 import { agentRun, issueInput, questionInput, setup } from "./helpers.ts";
 
 // The team filter of each list endpoint (WT-998): with a team, only the items of that team. The store has items of WT
@@ -166,6 +166,17 @@ describe("GET /feed with a team", () => {
     expect(await owners("NS")).toEqual(new Set([nsRun.watchId, nsChat.id]));
     expect(await owners("WT")).toEqual(new Set([wtRun.watchId, wtChat.id]));
     expect(await owners()).toEqual(new Set([wtRun.watchId, wtChat.id, nsRun.watchId, nsChat.id]));
+  });
+
+  it("gives an event with no watch and no chat in each team", async () => {
+    const { client, db, nsChat } = await twoTeams();
+    // The release event of the feed has no chat, and a release on a run of a chat has no watch.
+    const run = (await client.chats.get(nsChat.id)).runs[0]!;
+    const id = randomUUID();
+    await db.insert(releases).values({ id, runId: run.id, status: "done", prs: [], startedAt: AT, finishedAt: AT, tag: "v1" });
+    for (const team of ["NS", "WT", "QA"]) {
+      expect((await client.feed({ team, limit: 200 })).events.map((e) => e.id)).toContain(`release:${id}-done`);
+    }
   });
 });
 
