@@ -5071,7 +5071,7 @@ describe("the disk hold on the watch page", () => {
       "Disk space is low: /var/lib/docker and / have less than 5.0 GiB free. No run starts or resumes, so a sent message or an answer waits until there is space again. See Ops.",
     );
     expect(line.closest("[role=status]")).not.toBeNull();
-    expect(within(line).getByRole("link", { name: "Ops" })).toHaveAttribute("href", "/wt/ops");
+    expect(within(line).getByRole("link", { name: "Ops" })).toHaveAttribute("href", "/wt/ops?tab=runners");
   });
 
   it("shows no line when the runner does not hold the runs", async () => {

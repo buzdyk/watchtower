@@ -771,9 +771,20 @@ a {
   overflow-wrap: anywhere;
 }
 
-/* The supervisor line of the Ops page has space under it, before the tabs. */
-.ops-supervisor {
+/* The supervisor line and the runner warning line of the Ops page have space under them, before the tabs. */
+.ops-supervisor,
+.ops-runner-warn {
   margin-bottom: var(--space-4);
+}
+
+/* On a narrow screen, See Runners goes to the next line in one piece. */
+.ops-runner-warn a {
+  white-space: nowrap;
+}
+
+/* The empty status of the runner warning line takes no space. */
+.ops-runner-warn-none {
+  margin: 0;
 }
 
 .ops-releases {

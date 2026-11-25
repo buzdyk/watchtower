@@ -16,12 +16,12 @@ The supervisor reports `PUT /supervisor` with its pid and its team each minute. 
 
 ## The team on the Ops page
 
-The Ops page has one runner row for each team (see [runner.md](runner.md#the-runner-rows-of-the-web-app)). The ops are of the team of the URL (`/ns/ops`): the page has no team picker (see [web-urls.md](web-urls.md)).
+The Runners tab of the Ops page has one runner row for each team (see [runner.md](runner.md#the-runner-rows-of-the-web-app)). The ops are of the team of the URL (`/ns/ops`): the page has no team picker (see [web-urls.md](web-urls.md)).
 
 The supervisor line, the buttons, the active-op check, the Stacks tab and the Health tab read the team of the URL only.
 
-- `WT`: the tabs Releases, Commands, Stacks and Health. Commands has the actions `runner`, `pull` and `up` (Restart the runner, Pull main, Docker up). With no current report, the line says "Supervisor not running: run make supervisor."
-- Another team: the tabs Commands, Stacks and Health, and only the action `runner` (Restart the runner). With no current report, the line says "Supervisor of NS not running: start its devcontainer again.", because the supervisor of a project devcontainer starts with the devcontainer.
+- `WT`: the tabs Releases, Commands, Stacks, Health and Runners. Commands has the actions `runner`, `pull` and `up` (Restart the runner, Pull main, Docker up). With no current report, the line says "Supervisor not running: run make supervisor."
+- Another team: the tabs Commands, Stacks, Health and Runners, and only the action `runner` (Restart the runner). With no current report, the line says "Supervisor of NS not running: start its devcontainer again.", because the supervisor of a project devcontainer starts with the devcontainer.
 
 The Health tab (`GET /teams/:team/health`) shows the live state of the runner of the team:
 

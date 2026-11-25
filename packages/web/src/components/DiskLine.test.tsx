@@ -26,7 +26,7 @@ const line = async () => (await rows().findAllByText(/disk/i))[0]!.closest("p")!
 const status = async () => (await line()).querySelector("[role=status]")!;
 // The text of each code element in an element: the paths of the disks.
 const code = (el: Element) => [...el.querySelectorAll("code")].map((c) => c.textContent);
-const render = (disk: () => Promise<DiskState>) => renderApp(fakeClient({ disk }), "/ops");
+const render = (disk: () => Promise<DiskState>) => renderApp(fakeClient({ disk }), "/ops?tab=runners");
 const down = async (): Promise<never> => {
   throw new Error("down");
 };
