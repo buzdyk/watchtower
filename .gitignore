@@ -2,7 +2,9 @@
 .env
 .env.*
 !.env.example
-# Host ~/.claude.json snapshot staged for the devcontainer.
+# The ~/.claude of the devcontainer (a bind mount): its Claude login, settings and sessions.
+.devcontainer/claude/
+# The host ~/.claude.json snapshot that an earlier devcontainer staged.
 .devcontainer/.claude.json.seed
 # Local Claude settings, per user.
 .claude/settings.local.json

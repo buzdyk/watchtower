@@ -15,14 +15,15 @@ sudo ln -sf /usr/bin/batcat /usr/local/bin/bat
 
 npm install -g @anthropic-ai/claude-code
 
-# ~/.claude is bind-mounted from the host (credentials); seed ~/.claude.json from the host snapshot
-# taken by initializeCommand so Claude skips onboarding. Replaces a missing, empty or corrupt file.
-seed=.devcontainer/.claude.json.seed
-if ! jq -e . "$HOME/.claude.json" >/dev/null 2>&1 && jq -e . "$seed" >/dev/null 2>&1; then
-  cp "$seed" "$HOME/.claude.json"
-  chmod 600 "$HOME/.claude.json"
+# ~/.claude is the bind mount of .devcontainer/claude (devcontainer.json). Claude Code keeps
+# ~/.claude.json outside of it, so link that file into the folder: the login and the onboarding
+# state then stay after a rebuild. An earlier version of this devcontainer staged the host
+# ~/.claude.json in .devcontainer/.claude.json.seed: remove it.
+if [ -f "$HOME/.claude.json" ] && [ ! -L "$HOME/.claude.json" ] && [ ! -e "$HOME/.claude/.claude.json" ]; then
+  mv "$HOME/.claude.json" "$HOME/.claude/.claude.json"
 fi
-rm -f "$seed"
+ln -sfn "$HOME/.claude/.claude.json" "$HOME/.claude.json"
+rm -f .devcontainer/.claude.json.seed
 
 # GH_TOKEN comes from .devcontainer/.env via --env-file; gh reads it directly. Let git use it
 # too: route SSH-style GitHub remotes (git@github.com:...) over HTTPS so the token applies.

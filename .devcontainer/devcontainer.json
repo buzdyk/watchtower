@@ -23,13 +23,11 @@
   },
 
   // .devcontainer/.env (git-ignored) holds the tokens in .devcontainer/.env.example; make sure it
-  // exists so --env-file never fails.
-  // Also make sure ~/.claude exists for the bind mount below, and snapshot the host ~/.claude.json
-  // into the (git-ignored) workspace for post-create.sh to seed from.
-  // Last, make the shared network of the devcontainers (ADR 0033) when it does not exist. A project devcontainer
+  // exists so --env-file never fails. Also make sure .devcontainer/claude exists for the bind mount below.
+  // Then make the shared network of the devcontainers (ADR 0033) when it does not exist. A project devcontainer
   // makes it too: the first one to start makes it. The create comes first: when two devcontainers start at the same
   // time, the create of one fails because the network exists, and the inspect then passes.
-  "initializeCommand": "touch .devcontainer/.env && mkdir -p \"$HOME/.claude\" && { cp \"$HOME/.claude.json\" .devcontainer/.claude.json.seed 2>/dev/null || true; } && { docker network create watchtower-shared >/dev/null 2>&1 || docker network inspect watchtower-shared >/dev/null; }",
+  "initializeCommand": "touch .devcontainer/.env && mkdir -p .devcontainer/claude && { docker network create watchtower-shared >/dev/null 2>&1 || docker network inspect watchtower-shared >/dev/null; }",
   // Watch Tower web app (4800 in the container), published on host loopback port 4900 only.
   // Tailscale serve on the host exposes it to the tailnet.
   // The shared network: a project devcontainer reaches the api of this devcontainer at http://watchtower:8100
@@ -47,14 +45,14 @@
     "WATCHTOWER_REPO": "/workspace/repos/watchtower"
   },
 
-  // Reuse the host's Claude Code login: share ~/.claude (holds .credentials.json, kept writable
-  // so token refreshes land on the host too). ~/.claude.json is not mounted: a single-file bind
-  // mount goes stale (vanishes in the container) as soon as the host rewrites it atomically.
+  // ~/.claude is .devcontainer/claude/ of this checkout (git-ignored), not the ~/.claude of the
+  // host: the devcontainer has its own Claude login. Log in once with /login. The folder stays
+  // after a rebuild. post-create.sh links ~/.claude.json into it.
   // repos/ (the runner clone and its worktrees) is a Docker volume: the virtiofs bind mount of
   // macOS drops file modes. See scripts/mode-repro, and "File modes in a worktree" of
   // docs/agents/runner-tools.md in the WT bundle: make skills writes it (ADR 0034).
   "mounts": [
-    "source=${localEnv:HOME}/.claude,target=/home/vscode/.claude,type=bind",
+    "source=${localWorkspaceFolder}/.devcontainer/claude,target=/home/vscode/.claude,type=bind",
     "source=watchtower-repos-${devcontainerId},target=/workspace/repos,type=volume"
   ],
 
