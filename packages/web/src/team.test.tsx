@@ -515,6 +515,14 @@ describe("the signals of the switcher", () => {
     expect(await nameOf("WT")).toBe("WT, runner online");
   });
 
+  it("says that the count of the questions is unknown before the first load of the questions, with no failed mark", async () => {
+    renderAt("/wt", withSignals({ open: () => new Promise<never>(() => {}) }));
+    await waitFor(() => expect(dotOf("NS")).toHaveClass("runner-dot-online"));
+    expect(await nameOf("NS")).toBe("NS, question count unknown, runner online");
+    expect(within(teamLink("NS")).queryByText("could not load")).toBeNull();
+    expect(teamLink("NS").querySelector(".count")).toBeNull();
+  });
+
   it("says that the count of the questions is unknown after a failed reload, and does not show the old count", async () => {
     let open = async () => [question({ id: "q1", team: "NS", issue: "NS-1" }), question({ id: "q2", team: "NS", issue: "NS-2" })];
     renderAt("/wt", withSignals({ open: () => open() }));
