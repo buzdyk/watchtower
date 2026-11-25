@@ -47,7 +47,8 @@ export function MobileMenu() {
         Menu
       </button>
       <div ref={popupRef} id={POPUP_ID} className="nav-popup" hidden={!open}>
-        <TeamSwitcher onNavigate={close} />
+        {/* A new key closes the list of the teams each time the menu opens, as for More below. */}
+        <TeamSwitcher key={String(open)} onNavigate={close} />
         <nav aria-label="Menu">
           {/* A new key when the menu opens or closes makes new links. Then More is closed each time the menu opens, unless the page is one of its pages. */}
           <NavLinks key={String(open)} onNavigate={close} />

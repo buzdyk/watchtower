@@ -412,6 +412,19 @@ describe("the switcher", () => {
     expect(side().getByRole("link", { name: /^Questions/ })).toHaveAttribute("href", "/ns/inbox/questions");
   });
 
+  it("in the side menu, Enter on a team link gives the focus back to the switcher button", async ({ signal }) => {
+    const user = setupUser(signal);
+    const { at } = renderAt("/wt/inbox/questions");
+    switcher().focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(teamLinks()).toHaveLength(2));
+    await user.tab();
+    expect(teamLinks()[0]).toHaveFocus();
+    await user.keyboard("{Enter}");
+    await expectAt(at, "/ns/inbox/questions");
+    expect(switcher()).toHaveFocus();
+  });
+
   it("on the page of an item, goes to the Dashboard of the picked team", async ({ signal }) => {
     const user = setupUser(signal);
     const { at } = renderAt("/wt/watches/w1", twoTeams({ getWatch: async () => watchOf("WT") }));
@@ -434,6 +447,21 @@ describe("the switcher", () => {
     await user.click(popup.getByRole("link", { name: "NS" }));
     await expectAt(at, "/ns/ops");
     expect(screen.getByRole("button", { name: "Menu" })).toHaveAttribute("aria-expanded", "false");
+    expect(popup.queryByRole("list", { name: "Teams" })).not.toBeInTheDocument();
+  });
+
+  it("in the mobile menu, is closed again each time the menu opens", async ({ signal }) => {
+    const user = setupUser(signal);
+    renderAt("/wt/ops");
+    const menu = screen.getByRole("button", { name: "Menu" });
+    await user.click(menu);
+    const popup = within(document.getElementById("nav-popup")!);
+    await user.click(popup.getByRole("button", { name: /^Team of the pages/ }));
+    await waitFor(() => expect(teamLinks(popup)).toHaveLength(2));
+    await user.keyboard("{Escape}");
+    expect(menu).toHaveAttribute("aria-expanded", "false");
+    await user.click(menu);
+    expect(popup.getByRole("button", { name: /^Team of the pages/ })).toHaveAttribute("aria-expanded", "false");
     expect(popup.queryByRole("list", { name: "Teams" })).not.toBeInTheDocument();
   });
 });
