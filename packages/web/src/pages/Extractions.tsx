@@ -251,14 +251,23 @@ function ExtractionPage({ status, cursor, empty, drafts, onDraft, onOlder, onNew
         });
     }
   }, [shared.data, loaded, client]);
+  // An extraction that the user files into another team leaves the page: the page lists the team of the context only.
   const changed = (extraction: Extraction) => {
+    const stays = extraction.team === team;
     state.update((page) => ({
       ...page,
-      list: page.list.map((w) => (w.extraction.id === extraction.id ? { ...w, extraction } : w)),
+      list: stays
+        ? page.list.map((w) => (w.extraction.id === extraction.id ? { ...w, extraction } : w))
+        : page.list.filter((w) => w.extraction.id !== extraction.id),
     }));
     const row = held.current.get(extraction.id);
-    if (row) held.current.set(extraction.id, { ...row, extraction });
-    shared.update((list) => withChange(list, extraction));
+    if (row && stays) held.current.set(extraction.id, { ...row, extraction });
+    if (!stays) {
+      held.current.delete(extraction.id);
+      released.current.delete(extraction.id);
+      changedElsewhere.current.delete(extraction.id);
+    }
+    shared.update((list) => withChange(list, extraction, team));
   };
   const next = state.data?.next ?? null;
   // The focused element and the ID of its row. When a render removes it, the focus goes to the heading of the

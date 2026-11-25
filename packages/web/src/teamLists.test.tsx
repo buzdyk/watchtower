@@ -12,6 +12,7 @@ import {
   run,
   runnerState,
   sighting,
+  watch,
 } from "./test/fixtures.ts";
 import { fakeClient, setupUser, type View, view } from "./test/render.tsx";
 
@@ -180,3 +181,51 @@ describe("the list pages", () => {
     expect(main(wt).queryByText("Work for NS")).not.toBeInTheDocument();
   });
 });
+
+// A change of an extraction on a page updates the shared unfiled list of the team of the context. An extraction of
+// another team does not go in it, and leaves the Extractions page of the team.
+describe("a change of an extraction of another team", () => {
+  const openWatch = { ...watch(), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], usage: null, runs: [run({ status: "running" })] };
+
+  it("does not count an NS extraction back to unfiled on a WT watch in the WT nav", async ({ signal }) => {
+    const user = setupUser(signal);
+    const ns = extraction({ id: "e2", watchId: "w1", team: "NS", status: "fixing", title: "Work for NS" });
+    const client = fakeClient({
+      runners: async () => [runnerState("WT"), runnerState("NS")],
+      getWatch: async () => openWatch,
+      extractions: async () => [ns],
+      unfix: async () => ({ ...ns, status: "unfiled" }),
+    });
+    const v = view(client, "/wt/watches/w1");
+    const side = within(v.getByRole("navigation", { name: "Main" }));
+    await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
+    const card = v.getByRole("article", { name: "Work for NS" });
+    await user.click(await within(card).findByRole("button", { name: "Back to unfiled" }));
+    expect(await within(card).findByText("unfiled")).toBeInTheDocument();
+    expect(side.getByRole("link", { name: "Extractions" })).toBeInTheDocument();
+  });
+
+  it("drops a WT extraction that the user files into NS from the WT Extractions page and its count, with no load", async ({ signal }) => {
+    const user = setupUser(signal);
+    const wt = extraction({ id: "e1", team: "WT", title: "WT extraction" });
+    const client = fakeClient({
+      runners: async () => [runnerState("WT"), runnerState("NS")],
+      allExtractions: async () => [wt],
+      watches: async () => [watch()],
+      fileExtraction: async (_id, input) => ({ ...wt, ...input, filing: true, decidedBy: "user" }),
+    });
+    const v = view(client, "/wt/inbox/extractions");
+    const side = within(v.getByRole("navigation", { name: "Main" }));
+    expect(await side.findByRole("link", { name: /^Extractions\s*1\s*open$/ })).toBeInTheDocument();
+    const card = await main(v).findByRole("article", { name: "WT extraction" });
+    await user.click(within(card).getByRole("button", { name: "File" }));
+    await user.selectOptions(within(card).getByLabelText("Team"), "NS");
+    const loads = client.extractions.list.mock.calls.length;
+    await user.click(within(card).getByRole("button", { name: "File to Linear" }));
+    expect(client.extractions.file).toHaveBeenCalledWith("e1", { title: wt.title, body: wt.body, team: "NS" });
+    await waitFor(() => expect(main(v).queryByRole("article", { name: "WT extraction" })).not.toBeInTheDocument());
+    expect(side.getByRole("link", { name: "Extractions" })).toBeInTheDocument();
+    expect(client.extractions.list.mock.calls.length).toBe(loads);
+  });
+});
+

@@ -209,7 +209,7 @@ function WatchChat({ watchId }: { watchId: string }) {
   // message, so Mark done can stop waiting. The watch tells if it waits, as after a sent message.
   const changed = (extraction: Extraction) => {
     extractions.update((list) => list.map((e) => (e.id === extraction.id ? extraction : e)));
-    unfiledExtractions.update((list) => withChange(list, extraction));
+    unfiledExtractions.update((list) => withChange(list, extraction, team));
     if (extraction.status !== "fixing" && extraction.status !== "unfiled") return;
     reloadWatch();
   };
