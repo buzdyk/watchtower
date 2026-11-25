@@ -194,6 +194,14 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
     }
   });
 
+  it("the merge step of a handoff run has the test rows of mergePrompt (WT-1011)", () => {
+    const merge = mergePrompt(42, "main");
+    expect(BLOCKS.mergeBase).toContain("| Clean, with no conflicts | None. The merge check of the runner and CI cover it. |");
+    expect(merge).toContain("After a clean merge with no conflicts, run no tests: the merge check of the runner and CI cover it.");
+    expect(BLOCKS.mergeBase).toContain("| A conflict in a shell script or the `Makefile` | Also the shell test of that script. |");
+    expect(merge).toContain("When a conflict is in a shell script or the `Makefile`, also run the shell test of that script.");
+  });
+
   it("tell a handoff run to fetch origin first, as step 0 of /handoff-pr does, not the fetch rule of a merge run", () => {
     // A handoff run has a GitHub token, and the runner fetches only before the run, not before each turn.
     const mergeBase = BLOCKS.mergeBase.replace(/\n\s*/g, " ");
