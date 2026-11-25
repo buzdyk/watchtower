@@ -185,6 +185,9 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
       "When the merge fails with an error that is not a conflict, run `git merge --abort`.",
       "When git says that there is no merge to abort, run `git reset --hard HEAD`.",
       "The tree was clean before the merge, so this removes only the changes of the failed try.",
+      "tests of each package that has a conflicted file or a file of the fix, plus the type check of the repo.",
+      "Do not run the full suite, for example `make test` or the root `pnpm test`: it is the CI job of the PR.",
+      "Start each test once in the foreground and wait for its exit.",
     ]) {
       expect(merge).toContain(action);
       expect(BLOCKS.mergeBase.replace(/\n\s*/g, " ")).toContain(action);
