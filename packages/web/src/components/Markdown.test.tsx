@@ -153,6 +153,11 @@ describe("Markdown", () => {
     }
   });
 
+  it("links a Linear issue of another team to the issue page under the team of the issue", () => {
+    show("https://linear.app/vibegarage/issue/NS-7/sync-the-ns-issues");
+    expect(screen.getByRole("link", { name: "https://linear.app/vibegarage/issue/NS-7/sync-the-ns-issues" })).toHaveAttribute("href", "/ns/issues/NS-7");
+  });
+
   it("keeps a Linear URL with a key that is not an issue key as a link to Linear", () => {
     show("https://linear.app/vibegarage/issue/wt-7");
     const link = screen.getByRole("link", { name: "https://linear.app/vibegarage/issue/wt-7" });

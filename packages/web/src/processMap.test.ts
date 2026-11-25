@@ -270,4 +270,23 @@ describe("the live items", () => {
       ["s4", "SightingOpen", "/wt/inbox/routing"],
     ]);
   });
+
+  it("links each item of another team under the team of the item", () => {
+    const items = liveItems(MACHINES, {
+      watches: [inProgressWatch({ id: "w1", team: "NS", issue: "NS-12", latestRun: run({ id: "r1", issue: "NS-12" }) })],
+      issues: [issue({ key: "NS-3", status: "Todo", closedAt: null }), issue({ key: "NS-4", status: "Todo", closedAt: null })],
+      sightings: [
+        sighting({ id: "s1", issue: "NS-3", status: "watched", watchId: "w7" }),
+        sighting({ id: "s2", issue: "NS-4", status: "dismissed" }),
+        sighting({ id: "s3", issue: "NS-9", status: "open" }),
+      ],
+    });
+    expect(items.run.map((i) => i.to)).toEqual(["/ns/watches/w1"]);
+    expect(items.issue.map((i) => i.to)).toEqual(["/ns/issues/NS-3", "/ns/issues/NS-4"]);
+    expect(items.sighting.map((i) => [i.id, i.to])).toEqual([
+      ["s1", "/ns/watches/w7"],
+      ["s2", "/ns/issues/NS-4"],
+      ["s3", "/ns/inbox/routing"],
+    ]);
+  });
 });

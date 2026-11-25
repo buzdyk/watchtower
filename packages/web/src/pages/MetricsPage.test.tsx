@@ -63,6 +63,12 @@ describe("Metrics page", () => {
     expect(v.getByLabelText("to (UTC)")).toHaveValue("2026-11-15");
   });
 
+  it("links a PR of a watch of another team to the watch page under the team of its issue", async () => {
+    const ns = { ...METRICS_PRS[1]!, issue: "NS-2" };
+    const v = view(fakeClient({ metricsPrs: () => Promise.resolve([ns]) }), RANGE);
+    expect(await within(page(v)).findByRole("link", { name: "NS-2" })).toHaveAttribute("href", "/ns/watches/w2");
+  });
+
   it("Time: shows the groups with their PR counts, the p50 and the p90 by day, and the estimate mark of a resumed run", async () => {
     const v = view(fakeClient({ metricsPrs: () => Promise.resolve(METRICS_PRS) }), RANGE);
     await within(page(v)).findByRole("region", { name: /^wt v1/ });

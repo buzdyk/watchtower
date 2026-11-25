@@ -174,6 +174,15 @@ describe("start form", () => {
   });
 });
 
+describe("the chat list", () => {
+  it("links a chat of another team to the chat page under the team of the chat", async () => {
+    const client = fakeClient({ chats: async (params) => (params?.closed ? [] : [chatListItem({ id: "c4", team: "NS", title: "NS chat" })]) });
+    const v = view(client, "/wt/chats");
+    const row = await v.findByRole("article", { name: "NS chat" });
+    expect(within(row).getByRole("link", { name: "NS chat" })).toHaveAttribute("href", "/ns/chats/c4");
+  });
+});
+
 describe("start a chat", () => {
   it("says Start chat without an issue key and Start watch with one, and starts a chat with no kind", async ({ signal }) => {
     const user = setupUser(signal);

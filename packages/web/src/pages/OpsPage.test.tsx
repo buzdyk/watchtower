@@ -1293,6 +1293,12 @@ describe("ops page", () => {
       expect(within(panel(v)).queryByRole("button")).not.toBeInTheDocument();
     });
 
+    it("links the watch of a stack of another team to the watch page under the team of its issue", async () => {
+      const v = open(async () => stacks({ stacks: [stackRow({ run: stackRun({ watchId: "w4", issue: "NS-4" }) })] }));
+      const [row] = await rows(v);
+      expect(within(row!).getByRole("link", { name: "NS-4" })).toHaveAttribute("href", "/ns/watches/w4");
+    });
+
     it("links a run with no issue as No issue to its watch, and says from status for a run with no kind", async () => {
       const v = open(async () =>
         stacks({ stacks: [stackRow({ run: stackRun({ watchId: "w9", issue: null, kind: null }) })] }),

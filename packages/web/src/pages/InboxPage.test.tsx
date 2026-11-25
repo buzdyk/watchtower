@@ -316,6 +316,13 @@ describe("questions", () => {
     expect(client.questions.list).toHaveBeenCalledWith({ waits: true });
   });
 
+  it("links the watch of a question of another team to the page under the team of its issue", async () => {
+    const v = view(fakeClient({ runs: async () => runs, open: async () => [question({ issue: "NS-4" })] }), "/wt/inbox/questions");
+    const open = await card(v);
+    expectWatchIcon(open, "Open the watch", "/ns/watches/w1");
+    expect(within(open).getByRole("link", { name: "NS-4" })).toHaveAttribute("href", "/ns/issues/NS-4");
+  });
+
   it("does not show an auto-resolved question: the agent decided it, and it does not wait for the user", async () => {
     const decided = question({ id: "q3", question: "Which shell?", status: "answered", answer: { ...answer("agent"), text: "Bash is there." } });
     const v = view(fakeClient({ runs: async () => runs, open: async () => [question()], answered: async () => [decided] }), "/inbox/questions");
