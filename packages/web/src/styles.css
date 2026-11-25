@@ -412,7 +412,7 @@ a {
 }
 
 /* The runner of the team: the colors of the live sign. Stopped has the warn color of the runner row. Each state also has
-   a shape, thus the color is not the only sign (WCAG 1.4.1). The ring and the dashed ring need 10px to show. */
+   a shape, so that the color is not the only sign (WCAG 1.4.1). The ring and the dashed ring need 10px to show. */
 .runner-dot {
   flex: none;
   box-sizing: border-box;

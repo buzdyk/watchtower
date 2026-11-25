@@ -15,7 +15,7 @@ const DOT_WORDS: Record<RunnerDot, string> = {
   unknown: "runner state unknown",
 };
 
-// The shape of each state of the dot, thus the color is not the only sign of the state (WCAG 1.4.1).
+// The shape of each state of the dot, so that the color is not the only sign of the state (WCAG 1.4.1).
 const DOT_SHAPES: Record<RunnerDot, string> = {
   online: "dot",
   stopped: "ring",
