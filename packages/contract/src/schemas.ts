@@ -3023,6 +3023,7 @@ export const FEED_PAGE_MAX = 200;
 export const FEED_PAGE_DEFAULT = 50;
 
 // The query of GET /feed. before: the next of the page before. actor: only the events of this actor.
+// team: the events of the watches and of the chats of the team. An event with no watch and no chat is in each team.
 export const FeedQuery = z.object({
   before: z.string().min(1).optional(),
   limit: z.coerce.number().int().min(1).max(FEED_PAGE_MAX).default(FEED_PAGE_DEFAULT),
