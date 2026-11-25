@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { answerPrompt, answersPrompt, checkSystemAppend, handoffPrompt, issuePrompt, mergePrompt, opsPrompt, opsSystemPrompt, prNumber, resumePrompt, skillPrompt, systemAppend, chatPrompt, chatReplyPrompt } from "../src/prompts.ts";
-import { RESUME_AFTER_CUT } from "../src/drain.ts";
 import { fakeClient, issue, question, review, verdictOf, wakeup } from "./fakes.ts";
 
 describe("record_extraction in the prompts", () => {
@@ -754,56 +753,23 @@ describe("ops prompts", () => {
     }
   });
 
-  // The go-on question of runner, up and release has a third option, drain (WT-818). pull asks no question.
-  it("runner, up and release: the go-on question has the options go-on, drain and stop", () => {
+  // runner, up and release drain with no question (WT-997): op_execute drains just before the restart.
+  it("runner, up and release: the steps have no ask_question for running runs, and op_execute drains", () => {
     for (const prompt of [opsPrompt("runner"), opsPrompt("up"), opsPrompt("release"), opsPrompt("runner", "NS")]) {
-      expect(prompt).toContain('Give three options: key "go-on" with the label "Go on", key "drain" with the label "Drain first", and key "stop" with the label "Stop". Recommend "drain".');
-      expect(prompt).toContain('On the answer "go-on" or "drain", or with no running runs, call op_execute.');
+      expect(prompt).not.toContain("ask_question");
+      expect(prompt).not.toContain('"go-on"');
+      expect(prompt).not.toContain("Drain first");
+      expect(prompt).toContain("Do not ask the user about running runs.");
+      expect(prompt).toContain("it drains the runner.");
+      expect(prompt).toContain("what to say about it in drainNote. Put drainNote in the summary.");
+      expect(prompt).toContain('When op_execute gives stopped true, a person stopped the drain, and the restart did not run. Call op_finish with status failed and the summary "Stopped by the user."');
+      // The steps are in order, with no gap.
+      const numbers = prompt.split("\n").flatMap((line) => /^(\d+)\. /.exec(line)?.[1] ?? []).map(Number);
+      expect(numbers).toEqual(numbers.map((_n, i) => i + 1));
     }
-    expect(opsPrompt("pull")).not.toContain('"drain"');
-  });
-
-  // up and release list the runs of each team, and the drain waits only for the runs of the team (WT-818).
-  // op_check gives drainWaits for each run, so the context splits the list.
-  it("up and release: the context of the question splits the runs that the drain waits for from the runs of other teams", () => {
-    for (const prompt of [opsPrompt("up"), opsPrompt("release")]) {
-      expect(prompt).toContain("op_check gives drainWaits for each run. In the context, put the runs in separate lists. First the runs that the drain waits for, drainWaits true: the runs of team WT.");
-      expect(prompt).toContain("Then the runs of other teams, drainWaits false: the drain does not wait for them.");
-      expect(prompt).toContain("When a run has drainWaits null, its team is not known: put it in a third list, and say that the drain can wait for it or not.");
-      expect(prompt).toContain('"drain" asks the running runs of team WT to stop at a safe point, and waits for them at most 20 minutes before the restart.');
-      // The default drain line of stopsRunsSteps names no team: up and release have the line of everyTeamDrain instead.
-      expect(prompt).not.toContain('"drain" asks the running runs to stop at a safe point');
-    }
-    expect(opsPrompt("up", "NS")).toContain("drainWaits true: the runs of team NS.");
-    // Only make up restarts the api: a release asks before its follow-up is known.
-    expect(opsPrompt("up")).toContain("the drain does not wait for them. make up stops their turns.");
-    expect(opsPrompt("release")).toContain("the drain does not wait for them. A follow-up `make up` stops their turns. A follow-up `make runner` does not.");
-    expect(opsPrompt("release")).not.toContain("the restart stops their turns");
-    for (const prompt of [opsPrompt("runner"), opsPrompt("runner", "NS"), opsPrompt("pull")]) expect(prompt).not.toContain("drainWaits");
-    for (const prompt of [opsPrompt("runner"), opsPrompt("runner", "NS")]) {
-      expect(prompt).toContain('"drain" asks the running runs to stop at a safe point, and waits for them at most 20 minutes before the restart.');
-    }
-    for (const prompt of [opsPrompt("runner"), opsPrompt("up"), opsPrompt("release")]) {
-      expect(prompt).toContain(`A run that is still in a turn then is cut, as on "go-on". ${RESUME_AFTER_CUT}`);
-      expect(prompt).not.toContain("10 minutes");
-    }
-  });
-
-  // On "go-on" the restart cuts each running run, so the go-on context says RESUME_AFTER_CUT, the last line of the drain:
-  // a cut run at INTERRUPT_LIMIT fails.
-  it("the context of the go-on question says that a cut run at INTERRUPT_LIMIT fails, with the last line of the drain", () => {
-    expect(RESUME_AFTER_CUT).toBe("A cut run resumes after the restart, unless it reached the limit of interrupts in a row (INTERRUPT_LIMIT): then it fails. A run that the restart cut before its agent started goes back to the queue.");
-    const qualified = RESUME_AFTER_CUT;
-    const contexts: [string, string][] = [
-      [opsPrompt("runner"), "The restart stops the turns of these runs."],
-      [opsPrompt("runner", "NS"), "The restart stops the turns of these runs."],
-      [opsPrompt("up"), "make up stops the turns of these runs."],
-      [opsPrompt("release"), "A follow-up stops the turns of these runs."],
-    ];
-    for (const [prompt, stops] of contexts) {
-      expect(prompt).not.toContain("They resume after the restart.");
-      expect(prompt).toContain(`Put the list of the runs in the context. ${stops} ${qualified}`);
-    }
+    expect(opsPrompt("release")).toContain("When stopped is true, the checkout stays pulled, and the follow-up waits for its button on the Ops page: say so.");
+    expect(opsPrompt("pull")).not.toContain("drain");
+    for (const prompt of [opsPrompt("runner"), opsPrompt("up"), opsPrompt("release")]) expect(prompt).not.toContain("drainWaits");
   });
 });
 

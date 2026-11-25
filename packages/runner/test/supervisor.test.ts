@@ -259,8 +259,9 @@ describe("the supervisor", () => {
     for (const name of OPS_TOOL_NAMES) expect(await pre(name), name).toEqual({});
 
     expect(s.fake.runs.update).toHaveBeenCalledWith("ops1", { sdkSessionId: "sdk-ops" });
-    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", { status: "done", summary: "The stack is up.", opsFollowUp: null, error: null, runner: SUPERVISOR_ID });
-    expect(s.fake.runs.addMessage).toHaveBeenLastCalledWith("ops1", { text: "The stack is up." }, { timeoutMs: POST_TIMEOUT_MS });
+    // op_execute drains before each restart (WT-997). The fake has no live lease, so no drain ran.
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", { status: "done", summary: "The stack is up.\n\nNo drain ran. The restart ran at once. The timeline of the run says why.", opsFollowUp: null, error: null, runner: SUPERVISOR_ID });
+    expect(s.fake.runs.addMessage).toHaveBeenLastCalledWith("ops1", { text: "The stack is up.\n\nNo drain ran. The restart ran at once. The timeline of the run says why." }, { timeoutMs: POST_TIMEOUT_MS });
     expect(s.exec.lines().filter((l) => !isRead(l))).toEqual(["make up"]);
     // The supervisor does not end the watch of an ops run: the api ends it with the run (WT-556).
     expect(s.fake.watches.done).not.toHaveBeenCalled();
@@ -764,20 +765,22 @@ describe("the supervisor", () => {
     });
   }
 
-  it("up: an agent that executes while runs are running with no go-on gets a refusal, and nothing runs", async () => {
+  // WT-997: no go-on question. op_execute runs while runs are running, and drains just before the restart.
+  it("up: an agent that executes while runs are running with no answer runs make up, with the drain", async () => {
     const s = await setup([
       async function* ({ call }) {
         const res = await call(OP_EXECUTE);
-        expect(res.error).toBe(true);
-        await call(OP_FINISH, { status: "failed", summary: res.text });
+        expect(res.error).toBe(false);
+        expect(res.json).toMatchObject({ exitCode: 0, drain: { end: "skipped" } });
+        await call(OP_FINISH, { status: "failed", summary: "Test." });
         yield result();
       },
     ]);
     s.fake.runs.claim.mockResolvedValueOnce(opsRun());
     s.fake.runs.list.mockResolvedValue(running);
     await tickAndWait(s.supervisor);
-    expect(s.exec.lines().filter((l) => !isRead(l))).toEqual([]);
-    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed" }));
+    expect(s.fake.questions.create).not.toHaveBeenCalled();
+    expect(s.exec.lines().filter((l) => !isRead(l))).toEqual(["make up"]);
   });
 
   it("pull: finishes failed with the reason, with no question and no execute, on another branch", async () => {
@@ -2620,16 +2623,17 @@ describe("the runner action of a project", () => {
     expect(s.fake.runs.addMessage).not.toHaveBeenCalledWith("ops1", { text: executeNote("runner", 0, "NS") });
   });
 
-  it("op_execute refuses while runs of the team are running, and runs after the answer go-on, and serve gives restart", async () => {
-    let refused: { error: boolean; text: string } | undefined;
+  // An op that started before WT-997 waits on its go-on question. The answer go-on runs the steps with no drain.
+  it("an older op that waits on its go-on question runs after the answer go-on, with no drain, and serve gives restart", async () => {
     const s = await project([
       async function* ({ call }) {
-        refused = await call(OP_EXECUTE);
         await call(ASK_QUESTION, goOnQuestion);
         yield result();
       },
       async function* ({ call }) {
-        expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0 });
+        const res = await call(OP_EXECUTE);
+        expect(res.json).toMatchObject({ exitCode: 0 });
+        expect(res.json).not.toHaveProperty("drain");
         await call(OP_HEALTH);
         await call(OP_FINISH, { status: "done", summary: "Done." });
         yield result();
@@ -2637,8 +2641,6 @@ describe("the runner action of a project", () => {
     ]);
     s.fake.runs.list.mockResolvedValue(running);
     await tickAndWait(s.supervisor);
-    expect(refused!.error).toBe(true);
-    expect(refused!.text).toContain("these runs are running: dev1");
     expect(s.exec.lines()).toEqual([]);
     newRunner(s);
     s.fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", runId: "ops1", refId: "q1" })]);
@@ -2771,7 +2773,7 @@ describe("the runner action of a project", () => {
     const s = await project([doneTurn]);
     newRunner(s);
     await tickAndWait(s.supervisor);
-    const summary = "The runner runs on the new package.\n\n" + PROJECT_RESTART_LINE;
+    const summary = "The runner runs on the new package.\n\nNo drain ran. The restart ran at once. The timeline of the run says why.\n\n" + PROJECT_RESTART_LINE;
     expect(statusUpdates(s).at(-1)).toEqual(["ops1", { status: "done", summary, opsFollowUp: null, error: null, runner: SUPERVISOR_ID }]);
     expect(s.fake.runs.addMessage).toHaveBeenCalledWith("ops1", { text: summary }, { timeoutMs: POST_TIMEOUT_MS });
   });

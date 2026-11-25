@@ -121,7 +121,7 @@ describe("process page", () => {
     const side = v.getByRole("navigation", { name: "Main" });
     const links = within(side).getAllByRole("link").map((l) => l.textContent);
     expect(links.slice(links.indexOf("Ops"))).toEqual(["Ops", "Metrics", "Settings", "Done", "Events", "Process"]);
-    expect(within(side).getByRole("link", { name: "Process" })).toHaveAttribute("href", "/process");
+    expect(within(side).getByRole("link", { name: "Process" })).toHaveAttribute("href", "/wt/process");
   });
 
   it("draws each machine of the spec in the Model section, with the count of the live entities in each state", async () => {
@@ -185,17 +185,17 @@ describe("process page", () => {
     await within(page(v)).findByRole("region", { name: /^Run base/ });
     await user.click(node(v, "Run", "Running"));
     expect(within(panel(v, "Run", "Running")).getAllByRole("link").map((l) => [l.textContent, l.getAttribute("href")])).toEqual([
-      ["WT-13 · dev", "/watches/w2"],
-      ["WT-20 · handoff", "/watches/w3"],
+      ["WT-13 · dev", "/wt/watches/w2"],
+      ["WT-20 · handoff", "/wt/watches/w3"],
     ]);
     await user.click(node(v, "Run", "Waiting"));
     // The name for a screen reader has the key, the kind and the note.
-    expect(within(panel(v, "Run", "Waiting")).getByRole("link", { name: "WT-12 · scoping, 1 question that waits" })).toHaveAttribute("href", "/watches/w1");
+    expect(within(panel(v, "Run", "Waiting")).getByRole("link", { name: "WT-12 · scoping, 1 question that waits" })).toHaveAttribute("href", "/wt/watches/w1");
     await user.click(node(v, "Issue", "InProgress"));
-    expect(within(panel(v, "Issue", "InProgress")).getByRole("link", { name: "WT-13" })).toHaveAttribute("href", "/issues/WT-13");
+    expect(within(panel(v, "Issue", "InProgress")).getByRole("link", { name: "WT-13" })).toHaveAttribute("href", "/wt/issues/WT-13");
     await user.click(node(v, "Sighting", "Watched"));
-    expect(within(panel(v, "Sighting", "Watched")).getByRole("link", { name: "WT-12" })).toHaveAttribute("href", "/watches/w1");
-    expect(within(phoneList(v, "Run")).getByRole("link", { name: "WT-20 · handoff" })).toHaveAttribute("href", "/watches/w3");
+    expect(within(panel(v, "Sighting", "Watched")).getByRole("link", { name: "WT-12" })).toHaveAttribute("href", "/wt/watches/w1");
+    expect(within(phoneList(v, "Run")).getByRole("link", { name: "WT-20 · handoff" })).toHaveAttribute("href", "/wt/watches/w3");
   });
 
   it("lists all the entities of a state in its panel, also more than fit a node (WT-754)", async ({ signal }) => {
@@ -226,9 +226,9 @@ describe("process page", () => {
     expect(within(diagram(v, "PR")).getByText("closePr")).toBeInTheDocument();
     expect(within(diagram(v, "PR")).queryByText("queueHandoff")).not.toBeInTheDocument();
     await user.click(node(v, "PR", "PrOpen"));
-    expect(within(panel(v, "PR", "PrOpen")).getByRole("link", { name: "WT-20 · handoff running" })).toHaveAttribute("href", "/watches/w3");
+    expect(within(panel(v, "PR", "PrOpen")).getByRole("link", { name: "WT-20 · handoff running" })).toHaveAttribute("href", "/wt/watches/w3");
     await user.click(node(v, "PR", "PrMerged"));
-    expect(within(panel(v, "PR", "PrMerged")).getByRole("link", { name: "WT-21 · merge queued" })).toHaveAttribute("href", "/watches/w4");
+    expect(within(panel(v, "PR", "PrMerged")).getByRole("link", { name: "WT-21 · merge queued" })).toHaveAttribute("href", "/wt/watches/w4");
     await user.click(node(v, "PR", "PrClosed"));
     expect(panel(v, "PR", "PrClosed")).toHaveTextContent("The api does not store a PR that closed with no merge");
   });
@@ -256,7 +256,7 @@ describe("process page", () => {
     expect(within(phoneGroup(v, "PR", "PrMerged")).getAllByRole("heading", { level: 5 }).map((h) => h.textContent)).toEqual(["Next", "Keeps the state"]);
     expect(phoneGroup(v, "PR", "PrClosed")).toHaveTextContent("The api does not store a PR that closed with no merge, so no live watch shows here.");
     expect(phoneGroup(v, "PR", "PrClosed")).toHaveTextContent("devDone → PrOpen: A new dev run ends done with a new PR. test prNewAfterCloseTest");
-    expect(within(phoneList(v, "PR")).getByRole("link", { name: "WT-20 · handoff running" })).toHaveAttribute("href", "/watches/w3");
+    expect(within(phoneList(v, "PR")).getByRole("link", { name: "WT-20 · handoff running" })).toHaveAttribute("href", "/wt/watches/w3");
   });
 
   it("shows a live state that the spec does not have in red", async ({ signal }) => {
@@ -270,7 +270,7 @@ describe("process page", () => {
     await user.click(unmapped);
     const detail = panel(v, "Issue", "Not in the spec");
     expect(detail).toHaveClass("process-detail-unmapped");
-    expect(within(detail).getByRole("link", { name: "WT-14: Triage" })).toHaveAttribute("href", "/issues/WT-14");
+    expect(within(detail).getByRole("link", { name: "WT-14: Triage" })).toHaveAttribute("href", "/wt/issues/WT-14");
     // The run machine has no such entity, so it has no such node.
     expect(within(diagram(v, "Run")).queryByRole("button", { name: /Not in the spec/ })).not.toBeInTheDocument();
   });
@@ -282,7 +282,7 @@ describe("process page", () => {
     await user.click(node(v, "Run", "Running"));
     expect(node(v, "Run", "Running")).toHaveAttribute("aria-pressed", "true");
     const detail = panel(v, "Run", "Running");
-    expect(within(detail).getByRole("link", { name: "WT-13 · dev" })).toHaveAttribute("href", "/watches/w2");
+    expect(within(detail).getByRole("link", { name: "WT-13 · dev" })).toHaveAttribute("href", "/wt/watches/w2");
     expect(nextMoves(detail, "Running")).toEqual([
       "endTurn → Waiting: The turn ends with a question. test runEndWaitingTest",
       "endTurn → Done: The turn ends, and the run is done. test runEndDoneTest",
@@ -326,7 +326,7 @@ describe("process page", () => {
     expect(open("IssueDone")).toBe(false);
     // The heading of a folded state is its summary: one line with the count 0.
     expect(phoneGroup(v, "Issue", "Backlog").querySelector("summary")).toHaveTextContent(/^Backlog · Backlog 0$/);
-    expect(within(phoneList(v, "Run")).getByRole("link", { name: /WT-12/ })).toHaveAttribute("href", "/watches/w1");
+    expect(within(phoneList(v, "Run")).getByRole("link", { name: /WT-12/ })).toHaveAttribute("href", "/wt/watches/w1");
   });
 
   it("defines live in the panel of a state that shows only the live entities", async ({ signal }) => {
@@ -446,10 +446,10 @@ describe("process page", () => {
         "Open · 1h 30m",
         "PR with no handoff",
       ]);
-      expect(within(first!).getByRole("link", { name: "WT-12" })).toHaveAttribute("href", "/watches/w1");
+      expect(within(first!).getByRole("link", { name: "WT-12" })).toHaveAttribute("href", "/wt/watches/w1");
       expect(within(second!).getAllByRole("cell").map((c) => c.textContent)).toEqual(["Check check run", "Scoping", "No issue", "check · running · 2m 0s ", "None", "None"]);
       expect(within(second!).getByRole("img", { name: /^Healthy, last heartbeat/ })).toBeInTheDocument();
-      expect(within(liveWork(v)).getByRole("link", { name: "2 open sightings" })).toHaveAttribute("href", "/inbox/routing");
+      expect(within(liveWork(v)).getByRole("link", { name: "2 open sightings" })).toHaveAttribute("href", "/wt/inbox/routing");
     });
 
     it("puts the rows with a mark first, then the oldest status first", async () => {
@@ -594,7 +594,7 @@ describe("process page", () => {
       expect(await within(page(v)).findByText("No live work.")).toBeInTheDocument();
       expect(within(liveWork(v)).queryByRole("table")).toBeNull();
       expect(within(liveWork(v)).queryByRole("checkbox")).toBeNull();
-      expect(within(liveWork(v)).getByRole("link", { name: "0 open sightings" })).toHaveAttribute("href", "/inbox/routing");
+      expect(within(liveWork(v)).getByRole("link", { name: "0 open sightings" })).toHaveAttribute("href", "/wt/inbox/routing");
     });
   });
 });

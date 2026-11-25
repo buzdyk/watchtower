@@ -40,6 +40,7 @@ const drainOf = (over: Partial<RunnerDrain> = {}): RunnerDrain => ({
   runner: RUNNER,
   since: iso(T0 - 60_000),
   until: iso(T0 - 60_000 + DRAIN_MS),
+  stopAt: null,
   ...over,
 });
 

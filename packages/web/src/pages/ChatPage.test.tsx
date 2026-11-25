@@ -19,7 +19,7 @@ describe("the chat page", () => {
         }),
       chatMessages: async () => [agentText("The runner restarts after each crash.")],
     });
-    const v = view(client, "/chats/c1");
+    const v = view(client, "/wt/chats/c1");
     expect(await v.findByRole("heading", { level: 1, name: "Chat" })).toBeInTheDocument();
     expect(await v.findByText("The runner restarts after each crash.")).toBeInTheDocument();
     expect(v.getAllByText("Look into the logs").length).toBeGreaterThan(0);
@@ -39,12 +39,12 @@ describe("the chat page", () => {
     { startedBy: "user", startedVia: "overseer", words: "Started by the user, via the overseer" },
     { startedBy: "user", startedVia: null, words: "Started by the user" },
   ] as const)("the start line of a chat with startedBy $startedBy and startedVia $startedVia: $words", async ({ startedBy, startedVia, words }) => {
-    const v = view(fakeClient({ getChat: async () => chatWithRuns({ startedBy, startedVia }) }), "/chats/c1");
+    const v = view(fakeClient({ getChat: async () => chatWithRuns({ startedBy, startedVia }) }), "/wt/chats/c1");
     expect(await v.findByText(words)).toBeInTheDocument();
   });
 
   it("has no Searches tab without searches", async () => {
-    const v = view(fakeClient({ getChat: async () => chatWithRuns() }), "/chats/c1");
+    const v = view(fakeClient({ getChat: async () => chatWithRuns() }), "/wt/chats/c1");
     await waitFor(() => expect(tabNames(v)).toEqual(["Messages", "Extractions", "Activity"]));
   });
 
@@ -55,7 +55,7 @@ describe("the chat page", () => {
       chatExtractions: async () => [extraction({ watchId: null, chatId: "c1", title: "Retry the sync" })],
       chatActivity: async () => [activity({ runId: "r9" })],
     });
-    const v = view(client, "/chats/c1");
+    const v = view(client, "/wt/chats/c1");
     await user.click(await v.findByRole("tab", { name: /^Extractions/ }));
     const panel = v.getByRole("tabpanel", { name: /^Extractions/ });
     expect(await within(panel).findByText("Retry the sync")).toBeInTheDocument();
@@ -71,7 +71,7 @@ describe("the chat page", () => {
     const user = setupUser(signal);
     const sent = message({ id: "m3", watchId: null, chatId: "c1", text: "Go on", createdAt: "2026-10-20T10:07:00.000Z" });
     const client = fakeClient({ getChat: async () => chatWithRuns(), sendChat: async () => sent });
-    const v = view(client, "/chats/c1");
+    const v = view(client, "/wt/chats/c1");
     await user.type(await v.findByRole("textbox", { name: "Message" }), "Go on");
     await user.click(v.getByRole("button", { name: "Send" }));
     expect(client.chats.send).toHaveBeenCalledWith("c1", { text: "Go on" });
@@ -88,7 +88,7 @@ describe("the chat page", () => {
       closeChat: async () => ({ ...chat, closedAt: closed.closedAt }),
       openChat: async () => chat,
     });
-    const v = view(client, "/chats/c1");
+    const v = view(client, "/wt/chats/c1");
     await user.click(await v.findByRole("button", { name: "Close" }));
     expect(client.chats.close).toHaveBeenCalledWith("c1");
     expect(await v.findByRole("button", { name: "Open" })).toBeInTheDocument();
@@ -106,7 +106,7 @@ describe("the chat page", () => {
     const user = setupUser(signal);
     let reject: (err: Error) => void = () => {};
     const client = fakeClient({ getChat: async () => chatWithRuns(), closeChat: () => new Promise((_, r) => (reject = r)) });
-    const v = view(client, "/chats/c1");
+    const v = view(client, "/wt/chats/c1");
     (await v.findByRole("button", { name: "Close" })).focus();
     await user.keyboard("{Enter}");
     const button = v.getByRole("button", { name: "Closing…" }) as HTMLButtonElement;
@@ -130,7 +130,7 @@ describe("the chat page", () => {
     const user = setupUser(signal);
     let reject: (err: Error) => void = () => {};
     const client = fakeClient({ getChat: async () => chatWithRuns(), closeChat: () => new Promise((_, r) => (reject = r)) });
-    const v = view(client, "/chats/c1");
+    const v = view(client, "/wt/chats/c1");
     await user.click(await v.findByRole("button", { name: "Close" }));
     const tab = v.getByRole("tab", { name: "Messages" });
     tab.focus();
@@ -146,7 +146,7 @@ describe("the chat page", () => {
     const { runs: _r, suggestions: _s, searches: _se, messageWaits: _m, latestRunUnstarted: _l, ...chat } = open;
     let resolve: (chat: Chat) => void = () => {};
     const client = fakeClient({ getChat: async () => open, closeChat: () => new Promise((r) => (resolve = r)) });
-    const v = view(client, "/chats/c1");
+    const v = view(client, "/wt/chats/c1");
     await user.click(await v.findByRole("button", { name: "Close" }));
     const tab = v.getByRole("tab", { name: "Messages" });
     tab.focus();
@@ -166,7 +166,7 @@ describe("the chat page", () => {
       getChat: async (id) => chatWithRuns({ id, closedAt: id === "c1" ? closedAt : null }),
       openChat: () => new Promise((r) => (resolve = r)),
     });
-    const v = view(client, "/chats/c1");
+    const v = view(client, "/wt/chats/c1");
     await user.click(await v.findByRole("button", { name: "Open" }));
     expect(v.getByRole("button", { name: "Opening…" })).toBeDisabled();
     // The key of ChatView gives the page of c2 a new ChatView, so the Open button of c1 is not on the page.
@@ -188,7 +188,7 @@ describe("the chat page", () => {
     ["interrupted", "The runner resumes the run."],
   ] as const)("disables Close while the chat run is %s", async (status, line) => {
     const busy = run({ id: "r9", watchId: null, chatId: "c1", issue: null, kind: "chat", status });
-    const v = view(fakeClient({ getChat: async () => chatWithRuns({ runs: [busy] }) }), "/chats/c1");
+    const v = view(fakeClient({ getChat: async () => chatWithRuns({ runs: [busy] }) }), "/wt/chats/c1");
     expect(await v.findByRole("button", { name: "Close" })).toBeDisabled();
     expect(v.getByText(`${line} Close the chat after its turn.`)).toBeInTheDocument();
   });
@@ -201,7 +201,7 @@ describe("Cancel", () => {
     const canceled = { ...queued, status: "failed" as const, error: "Canceled by the user.", stoppedAt: queued.updatedAt };
     const getChat = vi.fn(async () => chatWithRuns({ runs: [queued] }));
     const client = fakeClient({ getChat, cancelRun: async () => canceled });
-    const v = view(client, "/chats/c1");
+    const v = view(client, "/wt/chats/c1");
     expect(await v.findByRole("button", { name: "Close" })).toBeDisabled();
     const cancel = v.getByRole("button", { name: "Cancel run" });
     expect(v.getByRole("complementary", { name: "Agent status" })).toContainElement(cancel);
@@ -226,7 +226,7 @@ describe("Stop", () => {
       const stopped = { ...busy, status: "failed" as const, error: "Stopped by the user." };
       const getChat = vi.fn(async () => chatWithRuns({ runs: [busy] }));
       const client = fakeClient({ getChat, stopRun: async () => stopped });
-      const v = view(client, "/chats/c1");
+      const v = view(client, "/wt/chats/c1");
       expect(await v.findByRole("button", { name: "Close" })).toBeDisabled();
       await user.click(v.getByRole("button", { name: "Stop" }));
       // The reload after the stop gets the stopped run.
@@ -246,7 +246,7 @@ describe("Stop", () => {
     const stopped = { ...busy, status: "failed" as const, error: "Stopped by the user." };
     const getChat = vi.fn(async () => chatWithRuns({ runs: [busy] }));
     const client = fakeClient({ getChat, stopRun: async () => stopped });
-    const v = view(client, "/chats/c1");
+    const v = view(client, "/wt/chats/c1");
     expect(await v.findByRole("button", { name: "Close" })).toBeDisabled();
     await user.click(v.getByRole("button", { name: "Stop" }));
     // The reload after the stop does not end: only the stopped run of the stop enables Close.
@@ -262,7 +262,7 @@ describe("Stop", () => {
     const stopped = { ...busy, status: "failed" as const, error: "Stopped by the user." };
     const getChat = vi.fn(async () => chatWithRuns({ runs: [busy], messageWaits: true }));
     const client = fakeClient({ getChat, stopRun: async () => stopped });
-    const v = view(client, "/chats/c1");
+    const v = view(client, "/wt/chats/c1");
     await user.click(await v.findByRole("button", { name: "Stop" }));
     getChat.mockImplementation(async () => chatWithRuns({ runs: [stopped], messageWaits: true, latestRunUnstarted: true }));
     await user.click(v.getByRole("button", { name: "Confirm" }));
@@ -280,7 +280,7 @@ describe("Stop", () => {
       sdkSessionId: "8a59ae42-5e6f-7a8b-9c0d-1e2f3a4b5c6d",
       lastHeartbeatAt: new Date().toISOString(),
     });
-    const v = view(fakeClient({ getChat: async () => chatWithRuns({ runs: [busy] }) }), "/chats/c1");
+    const v = view(fakeClient({ getChat: async () => chatWithRuns({ runs: [busy] }) }), "/wt/chats/c1");
     const stop = await v.findByRole("button", { name: "Stop" });
     const status = v.getByRole("complementary", { name: "Agent status" });
     // One line: the agent, the status, the heartbeat icon and its age, and Stop, with no status text.
@@ -300,7 +300,7 @@ describe("Stop", () => {
   it("gives Confirm the focus when the group opens in the line, and Stop the focus when it closes", async ({ signal }) => {
     const user = setupUser(signal);
     const busy = run({ id: "r9", watchId: null, chatId: "c1", issue: null, kind: "chat", status: "running" });
-    const v = view(fakeClient({ getChat: async () => chatWithRuns({ runs: [busy] }) }), "/chats/c1");
+    const v = view(fakeClient({ getChat: async () => chatWithRuns({ runs: [busy] }) }), "/wt/chats/c1");
     await user.click(await v.findByRole("button", { name: "Stop" }));
     const confirm = v.getByRole("button", { name: "Confirm" });
     expect(confirm).toHaveFocus();
@@ -315,7 +315,7 @@ describe("Stop", () => {
     const stopRun = async () => {
       throw new Error("409 the run is not active");
     };
-    const v = view(fakeClient({ getChat: async () => chatWithRuns({ runs: [busy] }), stopRun }), "/chats/c1");
+    const v = view(fakeClient({ getChat: async () => chatWithRuns({ runs: [busy] }), stopRun }), "/wt/chats/c1");
     await user.click(await v.findByRole("button", { name: "Stop" }));
     await user.click(v.getByRole("button", { name: "Confirm" }));
     const error = await v.findByRole("alert");
@@ -335,7 +335,7 @@ describe("Stop", () => {
       status: "waiting",
       lastHeartbeatAt: new Date().toISOString(),
     });
-    const v = view(fakeClient({ getChat: async () => chatWithRuns({ runs: [latest] }) }), "/chats/c1");
+    const v = view(fakeClient({ getChat: async () => chatWithRuns({ runs: [latest] }) }), "/wt/chats/c1");
     const stop = await v.findByRole("button", { name: "Stop" });
     const status = v.getByRole("complementary", { name: "Agent status" });
     expect(status).toContainElement(stop);
@@ -345,14 +345,14 @@ describe("Stop", () => {
 
   it.each(["done", "failed"] as const)("shows no row of the agent status for a %s chat run", async (status) => {
     const latest = run({ id: "r9", watchId: null, chatId: "c1", issue: null, kind: "chat", status });
-    const v = view(fakeClient({ getChat: async () => chatWithRuns({ runs: [latest] }) }), "/chats/c1");
+    const v = view(fakeClient({ getChat: async () => chatWithRuns({ runs: [latest] }) }), "/wt/chats/c1");
     expect(await v.findByRole("button", { name: /^(Close|Open)$/ })).toBeInTheDocument();
     expect(v.queryByRole("complementary", { name: "Agent status" })).not.toBeInTheDocument();
   });
 
   it.each(["queued", "done", "failed"] as const)("is not there for a %s chat run", async (status) => {
     const latest = run({ id: "r9", watchId: null, chatId: "c1", issue: null, kind: "chat", status });
-    const v = view(fakeClient({ getChat: async () => chatWithRuns({ runs: [latest] }) }), "/chats/c1");
+    const v = view(fakeClient({ getChat: async () => chatWithRuns({ runs: [latest] }) }), "/wt/chats/c1");
     expect(await v.findByRole("button", { name: "Close" })).toBeInTheDocument();
     expect(v.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
   });
@@ -365,7 +365,7 @@ describe("Start now", () => {
     const forced = { ...queued, forcedAt: "2026-10-20T10:06:00.000Z" };
     const getChat = vi.fn(async () => chatWithRuns({ runs: [queued] }));
     const client = fakeClient({ getChat, startNow: async () => forced });
-    const v = view(client, "/chats/c1");
+    const v = view(client, "/wt/chats/c1");
     const button = await v.findByRole("button", { name: "Start now" });
     // Start now and its note are in the row of the agent status, so they line up with it.
     const status = v.getByRole("complementary", { name: "Agent status" });
@@ -387,7 +387,7 @@ describe("Start now", () => {
 
   it.each(["running", "done"] as const)("is not there for a %s chat run", async (status) => {
     const latest = run({ id: "r9", watchId: null, chatId: "c1", issue: null, kind: "chat", status });
-    const v = view(fakeClient({ getChat: async () => chatWithRuns({ runs: [latest] }) }), "/chats/c1");
+    const v = view(fakeClient({ getChat: async () => chatWithRuns({ runs: [latest] }) }), "/wt/chats/c1");
     expect(await v.findByRole("button", { name: /^(Close|Open)$/ })).toBeInTheDocument();
     expect(v.queryByRole("button", { name: "Start now" })).not.toBeInTheDocument();
   });
@@ -401,7 +401,7 @@ describe("Run again", () => {
     const user = setupUser(signal);
     const queued = run({ id: "r10", watchId: null, chatId: "c1", issue: null, kind: "chat", status: "queued", prompt: "Look into the logs" });
     const client = fakeClient({ getChat: async () => chatWithRuns(stuck), startChatRun: async () => queued });
-    const v = view(client, "/chats/c1");
+    const v = view(client, "/wt/chats/c1");
     expect(
       await v.findByText("The latest run did not start, so no agent reads this message now. Run again starts a run that reads it."),
     ).toBeInTheDocument();
@@ -415,7 +415,7 @@ describe("Run again", () => {
     const user = setupUser(signal);
     let reject: (err: Error) => void = () => {};
     const client = fakeClient({ getChat: async () => chatWithRuns(stuck), startChatRun: () => new Promise((_, r) => (reject = r)) });
-    const v = view(client, "/chats/c1");
+    const v = view(client, "/wt/chats/c1");
     (await v.findByRole("button", { name: "Run again" })).focus();
     await user.keyboard("{Enter}");
     const button = v.getByRole("button", { name: "Starting…" }) as HTMLButtonElement;
@@ -436,7 +436,7 @@ describe("Run again", () => {
     const user = setupUser(signal);
     let reject: (err: Error) => void = () => {};
     const client = fakeClient({ getChat: async () => chatWithRuns(stuck), startChatRun: () => new Promise((_, r) => (reject = r)) });
-    const v = view(client, "/chats/c1");
+    const v = view(client, "/wt/chats/c1");
     await user.click(await v.findByRole("button", { name: "Run again" }));
     const tab = v.getByRole("tab", { name: "Messages" });
     tab.focus();
@@ -451,7 +451,7 @@ describe("Run again", () => {
     const queued = run({ id: "r10", watchId: null, chatId: "c1", issue: null, kind: "chat", status: "queued", prompt: "Look into the logs" });
     let resolve: (run: Run) => void = () => {};
     const client = fakeClient({ getChat: async () => chatWithRuns(stuck), startChatRun: () => new Promise((r) => (resolve = r)) });
-    const v = view(client, "/chats/c1");
+    const v = view(client, "/wt/chats/c1");
     await user.click(await v.findByRole("button", { name: "Run again" }));
     const tab = v.getByRole("tab", { name: "Messages" });
     tab.focus();
@@ -467,7 +467,7 @@ describe("Run again", () => {
     ["the chat is closed", { closedAt: "2026-10-20T11:00:00.000Z" }],
     ["a run is active", { runs: [failed, run({ id: "r10", watchId: null, chatId: "c1", issue: null, kind: "chat", status: "queued" })] }],
   ])("is not there when %s", async (_, overrides) => {
-    const v = view(fakeClient({ getChat: async () => chatWithRuns({ ...stuck, ...overrides }) }), "/chats/c1");
+    const v = view(fakeClient({ getChat: async () => chatWithRuns({ ...stuck, ...overrides }) }), "/wt/chats/c1");
     expect(await v.findByRole("button", { name: /^(Close|Open)$/ })).toBeInTheDocument();
     expect(v.queryByRole("button", { name: "Run again" })).not.toBeInTheDocument();
   });
@@ -479,7 +479,7 @@ describe("the watch page of a moved chat", () => {
       getWatch: async () => Promise.reject(new ApiRequestError(404, { error: "watch not found" })),
       getChat: async () => chatWithRuns(),
     });
-    const v = view(client, "/watches/c1");
+    const v = view(client, "/wt/watches/c1");
     expect(await v.findByRole("heading", { level: 1, name: "Chat" })).toBeInTheDocument();
     expect(client.chats.get).toHaveBeenCalledWith("c1");
     expect(await v.findByRole("form", { name: "Send a message" })).toBeInTheDocument();
@@ -487,7 +487,7 @@ describe("the watch page of a moved chat", () => {
 
   it("shows watch not found when no chat has the id", async () => {
     const client = fakeClient({ getWatch: async () => Promise.reject(new ApiRequestError(404, { error: "watch not found" })) });
-    const v = view(client, "/watches/w404");
+    const v = view(client, "/wt/watches/w404");
     expect(await v.findByText(/Could not load: watch not found/)).toBeInTheDocument();
   });
 });
@@ -515,7 +515,7 @@ describe("the Chats page", () => {
     vi.mocked(client.chats.list).mockClear();
     await user.click(v.getAllByRole("link", { name: /^Chats\b/ })[0]!);
     const row = await v.findByRole("article", { name: "Look into the logs" });
-    expect(within(row).getByRole("link", { name: "Look into the logs" })).toHaveAttribute("href", "/chats/c1");
+    expect(within(row).getByRole("link", { name: "Look into the logs" })).toHaveAttribute("href", "/wt/chats/c1");
     // The extractions as filed/total, with the NotebookPen icon, in place of the unfiled badge.
     const count = within(row).getByRole("img", { name: "1 of 3 extractions filed" });
     expect(count).toHaveTextContent("1/3");
@@ -532,7 +532,7 @@ describe("the Chats page", () => {
   });
 
   it("goes from /watches/chats to /chats", async () => {
-    const v = view(fakeClient(), "/watches/chats");
+    const v = view(fakeClient(), "/wt/watches/chats");
     await findNoOpenChats(v);
   });
 
@@ -587,7 +587,7 @@ describe("the title of the chat", () => {
     chatWithRuns({ title: "Logs of the runner crash", titleSource: "summary", ...overrides });
 
   it("shows the heading Chat and the title on a line under it", async () => {
-    const v = view(fakeClient({ getChat: async () => summary() }), "/chats/c1");
+    const v = view(fakeClient({ getChat: async () => summary() }), "/wt/chats/c1");
     const heading = await v.findByRole("heading", { level: 1, name: "Chat" });
     const line = await v.findByText("Logs of the runner crash", { selector: ".chat-title-text" });
     expect(heading.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -595,7 +595,7 @@ describe("the title of the chat", () => {
   });
 
   it("has a Refresh button with the RefreshCw icon for a summary title", async () => {
-    const v = view(fakeClient({ getChat: async () => summary() }), "/chats/c1");
+    const v = view(fakeClient({ getChat: async () => summary() }), "/wt/chats/c1");
     const button = await v.findByRole("button", { name: "Refresh the title" });
     expect(button).toBeEnabled();
     expect(button.querySelector("svg")).toHaveClass("lucide-refresh-cw");
@@ -603,7 +603,7 @@ describe("the title of the chat", () => {
   });
 
   it("disables the button while a new title is on its way", async () => {
-    const v = view(fakeClient({ getChat: async () => summary({ titleRefreshing: true }) }), "/chats/c1");
+    const v = view(fakeClient({ getChat: async () => summary({ titleRefreshing: true }) }), "/wt/chats/c1");
     const button = await v.findByRole("button", { name: "Refresh the title" });
     expect(button).toBeDisabled();
     expect(button).toHaveAccessibleDescription("A new title is on its way");
@@ -611,7 +611,7 @@ describe("the title of the chat", () => {
   });
 
   it("has no Refresh button for the title of the prompt", async () => {
-    const v = view(fakeClient({ getChat: async () => chatWithRuns({ titleSource: "prompt" }) }), "/chats/c1");
+    const v = view(fakeClient({ getChat: async () => chatWithRuns({ titleSource: "prompt" }) }), "/wt/chats/c1");
     expect(await v.findByText("Look into the logs", { selector: ".chat-title-text" })).toBeInTheDocument();
     expect(v.queryByRole("button", { name: "Refresh the title" })).not.toBeInTheDocument();
   });
@@ -619,7 +619,7 @@ describe("the title of the chat", () => {
   it("requests a new title with POST /chats/:id/title/refresh, and the button is then disabled", async ({ signal }) => {
     const user = setupUser(signal);
     const client = fakeClient({ getChat: async () => summary(), refreshChatTitle: async () => summary({ titleRefreshing: true }) });
-    const v = view(client, "/chats/c1");
+    const v = view(client, "/wt/chats/c1");
     await user.click(await v.findByRole("button", { name: "Refresh the title" }));
     expect(client.chats.refreshTitle).toHaveBeenCalledWith("c1");
     expect(await v.findByText("A new title is on its way")).toBeInTheDocument();
@@ -634,7 +634,7 @@ describe("the title of the chat", () => {
   ] as const)("shows an alert after %s, and the button is enabled again", async ([, error, text], { signal }) => {
     const user = setupUser(signal);
     const client = fakeClient({ getChat: async () => summary(), refreshChatTitle: () => Promise.reject(error) });
-    const v = view(client, "/chats/c1");
+    const v = view(client, "/wt/chats/c1");
     const button = await v.findByRole("button", { name: "Refresh the title" });
     await user.click(button);
     expect(await v.findByRole("alert")).toHaveTextContent(`Could not refresh the title: ${text}`);

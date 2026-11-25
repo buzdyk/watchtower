@@ -7,6 +7,7 @@ import { useOpenQuestions } from "../openQuestions.tsx";
 import { useOpenSightings } from "../openSightings.tsx";
 import { useOpenWatches } from "../openWatches.tsx";
 import { STAGES, type Stage, stageOf } from "../stages.ts";
+import { teamPath, useTeam } from "../team.tsx";
 import { useUnfiledExtractions } from "../unfiledExtractions.tsx";
 import { Count } from "./Count.tsx";
 import { FailedMark } from "./FailedMark.tsx";
@@ -14,6 +15,9 @@ import { FailedMark } from "./FailedMark.tsx";
 const WATCH_STAGES = Object.keys(STAGES) as Stage[];
 
 export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
+  const team = useTeam();
+  // The links and the pages of the nav are under the team.
+  const to = (path: string) => teamPath(team, path);
   const sightings = useOpenSightings();
   const questions = useOpenQuestions();
   const extractions = useUnfiledExtractions();
@@ -23,7 +27,7 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
   const waiting = questions.data?.length ?? 0;
   const stageCount = (stage: Stage) => watches.data?.filter((w) => stageOf(w) === stage).length ?? 0;
   // Routing shows only when it needs the user: open sightings or a failed load. On its page it stays, also at 0.
-  const onRouting = useMatch("/inbox/routing") !== null;
+  const onRouting = useMatch(to("/inbox/routing")) !== null;
   const showRouting = (sightings.data?.length ?? 0) > 0 || sightings.error !== undefined || onRouting;
   const routingLink = useRef<HTMLAnchorElement | null>(null);
   const routingHadFocus = useRef(false);
@@ -44,7 +48,7 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
   // The side menu and the mobile menu both have the nav, so the id of the title is unique to each.
   const id = useId();
   // More is closed at the start, and open when the page is one of its pages, so the current link shows.
-  const onMore = [useMatch("/watches/done"), useMatch("/events"), useMatch("/process")].some((m) => m !== null);
+  const onMore = [useMatch(to("/watches/done")), useMatch(to("/events")), useMatch(to("/process"))].some((m) => m !== null);
   const [moreOpen, setMoreOpen] = useState(onMore);
   useEffect(() => {
     if (onMore) setMoreOpen(true);
@@ -52,7 +56,7 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <ul className="nav-links">
       <li>
-        <NavLink to="/" end onClick={onNavigate}>
+        <NavLink to={to("/")} end onClick={onNavigate}>
           Dashboard
         </NavLink>
       </li>
@@ -63,7 +67,7 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
         <ul className="nav-links nav-sub" aria-labelledby={`${id}-inbox`}>
           {showRouting && (
             <li>
-              <NavLink ref={holdRouting} to="/inbox/routing" onClick={onNavigate}>
+              <NavLink ref={holdRouting} to={to("/inbox/routing")} onClick={onNavigate}>
                 Routing
                 <Count value={sightings.data?.length ?? 0} variant="plain" />
                 {/* A failed load shows the mark, also next to the count of the last load. */}
@@ -72,7 +76,7 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
             </li>
           )}
           <li>
-            <NavLink ref={questionsLink} to="/inbox/questions" onClick={onNavigate}>
+            <NavLink ref={questionsLink} to={to("/inbox/questions")} onClick={onNavigate}>
               Questions
               {/* The count holds only the questions that wait, as on the Watches page. */}
               <Count value={waiting} variant="plain" word={waiting === 1 ? "that waits" : "that wait"} />
@@ -80,14 +84,14 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
             </NavLink>
           </li>
           <li>
-            <NavLink to="/inbox/extractions" onClick={onNavigate}>
+            <NavLink to={to("/inbox/extractions")} onClick={onNavigate}>
               Extractions
               <Count value={extractions.data?.length ?? 0} variant="plain" />
               {extractions.error && <FailedMark />}
             </NavLink>
           </li>
           <li>
-            <NavLink to="/inbox/asks" onClick={onNavigate}>
+            <NavLink to={to("/inbox/asks")} onClick={onNavigate}>
               Asks
               <Count value={asks.data?.length ?? 0} variant="plain" />
               {asks.error && <FailedMark />}
@@ -102,7 +106,7 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
         <ul className="nav-links nav-sub" aria-labelledby={`${id}-watches`}>
           {WATCH_STAGES.map((stage) => (
             <li key={stage}>
-              <NavLink to={`/watches/${stage}`} onClick={onNavigate}>
+              <NavLink to={to(`/watches/${stage}`)} onClick={onNavigate}>
                 {STAGES[stage].title}
                 <Count value={stageCount(stage)} variant="plain" />
                 {watches.error && <FailedMark />}
@@ -113,7 +117,7 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
       </li>
       {/* A chat is not a watch (ADR 0038), so it has its own item, after the stages. Its page has the start button (ADR 0019). */}
       <li>
-        <NavLink to="/chats" onClick={onNavigate}>
+        <NavLink to={to("/chats")} onClick={onNavigate}>
           Chats
           <Count value={chats.data?.length ?? 0} variant="plain" />
           {chats.error && <FailedMark />}
@@ -123,17 +127,17 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
       <li className="nav-minor">
         <ul className="nav-links">
           <li>
-            <NavLink to="/ops" onClick={onNavigate}>
+            <NavLink to={to("/ops")} onClick={onNavigate}>
               Ops
             </NavLink>
           </li>
           <li>
-            <NavLink to="/metrics" onClick={onNavigate}>
+            <NavLink to={to("/metrics")} onClick={onNavigate}>
               Metrics
             </NavLink>
           </li>
           <li>
-            <NavLink to="/settings" onClick={onNavigate}>
+            <NavLink to={to("/settings")} onClick={onNavigate}>
               Settings
             </NavLink>
           </li>
@@ -154,17 +158,17 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
         {moreOpen && (
           <ul className="nav-links nav-sub" id={`${id}-more`} aria-label="More">
             <li>
-              <NavLink to="/watches/done" onClick={onNavigate}>
+              <NavLink to={to("/watches/done")} onClick={onNavigate}>
                 Done
               </NavLink>
             </li>
             <li>
-              <NavLink to="/events" onClick={onNavigate}>
+              <NavLink to={to("/events")} onClick={onNavigate}>
                 Events
               </NavLink>
             </li>
             <li>
-              <NavLink to="/process" onClick={onNavigate}>
+              <NavLink to={to("/process")} onClick={onNavigate}>
                 Process
               </NavLink>
             </li>

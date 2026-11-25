@@ -38,7 +38,7 @@ import { pickerTeams, useTeams, useTeamsFailed } from "../runners.tsx";
 import { topicsOf } from "../topics.ts";
 import { useUnfiledExtractions, withChange } from "../unfiledExtractions.tsx";
 import { useLive } from "../useLive.ts";
-import { ownerPath } from "../owner.ts";
+import { chatPath, ownerPath, watchPath } from "../owner.ts";
 
 export const unfiledCount = (list: Extraction[]) => list.filter((e) => e.status === "unfiled").length;
 
@@ -570,7 +570,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
     setChatError(null);
     try {
       const { chat } = await client.extractions.chat(e.id);
-      if (mounted.current) navigate(`/chats/${encodeURIComponent(chat.id)}`);
+      if (mounted.current) navigate(chatPath(chat.id, chat.team));
     } catch (err) {
       if (!mounted.current) return;
       setChatError(errorText(err));
@@ -643,7 +643,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
         {e.issue && <IssueLink issue={e.issue} withTitle cardTitle={e.title} />}
         {e.status === "filed" && e.startedWatchId && (
           <WatchIconLink
-            to={`/watches/${encodeURIComponent(e.startedWatchId)}`}
+            to={watchPath(e.startedWatchId)}
             label={`Open the watch of ${e.issue}`}
             kind="started"
             size={14}
@@ -734,7 +734,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
           {e.filing && chatButton && <div className="actions">{chatButton}</div>}
           {e.startedChatId && (
             <p className="run-links">
-              <Link to={`/chats/${encodeURIComponent(e.startedChatId)}`}>Open chat</Link>
+              <Link to={chatPath(e.startedChatId)}>Open chat</Link>
             </p>
           )}
           {fileable && fixable === "next" && (

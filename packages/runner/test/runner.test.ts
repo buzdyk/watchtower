@@ -4275,7 +4275,7 @@ describe("restarts", () => {
     describe("a drained wakeup", () => {
       const NOTE = "Step 3 of the handoff: the fixes are committed. Next: re-grill the fix commits.";
       const LEASE = { runner: randomUUID(), pid: 4243 };
-      const drainRecord = () => ({ opsRunId: null, runner: LEASE.runner, since: new Date().toISOString(), until: new Date(Date.now() + DRAIN_MS).toISOString() });
+      const drainRecord = () => ({ opsRunId: null, runner: LEASE.runner, since: new Date().toISOString(), until: new Date(Date.now() + DRAIN_MS).toISOString(), stopAt: null });
       // The additionalContext of each PostToolUse hook with no matcher for one tool result of the main agent.
       async function contextOf(options: { hooks?: Partial<Record<string, { matcher?: string; hooks: HookCallback[] }[]>> }): Promise<string[]> {
         const input = { hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: {}, tool_response: "", tool_use_id: "toolu_1" } as never;

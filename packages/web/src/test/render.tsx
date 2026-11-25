@@ -1,11 +1,13 @@
 import { act, type BoundFunctions, type queries, render, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router";
 import { expect, vi } from "vitest";
 import { ApiRequestError, type Ask, type ChangeTopic, type Extraction, type Question, type Run, type Sighting } from "@watchtower/contract";
 import { App } from "../App.tsx";
 import { type ChangeSignal, type ChangeSource, ChangesProvider } from "../changes.tsx";
 import { ClientProvider, type WebClient } from "../client.tsx";
+import { TeamContext } from "../team.tsx";
 import { CLOCK_MS } from "../useLive.ts";
 
 // A stream of GET /events that the test drives.
@@ -131,6 +133,8 @@ export function fakeClient(overrides: {
   runners?: WebClient["runners"]["list"];
   // DELETE /runner/drain. Defaults to a call that fails.
   endDrain?: WebClient["runners"]["endDrain"];
+  // POST /runner/drain/stop. Defaults to a call that fails.
+  stopDrain?: WebClient["runners"]["stopDrain"];
   // GET /health. Defaults to an api that sends no contract version.
   health?: WebClient["health"];
   // The supervisor report and the last op of each action. Defaults to no report and no ops.
@@ -350,6 +354,7 @@ export function fakeClient(overrides: {
     runners: {
       list: vi.fn<WebClient["runners"]["list"]>(overrides.runners ?? (() => Promise.resolve([]))),
       endDrain: vi.fn<WebClient["runners"]["endDrain"]>(overrides.endDrain ?? (() => Promise.reject(new Error("not stubbed")))),
+      stopDrain: vi.fn<WebClient["runners"]["stopDrain"]>(overrides.stopDrain ?? (() => Promise.reject(new Error("not stubbed")))),
     },
     ops: {
       get: vi.fn<WebClient["ops"]["get"]>(
@@ -397,6 +402,11 @@ export function fakeClient(overrides: {
       revoke: vi.fn<WebClient["teamTokens"]["revoke"]>(overrides.revokeTeamToken ?? (() => Promise.reject(new Error("not stubbed")))),
     },
   } satisfies WebClient;
+}
+
+// A component outside the routes of the App, in the context of a team (WT by default).
+export function InTeam({ team = "WT", children }: { team?: string; children: ReactNode }) {
+  return <TeamContext value={team}>{children}</TeamContext>;
 }
 
 export function renderApp(client: WebClient, path = "/") {

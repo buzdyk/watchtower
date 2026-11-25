@@ -273,7 +273,7 @@ async function drain(): Promise<void> {
     signal: abort.signal,
     say: (line) => console.log(`drain: ${line}`),
   });
-  if (result.end === "aborted" || code !== null) {
+  if (result.end === "aborted" || result.end === "stopped" || code !== null) {
     console.log("drain: no restart.");
     process.exit(code ?? 130);
   }

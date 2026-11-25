@@ -38,13 +38,14 @@ import {
   threshold,
   wholeNumber,
 } from "../settings.ts";
+import { useTeam } from "../team.tsx";
 import { topicsOf } from "../topics.ts";
 import { useLive } from "../useLive.ts";
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 export function SettingsRoute() {
-  const { team = "" } = useParams();
+  const team = useTeam();
   return <SettingsPage key={team} team={team} />;
 }
 
@@ -653,7 +654,8 @@ function Versions({ team, versions, number }: { team: string; versions: Settings
 }
 
 export function SettingsVersionRoute() {
-  const { team = "", number = "" } = useParams();
+  const team = useTeam();
+  const { number = "" } = useParams();
   return <SettingsVersionPage key={`${team}/${number}`} team={team} number={Number(number)} />;
 }
 

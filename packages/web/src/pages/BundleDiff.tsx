@@ -6,6 +6,7 @@ import { PageState } from "../components/PageBody.tsx";
 import { BundlesBack } from "../components/SettingsTabs.tsx";
 import { useScrollBox } from "../components/scrollBox.ts";
 import { useLive } from "../useLive.ts";
+import { useTeam } from "../team.tsx";
 
 const number = (value: string | null) => (value !== null && /^[1-9]\d*$/.test(value) ? Number(value) : null);
 
@@ -34,6 +35,7 @@ export function BundleDiffRoute() {
 // and the change of the executable flag and of the newline at the end. A file with no change does not show. Two
 // versions do not change, so the page loads once.
 function BundleDiffPage({ name, from, to }: { name: string; from: number; to: number }) {
+  const team = useTeam();
   const client = useClient();
   const state = useLive(async () => {
     const [a, b] = await Promise.all([client.bundles.version(name, from), client.bundles.version(name, to)]);
@@ -46,8 +48,8 @@ function BundleDiffPage({ name, from, to }: { name: string; from: number; to: nu
         Diff of {name} v{from} and v{to}
       </h1>
       <p className="actions">
-        <Link to={versionPath(name, from)}>v{from}</Link>
-        <Link to={versionPath(name, to)}>v{to}</Link>
+        <Link to={versionPath(team, name, from)}>v{from}</Link>
+        <Link to={versionPath(team, name, to)}>v{to}</Link>
       </p>
       <PageState state={state} empty="No file changed.">
         {(changes) => (

@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { Link, useSearchParams } from "react-router";
 import {
@@ -22,8 +22,9 @@ import { Time } from "../components/Time.tsx";
 import { useLive, useNow } from "../useLive.ts";
 import { HealthPanel } from "./HealthPanel.tsx";
 import { STACK_REPORT_LIMIT_MS } from "./RunCard.tsx";
-import { ownerPath } from "../owner.ts";
+import { ownerPath, runPath, teamOf as issueTeam, watchPath } from "../owner.ts";
 import { formatDuration } from "../time.ts";
+import { teamPath, useTeam } from "../team.tsx";
 
 
 // The label of the button of each action.
@@ -353,8 +354,10 @@ function OpsTeam({ team }: { team: string }) {
 }
 
 // The drain before a restart of the runner (WT-818): the ops run that drains, the running runs of the team, and the
-// time left. "Go on now" removes the drain record, and the restart runs at once. The ops runs of the team are not in
-// the list: the drain does not wait for them.
+// time left. Force removes the drain record, and the restart runs at once. Stop, only for the drain of an op, sets
+// stopAt of the record: the drain of the op ends, and the op ends failed with no restart (WT-997). After Stop, the
+// line says so, with no time left and no restart that waits, and keeps Force: when the op does not remove the record,
+// Force removes it, and the runner does not wait until until. The ops runs of the team are not in the list: the drain does not wait for them.
 function DrainLine({
   team,
   drain,
@@ -369,10 +372,11 @@ function DrainLine({
   const id = useId();
   const section = useRef<HTMLElement>(null);
   const button = useRef<HTMLButtonElement>(null);
+  const stopButton = useRef<HTMLButtonElement>(null);
   const mounted = useRef(false);
-  // True while the request of "Go on now" has no response.
+  // True while the request of Force or Stop has no response.
   const pending = useRef(false);
-  // The line goes after "Go on now", or at a load or at until. When the focus is in the line, the tab panel of the
+  // The line goes after Force, or at a load or at until. When the focus is in the line, the tab panel of the
   // line gets the focus. The line is still in the page when this cleanup runs. A browser moves the focus from the
   // disabled button to the body. When the line goes before the response, the tab panel gets that focus too.
   useLayoutEffect(() => {
@@ -384,18 +388,26 @@ function DrainLine({
       if (el?.contains(document.activeElement) || (pending.current && lost)) el?.closest<HTMLElement>("[role=tabpanel]")?.focus();
     };
   }, []);
+  // A stop, also from another tab, is said once: the line of a record that is already stopped says nothing.
+  const stopSaid = useRef(drain.stopAt !== null);
+  useEffect(() => {
+    if (drain.stopAt === null || stopSaid.current) return;
+    stopSaid.current = true;
+    announce("The drain stopped. The op ends with no restart.");
+  }, [drain.stopAt, announce]);
   const client = useClient();
   const { live } = useRunners();
   const now = useNow();
   const runs = useLive(() => client.runs.list({ status: "running", team }), topicsOf("runs"));
-  const [ending, setEnding] = useState(false);
+  // True while a press of Force or Stop has no response: both buttons are disabled.
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const running = runs.data?.filter((run) => run.kind !== "ops") ?? [];
   // The action of the ops run that drains, when it is the last op of its action.
   const action = (Object.keys(OPS_ACTIONS) as OpsAction[]).find((a) => ops?.last[a]?.id === drain.opsRunId);
 
-  const end = async () => {
-    setEnding(true);
+  const force = async () => {
+    setBusy(true);
     setError(null);
     // A screen reader reads the status only when its text changes. The same text again must first go away.
     announce("");
@@ -406,7 +418,8 @@ function DrainLine({
       if (mounted.current) {
         // A browser moves the focus from the disabled button to the body. Then the tab panel gets the focus.
         if (document.activeElement === document.body) section.current?.closest<HTMLElement>("[role=tabpanel]")?.focus();
-        announce("The drain ended. The restart runs now.");
+        // After a stop, the op restarts only when it still waits for the record.
+        announce(drain.stopAt ? "The drain record is removed." : "The drain ended. The restart runs now.");
       }
       // The change event of runner_report loads the runners again. The line goes now, not at that load. A load can
       // show a new drain before the response arrives: that drain stays.
@@ -415,11 +428,38 @@ function DrainLine({
       pending.current = false;
       // The button must be enabled before it can get the focus.
       flushSync(() => {
-        setError(err instanceof Error ? err.message : String(err));
-        setEnding(false);
+        setError(`Could not end the drain: ${err instanceof Error ? err.message : String(err)}`);
+        setBusy(false);
       });
       // A browser moves the focus from the disabled button to the body. Then the button gets the focus again.
       if (document.activeElement === null || document.activeElement === document.body) button.current?.focus();
+    }
+  };
+
+  const stop = async () => {
+    setBusy(true);
+    setError(null);
+    announce("");
+    pending.current = true;
+    try {
+      const stopped = await client.runners.stopDrain({ team, since: drain.since });
+      pending.current = false;
+      // The line shows the stop now, not at the load of the change event. Stop goes then, so the focus goes to the tab
+      // panel. The line says the stop when its stopAt changes.
+      flushSync(() => {
+        setBusy(false);
+        live.update((list) => list.map((r) => (r.team === team && r.drain?.since === drain.since ? { ...r, drain: stopped } : r)));
+      });
+      if (mounted.current && (document.activeElement === null || document.activeElement === document.body)) {
+        section.current?.closest<HTMLElement>("[role=tabpanel]")?.focus();
+      }
+    } catch (err) {
+      pending.current = false;
+      flushSync(() => {
+        setError(`Could not stop the drain: ${err instanceof Error ? err.message : String(err)}`);
+        setBusy(false);
+      });
+      if (document.activeElement === null || document.activeElement === document.body) stopButton.current?.focus();
     }
   };
 
@@ -433,11 +473,12 @@ function DrainLine({
           ) : (
             <>
               From the op{" "}
-              <Link to={`/runs/${encodeURIComponent(drain.opsRunId)}`}>{action ? OPS_ACTIONS[action] : "Open the op"}</Link>
+              <Link to={runPath(drain.opsRunId)}>{action ? OPS_ACTIONS[action] : "Open the op"}</Link>
             </>
           )}
         </span>
-        <span>{formatDuration(new Date(now).toISOString(), drain.until)} left</span>
+        {/* A stopped drain has no restart to wait for: the line shows no time left. */}
+        {!drain.stopAt && <span>{formatDuration(new Date(now).toISOString(), drain.until)} left</span>}
       </p>
       {runs.loading && <p role="status">Loading the running runs…</p>}
       {runs.error && (
@@ -445,14 +486,14 @@ function DrainLine({
           {runs.data ? "Could not refresh the running runs. Showing the last data." : `Could not load the running runs: ${runs.error.message}`}
         </p>
       )}
-      {runs.data && running.length === 0 && <p>No run is running. The restart runs soon.</p>}
+      {runs.data && running.length === 0 && <p>{drain.stopAt ? "No run is running." : "No run is running. The restart runs soon."}</p>}
       {running.length > 0 && (
         <>
-          <p id={`${id}-runs`}>The restart waits for these runs:</p>
+          <p id={`${id}-runs`}>{drain.stopAt ? "Runs in the drain:" : "The restart waits for these runs:"}</p>
           <ul className="release-prs" aria-labelledby={`${id}-runs`}>
             {running.map((run) => (
               <li key={run.id}>
-                <Link to={`/runs/${encodeURIComponent(run.id)}`}>{run.issue ?? "No issue"}</Link> {run.kind ?? "run"}
+                <Link to={runPath(run.id, issueTeam(run.issue))}>{run.issue ?? "No issue"}</Link> {run.kind ?? "run"}
               </li>
             ))}
           </ul>
@@ -460,15 +501,37 @@ function DrainLine({
       )}
       {error && (
         <p className="run-error" role="alert">
-          Could not end the drain: {error}
+          {error}
         </p>
       )}
+      {drain.stopAt && <p>{STOPPED}</p>}
       <div className="actions">
-        <button ref={button} type="button" className="primary" disabled={ending} onClick={() => void end()}>
-          Go on now
+        <button ref={button} type="button" className="primary" disabled={busy} onClick={() => void force()}>
+          Force
         </button>
+        {/* A drain of make runner or make up in a console reads no stop (409). A stopped drain has no second stop. */}
+        {drain.opsRunId !== null && !drain.stopAt && <StopButton ref={stopButton} disabled={busy} onClick={() => void stop()} />}
       </div>
     </section>
+  );
+}
+
+// The line of a stopped drain. While the op still waits for the record, Force removes it and the op restarts.
+const STOPPED = "Stopped. The op ends with no restart. Force removes the record, and an op that still waits restarts at once.";
+
+// The Stop button of the drain line. When it goes with the focus on it, for example after a stop from another tab, the
+// tab panel of the line gets the focus. The button is still in the page when this cleanup runs.
+function StopButton({ ref, disabled, onClick }: { ref: RefObject<HTMLButtonElement | null>; disabled: boolean; onClick: () => void }) {
+  useLayoutEffect(() => {
+    const el = ref.current;
+    return () => {
+      if (el && document.activeElement === el) el.closest<HTMLElement>("[role=tabpanel]")?.focus();
+    };
+  }, [ref]);
+  return (
+    <button ref={ref} type="button" disabled={disabled} onClick={onClick}>
+      Stop
+    </button>
   );
 }
 
@@ -572,7 +635,7 @@ function StackCard({ stack, old }: { stack: StackRow; old: boolean }) {
         <code>{stack.project}</code>
         {run ? (
           <>
-            <Link to={`/watches/${encodeURIComponent(run.watchId)}`}>{run.issue ?? "No issue"}</Link>
+            <Link to={watchPath(run.watchId, issueTeam(run.issue))}>{run.issue ?? "No issue"}</Link>
             <span>{run.kind ?? "from status"}</span>
             <span className={`badge badge-${run.status}`}>{run.status}</span>
             {stillUp ? (
@@ -725,7 +788,7 @@ function ReleaseLine({ release }: { release: ReleaseListItem }) {
             {release.failedStep ? `Failed step: ${release.failedStep}` : "No step recorded"}
           </span>
         )}
-        <WatchIconLink to={`/runs/${encodeURIComponent(release.runId)}`} label="Open the watch" size={14} />
+        <WatchIconLink to={runPath(release.runId)} label="Open the watch" size={14} />
       </p>
       <ReleaseSummary summary={release.summary} />
     </article>
@@ -759,7 +822,7 @@ function ReleaseRow({ release, op }: { release: ReleaseListItem; op: Run | null 
       <p className="card-meta">
         {release.sha && <CopyButton text={release.sha} label="Copy SHA" size={14} />}
         {/* The run of a release is an ops run: /runs/:id opens its watch. */}
-        <WatchIconLink to={`/runs/${encodeURIComponent(release.runId)}`} label="Open the watch" size={14} />
+        <WatchIconLink to={runPath(release.runId)} label="Open the watch" size={14} />
       </p>
       {release.status === "running" && <ReleaseState op={op} runId={release.runId} />}
       {release.status === "done" && <ReleasePublish release={release} />}
@@ -884,6 +947,7 @@ type CardProps = {
 };
 
 function OpsCard({ action, lastOp = true, run, followUp, disabled, onStart }: CardProps) {
+  const pageTeam = useTeam();
   const id = useId();
   return (
     <article className="row" aria-labelledby={`${id}-title`}>
@@ -896,7 +960,7 @@ function OpsCard({ action, lastOp = true, run, followUp, disabled, onStart }: Ca
             <span>Last op</span>
             <span className={`badge badge-${run.status}`}>{run.status}</span>
             <Time at={run.createdAt} />
-            <WatchIconLink to={ownerPath(run) ?? "/watches"} label="Open the watch" size={14} />
+            <WatchIconLink to={ownerPath(run, issueTeam(run.issue)) ?? teamPath(pageTeam, "/watches")} label="Open the watch" size={14} />
           </p>
           {/* The supervisor gives a failed op the error as its summary too: the row shows that text once, as the error. */}
           {run.summary && run.summary !== run.error && <p className="run-summary">{run.summary}</p>}

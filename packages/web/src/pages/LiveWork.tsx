@@ -9,6 +9,8 @@ import { formatDate, formatDuration } from "../time.ts";
 import { useNow } from "../useLive.ts";
 import { RUN_STATUS_ICONS } from "../components/RunStatusIcon.tsx";
 import { RunHeartbeat } from "./RunCard.tsx";
+import { watchPath } from "../owner.ts";
+import { teamPath, useTeam } from "../team.tsx";
 
 // One icon for each mark, so the mark does not show by color only (WCAG 1.4.1). A mark of a run status has the icon of
 // the status.
@@ -29,6 +31,7 @@ const plural = (count: number, one: string, more: string) => `${count} ${count =
 // the rows get no marks of time: the sort, the Only stuck filter, the count of the rows and the Marks cells all read the
 // marks of liveRows, and the Newest run cells show no heartbeat icon.
 export function LiveWork({ watches, sightings, stale }: { watches: InProgressWatch[]; sightings: Sighting[]; stale: boolean }) {
+  const pageTeam = useTeam();
   const now = useNow();
   const id = useId();
   const [team, setTeam] = useState<string | null>(null);
@@ -46,7 +49,7 @@ export function LiveWork({ watches, sightings, stale }: { watches: InProgressWat
     <section className="live-work" aria-labelledby={`${id}-title`}>
       <h2 id={`${id}-title`}>Live work</h2>
       <div className="live-bar">
-        <Link to="/inbox/routing">{plural(open, "open sighting", "open sightings")}</Link>
+        <Link to={teamPath(pageTeam, "/inbox/routing")}>{plural(open, "open sighting", "open sightings")}</Link>
         {watches.length > 0 && (
           <>
             {teams.length > 1 && (
@@ -112,7 +115,7 @@ function LiveRowView({ row, now, stale }: { row: LiveRow; now: number; stale: bo
   return (
     <tr className={marks.length > 0 ? "live-stuck" : undefined}>
       <td data-label="Watch" className="live-watch">
-        <Link to={`/watches/${encodeURIComponent(watch.id)}`}>{watchLabel(watch)}</Link>{" "}
+        <Link to={watchPath(watch.id, watch.team)}>{watchLabel(watch)}</Link>{" "}
         <span className="live-title" title={title}>
           {title}
         </span>

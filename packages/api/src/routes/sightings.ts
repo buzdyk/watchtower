@@ -9,15 +9,15 @@ import {
   Sighting,
   SIGHTING_DEV_STATUSES,
   SightingHint,
+  SightingListQuery,
   WAITING_STATUSES,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { fields, issues, sightingHints, sightings, watches } from "../db/schema.ts";
 import { conflict, notFound, now, readBody, validate } from "../http.ts";
 import { blockersOf } from "./blockers.ts";
+import { keyOfTeam } from "./owner.ts";
 import { startWatch } from "./watches.ts";
-
-const ListQuery = Sighting.pick({ status: true }).partial();
 
 // The precision of toISOString(), as issues.updated_at has, so that a hint matches its issue.
 const iso = (at: string) => new Date(at).toISOString();
@@ -71,9 +71,9 @@ export async function sight(store: Store, issue: { key: string; status: string; 
 export function sightingRoutes(db: Api) {
   return new Hono()
     .get("/", async (c) => {
-      const { status } = validate(ListQuery, c.req.query());
+      const { status, team } = validate(SightingListQuery, c.req.query());
       const rows = await selectSightings(db)
-        .where(status ? eq(sightings.status, status) : undefined)
+        .where(and(status ? eq(sightings.status, status) : undefined, team ? keyOfTeam(sightings.issue, team) : undefined))
         .orderBy(desc(sightings.createdAt), desc(sightings.seq));
       return c.json(rows satisfies Sighting[]);
     })

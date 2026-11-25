@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
 import { IssueIconLink, PrIconLink, WatchIconLink } from "./IconLinks.tsx";
+import { InTeam } from "../test/render.tsx";
 
 // Vitest gives an empty string for a CSS import, so the test reads the file.
 const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
@@ -20,11 +21,13 @@ describe("icon links", () => {
   it("names the issue by its key, and opens the issue page in the same tab", () => {
     render(
       <MemoryRouter>
-        <IssueIconLink issue="WT-12" />
+        <InTeam>
+          <IssueIconLink issue="WT-12" />
+        </InTeam>
       </MemoryRouter>,
     );
     const link = screen.getByRole("link", { name: "Issue WT-12" });
-    expect(link).toHaveAttribute("href", "/issues/WT-12");
+    expect(link).toHaveAttribute("href", "/wt/issues/WT-12");
     expect(link).toHaveAttribute("title", "Issue WT-12");
     expect(link).not.toHaveAttribute("target");
     expectOneHiddenIcon(link);
@@ -48,9 +51,11 @@ describe("icon links", () => {
   it("shows a tower for a watch, a speech bubble for a chat and a play button for a started watch, in the same tab", () => {
     render(
       <MemoryRouter>
-        <WatchIconLink to="/watches/w1" label="Open the watch" />
-        <WatchIconLink to="/watches/w2" label="Open chat" kind="chat" />
-        <WatchIconLink to="/watches/w3" label="Open the watch of WT-40" kind="started" />
+        <InTeam>
+          <WatchIconLink to="/watches/w1" label="Open the watch" />
+          <WatchIconLink to="/watches/w2" label="Open chat" kind="chat" />
+          <WatchIconLink to="/watches/w3" label="Open the watch of WT-40" kind="started" />
+        </InTeam>
       </MemoryRouter>,
     );
     const watch = screen.getByRole("link", { name: "Open the watch" });
@@ -79,12 +84,14 @@ describe("icon links", () => {
   it("gives each icon 16 px, and 14 px when the size is 14", () => {
     render(
       <MemoryRouter>
-        <IssueIconLink issue="WT-12" />
-        <PrIconLink url="https://github.com/buzdyk/watchtower/pull/42" />
-        <WatchIconLink to="/watches/w1" label="Open the watch" />
-        <IssueIconLink issue="WT-13" size={14} />
-        <PrIconLink url="https://github.com/buzdyk/watchtower/pull/43" size={14} />
-        <WatchIconLink to="/watches/w2" label="Open chat" kind="chat" size={14} />
+        <InTeam>
+          <IssueIconLink issue="WT-12" />
+          <PrIconLink url="https://github.com/buzdyk/watchtower/pull/42" />
+          <WatchIconLink to="/watches/w1" label="Open the watch" />
+          <IssueIconLink issue="WT-13" size={14} />
+          <PrIconLink url="https://github.com/buzdyk/watchtower/pull/43" size={14} />
+          <WatchIconLink to="/watches/w2" label="Open chat" kind="chat" size={14} />
+        </InTeam>
       </MemoryRouter>,
     );
     const width = (name: string) => screen.getByRole("link", { name }).querySelector("svg")?.getAttribute("width");

@@ -21,6 +21,7 @@ import { fields, issueBlockers, issues, issueSync, issueSyncStatus, questions, r
 import { notFound, now, readBody, teamOf, teamOfKey, validate } from "../http.ts";
 import { blockersOf, byKey } from "./blockers.ts";
 import { failPublishesOf } from "./drafts.ts";
+import { keyOfTeam } from "./owner.ts";
 import { dropChecks } from "./checks.ts";
 import { active, stopRun } from "./runs.ts";
 import { sight } from "./sightings.ts";
@@ -325,11 +326,17 @@ export function issueRoutes(db: Api) {
       return c.json(row satisfies Issue);
     })
     .get("/", async (c) => {
-      const { status, keys } = validate(IssueListQuery, c.req.query());
+      const { status, keys, team } = validate(IssueListQuery, c.req.query());
       const rows = await db
         .select(issueColumns)
         .from(issues)
-        .where(and(status ? eq(issues.status, status) : undefined, keys ? inArray(issues.key, keys) : undefined))
+        .where(
+          and(
+            status ? eq(issues.status, status) : undefined,
+            keys ? inArray(issues.key, keys) : undefined,
+            team ? keyOfTeam(issues.key, team) : undefined,
+          ),
+        )
         .orderBy(...listOrder);
       return c.json(rows satisfies Issue[]);
     });

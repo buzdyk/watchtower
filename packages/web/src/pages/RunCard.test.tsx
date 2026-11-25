@@ -21,7 +21,7 @@ import { Time } from "../components/Time.tsx";
 import { IssueTitlesProvider } from "../issueTitles.tsx";
 import { run, runnerState, usage } from "../test/fixtures.ts";
 import { RunnersProvider } from "../runners.tsx";
-import { fakeClient, setupUser } from "../test/render.tsx";
+import { fakeClient, InTeam, setupUser } from "../test/render.tsx";
 import { mockClipboard } from "../test/clipboard.ts";
 import { formatRelative } from "../time.ts";
 import type { WebClient } from "../client.tsx";
@@ -35,7 +35,9 @@ function card(r: Run, prUrl: string | null = null) {
     <ClientProvider client={fakeClient()}>
       <IssueTitlesProvider>
         <MemoryRouter>
-          <RunCard run={r} prUrl={prUrl} />
+          <InTeam>
+            <RunCard run={r} prUrl={prUrl} />
+          </InTeam>
         </MemoryRouter>
       </IssueTitlesProvider>
     </ClientProvider>,
@@ -51,7 +53,9 @@ async function cardWithRunners(r: Run, runners: RunnerState[]) {
       <RunnersProvider>
         <IssueTitlesProvider>
           <MemoryRouter>
-            <RunCard run={r} prUrl={null} />
+            <InTeam>
+              <RunCard run={r} prUrl={null} />
+            </InTeam>
           </MemoryRouter>
         </IssueTitlesProvider>
       </RunnersProvider>
@@ -265,8 +269,8 @@ describe("run card", () => {
     expect(queued).toHaveAttribute("aria-label", "WT-1 scoping");
     expect(within(queued).getByText("queued")).toBeInTheDocument();
     expect(within(queued).getByText(/^Queued for 2m/)).toBeInTheDocument();
-    expect(within(queued).getByRole("link", { name: "WT-1" })).toHaveAttribute("href", "/issues/WT-1");
-    expect(within(queued).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/issues/WT-1"]);
+    expect(within(queued).getByRole("link", { name: "WT-1" })).toHaveAttribute("href", "/wt/issues/WT-1");
+    expect(within(queued).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/wt/issues/WT-1"]);
   });
 
   // max_open_prs: the report of the runner of the team gives the open PRs and the limit.
@@ -314,8 +318,8 @@ describe("run card", () => {
   it("shows the blockers that hold a queued dev run, each with its link", () => {
     const held = card(run({ kind: "dev", issue: "WT-12", heldBy: ["WT-7", "WT-8"], createdAt: minutesAgo(2) }));
     expect(held).toHaveTextContent("Waiting for WT-7, WT-8");
-    expect(within(held).getByRole("link", { name: "WT-7" })).toHaveAttribute("href", "/issues/WT-7");
-    expect(within(held).getByRole("link", { name: "WT-8" })).toHaveAttribute("href", "/issues/WT-8");
+    expect(within(held).getByRole("link", { name: "WT-7" })).toHaveAttribute("href", "/wt/issues/WT-7");
+    expect(within(held).getByRole("link", { name: "WT-8" })).toHaveAttribute("href", "/wt/issues/WT-8");
     expect(within(held).getByText(/^Queued for 2m/)).toBeInTheDocument();
   });
 
@@ -554,7 +558,9 @@ describe("run card stop", () => {
       <ClientProvider client={client}>
         <IssueTitlesProvider>
           <MemoryRouter>
-            <StatefulCard initial={r} />
+            <InTeam>
+              <StatefulCard initial={r} />
+            </InTeam>
           </MemoryRouter>
         </IssueTitlesProvider>
       </ClientProvider>,
@@ -680,7 +686,9 @@ describe("run card stop", () => {
       <ClientProvider client={client}>
         <IssueTitlesProvider>
           <MemoryRouter>
-            <RunCard run={current} />
+            <InTeam>
+              <RunCard run={current} />
+            </InTeam>
           </MemoryRouter>
         </IssueTitlesProvider>
       </ClientProvider>
@@ -782,7 +790,9 @@ describe("run card cancel", () => {
       <ClientProvider client={client}>
         <IssueTitlesProvider>
           <MemoryRouter>
-            <StatefulCard initial={r} />
+            <InTeam>
+              <StatefulCard initial={r} />
+            </InTeam>
           </MemoryRouter>
         </IssueTitlesProvider>
       </ClientProvider>,
@@ -970,9 +980,11 @@ describe("agent status card", () => {
   it("says which check run a queued check run waits for, with a link to its watch", () => {
     render(
       <MemoryRouter>
-        <AgentWorking
-          run={run({ kind: "check", issue: null, waitsForCheck: { runId: "r0", watchId: "w0", release: { id: "rel1", sha: "1a2b3c4".padEnd(40, "0") } } })}
-        />
+        <InTeam>
+          <AgentWorking
+            run={run({ kind: "check", issue: null, waitsForCheck: { runId: "r0", watchId: "w0", release: { id: "rel1", sha: "1a2b3c4".padEnd(40, "0") } } })}
+          />
+        </InTeam>
       </MemoryRouter>,
     );
     expect(card()).toHaveTextContent(/Queued\. Waiting for the check run of release 1a2b3c4\.$/);
@@ -1285,7 +1297,9 @@ describe("run card start now", () => {
       <ClientProvider client={client}>
         <IssueTitlesProvider>
           <MemoryRouter>
-            <StatefulCard initial={r} />
+            <InTeam>
+              <StatefulCard initial={r} />
+            </InTeam>
           </MemoryRouter>
         </IssueTitlesProvider>
       </ClientProvider>,

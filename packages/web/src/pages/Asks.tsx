@@ -7,7 +7,8 @@ import { Markdown } from "../components/Markdown.tsx";
 import { PageBody } from "../components/PageBody.tsx";
 import { useOpenAsks, withAskChange } from "../openAsks.tsx";
 import { Time } from "../components/Time.tsx";
-import { ownerPath } from "../owner.ts";
+import { chatPath, ownerPath, teamOf } from "../owner.ts";
+import { teamPath, useTeam } from "../team.tsx";
 
 // The open asks of all the watches, newest first: the actions that only the user can do. Done and Dismiss take
 // a row out of the list. Then the page title gets the focus, and the status element tells the new state.
@@ -66,6 +67,7 @@ const NO_ISSUE_NAMES: Partial<Record<NonNullable<Ask["runKind"]>, string>> = { c
 // The watch that asked: its issue and title, or for a watch with no issue a name by the kind of the run. Then the
 // kind of the run. A link to the watch.
 function AskedBy({ ask }: { ask: Ask }) {
+  const team = useTeam();
   const watch = ask.watchIssue
     ? [ask.watchIssue, ask.watchIssueTitle].filter(Boolean).join(" ")
     : ((ask.runKind && NO_ISSUE_NAMES[ask.runKind]) ?? "A watch with no issue");
@@ -73,7 +75,7 @@ function AskedBy({ ask }: { ask: Ask }) {
     // One span, so the flex gap of card-meta does not split the line.
     <p className="card-meta">
       <span>
-        Asked by <Link to={ownerPath(ask) ?? "/watches"}>{watch}</Link>
+        Asked by <Link to={ownerPath(ask, teamOf(ask.watchIssue)) ?? teamPath(team, "/watches")}>{watch}</Link>
         {ask.runKind && ` · ${ask.runKind}`}
       </span>
     </p>
@@ -131,7 +133,7 @@ function AskCard({ ask, onChange, asker }: CardProps) {
     setChatError(null);
     try {
       const { chat } = await client.asks.chat(ask.id);
-      if (mounted.current) navigate(`/chats/${encodeURIComponent(chat.id)}`);
+      if (mounted.current) navigate(chatPath(chat.id, chat.team));
     } catch (err) {
       if (!mounted.current) return;
       setChatError(err instanceof Error ? err.message : String(err));
@@ -191,7 +193,7 @@ function AskCard({ ask, onChange, asker }: CardProps) {
               {ask.urlLabel ?? "Open the page"}
             </a>
           )}
-          {ask.startedChatId && <Link to={`/chats/${encodeURIComponent(ask.startedChatId)}`}>Open chat</Link>}
+          {ask.startedChatId && <Link to={chatPath(ask.startedChatId)}>Open chat</Link>}
         </p>
       )}
       {asker}

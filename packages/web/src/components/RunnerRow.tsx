@@ -11,9 +11,11 @@ import { ClaimLine } from "./ClaimLine.tsx";
 import { CopySha } from "./CopyButton.tsx";
 import { DiskLine } from "./DiskLine.tsx";
 import { Time } from "./Time.tsx";
+import { ownerPath, teamOf } from "../owner.ts";
+import { teamPath } from "../team.tsx";
 
 // The Commands tab of the Ops page of the team, which has Restart the runner.
-export const restartLink = (team: string) => `/ops?${team === MAIN_TEAM ? "" : `team=${encodeURIComponent(team)}&`}tab=commands`;
+export const restartLink = (team: string) => teamPath(team, `/ops?${team === MAIN_TEAM ? "" : `team=${encodeURIComponent(team)}&`}tab=commands`);
 
 // The repo of the runner of a team, as an item of a card-meta line. A team with no runner report has no runner.
 // Nothing before the runners load, or after a failed first load: the repo is not known then.
@@ -57,8 +59,7 @@ function CodeOf({ code }: { code: RunnerReport["code"] }) {
 }
 
 // The page of the watch or the chat of a run.
-const pageOf = (run: Run) =>
-  run.watchId !== null ? `/watches/${encodeURIComponent(run.watchId)}` : `/chats/${encodeURIComponent(run.chatId!)}`;
+const pageOf = (run: Run) => ownerPath(run, teamOf(run.issue))!;
 
 // The text of the link to the page of a run: Chat for a run of a chat, else the issue of the watch, else Watch. A
 // check run of a watch can have no issue. The kind follows the link, but not the kind chat: the link says Chat.

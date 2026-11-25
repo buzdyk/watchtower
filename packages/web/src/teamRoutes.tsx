@@ -1,0 +1,145 @@
+import { useEffect } from "react";
+import { IssueKey, Team as TeamSchema, type Team } from "@watchtower/contract";
+import { matchPath, matchRoutes, Navigate, Outlet, type RouteObject, useLocation, useParams } from "react-router";
+import { useClient } from "./client.tsx";
+import { Layout } from "./components/Layout.tsx";
+import { NotFoundPage } from "./pages/NotFoundPage.tsx";
+import { MAIN_TEAM, useRunners, useTeams, useTeamsFailed } from "./runners.tsx";
+import { isItemPath, issuePath, TeamContext, teamPath, useLastTeam, useTeam, writeLastTeam } from "./team.tsx";
+import { useLive } from "./useLive.ts";
+
+// The settings of a team: the form and a version. A lowercase key of a team with no runner report also shows them, so
+// the user can write the settings of a new team before its first runner report.
+const SETTINGS_PATTERNS = ["/:team/settings", "/:team/settings/versions/:number"];
+
+// The team of the first segment of the path, the lowercase key: a team of GET /runners, or any team on the page of an
+// item or of the settings. A watch of a team with no runner report has no other page. team is null for another path.
+// After a failed first load of GET /runners, the teams are not known: unknown is true for a team that is not WT, and
+// team is that team, so the nav of the page has it. The values apply only when the :team route has the path: the
+// first segment of an old URL (/issues/-1, /watches/w1) is not a team.
+function useTeamOfPath(): { team: Team | null; known: boolean; unknown: boolean } {
+  const { pathname } = useLocation();
+  const teams = useTeams();
+  const failed = useTeamsFailed();
+  const segment = matchPath("/:team/*", pathname)?.params.team ?? "";
+  const team = segment.toUpperCase();
+  const lower = segment === segment.toLowerCase() && TeamSchema.safeParse(team).success;
+  const known = lower && teams.includes(team);
+  const item = lower && (isItemPath(pathname) || SETTINGS_PATTERNS.some((p) => matchPath(p, pathname)));
+  const unknown = lower && !known && !item && failed;
+  return { team: known || item || unknown ? team : null, known, unknown };
+}
+
+// The shell of each page: the team of the path, else the last team, and the nav of that team. The old URLs with no
+// team go to a URL with a team in the same shell. routes are the routes in the shell: the shell uses the team of the
+// path only when the :team route has the path. An old URL shows the nav of the last team.
+export function TeamShell({ routes }: { routes: RouteObject[] }) {
+  const { pathname } = useLocation();
+  const { team } = useTeamOfPath();
+  const last = useLastTeam();
+  const page = matchRoutes(routes, pathname)?.[0]?.route.path === ":team" ? team : null;
+  return (
+    <TeamContext value={page ?? last ?? MAIN_TEAM}>
+      <Layout />
+    </TeamContext>
+  );
+}
+
+// The routes under /:team. A team that is not in the teams after the load of GET /runners shows the not found page,
+// but the page of an item and the settings of a team show under each valid lowercase key.
+// Before the load, the web app knows only WT, so the page of another team waits for the load. After a failed first
+// load, the page of another team shows the error, and shows the page after a later load that has the team. Each page
+// of a team of GET /runners writes the team to the last team of the browser after a load of the teams, not before it
+// and not after a failed first load.
+export function TeamRoute() {
+  const { team, known, unknown } = useTeamOfPath();
+  const { live } = useRunners();
+  const loaded = live.data !== undefined;
+  const segment = useParams().team ?? "";
+  useEffect(() => {
+    if (known && loaded && team) writeLastTeam(team);
+  }, [known, loaded, team]);
+  if (unknown)
+    return (
+      <section className="page">
+        <h1>{team}</h1>
+        <p className="state state-error" role="alert">
+          Could not load the teams: {live.error?.message}
+        </p>
+      </section>
+    );
+  if (team) return <Outlet />;
+  const lower = segment === segment.toLowerCase() && TeamSchema.safeParse(segment.toUpperCase()).success;
+  return !live.data && live.error === undefined && lower ? <Loading /> : <NotFoundPage />;
+}
+
+// A path under the team of the page.
+export function TeamNavigate({ to }: { to: string }) {
+  return <Navigate to={teamPath(useTeam(), to)} replace />;
+}
+
+// An old URL of a list: the same path under the last team.
+export function ToLastTeam() {
+  const { pathname, search, hash } = useLocation();
+  const last = useLastTeam();
+  if (!last) return <Loading />;
+  return <Navigate to={`${teamPath(last, pathname)}${search}${hash}`} replace />;
+}
+
+// An old URL of the settings of a team: /settings/:team and /settings/:team/versions/:number.
+export function OldSettings() {
+  const { team = "", number } = useParams();
+  const path = number === undefined ? "/settings" : `/settings/versions/${encodeURIComponent(number)}`;
+  return <Navigate to={teamPath(team.toUpperCase(), path)} replace />;
+}
+
+// An old URL of the bundles (/bundles/wt, as in the ADRs): the same page under the settings of the last team.
+export function OldBundles() {
+  const { pathname, search, hash } = useLocation();
+  const last = useLastTeam();
+  if (!last) return <Loading />;
+  return <Navigate to={`${teamPath(last, `/settings${pathname}`)}${search}${hash}`} replace />;
+}
+
+// An old URL of a watch or a chat: it loads the item and goes to its page under its team. When the load fails, the page
+// under the last team shows the error. A watch ID that no watch has can be the ID of a chat: the watch page goes on to
+// the chat.
+export function ToItemTeam({ kind }: { kind: "watches" | "chats" }) {
+  const id = useParams().id ?? "";
+  return <ToItemTeamOf key={`${kind}/${id}`} kind={kind} id={id} />;
+}
+
+function ToItemTeamOf({ kind, id }: { kind: "watches" | "chats"; id: string }) {
+  const client = useClient();
+  const last = useLastTeam();
+  const { search, hash } = useLocation();
+  const { data, error } = useLive<{ team: Team }>(() => (kind === "watches" ? client.watches.get(id) : client.chats.get(id)));
+  const path = `/${kind}/${encodeURIComponent(id)}${search}${hash}`;
+  if (data) return <Navigate to={teamPath(data.team, path)} replace />;
+  if (error && last) return <Navigate to={teamPath(last, path)} replace />;
+  return <Loading />;
+}
+
+// An old URL of an issue: the team is the prefix of its key.
+export function ToIssueTeam() {
+  const key = useParams().key ?? "";
+  const { search, hash } = useLocation();
+  if (!IssueKey.safeParse(key).success) return <NotFoundPage />;
+  return <Navigate to={`${issuePath(key)}${search}${hash}`} replace />;
+}
+
+// On the page of an item of another team: the same page under the team of the item.
+export function ToTeamOfItem({ team, path }: { team: Team; path: string }) {
+  const { search, hash } = useLocation();
+  return <Navigate to={`${teamPath(team, path)}${search}${hash}`} replace />;
+}
+
+function Loading() {
+  return (
+    <section className="page">
+      <p className="state" role="status">
+        Loading…
+      </p>
+    </section>
+  );
+}

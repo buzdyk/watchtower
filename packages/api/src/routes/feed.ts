@@ -10,13 +10,14 @@ import {
   FeedQuery,
   type OpsAction,
   type RunKind,
+  type Team,
   Timestamp,
   type Via,
   type WakeupReason,
 } from "@watchtower/contract";
 import type { Api, Reader } from "../db/index.ts";
 import { doneHowSql } from "../done-how.ts";
-import { issues, runs, watches } from "../db/schema.ts";
+import { chats, issues, runs, watches } from "../db/schema.ts";
 import { HttpError, validate } from "../http.ts";
 import { waitsRule } from "./question-waits.ts";
 
@@ -316,10 +317,19 @@ function textOf(row: FeedRow, first: { kind: RunKind | null; opsAction: OpsActio
   }
 }
 
-// A page of the feed: at most limit events after the cursor, of the actor when it is given.
-export async function feedPage(store: Reader, query: { before?: string; limit: number; actor?: Actor }): Promise<FeedPage> {
+// The events of the watches and of the chats of the team. An event with no watch and no chat is in each team.
+const ofTeam = (team: Team) =>
+  sql`((f.watch_id IS NULL AND f.chat_id IS NULL) OR EXISTS (SELECT 1 FROM ${watches} WHERE ${watches.id} = f.watch_id AND ${watches.team} = ${team}) OR EXISTS (SELECT 1 FROM ${chats} WHERE ${chats.id} = f.chat_id AND ${chats.team} = ${team}))`;
+
+// A page of the feed: at most limit events after the cursor, of the actor when it is given, of the team when it is
+// given.
+export async function feedPage(store: Reader, query: { before?: string; limit: number; actor?: Actor; team?: Team }): Promise<FeedPage> {
   const from = query.before === undefined ? undefined : decodeCursor(query.before);
-  const where: (SQL | undefined)[] = [query.actor ? sql`f.actor = ${query.actor}` : undefined, from ? after(from) : undefined];
+  const where: (SQL | undefined)[] = [
+    query.actor ? sql`f.actor = ${query.actor}` : undefined,
+    from ? after(from) : undefined,
+    query.team ? ofTeam(query.team) : undefined,
+  ];
   const rows: FeedRow[] = await store
     .select({
       id: col<string>("id"),

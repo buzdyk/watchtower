@@ -9,7 +9,7 @@ import { ClientProvider } from "../client.tsx";
 import { activity, ask, check, draft, draftDoc, extraction, issue, message, question, run, runDocument, runnerState, search, usage, watch } from "../test/fixtures.ts";
 import { mockClipboard } from "../test/clipboard.ts";
 import { headingFaults, mockOverflow, watchAdditions, watchChanges } from "../test/a11y.ts";
-import { changes, fakeClient, renderApp, reload, setupUser, type View, view } from "../test/render.tsx";
+import { changes, fakeClient, InTeam, reload, renderApp, setupUser, type View, view } from "../test/render.tsx";
 import { formatRelative } from "../time.ts";
 import { expectSmallIcons, expectWatchIcon } from "../test/iconLinks.ts";
 
@@ -43,7 +43,7 @@ const withRuns = (...runs: ReturnType<typeof run>[]) => ({ ...watch(), messageWa
 // The messages of watch w1 with the run r1, with these questions.
 function chat(questions: () => Promise<ReturnType<typeof question>[]>, more: Parameters<typeof fakeClient>[0] = {}) {
   const client = fakeClient({ getWatch: async () => withRuns(started), ofRun: questions, ...more });
-  const v = view(client, "/watches/w1");
+  const v = view(client, "/wt/watches/w1");
   return { client, v };
 }
 
@@ -54,7 +54,7 @@ describe("watch messages", () => {
     const q = await v.findByRole("article", { name: "Which store holds agent messages?" });
     expect(within(q).getByRole("link", { name: "WT-12" })).toHaveAttribute(
       "href",
-      "/issues/WT-12",
+      "/wt/issues/WT-12",
     );
     expect(within(q).getByText(/resume sessions after a restart/)).toBeInTheDocument();
     expect(within(q).getByRole("radio", { name: /SQLite file/ })).toHaveAccessibleDescription(
@@ -313,7 +313,7 @@ describe("watch messages", () => {
   it("shows the run and the empty state when the agent of the run has not started", async ({ signal }) => {
     const user = setupUser(signal);
     const client = fakeClient({ getWatch: async () => withRuns(run()) });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     expect(await v.findByText("No messages yet.")).toBeInTheDocument();
     await openRuns(user, v);
     expect(v.getByRole("article", { name: "WT-12 scoping" })).toHaveTextContent("queued");
@@ -321,7 +321,7 @@ describe("watch messages", () => {
 
   it("shows an open question of a run whose agent has not started", async () => {
     const client = fakeClient({ getWatch: async () => withRuns(run()), ofRun: async () => [question()] });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     await openInbox(v);
     expect(await v.findByRole("article", { name: "Which store holds agent messages?" })).toBeInTheDocument();
     expect(client.questions.list).toHaveBeenCalledWith({ runId: "r1" });
@@ -342,8 +342,10 @@ describe("watch messages", () => {
       render(
         <ClientProvider client={client}>
           <MemoryRouter initialEntries={["/watches/w1"]}>
-            <App />
-            <GoToW2 />
+            <InTeam>
+              <App />
+              <GoToW2 />
+            </InTeam>
           </MemoryRouter>
         </ClientProvider>,
       ).container,
@@ -368,7 +370,7 @@ describe("watch messages", () => {
   });
 
   it("shows the error state", async () => {
-    const v = view(fakeClient({ getWatch: () => Promise.reject(new Error("watch not found")) }), "/watches/w1");
+    const v = view(fakeClient({ getWatch: () => Promise.reject(new Error("watch not found")) }), "/wt/watches/w1");
     expect(await v.findByRole("alert")).toHaveTextContent("Could not load: watch not found");
   });
 
@@ -377,7 +379,7 @@ describe("watch messages", () => {
       getWatch: () => Promise.reject(new ApiRequestError(404, { error: "watch not found" })),
       getChat: () => Promise.reject(new ApiRequestError(500, { error: "the database is down" })),
     });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     expect(await v.findByRole("alert")).toHaveTextContent("Could not load: the database is down.");
     expect(v.queryByText(/watch not found/)).not.toBeInTheDocument();
   });
@@ -396,7 +398,7 @@ describe("watch messages", () => {
       getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], usage: null, runs: [scoping, next] }),
       messages: async () => [message({ text: "The runner logs each line twice." })],
     });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     expect(await v.findByRole("heading", { name: "Watch" })).toBeInTheDocument();
     const log = await v.findByRole("log", { name: "Messages" });
     const items = within(log).getAllByRole("article");
@@ -424,7 +426,7 @@ describe("watch messages", () => {
     });
     let current = withRuns(run({ ...started, stack: report("running") }));
     const client = fakeClient({ getWatch: async () => current });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     await openRuns(user, v);
     const list = v.getByRole("list", { name: "Runs" });
     expect(await within(list).findByText(/^Stack up, reported/)).toBeInTheDocument();
@@ -449,7 +451,7 @@ describe("watch messages", () => {
     const r1 = run({ id: "r1", kind: "dev", status: "done", worktree: "wt-12", stack: report("wt-12") });
     const r2 = run({ id: "r2", kind: "review", status: "done", worktree: "wt-12", stack: report("wt-12") });
     const r3 = run({ ...started, id: "r3", kind: "answer", status: "done", worktree: "wt-13", stack: null });
-    const v = view(fakeClient({ getWatch: async () => withRuns(r1, r2, r3) }), "/watches/w1");
+    const v = view(fakeClient({ getWatch: async () => withRuns(r1, r2, r3) }), "/wt/watches/w1");
     await openRuns(user, v);
     const list = v.getByRole("list", { name: "Runs" });
     const card = (name: string) => within(list).getByRole("article", { name });
@@ -471,7 +473,7 @@ describe("watch messages", () => {
     expect(within(agent).getByText("WT-7").tagName).toBe("STRONG");
     expect(within(agent).getByRole("link", { name: "https://linear.app/vibegarage/issue/WT-7" })).toHaveAttribute(
       "href",
-      "/issues/WT-7",
+      "/wt/issues/WT-7",
     );
     const user = v.getByRole("article", { name: "Your message" });
     expect(user.querySelector("strong")).toBeNull();
@@ -509,7 +511,7 @@ describe("watch messages", () => {
         }),
       ],
     });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     const log = await v.findByRole("log", { name: "Messages" });
     expect(within(log).getByRole("article", { name: "Your message" })).toHaveTextContent("Read **the logs**.");
     expect(log.querySelector("strong")).toBeNull();
@@ -541,7 +543,7 @@ describe("watch messages", () => {
         message({ id: "m2", author: "user", runId: null, text: "Go on.", createdAt: "2026-10-20T10:05:00.000Z" }),
       ],
     });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     const log = await v.findByRole("log", { name: "Messages" });
     await within(log).findByText("Second run.");
     const items = within(log).getAllByRole("article");
@@ -725,7 +727,7 @@ describe("watch messages", () => {
       getWatch: async () => ({ ...watch({ doneAt: "2026-10-20T12:00:00.000Z" }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], usage: null, runs: [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })] }),
       messages: async () => [message()],
     });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     expect(await v.findByText("Reading the API routes.")).toBeInTheDocument();
     expect(v.queryByRole("form", { name: "Send a message" })).not.toBeInTheDocument();
     expect(v.queryByRole("textbox", { name: "Message" })).not.toBeInTheDocument();
@@ -773,7 +775,7 @@ describe("watch messages", () => {
     const v = view(fakeClient({ getRun: () => Promise.reject(new Error("HTTP 500")) }), "/runs/r1");
     const alert = await v.findByRole("alert");
     expect(alert).toHaveTextContent("Could not load: HTTP 500");
-    expect(within(alert).getByRole("link", { name: "Go to the watches" })).toHaveAttribute("href", "/watches");
+    expect(within(alert).getByRole("link", { name: "Go to the watches" })).toHaveAttribute("href", "/wt/watches");
   });
 });
 
@@ -1206,7 +1208,7 @@ describe("watch extractions", () => {
 
   function extractions(list: () => Promise<ReturnType<typeof extraction>[]>, more: Parameters<typeof fakeClient>[0] = {}) {
     const client = fakeClient({ getWatch: async () => withRuns(started), extractions: list, ...more });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     return { client, v };
   }
 
@@ -1256,7 +1258,7 @@ describe("watch extractions", () => {
     expect(within(unfiled!).getByRole("button", { name: "File" })).toBeInTheDocument();
     expect(within(unfiled!).getByRole("button", { name: "Drop" })).toBeInTheDocument();
     expect(within(filed!).getByText("filed")).toBeInTheDocument();
-    expect(within(filed!).getByRole("link", { name: "WT-200" })).toHaveAttribute("href", "/issues/WT-200");
+    expect(within(filed!).getByRole("link", { name: "WT-200" })).toHaveAttribute("href", "/wt/issues/WT-200");
     expect(within(filed!).queryByRole("button")).not.toBeInTheDocument();
   });
 
@@ -1323,7 +1325,7 @@ describe("watch extractions", () => {
     await reload();
     expect(within(card).getByText("filed")).toHaveClass("badge-filed");
     expect(within(card).queryByText("filing")).not.toBeInTheDocument();
-    expect(within(card).getByRole("link", { name: "WT-200" })).toHaveAttribute("href", "/issues/WT-200");
+    expect(within(card).getByRole("link", { name: "WT-200" })).toHaveAttribute("href", "/wt/issues/WT-200");
   });
 
   it("shows an extraction that the runner files as filing, with no File or Drop", async ({ signal }) => {
@@ -1453,7 +1455,7 @@ describe("watch extractions", () => {
       ]);
       await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
       const started = v.getByRole("article", { name: "Retry the Linear sync" });
-      expect(within(started).getByRole("link", { name: "WT-200" })).toHaveAttribute("href", "/issues/WT-200");
+      expect(within(started).getByRole("link", { name: "WT-200" })).toHaveAttribute("href", "/wt/issues/WT-200");
       expectWatchIcon(started, "Open the watch of WT-200", "/watches/w2");
       const filed = v.getByRole("article", { name: "Filed one" });
       expect(within(filed).getAllByRole("link").map((l) => l.textContent)).toEqual(["WT-201"]);
@@ -1967,7 +1969,7 @@ describe("watch activity", () => {
         activity({ id: "a1" }),
       ],
     });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     await user.click(await v.findByRole("tab", { name: "Activity" }));
 
     const table = await v.findByRole("table", { name: "Activity" });
@@ -1989,7 +1991,7 @@ describe("watch activity", () => {
         getWatch: async () => withRuns(started),
         activity: async () => [activity({ summary: "git push origin main", status: "denied", durationMs: null })],
       }),
-      "/watches/w1",
+      "/wt/watches/w1",
     );
     await user.click(await v.findByRole("tab", { name: "Activity" }));
     const table = await v.findByRole("table", { name: "Activity" });
@@ -2007,7 +2009,7 @@ describe("watch activity", () => {
   // The table has the name "Activity", so the region has a different name: a screen reader reads each name one time.
   it("puts the box of the activity table in the tab order as a named region", async ({ signal }) => {
     const user = setupUser(signal);
-    const v = view(fakeClient({ getWatch: async () => withRuns(started), activity: async () => [activity()] }), "/watches/w1");
+    const v = view(fakeClient({ getWatch: async () => withRuns(started), activity: async () => [activity()] }), "/wt/watches/w1");
     await user.click(await v.findByRole("tab", { name: "Activity" }));
     const box = await v.findByRole("region", { name: "Activity table" });
     expect(box).toHaveAttribute("tabindex", "0");
@@ -2018,7 +2020,7 @@ describe("watch activity", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = setupUser(signal, { advanceTimers: vi.advanceTimersByTime });
     let list: ReturnType<typeof activity>[] = [];
-    const v = view(fakeClient({ getWatch: async () => withRuns(started), activity: async () => list }), "/watches/w1");
+    const v = view(fakeClient({ getWatch: async () => withRuns(started), activity: async () => list }), "/wt/watches/w1");
     await user.click(await v.findByRole("tab", { name: "Activity" }));
     expect(await v.findByText("No activity yet.")).toBeInTheDocument();
 
@@ -2037,7 +2039,7 @@ describe("watch activity", () => {
         return current;
       },
     });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     await openRuns(user, v);
     const runCard = await v.findByRole("article", { name: "WT-12 dev" });
     await user.click(within(runCard).getByRole("button", { name: "Stop" }));
@@ -2057,7 +2059,7 @@ describe("watch activity", () => {
       getWatch: () => (++loads === 1 ? Promise.resolve(withRuns(current)) : new Promise(() => {})),
       stopRun: async () => ({ ...current, status: "failed", error: "Stopped by the user.", stoppedAt: current.updatedAt }),
     });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     await openRuns(user, v);
     const runCard = await v.findByRole("article", { name: "WT-12 dev" });
     await user.click(within(runCard).getByRole("button", { name: "Stop" }));
@@ -2075,7 +2077,7 @@ describe("watch activity", () => {
         getWatch: async () => withRuns(run({ status: "done" }), second),
         activity: async () => [activity({ id: "a2", runId: "r2" }), activity({ id: "a1", runId: "r1" })],
       }),
-      "/watches/w1",
+      "/wt/watches/w1",
     );
     await user.click(await v.findByRole("tab", { name: "Activity" }));
     const table = await v.findByRole("table", { name: "Activity" });
@@ -2090,7 +2092,7 @@ describe("watch activity", () => {
         getWatch: async () => withRuns(run({ status: "done", kind: null }), run({ id: "r2", kind: "dev" })),
         activity: async () => [activity({ id: "a2", runId: "r2" }), activity({ id: "a1", runId: "r1" })],
       }),
-      "/watches/w1",
+      "/wt/watches/w1",
     );
     await user.click(await v.findByRole("tab", { name: "Activity" }));
     const table = await v.findByRole("table", { name: "Activity" });
@@ -2105,7 +2107,7 @@ describe("watch activity", () => {
         getWatch: async () => withRuns(run({ status: "done" })),
         activity: async () => [activity({ id: "a2", runId: "r2" }), activity({ id: "a1", runId: "r1" })],
       }),
-      "/watches/w1",
+      "/wt/watches/w1",
     );
     await user.click(await v.findByRole("tab", { name: "Activity" }));
     const table = await v.findByRole("table", { name: "Activity" });
@@ -2120,7 +2122,7 @@ describe("watch activity", () => {
         getWatch: async () => Promise.reject(new Error("HTTP 500")),
         activity: async () => [activity({ id: "a2", runId: "r2" }), activity({ id: "a1", runId: "r1" })],
       }),
-      "/watches/w1",
+      "/wt/watches/w1",
     );
     await user.click(await v.findByRole("tab", { name: "Activity" }));
     const table = await v.findByRole("table", { name: "Activity" });
@@ -2156,7 +2158,7 @@ describe("watch activity", () => {
   it("says that the list shows only the newest events when it is full", async ({ signal }) => {
     const user = setupUser(signal);
     const list = Array.from({ length: ACTIVITY_LIST_LIMIT }, (_, i) => activity({ id: `a${i}` }));
-    const v = view(fakeClient({ getWatch: async () => withRuns(started), activity: async () => list }), "/watches/w1");
+    const v = view(fakeClient({ getWatch: async () => withRuns(started), activity: async () => list }), "/wt/watches/w1");
     await user.click(await v.findByRole("tab", { name: "Activity" }));
     expect(await v.findByText(`The newest ${ACTIVITY_LIST_LIMIT} events.`)).toBeInTheDocument();
   });
@@ -2164,7 +2166,7 @@ describe("watch activity", () => {
   it("marks the tab when the activity does not load", async ({ signal }) => {
     const v = view(
       fakeClient({ getWatch: async () => withRuns(started), activity: async () => Promise.reject(new Error("HTTP 500")) }),
-      "/watches/w1",
+      "/wt/watches/w1",
     );
     const user = setupUser(signal);
     const tab = await v.findByRole("tab", { name: "Activity could not load" });
@@ -2178,7 +2180,7 @@ describe("watch draft", () => {
 
   function drafted(more: Parameters<typeof fakeClient>[0] = {}) {
     const client = fakeClient({ getWatch: async () => withRuns(started), ...more });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     return { client, v };
   }
 
@@ -2622,7 +2624,7 @@ describe("watch draft", () => {
 
   it("has no Draft tab in a watch without an issue", async () => {
     const client = fakeClient({ getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], usage: null, runs: [started] }) });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     await v.findByRole("log", { name: "Messages" });
     expect(tab(v, "Messages")).toBeInTheDocument();
     expect(v.queryByRole("tab", { name: "Draft" })).not.toBeInTheDocument();
@@ -2631,7 +2633,7 @@ describe("watch draft", () => {
 
   it("moves between Messages, Runs, Inbox, Activity and Actions with the arrow keys in a watch without an issue", async ({ signal }) => {
     const user = setupUser(signal);
-    const v = view(fakeClient({ getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], usage: null, runs: [started] }) }), "/watches/w1");
+    const v = view(fakeClient({ getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], usage: null, runs: [started] }) }), "/wt/watches/w1");
     await v.findByRole("log", { name: "Messages" });
     await user.click(tab(v, "Messages"));
     await user.keyboard("{ArrowRight}");
@@ -2655,21 +2657,21 @@ describe("watch header", () => {
   const usageLine = (v: View) => v.queryByText(/^Tokens of all runs:/)?.closest("p") ?? null;
 
   it("shows the tokens and the estimated cost of all the runs of the watch", async () => {
-    const v = view(fakeClient({ getWatch: async () => ({ ...withRuns(started), usage: usage() }) }), "/watches/w1");
+    const v = view(fakeClient({ getWatch: async () => ({ ...withRuns(started), usage: usage() }) }), "/wt/watches/w1");
     await waitFor(() => expect(usageLine(v)).not.toBeNull());
     expect(usageLine(v)!.closest("header")).not.toBeNull();
     expect(usageLine(v)).toHaveTextContent("Tokens of all runs: 1.2M input, 45.6K output, 3.4M cache≈ $4.10 at API prices");
   });
 
   it("shows the usage line on a watch with no issue", async () => {
-    const v = view(fakeClient({ getWatch: async () => ({ ...withRuns(started), issue: null, usage: usage({ costUsd: 0.5 }) }) }), "/watches/w1");
+    const v = view(fakeClient({ getWatch: async () => ({ ...withRuns(started), issue: null, usage: usage({ costUsd: 0.5 }) }) }), "/wt/watches/w1");
     await waitFor(() => expect(usageLine(v)).not.toBeNull());
     expect(usageLine(v)!.closest("header")).not.toBeNull();
     expect(usageLine(v)).toHaveTextContent("≈ $0.50 at API prices");
   });
 
   it("shows no usage line when no run of the watch has usage", async () => {
-    const v = view(fakeClient({ getWatch: async () => withRuns(started) }), "/watches/w1");
+    const v = view(fakeClient({ getWatch: async () => withRuns(started) }), "/wt/watches/w1");
     expect(await v.findByRole("heading", { level: 1, name: "WT-12" })).toBeInTheDocument();
     await act(async () => {});
     expect(usageLine(v)).toBeNull();
@@ -2680,7 +2682,7 @@ describe("watch header", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = setupUser(signal);
     let current: WatchWithRuns = withRuns(started);
-    const v = view(fakeClient({ getWatch: async () => current }), "/watches/w1");
+    const v = view(fakeClient({ getWatch: async () => current }), "/wt/watches/w1");
     await openRuns(user, v);
     const runCard = () => v.getByRole("article", { name: /^WT-12 / });
     await waitFor(() => expect(runCard()).toBeInTheDocument());
@@ -2703,7 +2705,7 @@ describe("watch header", () => {
         getWatch: async () => ({ ...withRuns(run({ kind: "handoff", status: "done", prUrl: pr })), prUrl: pr, prOpenedAt: started.createdAt }),
         getIssue: async () => issue({ key: "WT-12", title: "Store the agent messages" }),
       }),
-      "/watches/w1",
+      "/wt/watches/w1",
     );
     const link = await v.findByRole("link", { name: "Pull request #9" });
     expect(link).toHaveTextContent(/^$/);
@@ -2753,12 +2755,12 @@ describe("watch header", () => {
   it("copies the branch of a watch without an issue, and shows no branch line with no branch", async ({ signal }) => {
     const user = setupUser(signal);
     const writeText = mockClipboard();
-    const v = view(fakeClient({ getWatch: async () => ({ ...withRuns(run({ branch: "wt-chat" })), issue: null }) }), "/watches/w1");
+    const v = view(fakeClient({ getWatch: async () => ({ ...withRuns(run({ branch: "wt-chat" })), issue: null }) }), "/wt/watches/w1");
     const header = (await v.findByRole("heading", { level: 1, name: "Watch" })).closest("header")!;
     await user.click(await within(header).findByRole("button", { name: "Copy branch" }));
     expect(writeText).toHaveBeenLastCalledWith("wt-chat");
     cleanup();
-    const w = view(fakeClient({ getWatch: async () => ({ ...withRuns(started), issue: null }) }), "/watches/w1");
+    const w = view(fakeClient({ getWatch: async () => ({ ...withRuns(started), issue: null }) }), "/wt/watches/w1");
     const none = (await w.findByRole("heading", { level: 1, name: "Watch" })).closest("header")!;
     expect(await within(none).findByText(/^Started/)).toBeInTheDocument();
     expect(within(none).queryByRole("button", { name: "Copy branch" })).not.toBeInTheDocument();
@@ -2766,7 +2768,7 @@ describe("watch header", () => {
 
   it("shows the PR of a watch without an issue", async () => {
     const pr = "https://github.com/buzdyk/watchtower/pull/9";
-    const v = view(fakeClient({ getWatch: async () => ({ ...withRuns(started), issue: null, prUrl: pr }) }), "/watches/w1");
+    const v = view(fakeClient({ getWatch: async () => ({ ...withRuns(started), issue: null, prUrl: pr }) }), "/wt/watches/w1");
     const link = await v.findByRole("link", { name: "Pull request #9" });
     expect(link).toHaveAttribute("target", "_blank");
     const heading = v.getByRole("heading", { level: 1, name: "Watch" });
@@ -2775,7 +2777,7 @@ describe("watch header", () => {
   });
 
   it("shows no PR link when the watch has no PR", async () => {
-    const v = view(fakeClient({ getWatch: async () => withRuns(started) }), "/watches/w1");
+    const v = view(fakeClient({ getWatch: async () => withRuns(started) }), "/wt/watches/w1");
     await v.findByRole("heading", { level: 1, name: "WT-12" });
     expect(v.queryByRole("link", { name: /Pull request/ })).not.toBeInTheDocument();
   });
@@ -2785,11 +2787,11 @@ describe("watch header", () => {
       getWatch: async () => withRuns(started),
       getIssue: async () => issue({ key: "WT-12", title: "Store the agent messages", status: "In Progress" }),
     });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     const heading = await v.findByRole("heading", { level: 1, name: "Store the agent messages" });
     expect(within(heading).queryByRole("link")).not.toBeInTheDocument();
     const link = v.getByRole("link", { name: "Issue WT-12" });
-    expect(link).toHaveAttribute("href", "/issues/WT-12");
+    expect(link).toHaveAttribute("href", "/wt/issues/WT-12");
     expect(link).not.toHaveAttribute("target");
     expect(link).toHaveTextContent(/^$/);
     expect(status(v)).toHaveTextContent(/^Linear status In Progress$/);
@@ -2803,10 +2805,10 @@ describe("watch header", () => {
       { key: "WT-11", title: null, status: "In Progress", closedAt: null },
     ];
     const client = fakeClient({ getWatch: async () => withRuns(started), getIssue: async () => issue({ key: "WT-12", blockers }) });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     const list = await v.findByRole("list", { name: "Blocked by" });
     expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["NS-4 Done", "OPS-2 Canceled", "WT-11 open"]);
-    expect(within(list).getByRole("link", { name: "OPS-2" })).toHaveAttribute("href", "/issues/OPS-2");
+    expect(within(list).getByRole("link", { name: "OPS-2" })).toHaveAttribute("href", "/ops/issues/OPS-2");
   });
 
   it("shows a closed blocker with no status name as closed, and one with a status name by that name", async () => {
@@ -2815,7 +2817,7 @@ describe("watch header", () => {
       { key: "NS-6", title: null, status: "Shipped", closedAt: "2026-10-20T09:00:00.000Z" },
     ];
     const client = fakeClient({ getWatch: async () => withRuns(started), getIssue: async () => issue({ key: "WT-12", blockers }) });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     const list = await v.findByRole("list", { name: "Blocked by" });
     expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["NS-5 closed", "NS-6 Shipped"]);
   });
@@ -2823,22 +2825,22 @@ describe("watch header", () => {
   it("links a blocker with a digit in the team key to its issue page, with its status", async () => {
     const blockers = [{ key: "AB2-3", title: null, status: "In Progress", closedAt: null }];
     const client = fakeClient({ getWatch: async () => withRuns(started), getIssue: async () => issue({ key: "WT-12", blockers }) });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     const list = await v.findByRole("list", { name: "Blocked by" });
     expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["AB2-3 open"]);
-    expect(within(list).getByRole("link", { name: "AB2-3" })).toHaveAttribute("href", "/issues/AB2-3");
+    expect(within(list).getByRole("link", { name: "AB2-3" })).toHaveAttribute("href", "/ab2/issues/AB2-3");
   });
 
   it("shows no blockers line when the issue has no blocker", async () => {
     const client = fakeClient({ getWatch: async () => withRuns(started), getIssue: async () => issue({ key: "WT-12" }) });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     await v.findByRole("heading", { level: 1, name: "Show the done issues" });
     expect(v.queryByRole("list", { name: "Blocked by" })).not.toBeInTheDocument();
   });
 
   it("shows only the key when the issue is not synced", async () => {
     const client = fakeClient({ getWatch: async () => withRuns(started) });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     await waitFor(() => expect(client.issues.get).toHaveBeenCalledWith("WT-12"));
     // The 404 settles before the checks, so a failed mark would show.
     await act(async () => {
@@ -2847,7 +2849,7 @@ describe("watch header", () => {
     });
     const heading = await v.findByRole("heading", { level: 1, name: "WT-12" });
     expect(heading).toHaveTextContent(/^WT-12$/);
-    expect(v.getByRole("link", { name: "Issue WT-12" })).toHaveAttribute("href", "/issues/WT-12");
+    expect(v.getByRole("link", { name: "Issue WT-12" })).toHaveAttribute("href", "/wt/issues/WT-12");
     expect(status(v)).not.toBeInTheDocument();
     expect(v.queryByText("could not load")).not.toBeInTheDocument();
     expect(v.queryByRole("alert")).not.toBeInTheDocument();
@@ -2858,7 +2860,7 @@ describe("watch header", () => {
       getWatch: async () => withRuns(started),
       getIssue: () => Promise.reject(new ApiRequestError(500, { error: "the store is down" })),
     });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     expect(await v.findByRole("heading", { level: 1, name: "WT-12 could not load" })).toBeInTheDocument();
     expect(status(v)).not.toBeInTheDocument();
   });
@@ -2905,7 +2907,7 @@ describe("watch header", () => {
 
   it("shows Watch and the date the watch started for a watch without an issue", async () => {
     const client = fakeClient({ getWatch: async () => ({ ...withRuns(run({ issue: null })), issue: null }) });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     expect(await v.findByRole("heading", { level: 1, name: "Watch" })).toBeInTheDocument();
     const date = await v.findByText(formatRelative("2026-10-20T10:00:00.000Z"));
     expect(date).toHaveAttribute("dateTime", "2026-10-20T10:00:00.000Z");
@@ -2929,7 +2931,7 @@ describe("watch header", () => {
   ] as const)("says in the header of a watch with an issue who started it: %s", async (startedBy, text) => {
     const v = view(
       fakeClient({ getWatch: async () => ({ ...withRuns(started), startedBy, startedVia: startedBy === "overseer" ? "overseer" : null }), getIssue: async () => issue({ key: "WT-12", title: "Store the agent messages" }) }),
-      "/watches/w1",
+      "/wt/watches/w1",
     );
     await v.findByRole("heading", { level: 1, name: "Store the agent messages" });
     await waitFor(() => expect(startLine(v)).toHaveTextContent(new RegExp(`^${text}$`)));
@@ -2941,14 +2943,14 @@ describe("watch header", () => {
         getWatch: async () => ({ ...withRuns(started), startedBy: "user", startedVia: "overseer" }),
         getIssue: async () => issue({ key: "WT-12", title: "Store the agent messages" }),
       }),
-      "/watches/w1",
+      "/wt/watches/w1",
     );
     await v.findByRole("heading", { level: 1, name: "Store the agent messages" });
     await waitFor(() => expect(startLine(v)).toHaveTextContent(/^Started by the user, via the overseer$/));
   });
 
   it("says in the header of a watch without an issue who started it, with the time", async () => {
-    const v = view(fakeClient({ getWatch: async () => ({ ...withRuns(run({ issue: null })), issue: null, startedBy: "watchtower" }) }), "/watches/w1");
+    const v = view(fakeClient({ getWatch: async () => ({ ...withRuns(run({ issue: null })), issue: null, startedBy: "watchtower" }) }), "/wt/watches/w1");
     await v.findByRole("heading", { level: 1, name: "Watch" });
     await waitFor(() => expect(startLine(v)).toHaveTextContent(`Started by Watchtower ${formatRelative("2026-10-20T10:00:00.000Z")}`));
   });
@@ -2956,7 +2958,7 @@ describe("watch header", () => {
   it("shows no start actor in the header of a watch with startedBy null", async () => {
     const v = view(
       fakeClient({ getWatch: async () => withRuns(started), getIssue: async () => issue({ key: "WT-12", title: "Store the agent messages" }) }),
-      "/watches/w1",
+      "/wt/watches/w1",
     );
     await v.findByRole("heading", { level: 1, name: "Store the agent messages" });
     await v.findByText((_, el) => el?.tagName === "P" && /^Linear status /.test(el.textContent ?? ""));
@@ -2976,7 +2978,7 @@ describe("watch header", () => {
   ] as const)("shows in the header of a watch %s that it is done, with the date, on every tab", async ([_, base], { signal }) => {
     const user = setupUser(signal);
     const doneAt = "2026-10-21T12:00:00.000Z";
-    const v = view(fakeClient({ getWatch: async () => ({ ...withRuns(run({ status: "done" })), ...base, doneAt }) }), "/watches/w1");
+    const v = view(fakeClient({ getWatch: async () => ({ ...withRuns(run({ status: "done" })), ...base, doneAt }) }), "/wt/watches/w1");
     await v.findByRole("log", { name: "Messages" });
     await waitFor(() => expect(headerDone(v)).toHaveTextContent(`Watch done ${formatRelative(doneAt)}`));
     expect(within(headerDone(v) as HTMLElement).getByText(formatRelative(doneAt))).toHaveAttribute("dateTime", doneAt);
@@ -2998,7 +3000,7 @@ describe("watch header", () => {
         getWatch: async () => ({ ...withRuns(run({ status: "done" })), ...base, doneAt }),
         getIssue: async () => issue({ key: "WT-12", title: "Store the agent messages", status: "In Progress" }),
       }),
-      "/watches/w1",
+      "/wt/watches/w1",
     );
     const heading = await v.findByRole("heading", { level: 1, name: "issue" in base ? "Watch" : "Store the agent messages" });
     await waitFor(() => expect(headerDone(v)).not.toBeNull());
@@ -3030,7 +3032,7 @@ describe("watch header", () => {
       getWatch: async () => current,
       getIssue: async () => issue({ key: "WT-12", title: "Store the agent messages" }),
     });
-    let v = view(client, "/watches/w1");
+    let v = view(client, "/wt/watches/w1");
     const heading = await v.findByRole("heading", { level: 1, name: "issue" in base ? "Watch" : "Store the agent messages" });
     const link = await v.findByRole("link", { name: "Pull request #9" });
     const badge = await v.findByText("PR merged");
@@ -3041,7 +3043,7 @@ describe("watch header", () => {
 
     // The merge closed the watch and the user reopened it: the badge shows.
     current = { ...current, mergeDoneAt: merged };
-    v = view(client, "/watches/w1");
+    v = view(client, "/wt/watches/w1");
     const reopened = await v.findByRole("link", { name: "Pull request #9" });
     expect(reopened.nextElementSibling).toBe(await v.findByText("PR merged"));
     expect(headerDone(v)).toBeNull();
@@ -3049,27 +3051,27 @@ describe("watch header", () => {
 
     // The user marked the watch done after the merge: the done line shows instead.
     current = { ...current, mergeDoneAt: null, doneAt: merged };
-    v = view(client, "/watches/w1");
+    v = view(client, "/wt/watches/w1");
     await waitFor(() => expect(headerDone(v)).not.toBeNull());
     expect(v.queryByText("PR merged")).not.toBeInTheDocument();
     cleanup();
 
     // The PR is open.
     current = { ...current, prMergedAt: null, doneAt: null };
-    v = view(client, "/watches/w1");
+    v = view(client, "/wt/watches/w1");
     await v.findByRole("link", { name: "Pull request #9" });
     expect(v.queryByText("PR merged")).not.toBeInTheDocument();
     cleanup();
 
     // The merge closed the watch: the done line shows instead.
     current = { ...current, prMergedAt: merged, mergeDoneAt: merged, doneAt: merged };
-    v = view(client, "/watches/w1");
+    v = view(client, "/wt/watches/w1");
     await waitFor(() => expect(headerDone(v)).not.toBeNull());
     expect(v.queryByText("PR merged")).not.toBeInTheDocument();
   });
 
   it("keeps PR merged on one line next to a long title", async () => {
-    const v = view(fakeClient({ getWatch: async () => ({ ...withRuns(run()), prUrl: "https://github.com/buzdyk/watchtower/pull/9", prMergedAt: "2026-10-21T11:00:00.000Z", doneAt: null }) }), "/watches/w1");
+    const v = view(fakeClient({ getWatch: async () => ({ ...withRuns(run()), prUrl: "https://github.com/buzdyk/watchtower/pull/9", prMergedAt: "2026-10-21T11:00:00.000Z", doneAt: null }) }), "/wt/watches/w1");
     const badge = await v.findByText("PR merged");
     const line = badge.parentElement!;
     // jsdom does no layout. In a flex line with no wrap, a badge that can shrink breaks its text onto two lines.
@@ -3102,7 +3104,7 @@ describe("watch header", () => {
   });
 
   it("shows no run card in the header", async () => {
-    const v = view(fakeClient({ getWatch: async () => withRuns(started) }), "/watches/w1");
+    const v = view(fakeClient({ getWatch: async () => withRuns(started) }), "/wt/watches/w1");
     await v.findByRole("log", { name: "Messages" });
     expect(v.queryByRole("article", { name: /^WT-12 / })).not.toBeInTheDocument();
   });
@@ -3114,7 +3116,7 @@ describe("watch header", () => {
       run({ id: "r2", kind: "dev", status: "failed", createdAt: "2026-10-20T10:05:00.000Z" }),
       run({ id: "r3", kind: "handoff", status: "running", createdAt: "2026-10-20T10:10:00.000Z" }),
     ];
-    const v = view(fakeClient({ getWatch: async () => withRuns(...runs) }), "/watches/w1");
+    const v = view(fakeClient({ getWatch: async () => withRuns(...runs) }), "/wt/watches/w1");
     await v.findByRole("log", { name: "Messages" });
     await openRuns(user, v);
     const list = await v.findByRole("list", { name: "Runs" });
@@ -3128,7 +3130,7 @@ describe("watch header", () => {
     const replyRounds = async () => {
       throw new Error("HTTP 500");
     };
-    const v = view(fakeClient({ getWatch: async () => withRuns(...runs), replyRounds }), "/watches/w1");
+    const v = view(fakeClient({ getWatch: async () => withRuns(...runs), replyRounds }), "/wt/watches/w1");
     await v.findByRole("log", { name: "Messages" });
     await user.click(await v.findByRole("tab", { name: "Runs could not load" }));
     const panel = within(v.getByRole("tabpanel", { name: /^Runs/ }));
@@ -3152,7 +3154,7 @@ describe("the Actions tab", () => {
     const user = setupUser(signal);
     const v = view(
       fakeClient({ getWatch: async () => ({ ...withRuns(run({ kind: "scoping", status: "done" })), issueStatus: "Todo" }) }),
-      "/watches/w1",
+      "/wt/watches/w1",
     );
     await v.findByRole("log", { name: "Messages" });
     for (const name of controls) expect(v.queryByRole("button", { name })).not.toBeInTheDocument();
@@ -3167,7 +3169,7 @@ describe("the Actions tab", () => {
 
   it("gives the PR form the width of the panel", async ({ signal }) => {
     const user = setupUser(signal);
-    const v = view(fakeClient({ getWatch: async () => ({ ...withRuns(run({ issue: null })), issue: null }) }), "/watches/w1");
+    const v = view(fakeClient({ getWatch: async () => ({ ...withRuns(run({ issue: null })), issue: null }) }), "/wt/watches/w1");
     await openActions(user, v);
     await user.click(await actions(v).findByRole("button", { name: "Set PR" }));
     const controls = actions(v).getByRole("form", { name: "Set the PR" }).parentElement!;
@@ -3178,7 +3180,7 @@ describe("the Actions tab", () => {
   });
 
   it("wraps the tabs, so the Actions tab stays in a narrow page", async () => {
-    const v = view(fakeClient({ getWatch: async () => withRuns(run()) }), "/watches/w1");
+    const v = view(fakeClient({ getWatch: async () => withRuns(run()) }), "/wt/watches/w1");
     const list = await v.findByRole("tablist", { name: "Watch" });
     // jsdom does no layout. On one row, the tabs are wider than a phone and the last tab, Actions, is off the page.
     // Each flex-wrap of the tabs wraps, also in a media query: one nowrap puts the tabs on one row again.
@@ -3194,7 +3196,7 @@ describe("watch asks", () => {
 
   function asks(list: () => Promise<ReturnType<typeof ask>[]>, more: Parameters<typeof fakeClient>[0] = {}) {
     const client = fakeClient({ getWatch: async () => withRuns(started), asks: list, ...more });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     return { client, v };
   }
 
@@ -3297,7 +3299,7 @@ describe("mark a watch done", () => {
 
   function page(more: Parameters<typeof fakeClient>[0] = {}) {
     const client = fakeClient({ getWatch: async () => withRuns(run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })), ...more });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     return { client, v };
   }
 
@@ -4203,7 +4205,7 @@ describe("start dev run", () => {
       getWatch: async () => scoped(),
       startWatchRun: async () => run({ id: "r2", kind: "dev", status: "queued", prompt: "Keep it small" }),
     });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     await openActions(user, v);
     await actions(v).findByRole("form", { name: "Start dev run" });
     await user.type(within(form(v)).getByLabelText("Message (optional)"), "Keep it small");
@@ -4222,7 +4224,7 @@ describe("start dev run", () => {
       getWatch: async () => scoped(),
       startWatchRun: async () => run({ id: "r2", kind: "dev", status: "queued" }),
     });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     await openActions(user, v);
     await actions(v).findByRole("form", { name: "Start dev run" });
     await user.click(startDev(v));
@@ -4237,7 +4239,7 @@ describe("start dev run", () => {
         throw new ApiRequestError(409, { error: "issue WT-12 is Scoping: a dev run needs Todo or In Progress" });
       },
     });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     await openActions(user, v);
     await actions(v).findByRole("form", { name: "Start dev run" });
     await user.type(within(form(v)).getByLabelText("Message (optional)"), "Keep it small");
@@ -4260,7 +4262,7 @@ describe("start dev run", () => {
         }),
       startWatchRun: async () => run({ id: "r3", kind: "dev", status: "queued" }),
     });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     await openActions(user, v);
     await actions(v).findByRole("form", { name: "Start dev run" });
     await user.click(startDev(v));
@@ -4269,7 +4271,7 @@ describe("start dev run", () => {
 
   it.for([["Scoping"], ["Backlog"], ["Done"], [null]] as const)("is not on a watch whose issue is %s", async ([issueStatus], { signal }) => {
     const user = setupUser(signal);
-    const v = view(fakeClient({ getWatch: async () => scoped({ issueStatus }) }), "/watches/w1");
+    const v = view(fakeClient({ getWatch: async () => scoped({ issueStatus }) }), "/wt/watches/w1");
     await openActions(user, v);
     await waitFor(() => expect(mergeMain(v)).toBeEnabled());
     expect(actions(v).queryByRole("form", { name: "Start dev run" })).not.toBeInTheDocument();
@@ -4277,7 +4279,7 @@ describe("start dev run", () => {
 
   it.for(["queued", "running", "waiting", "interrupted"] as const)("is not on a watch with a %s run", async (status, { signal }) => {
     const user = setupUser(signal);
-    const v = view(fakeClient({ getWatch: async () => scoped({ runs: [run({ kind: "scoping", status })] }) }), "/watches/w1");
+    const v = view(fakeClient({ getWatch: async () => scoped({ runs: [run({ kind: "scoping", status })] }) }), "/wt/watches/w1");
     await openActions(user, v);
     await waitFor(() => expect(mergeMain(v)).toBeDisabled());
     expect(actions(v).queryByRole("form", { name: "Start dev run" })).not.toBeInTheDocument();
@@ -4285,7 +4287,7 @@ describe("start dev run", () => {
 
   it("is not on a done watch", async ({ signal }) => {
     const user = setupUser(signal);
-    const v = view(fakeClient({ getWatch: async () => scoped({ doneAt: "2026-10-21T12:00:00.000Z" }) }), "/watches/w1");
+    const v = view(fakeClient({ getWatch: async () => scoped({ doneAt: "2026-10-21T12:00:00.000Z" }) }), "/wt/watches/w1");
     await openActions(user, v);
     // The watch has loaded.
     await v.findByRole("log", { name: "Messages", hidden: true });
@@ -4302,7 +4304,7 @@ describe("start dev run", () => {
       createRun: () => new Promise<Run>((resolve) => (endMerge = resolve)),
       startWatchRun: () => new Promise<Run>((_, reject) => (failDev = reject)),
     });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     await openActions(user, v);
     await actions(v).findByRole("form", { name: "Start dev run" });
     await user.click(devButton());
@@ -4329,7 +4331,7 @@ describe("merge main", () => {
       getWatch: async () => withRuns(ended),
       createRun: async () => run({ id: "r2", kind: "merge", status: "queued" }),
     });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     await openActions(user, v);
     await waitFor(() => expect(mergeMain(v)).toBeEnabled());
     await user.click(mergeMain(v));
@@ -4342,7 +4344,7 @@ describe("merge main", () => {
 
   it.for(["queued", "running", "waiting", "interrupted"] as const)("is disabled while a run of the watch is %s", async (status, { signal }) => {
     const user = setupUser(signal);
-    const v = view(fakeClient({ getWatch: async () => withRuns(run({ status })) }), "/watches/w1");
+    const v = view(fakeClient({ getWatch: async () => withRuns(run({ status })) }), "/wt/watches/w1");
     await openActions(user, v);
     await waitFor(() => expect(mergeMain(v)).toBeDisabled());
     expect(mergeMain(v)).toHaveAccessibleDescription("A run of the watch is queued, running, waiting or interrupted.");
@@ -4356,7 +4358,7 @@ describe("merge main", () => {
         throw new ApiRequestError(409, { error: "the watch already has a queued, running, waiting or interrupted run" });
       },
     });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     await openActions(user, v);
     await waitFor(() => expect(mergeMain(v)).toBeEnabled());
     await user.click(mergeMain(v));
@@ -4367,14 +4369,14 @@ describe("merge main", () => {
   it("is not on a watch without an issue, or a done watch", async ({ signal }) => {
     const user = setupUser(signal);
     const noIssue = fakeClient({ getWatch: async () => ({ ...withRuns(ended), issue: null }) });
-    const first = renderApp(noIssue, "/watches/w1");
+    const first = renderApp(noIssue, "/wt/watches/w1");
     let v = within(first.container);
     await openActions(user, v);
     // The watch has loaded.
     await v.findByRole("log", { name: "Messages", hidden: true });
     expect(actions(v).queryByRole("button", { name: /^Merge main/ })).not.toBeInTheDocument();
     first.unmount();
-    v = view(fakeClient({ getWatch: async () => ({ ...withRuns(ended), doneAt: "2026-10-21T12:00:00.000Z" }) }), "/watches/w1");
+    v = view(fakeClient({ getWatch: async () => ({ ...withRuns(ended), doneAt: "2026-10-21T12:00:00.000Z" }) }), "/wt/watches/w1");
     await openActions(user, v);
     // The watch has loaded.
     await v.findByRole("log", { name: "Messages", hidden: true });
@@ -4392,7 +4394,7 @@ describe("full handoff", () => {
       getWatch: async () => withRuns(ended),
       setFullHandoff: async (_id, { fullHandoff }) => watch({ fullHandoff }),
     });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     await openActions(user, v);
     await waitFor(() => expect(box(v)).not.toBeChecked());
     expect(box(v)).toHaveAccessibleDescription(
@@ -4418,7 +4420,7 @@ describe("full handoff", () => {
         throw new ApiRequestError(404, { error: "watch not found" });
       },
     });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     await openActions(user, v);
     await waitFor(() => expect(box(v)).toBeEnabled());
     await user.click(box(v));
@@ -4432,7 +4434,7 @@ describe("full handoff", () => {
       getWatch: async () => withRuns(ended),
       setFullHandoff: async () => watch({ fullHandoff: false }),
     });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     await openActions(user, v);
     await waitFor(() => expect(box(v)).toBeEnabled());
     await user.click(box(v));
@@ -4447,7 +4449,7 @@ describe("full handoff", () => {
       getWatch: async () => withRuns(ended),
       setFullHandoff: () => new Promise<never>(() => {}),
     });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     await openActions(user, v);
     await waitFor(() => expect(box(v)).toBeEnabled());
     await user.click(box(v));
@@ -4462,7 +4464,7 @@ describe("full handoff", () => {
       getWatch: async () => withRuns(ended),
       setFullHandoff: () => new Promise<never>(() => {}),
     });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     await openActions(user, v);
     await waitFor(() => expect(box(v)).toBeEnabled());
     await user.click(box(v));
@@ -4481,7 +4483,7 @@ describe("full handoff", () => {
       getWatch: async () => withRuns(ended),
       createRun: () => new Promise<never>(() => {}),
     });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     await openActions(user, v);
     await waitFor(() => expect(box(v)).toBeEnabled());
     await user.click(actions(v).getByRole("button", { name: /^Hand off/ }));
@@ -4495,7 +4497,7 @@ describe("full handoff", () => {
       getWatch: async () => ({ ...withRuns(failed), messageWaits: true, answerWaits: false, latestRunUnstarted: true }),
       setFullHandoff: () => new Promise<never>(() => {}),
     });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     await openActions(user, v);
     const again = await actions(v).findByRole("button", { name: "Run again" });
     await waitFor(() => expect(box(v)).toBeEnabled());
@@ -4523,7 +4525,7 @@ describe("handoff shape", () => {
       codeLines: null,
       testLines: null,
     };
-    const v = view(fakeClient({ getWatch: async () => withRuns(run({ kind: "handoff", status: "done", handoffShape })) }), "/watches/w1");
+    const v = view(fakeClient({ getWatch: async () => withRuns(run({ kind: "handoff", status: "done", handoffShape })) }), "/wt/watches/w1");
     await openRuns(user, v);
     const row = await v.findByRole("article", { name: "WT-12 handoff" });
     expect(row).toHaveTextContent("Proof shots, Full handoff on the watch");
@@ -4548,7 +4550,7 @@ describe("handoff shape", () => {
       codeLines: 40,
       testLines: 120,
     };
-    const v = view(fakeClient({ getWatch: async () => withRuns(run({ kind: "handoff", status: "done", handoffShape })) }), "/watches/w1");
+    const v = view(fakeClient({ getWatch: async () => withRuns(run({ kind: "handoff", status: "done", handoffShape })) }), "/wt/watches/w1");
     await openRuns(user, v);
     const row = await v.findByRole("article", { name: "WT-12 handoff" });
     expect(row).toHaveTextContent("Proof output, Jev was sure, 90% that output proof is enough");
@@ -4580,7 +4582,7 @@ describe("handoff shape", () => {
     const pr = "https://github.com/buzdyk/watchtower/pull/9";
     const v = view(
       fakeClient({ getWatch: async () => ({ ...withRuns(run({ kind: "handoff", status: "done", prUrl: null, handoffShape })), prUrl: pr }) }),
-      "/watches/w1",
+      "/wt/watches/w1",
     );
     await openRuns(user, v);
     const row = await v.findByRole("article", { name: "WT-12 handoff" });
@@ -4602,7 +4604,7 @@ describe("answer review", () => {
       getWatch: async () => withRuns(ended),
       createRun: async () => run({ id: "r2", kind: "answer", status: "queued" }),
     });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     await openActions(user, v);
     await waitFor(() => expect(answer(v)).toBeEnabled());
     await user.click(answer(v));
@@ -4615,7 +4617,7 @@ describe("answer review", () => {
 
   it.for(["queued", "running", "waiting", "interrupted"] as const)("is disabled while a run of the watch is %s", async (status, { signal }) => {
     const user = setupUser(signal);
-    const v = view(fakeClient({ getWatch: async () => withRuns(run({ status })) }), "/watches/w1");
+    const v = view(fakeClient({ getWatch: async () => withRuns(run({ status })) }), "/wt/watches/w1");
     await openActions(user, v);
     await waitFor(() => expect(answer(v)).toBeDisabled());
     expect(answer(v)).toHaveAccessibleDescription("A run of the watch is queued, running, waiting or interrupted.");
@@ -4629,7 +4631,7 @@ describe("answer review", () => {
         throw new ApiRequestError(409, { error: "the watch already has a queued, running, waiting or interrupted run" });
       },
     });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     await openActions(user, v);
     await waitFor(() => expect(answer(v)).toBeEnabled());
     await user.click(answer(v));
@@ -4639,7 +4641,7 @@ describe("answer review", () => {
 
   it("is not on a watch without an issue", async ({ signal }) => {
     const user = setupUser(signal);
-    const v = view(fakeClient({ getWatch: async () => ({ ...withRuns(ended), issue: null }) }), "/watches/w1");
+    const v = view(fakeClient({ getWatch: async () => ({ ...withRuns(ended), issue: null }) }), "/wt/watches/w1");
     await openActions(user, v);
     // The watch has loaded.
     await v.findByRole("log", { name: "Messages", hidden: true });
@@ -4657,7 +4659,7 @@ describe("hand off", () => {
       getWatch: async () => withRuns(ended),
       createRun: async () => run({ id: "r2", kind: "handoff", status: "queued" }),
     });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     await openActions(user, v);
     await waitFor(() => expect(handOff(v)).toBeEnabled());
     await user.click(handOff(v));
@@ -4672,7 +4674,7 @@ describe("hand off", () => {
 
   it.for(["queued", "running", "waiting", "interrupted"] as const)("is disabled while a run of the watch is %s", async (status, { signal }) => {
     const user = setupUser(signal);
-    const v = view(fakeClient({ getWatch: async () => withRuns(run({ status })) }), "/watches/w1");
+    const v = view(fakeClient({ getWatch: async () => withRuns(run({ status })) }), "/wt/watches/w1");
     await openActions(user, v);
     await waitFor(() => expect(handOff(v)).toBeDisabled());
     expect(handOff(v)).toHaveAccessibleDescription("A run of the watch is queued, running, waiting or interrupted.");
@@ -4686,7 +4688,7 @@ describe("hand off", () => {
         throw new ApiRequestError(409, { error: "the watch already has a queued, running, waiting or interrupted run" });
       },
     });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     await openActions(user, v);
     await waitFor(() => expect(handOff(v)).toBeEnabled());
     await user.click(handOff(v));
@@ -4721,14 +4723,14 @@ describe("hand off", () => {
   it("is not on a watch without an issue, or a done watch", async ({ signal }) => {
     const user = setupUser(signal);
     const noIssue = fakeClient({ getWatch: async () => ({ ...withRuns(ended), issue: null }) });
-    const first = renderApp(noIssue, "/watches/w1");
+    const first = renderApp(noIssue, "/wt/watches/w1");
     let v = within(first.container);
     await openActions(user, v);
     // The watch has loaded.
     await v.findByRole("log", { name: "Messages", hidden: true });
     expect(actions(v).queryByRole("button", { name: /^Hand off/ })).not.toBeInTheDocument();
     first.unmount();
-    v = view(fakeClient({ getWatch: async () => ({ ...withRuns(ended), doneAt: "2026-10-21T12:00:00.000Z" }) }), "/watches/w1");
+    v = view(fakeClient({ getWatch: async () => ({ ...withRuns(ended), doneAt: "2026-10-21T12:00:00.000Z" }) }), "/wt/watches/w1");
     await openActions(user, v);
     // The watch has loaded.
     await v.findByRole("log", { name: "Messages", hidden: true });
@@ -4750,7 +4752,7 @@ describe("no link of an issue", () => {
       runs: [run({ issue: null, kind, status: "done" })],
     });
     for (const loaded of [noIssue(), noIssue({}, "scoping"), withRuns(started), noIssue({ doneAt: "2026-10-20T11:00:00.000Z" })]) {
-      const v = view(fakeClient({ getWatch: async () => loaded }), "/watches/w1");
+      const v = view(fakeClient({ getWatch: async () => loaded }), "/wt/watches/w1");
       await openActions(user, v);
       // The watch has loaded.
       await v.findByRole("log", { name: "Messages", hidden: true });
@@ -4790,7 +4792,7 @@ describe("a load of the watch that ends after a write of the page", () => {
       extractions: async () => [],
       ...more,
     });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     return { client, held, v };
   };
   // A sent message starts the second load.
@@ -4884,7 +4886,7 @@ describe("set the PR of the watch", () => {
   ] as const;
   const page = (over: Partial<ReturnType<typeof watch>>, more: Parameters<typeof fakeClient>[0] = {}) => {
     const client = fakeClient({ getWatch: async () => ({ ...withRuns(started), ...over }), ...more });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     return { client, v };
   };
   // The header after the load: the page shows the header of a watch with no issue until the watch loads.
@@ -4941,7 +4943,7 @@ describe("set the PR of the watch", () => {
           calls++ === 0 ? Promise.resolve({ ...withRuns(started), ...base, prUrl: pr }) : new Promise(() => {}),
         setWatchPr: async (_id, input) => watch({ ...base, prUrl: input.prUrl }),
       });
-      const v = view(client, "/watches/w1");
+      const v = view(client, "/wt/watches/w1");
       await openActions(user, v);
       await user.click(await actions(v).findByRole("button", { name: "Change PR" }));
       const field = within(form(v)).getByLabelText("Pull request URL");
@@ -5055,7 +5057,7 @@ describe("the disk hold on the watch page", () => {
   });
   const hold = (v: View) => v.queryByText(/Disk space is low/);
   const render = (more: Parameters<typeof fakeClient>[0]) =>
-    view(fakeClient({ getWatch: async () => withRuns(started), ofRun: async () => [], ...more }), "/watches/w1");
+    view(fakeClient({ getWatch: async () => withRuns(started), ofRun: async () => [], ...more }), "/wt/watches/w1");
   const page = async (more: Parameters<typeof fakeClient>[0]) => {
     const v = render(more);
     await v.findByRole("log", { name: "Messages" });
@@ -5069,7 +5071,7 @@ describe("the disk hold on the watch page", () => {
       "Disk space is low: /var/lib/docker and / have less than 5.0 GiB free. No run starts or resumes, so a sent message or an answer waits until there is space again. See Ops.",
     );
     expect(line.closest("[role=status]")).not.toBeNull();
-    expect(within(line).getByRole("link", { name: "Ops" })).toHaveAttribute("href", "/ops?team=WT");
+    expect(within(line).getByRole("link", { name: "Ops" })).toHaveAttribute("href", "/wt/ops?team=WT");
   });
 
   it("shows no line when the runner does not hold the runs", async () => {
@@ -5178,7 +5180,7 @@ describe("the merge verdict on the watch page", () => {
     const user = setupUser(signal);
     const v = view(
       fakeClient({ getWatch: async () => ({ ...withRuns(run({ kind: "handoff", status: "done" })), prUrl: pr, mergeVerdict: verdictOf("hold", reasons) }) }),
-      "/watches/w1",
+      "/wt/watches/w1",
     );
     const section = await v.findByRole("region", { name: "Merge verdict" });
     expect(within(section).getByText("hold")).toBeInTheDocument();
@@ -5197,7 +5199,7 @@ describe("the merge verdict on the watch page", () => {
   it("shows a wait with its reason and a merge with no reasons", async () => {
     let current = { ...withRuns(run({ kind: "handoff", status: "done" })), prUrl: pr, mergeVerdict: verdictOf("wait", ["checks pending: test"]) };
     const client = fakeClient({ getWatch: async () => current });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     const section = await v.findByRole("region", { name: "Merge verdict" });
     expect(within(section).getByText("wait")).toBeInTheDocument();
     expect(within(section).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["checks pending: test"]);
@@ -5213,7 +5215,7 @@ describe("the merge verdict on the watch page", () => {
     const why = [`pushed after review: ${covers} → ${head}`, `the merge failed: the head is not ${head}`];
     const v = view(
       fakeClient({ getWatch: async () => ({ ...withRuns(run({ kind: "handoff", status: "done" })), prUrl: pr, mergeVerdict: verdictOf("hold", why) }) }),
-      "/watches/w1",
+      "/wt/watches/w1",
     );
     const section = await v.findByRole("region", { name: "Merge verdict" });
     const [pushed, failed] = within(section).getAllByRole("listitem");
@@ -5255,7 +5257,7 @@ describe("the merge verdict on the watch page", () => {
     const writeText = mockClipboard();
     const v = view(
       fakeClient({ getWatch: async () => ({ ...withRuns(run({ kind: "handoff", status: "done" })), prUrl: pr, mergeVerdict: verdictOf("hold", reasons) }) }),
-      "/watches/w1",
+      "/wt/watches/w1",
     );
     const section = await v.findByRole("region", { name: "Merge verdict" });
     expect(within(section).getByText("ccccccc")).toHaveAttribute("title", "c".repeat(40));
@@ -5270,7 +5272,7 @@ describe("the merge verdict on the watch page", () => {
   it("says that the check waits for the end of an active run", async () => {
     const v = view(
       fakeClient({ getWatch: async () => ({ ...withRuns(run({ kind: "handoff", status: "running" })), prUrl: pr, mergeVerdict: verdictOf("merge", []) }) }),
-      "/watches/w1",
+      "/wt/watches/w1",
     );
     const section = await v.findByRole("region", { name: "Merge verdict" });
     expect(section).toHaveTextContent("A run is active. The runner checks the PR again when the run ends.");
@@ -5281,7 +5283,7 @@ describe("the merge verdict on the watch page", () => {
     for (const over of [{ mergeVerdict: null }, { prMergedAt: at }, { doneAt: at }]) {
       const v = view(
         fakeClient({ getWatch: async () => ({ ...withRuns(run({ kind: "handoff", status: "done" })), prUrl: pr, mergeVerdict: verdictOf("hold", reasons), ...over }) }),
-        "/watches/w1",
+        "/wt/watches/w1",
       );
       await v.findByRole("heading", { level: 1 });
       expect(v.queryByRole("region", { name: "Merge verdict" })).not.toBeInTheDocument();
@@ -5296,7 +5298,7 @@ describe("watch checks", () => {
 
   function checks(list: () => Promise<ReturnType<typeof check>[]>) {
     const client = fakeClient({ getWatch: async () => withRuns(started), checks: list });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     return { client, v };
   }
 
@@ -5366,7 +5368,7 @@ describe("the headings of a check", () => {
         check({ id: "c2", title: "Older", status: "dropped", resultBody: "# Why\n\nThe PR closed.", doneAt: "2026-10-21T10:00:00.000Z" }),
       ],
     });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     await user.click(await v.findByRole("tab", { name: "Checks" }));
     const [passed, dropped] = within(v.getByRole("tabpanel", { name: /^Checks/ })).getAllByRole("article");
     const result = within(passed!).getByRole("region", { name: "Result" });
@@ -5389,7 +5391,7 @@ describe("watch documents", () => {
 
   function documents(list: () => Promise<ReturnType<typeof runDocument>[]>) {
     const client = fakeClient({ getWatch: async () => withRuns(started), documents: list });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     return { client, v };
   }
 
@@ -5455,7 +5457,7 @@ describe("watch documents", () => {
   it("shows only the error of the watch when the watch does not load", async () => {
     const notFound = () => Promise.reject(new ApiRequestError(404, { error: "watch not found" }));
     const client = fakeClient({ getWatch: notFound, documents: notFound });
-    const v = view(client, "/watches/w1");
+    const v = view(client, "/wt/watches/w1");
     await waitFor(() => expect(client.watches.documents).toHaveBeenCalledWith("w1"));
     await v.findAllByRole("alert");
     await act(async () => {});
@@ -5493,7 +5495,7 @@ describe("watch documents", () => {
 describe("watch searches", () => {
   const panel = (v: View) => within(v.getByRole("tabpanel", { name: "Searches" }));
   const page = (searches: ReturnType<typeof search>[]) =>
-    view(fakeClient({ getWatch: async () => ({ ...withRuns(started), searches }) }), "/watches/w1");
+    view(fakeClient({ getWatch: async () => ({ ...withRuns(started), searches }) }), "/wt/watches/w1");
 
   it("has no Searches tab when the watch has no searches", async () => {
     const v = page([]);
@@ -5540,7 +5542,7 @@ describe("watch searches", () => {
 
   it("shows the Searches tab when a change of the searches brings the first search", async () => {
     let list: ReturnType<typeof search>[] = [];
-    const v = view(fakeClient({ getWatch: async () => ({ ...withRuns(started), searches: list }) }), "/watches/w1");
+    const v = view(fakeClient({ getWatch: async () => ({ ...withRuns(started), searches: list }) }), "/wt/watches/w1");
     await v.findByRole("tab", { name: "Actions" });
     await act(async () => changes.ready());
     expect(v.queryByRole("tab", { name: "Searches" })).not.toBeInTheDocument();

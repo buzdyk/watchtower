@@ -130,6 +130,7 @@ export function question(over: Partial<Question> = {}): Question {
     watchId: "w1",
     chatId: null,
     issue: "WT-12",
+    team: "WT",
     question: "SQLite or Postgres?",
     options: [
       { key: "a", label: "SQLite", description: null },
@@ -918,12 +919,15 @@ export function fakeClient() {
         if (lease.holder?.runner === input.runner) lease.holder = null;
       }),
       drain: vi.fn(async (input: StartDrain, _options?: unknown): Promise<RunnerDrain> => {
-        drain.record = { ...input, since: now, until: new Date(Date.parse(now) + DRAIN_MS).toISOString() };
+        drain.record = { ...input, since: now, until: new Date(Date.parse(now) + DRAIN_MS).toISOString(), stopAt: null };
         return drain.record;
       }),
-      // As the API: with since, only the record with that since goes.
-      endDrain: vi.fn(async ({ since }: { since?: string; team?: string } = {}) => {
-        if (since === undefined || drain.record?.since === since) drain.record = null;
+      // As the API: with since, only the record with that since goes. The result is the record that went, or null.
+      endDrain: vi.fn(async ({ since }: { since?: string; team?: string } = {}): Promise<RunnerDrain | null> => {
+        const gone = drain.record;
+        if (!gone || (since !== undefined && gone.since !== since)) return null;
+        drain.record = null;
+        return gone;
       }),
     },
     asks: {

@@ -9,6 +9,7 @@ import { BundlesBack, SettingsTabs } from "../components/SettingsTabs.tsx";
 import { Time } from "../components/Time.tsx";
 import { topicsOf } from "../topics.ts";
 import { useLive } from "../useLive.ts";
+import { useTeam } from "../team.tsx";
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -52,6 +53,7 @@ export function BundlesPage() {
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
 function BundleCard({ bundle }: { bundle: Bundle }) {
+  const pageTeam = useTeam();
   const { name, current, files, skills, teams } = bundle;
   const id = useId();
   return (
@@ -92,14 +94,14 @@ function BundleCard({ bundle }: { bundle: Bundle }) {
       )}
       {current?.note && <p className="bundle-note">{current.note}</p>}
       <p className="actions">
-        <Link className="secondary" to={current ? versionPath(name, current.number) : bundlePath(name)}>
+        <Link className="secondary" to={current ? versionPath(pageTeam, name, current.number) : bundlePath(pageTeam, name)}>
           View
         </Link>
-        <Link className="primary" to={editPath(name)}>
+        <Link className="primary" to={editPath(pageTeam, name)}>
           Edit
         </Link>
         {current && current.number > 1 && (
-          <Link className="secondary" to={diffPath(name, current.number - 1, current.number)}>
+          <Link className="secondary" to={diffPath(pageTeam, name, current.number - 1, current.number)}>
             Diff
           </Link>
         )}
@@ -199,6 +201,7 @@ function TeamRow({ team, bundles, onMoved }: { team: Team; bundles: Bundle[]; on
 // POST /bundles, then version 1 with the files of the current version of the source. A 409 on a bundle with no version
 // is the bundle of a create whose write of version 1 failed: a new Create writes version 1 of it.
 function NewBundle({ bundles }: { bundles: Bundle[] }) {
+  const pageTeam = useTeam();
   const client = useClient();
   const navigate = useNavigate();
   const id = useId();
@@ -247,7 +250,7 @@ function NewBundle({ bundles }: { bundles: Bundle[] }) {
     try {
       const { files } = await client.bundles.version(picked, from.number);
       const version = await client.bundles.write(parsed.data, { base: null, note: `From ${picked} v${from.number}`, files });
-      navigate(versionPath(parsed.data, version.number));
+      navigate(versionPath(pageTeam, parsed.data, version.number));
     } catch (err) {
       setError(`The bundle ${parsed.data} exists, but could not write its version 1: ${errorText(err)}. Create it again to write version 1.`);
       setSending(false);
@@ -320,10 +323,11 @@ export function BundleRedirect() {
 }
 
 function BundleCurrent({ name }: { name: string }) {
+  const pageTeam = useTeam();
   const client = useClient();
   const state = useLive(() => client.bundles.versions(name), topicsOf("bundleVersions"));
   const newest = state.data?.[0];
-  if (newest) return <Navigate to={versionPath(name, newest.number)} replace />;
+  if (newest) return <Navigate to={versionPath(pageTeam, name, newest.number)} replace />;
   return (
     <section className="page" aria-labelledby="page-title">
       <BundlesBack />
@@ -335,7 +339,7 @@ function BundleCurrent({ name }: { name: string }) {
       </PageState>
       {state.data && (
         <p className="state">
-          <Link to={editPath(name)}>Write version 1</Link>
+          <Link to={editPath(pageTeam, name)}>Write version 1</Link>
         </p>
       )}
     </section>

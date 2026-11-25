@@ -6,6 +6,7 @@ import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import { mockOverflow } from "../test/a11y.ts";
 import { Markdown } from "./Markdown.tsx";
+import { InTeam } from "../test/render.tsx";
 
 // The test counts the times that the message is parsed. The renderer stays the real one.
 vi.mock("react-markdown", async (importOriginal) => {
@@ -21,7 +22,9 @@ const rule = (selector: string) =>
 function show(text: string) {
   return render(
     <MemoryRouter>
-      <Markdown text={text} />
+      <InTeam>
+        <Markdown text={text} />
+      </InTeam>
     </MemoryRouter>,
   ).container.querySelector(".message-markdown")!;
 }
@@ -38,8 +41,10 @@ describe("Markdown", () => {
   it("does not parse a message again when the chat shows again with the same text", () => {
     const view = (text: string, load: number) => (
       <MemoryRouter>
-        <Markdown text={text} />
-        <span>{load}</span>
+        <InTeam>
+          <Markdown text={text} />
+          <span>{load}</span>
+        </InTeam>
       </MemoryRouter>
     );
     const { rerender } = render(view("A **bold** word.", 1));
@@ -139,13 +144,18 @@ describe("Markdown", () => {
       "[the issue](https://linear.app/vibegarage/issue/WT-12/store-the-runs) and https://linear.app/vibegarage/issue/WT-7",
     );
     for (const [name, href] of [
-      ["the issue", "/issues/WT-12"],
-      ["https://linear.app/vibegarage/issue/WT-7", "/issues/WT-7"],
+      ["the issue", "/wt/issues/WT-12"],
+      ["https://linear.app/vibegarage/issue/WT-7", "/wt/issues/WT-7"],
     ]) {
       const link = screen.getByRole("link", { name });
       expect(link).toHaveAttribute("href", href);
       expect(link).not.toHaveAttribute("target");
     }
+  });
+
+  it("links a Linear issue of another team to the issue page under the team of the issue", () => {
+    show("https://linear.app/vibegarage/issue/NS-7/sync-the-ns-issues");
+    expect(screen.getByRole("link", { name: "https://linear.app/vibegarage/issue/NS-7/sync-the-ns-issues" })).toHaveAttribute("href", "/ns/issues/NS-7");
   });
 
   it("keeps a Linear URL with a key that is not an issue key as a link to Linear", () => {
@@ -214,8 +224,10 @@ describe("Markdown", () => {
   it("shows the footnotes of two messages with a hidden label, no back link and no id in common", () => {
     const { container } = render(
       <MemoryRouter>
-        <Markdown text={"One[^1].\n\n[^1]: First note."} />
-        <Markdown text={"Two[^1].\n\n[^1]: Second note."} />
+        <InTeam>
+          <Markdown text={"One[^1].\n\n[^1]: First note."} />
+          <Markdown text={"Two[^1].\n\n[^1]: Second note."} />
+        </InTeam>
       </MemoryRouter>,
     );
     expect(container).not.toHaveTextContent("↩");
@@ -329,7 +341,9 @@ describe("Markdown", () => {
     try {
       const { container, unmount } = render(
         <MemoryRouter>
-          <Markdown text={"| Case | Result |\n| -- | -- |\n| A | B |"} />
+          <InTeam>
+            <Markdown text={"| Case | Result |\n| -- | -- |\n| A | B |"} />
+          </InTeam>
         </MemoryRouter>,
       );
       const box = container.querySelector(".markdown-table")!;
@@ -362,7 +376,9 @@ describe("Markdown", () => {
     try {
       const { unmount } = render(
         <MemoryRouter>
-          <Markdown text={"```\nif x:\n    go()\n```"} />
+          <InTeam>
+            <Markdown text={"```\nif x:\n    go()\n```"} />
+          </InTeam>
         </MemoryRouter>,
       );
       expect(live.size).toBe(1);
@@ -384,7 +400,9 @@ describe("Markdown", () => {
     try {
       const page = (text: string) => (
         <MemoryRouter>
-          <Markdown text={text} />
+          <InTeam>
+            <Markdown text={text} />
+          </InTeam>
         </MemoryRouter>
       );
       const { container, rerender } = render(page("```\nshort\n```"));
@@ -431,7 +449,9 @@ describe("Markdown", () => {
   it("starts the headings at the top level, and closes the gaps between the levels", () => {
     render(
       <MemoryRouter>
-        <Markdown text={"## Plan\n\n#### Steps\n\n### Back"} top={2} />
+        <InTeam>
+          <Markdown text={"## Plan\n\n#### Steps\n\n### Back"} top={2} />
+        </InTeam>
       </MemoryRouter>,
     );
     expect(screen.getAllByRole("heading").map((h) => [h.tagName, h.textContent])).toEqual([

@@ -726,6 +726,22 @@ describe("the team of a route", () => {
       ["http://api/runner/drain?team=WT", "DELETE"],
     ]);
 
+    // The removal gives the record that went, with its stopAt (WT-997). A 204 gives null: no record went, or an older
+    // api.
+    const gone = { opsRunId: null, runner: lease.runner, since: "2026-10-26T10:00:00.000Z", until: "2026-10-26T10:20:00.000Z" };
+    const removed = client(200, { ...gone, stopAt: "2026-10-26T10:01:00.000Z" });
+    expect(await removed.api.runner.endDrain({ team: "NS", since: gone.since })).toEqual({ ...gone, stopAt: "2026-10-26T10:01:00.000Z" });
+    expect(await client(200, gone).api.runner.endDrain({ team: "NS", since: gone.since })).toEqual({ ...gone, stopAt: null });
+    expect(await client(204).api.runner.endDrain({ team: "NS", since: gone.since })).toBeNull();
+
+    // The stop of a person (WT-997): a POST with the since of the record. The parse gives stopAt null to a record of an
+    // older api with no stopAt.
+    const record = { opsRunId: null, runner: lease.runner, since: "2026-10-26T10:00:00.000Z", until: "2026-10-26T10:20:00.000Z" };
+    const stopped = client(200, { ...record, stopAt: "2026-10-26T10:01:00.000Z" });
+    expect(await stopped.api.runner.stopDrain({ team: "NS", since: record.since })).toEqual({ ...record, stopAt: "2026-10-26T10:01:00.000Z" });
+    expect(stopped.fetch.mock.calls.map((c) => [c[0], c[1]?.method])).toEqual([["http://api/runner/drain/stop?team=NS&since=2026-10-26T10%3A00%3A00.000Z", "POST"]]);
+    expect(await client(200, record).api.runner.stopDrain({ team: "WT", since: record.since })).toEqual({ ...record, stopAt: null });
+
     // Only the url is under test: the client sends the input as it is, and a response that its schema refuses
     // does not change the url.
     const input = {} as never;
@@ -740,6 +756,19 @@ describe("the team of a route", () => {
       [(api) => api.issues.synced({ team: "NS" }), "http://api/issues/sync?team=NS"],
       [(api) => api.issues.syncStatus({ team: "NS" }), "http://api/issues/sync?team=NS"],
       [(api) => api.issues.setBlockers([], { team: "NS" }), "http://api/issues/blockers?team=NS"],
+      // The team filter of the list calls (TeamFilter).
+      [(api) => api.sightings.list({ team: "NS" }), "http://api/sightings?team=NS"],
+      [(api) => api.questions.list({ team: "NS" }), "http://api/questions?team=NS"],
+      [(api) => api.extractions.list({ team: "NS" }), "http://api/extractions?team=NS"],
+      [(api) => api.asks.list({ team: "NS" }), "http://api/asks?team=NS"],
+      [(api) => api.inProgress.list({ team: "NS" }), "http://api/in-progress?team=NS"],
+      [(api) => api.inProgress.list(), "http://api/in-progress"],
+      [(api) => api.watches.list({ team: "NS" }), "http://api/watches?team=NS"],
+      [(api) => api.done.list({ team: "NS" }), "http://api/done?team=NS"],
+      [(api) => api.chats.list({ team: "NS" }), "http://api/chats?team=NS"],
+      [(api) => api.chats.list({ closed: true, team: "NS" }), "http://api/chats?closed=true&team=NS"],
+      [(api) => api.feed({ team: "NS" }), "http://api/feed?team=NS"],
+      [(api) => api.issues.list({ team: "NS" }), "http://api/issues?team=NS"],
     ];
     for (const [send, url] of calls) {
       const { fetch, api } = client(200, {});

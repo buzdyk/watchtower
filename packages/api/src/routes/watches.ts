@@ -572,11 +572,17 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
       return c.json(started satisfies StartedWatch, 201);
     })
     .get("/", async (c) => {
-      const { issue, issues } = validate(WatchListQuery, c.req.query());
+      const { issue, issues, team } = validate(WatchListQuery, c.req.query());
       const rows = await db
         .select(watchFields)
         .from(watches)
-        .where(and(issue ? eq(watches.issue, issue) : undefined, issues ? inArray(watches.issue, issues) : undefined))
+        .where(
+          and(
+            issue ? eq(watches.issue, issue) : undefined,
+            issues ? inArray(watches.issue, issues) : undefined,
+            team ? eq(watches.team, team) : undefined,
+          ),
+        )
         .orderBy(desc(watches.createdAt), desc(watches.seq));
       return c.json(rows satisfies Watch[]);
     })

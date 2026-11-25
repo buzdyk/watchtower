@@ -997,6 +997,8 @@ export const runnerReport = pgTable("runner_report", {
   drainRunner: text("drain_runner"),
   drainSince: timestamptz("drain_since"),
   drainUntil: timestamptz("drain_until"),
+  // The stop of a person on the drain line of the Ops page (WT-997). Null until a person presses Stop.
+  drainStopAt: timestamptz("drain_stop_at"),
 });
 
 // The log of the runner lease of each team: runner_report keeps only the last lease and heartbeat. The take of the

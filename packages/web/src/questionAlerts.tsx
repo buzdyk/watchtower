@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigate } from "react-router";
 import { useOpenQuestions } from "./openQuestions.tsx";
 import { ownerPath } from "./owner.ts";
+import { teamOfIssue } from "./runners.tsx";
+import { teamPath, useTeam } from "./team.tsx";
 
 export const APP_NAME = "Watch Tower";
 const QUESTIONS_PATH = "/inbox/questions";
@@ -45,6 +47,7 @@ function titleOf(count: number | undefined, failed: boolean): string {
 export function useQuestionAlerts() {
   const { data, error } = useOpenQuestions();
   const navigate = useNavigate();
+  const team = useTeam();
   const seen = useRef<Set<string> | null>(null);
 
   const title = titleOf(data?.length, error !== undefined);
@@ -77,14 +80,14 @@ export function useQuestionAlerts() {
       }
       markDelivery("shown");
       // A question without an issue opens its watch or its chat: the alert names no issue to find on the questions page.
-      const path = q.issue ? QUESTIONS_PATH : (ownerPath(q) ?? QUESTIONS_PATH);
+      const path = q.issue ? teamPath(teamOfIssue(q.issue), QUESTIONS_PATH) : (ownerPath(q) ?? teamPath(team, QUESTIONS_PATH));
       n.onclick = () => {
         window.focus();
         void navigate(path);
         n.close();
       };
     }
-  }, [data, navigate]);
+  }, [data, navigate, team]);
 }
 
 // Asks the browser for permission to notify. The button shows only while the user has not decided:

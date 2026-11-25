@@ -8,7 +8,7 @@
 
 [ADR 0035](0035-pull-and-release-merge-origin-main-into-local-commits-and-push-main.md) changes the pull of a release for a checkout with commits that `origin/main` does not have: the release merges `origin/main` into them, pushes `main`, then runs `make install` and the follow-up. `op_execute` does not refuse such a checkout.
 
-WT-818 adds a drain to a release with a follow-up, when the answer to the go-on question is `drain` (see the note on [ADR 0017](0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md)). The drain comes after the pull and `make install`, and before the follow-up. A release whose rule names no follow-up has no drain. A restart of the supervisor during the drain ends the release `failed` with the failed step `op_execute`, as each restart after the start of `op_execute` does.
+WT-818 adds a drain to a release with a follow-up. The release drains with no question, as `runner` and `up` (see the note on [ADR 0017](0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md)). The drain comes after the pull and `make install`, and before the follow-up. Stop on the drain line ends the release `failed` before the follow-up: the checkout keeps the pull, and the card of the release shows the button of the follow-up. A release whose rule names no follow-up has no drain. A restart of the supervisor during the drain ends the release `failed` with the failed step `op_execute`, as each restart after the start of `op_execute` does.
 
 Status: accepted
 Date: 2026-11-01
@@ -61,8 +61,8 @@ web app shows the follow-up of a pull only when no `done` release is newer than 
 
 - when the checkout is not on `main`, has changes to tracked files, or has commits that
   `origin/main` does not have, as for `pull`;
-- while other runs are running, unless the user approved the action in an answer to a question
-  of this ops run, as for `runner` and `up`.
+- when the answer to the go-on question of a release that started before WT-997 is `stop`, as for
+  `runner` and `up`.
 
 The record of a release is a row in a `releases` table in the api. The row has:
 

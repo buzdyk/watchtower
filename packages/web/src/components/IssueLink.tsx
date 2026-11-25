@@ -1,7 +1,8 @@
 import { Link, NavLink } from "react-router";
 import type { Question } from "@watchtower/contract";
 import { useIssueTitle } from "../issueTitles.tsx";
-import { ownerPath } from "../owner.ts";
+import { ownerPath, teamOf } from "../owner.ts";
+import { issuePath, teamPath, useTeam } from "../team.tsx";
 
 export function issueUrl(issue: string): string {
   return `https://linear.app/vibegarage/issue/${issue}`;
@@ -23,7 +24,7 @@ export function IssueLink({
   if (!issue) return <span className="issue">No issue</span>;
   return (
     <>
-      <NavLink className="issue" to={`/issues/${encodeURIComponent(issue)}`}>
+      <NavLink className="issue" to={issuePath(issue)}>
         {issue}
       </NavLink>
       {withTitle && <IssueTitle issue={issue} cardTitle={cardTitle} />}
@@ -41,9 +42,10 @@ function IssueTitle({ issue, cardTitle }: { issue: string; cardTitle?: string })
 
 // A question in a watch without an issue names the watch in place of the issue key, and links to it.
 export function QuestionLink({ question, withTitle = false }: { question: Question; withTitle?: boolean }) {
+  const team = useTeam();
   if (question.issue) return <IssueLink issue={question.issue} withTitle={withTitle} />;
   return (
-    <Link className="issue" to={ownerPath(question) ?? "/watches"}>
+    <Link className="issue" to={ownerPath(question, teamOf(question.issue)) ?? teamPath(team, "/watches")}>
       {question.chatId ? "Chat" : "Watch"}
     </Link>
   );

@@ -9,13 +9,15 @@ export const DRAIN_POLL_MS = 5_000;
 // until passed, and interrupted lists the runs that the restart cuts in a turn. listed is false when the list of the
 // running runs failed at until: then interrupted has the runs of the last list that a read gives as running, or that
 // have no read, and the drain does not know the runs that started after the last list. removed: the record is gone, for example
-// after "Go on now", or another drain replaced it. aborted: the signal aborted the drain, and the caller does no
-// restart.
+// after Force on the Ops page, or another drain replaced it. stopped: a person pressed Stop on the Ops page (stopAt of
+// the record, WT-997): the drain removed the record, and the caller does no restart. aborted: the signal aborted the
+// drain, and the caller does no restart.
 export type DrainEnd =
   | { end: "skipped" }
   | { end: "idle" }
   | { end: "until"; interrupted: string[]; listed: boolean }
   | { end: "removed" }
+  | { end: "stopped" }
   | { end: "aborted" };
 
 export type DrainOptions = {
@@ -31,7 +33,9 @@ export type DrainOptions = {
 };
 
 // Drains the runner of the team before a restart (WT-818): writes the drain record that names the runner of the
-// lease, waits until no non-ops run of the team runs, until until, or until the record is gone, then removes it.
+// lease, waits until no non-ops run of the team runs, until until, until a person stops it (stopAt), or until the
+// record is gone, then removes it. A record that the removal gives with a stopAt ends the drain as stopped, on each
+// path: the stop of a person after the last read of the record also skips the restart (WT-997).
 // The runner asks each running run to stop at a safe point (WT-847). For each run that leaves the list with a drained
 // stop, the drain says that it stopped and its note, also at the end when the record is gone. At until, it says the runs
 // that the restart cuts in a turn. When the list fails at until, it reads each run of the last list, and keeps only the
@@ -55,16 +59,18 @@ export async function drainRunner({
   let write: Promise<RunnerDrain> | null = null;
   let settled = false;
   // Removes the record that this drain wrote, and only that record: the api removes the record only when its since is
-  // the same. True when the removal did not fail.
-  const remove = async (own: RunnerDrain): Promise<boolean> => {
+  // the same. removed is true when the removal did not fail. stopped is true when the record that went has a stopAt: a
+  // person pressed Stop after the last read of the record (WT-997).
+  const remove = async (own: RunnerDrain): Promise<{ removed: boolean; stopped: boolean }> => {
     try {
-      await client.runner.endDrain({ team, since: own.since });
-      return true;
+      const gone = await client.runner.endDrain({ team, since: own.since });
+      return { removed: true, stopped: !!gone?.stopAt };
     } catch (err) {
       say(`The removal of the drain record failed (${err}). The record ends at ${own.until}.`);
-      return false;
+      return { removed: false, stopped: false };
     }
   };
+  const STOPPED = "A person stopped the drain. The restart does not run.";
 
   try {
     let runner: string;
@@ -157,7 +163,10 @@ export async function drainRunner({
           }
           running = left;
         }
-        await remove(record);
+        if ((await remove(record)).stopped) {
+          say(STOPPED);
+          return { end: "stopped" };
+        }
         if (running.length === 0 && !listed) {
           say(`The drain ended at ${record.until}. No run of the last list is still in a turn.`);
           return { end: "until", interrupted: [], listed };
@@ -187,10 +196,19 @@ export async function drainRunner({
           say(drain ? "Another drain replaced the drain record." : "A person ended the drain.");
           return { end: "removed" };
         }
+        // A stop of a person comes before the list of the runs: the restart does not run, whatever runs.
+        if (drain.stopAt) {
+          await remove(record);
+          say(STOPPED);
+          return { end: "stopped" };
+        }
         const current = await call(runningRuns(client, team));
         await sayStopped(current);
         if (current.length === 0) {
-          await remove(record);
+          if ((await remove(record)).stopped) {
+            say(STOPPED);
+            return { end: "stopped" };
+          }
           say("The drain ended: no run is running.");
           return { end: "idle" };
         }
@@ -222,14 +240,13 @@ export async function drainRunner({
       say("The drain stopped before its start. A record that the api stored ends at its until.");
       return { end: "aborted" };
     }
-    say((await remove(stored)) ? "The drain stopped before its end. The drain record is removed." : "The drain stopped before its end.");
+    say((await remove(stored)).removed ? "The drain stopped before its end. The drain record is removed." : "The drain stopped before its end.");
     return { end: "aborted" };
   }
 }
 
-// What happens to a run that the restart cuts in a turn: the last line of the drain, and the context of the go-on
-// question of the ops prompt. An interrupt that is not a drained stop counts toward INTERRUPT_LIMIT of the api, so a
-// run at the limit fails.
+// What happens to a run that the restart cuts in a turn. An interrupt that is not a drained stop counts toward
+// INTERRUPT_LIMIT of the api, so a run at the limit fails.
 export const RESUME_AFTER_CUT =
   "A cut run resumes after the restart, unless it reached the limit of interrupts in a row (INTERRUPT_LIMIT): then it fails. A run that the restart cut before its agent started goes back to the queue.";
 

@@ -1,6 +1,7 @@
 import { CirclePlay, GitPullRequest, MessageSquare, ScrollText, TowerControl } from "lucide-react";
 import { Link } from "react-router";
 import { prText } from "./PrLink.tsx";
+import { issuePath } from "../team.tsx";
 
 // size: the size of the icon in px. 14 next to --text-xs (a .card-meta), 16 in the other rows, as CopyButton.
 type IconSize = 14 | 16;
@@ -9,7 +10,7 @@ type IconSize = 14 | 16;
 export function IssueIconLink({ issue, size = 16 }: { issue: string; size?: IconSize }) {
   const label = `Issue ${issue}`;
   return (
-    <Link className="icon-link" to={`/issues/${encodeURIComponent(issue)}`} aria-label={label} title={label}>
+    <Link className="icon-link" to={issuePath(issue)} aria-label={label} title={label}>
       <ScrollText className="icon" size={size} aria-hidden="true" focusable="false" />
     </Link>
   );

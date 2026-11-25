@@ -57,7 +57,7 @@ async function openTab(user: ReturnType<typeof setupUser>, v: View, name: RegExp
 describe("issue page header", () => {
   it("shows the key, the title, the Linear status and Open in Linear", async () => {
     const client = issueClient();
-    const v = view(client, "/issues/WT-86");
+    const v = view(client, "/wt/issues/WT-86");
     const heading = await v.findByRole("heading", { level: 1, name: "WT-86 Issue page tabs" });
     expect(within(heading).getByRole("link", { name: "WT-86" })).toHaveAttribute("aria-current", "page");
     expect(status(v)).toHaveTextContent(/^Linear status In Progress$/);
@@ -71,7 +71,7 @@ describe("issue page header", () => {
   it("copies the issue key, with the copy button outside the heading", async ({ signal }) => {
     const user = setupUser(signal);
     const writeText = mockClipboard();
-    const v = view(issueClient(), "/issues/WT-86");
+    const v = view(issueClient(), "/wt/issues/WT-86");
     const heading = await v.findByRole("heading", { level: 1, name: "WT-86 Issue page tabs" });
     expect(within(heading).queryByRole("button")).not.toBeInTheDocument();
     await user.click(within(header(v)).getByRole("button", { name: "Copy issue ID" }));
@@ -80,7 +80,7 @@ describe("issue page header", () => {
 
   it("shows the key and Open in Linear, with no title and no status, when the issue is not synced", async () => {
     const client = fakeClient();
-    const v = view(client, "/issues/WT-86");
+    const v = view(client, "/wt/issues/WT-86");
     await waitFor(() => expect(client.issues.get).toHaveBeenCalledWith("WT-86"));
     // The 404 settles before the checks, so a wrong failed mark has time to show.
     await act(async () => {
@@ -96,7 +96,7 @@ describe("issue page header", () => {
   // PUT /issues/blockers changes only issue_blockers, and GET /issues/:key reads the blockers from it.
   it("loads the blockers again on an issue_blockers change", async () => {
     const client = issueClient();
-    const v = view(client, "/issues/WT-86");
+    const v = view(client, "/wt/issues/WT-86");
     await v.findByRole("heading", { level: 1, name: "WT-86 Issue page tabs" });
     expect(client.issues.get).toHaveBeenCalledTimes(1);
     await act(async () => changes.change("issue_blockers"));
@@ -110,7 +110,7 @@ describe("issue page header", () => {
         runs: async () => [run({ id: "r2", watchId: "w2", issue: "WT-86", ...canceled })],
         watches: async () => [watch({ id: "w2", issue: "WT-86" })],
       }),
-      "/issues/WT-86",
+      "/wt/issues/WT-86",
     );
     const link = await within(header(v)).findByRole("link", { name: /^Watch started / });
     expect(link.parentElement).toHaveTextContent(/^Watch started .+ Latest run canceled$/);
@@ -131,10 +131,10 @@ describe("issue page header", () => {
           watch({ id: "w1", issue: "WT-86" }),
         ],
       }),
-      "/issues/WT-86",
+      "/wt/issues/WT-86",
     );
     const link = await within(header(v)).findByRole("link", { name: /^Watch started / });
-    expect(link).toHaveAttribute("href", "/watches/w2");
+    expect(link).toHaveAttribute("href", "/wt/watches/w2");
     expect(link.parentElement).toHaveTextContent(/^Watch started .+ Latest run running$/);
     expect(badges(link.parentElement!)).toEqual(["run running"]);
     // The run badge describes the link, so a screen reader that moves from link to link hears it. The test
@@ -145,7 +145,7 @@ describe("issue page header", () => {
 
   // The Watches tab shows each watch in a row, but the action line of the header shows the open watch as text.
   it("shows the open watch in the action line as text in its paragraph, with no row and no block in the paragraph", async () => {
-    const v = view(fakeClient({ watches: async () => [watch({ id: "w2", issue: "WT-86" })] }), "/issues/WT-86");
+    const v = view(fakeClient({ watches: async () => [watch({ id: "w2", issue: "WT-86" })] }), "/wt/issues/WT-86");
     const link = await within(header(v)).findByRole("link", { name: /^Watch started / });
     expect(link.parentElement).toHaveClass("card-meta");
     expect(header(v).querySelector(".issue-actions .row")).toBeNull();
@@ -156,7 +156,7 @@ describe("issue page header", () => {
     const client = fakeClient({
       watches: async () => [watch({ id: "w2", issue: "WT-86", doneAt: "2026-10-22T10:00:00.000Z" })],
     });
-    const v = view(client, "/issues/WT-86");
+    const v = view(client, "/wt/issues/WT-86");
     await v.findByRole("tablist");
     expect(within(header(v)).getByRole("button", { name: "Start dev run" })).toBeInTheDocument();
     expect(within(header(v)).queryByRole("link", { name: /^Watch started / })).not.toBeInTheDocument();
@@ -165,7 +165,7 @@ describe("issue page header", () => {
 
 describe("issue page tabs", () => {
   it("has the tabs Watches, Questions and Answers, and no Runs list", async () => {
-    const v = view(issueClient(), "/issues/WT-86");
+    const v = view(issueClient(), "/wt/issues/WT-86");
     const tabs = within(await v.findByRole("tablist", { name: "Issue" })).getAllByRole("tab");
     expect(tabs.map((t) => t.textContent)).toEqual(["Watches", "Questions 1 that waits", "Answers"]);
     expect(v.queryByRole("region", { name: "Runs" })).not.toBeInTheDocument();
@@ -174,28 +174,28 @@ describe("issue page tabs", () => {
   });
 
   it("selects the Questions tab when the issue has an open question", async () => {
-    const v = view(issueClient(), "/issues/WT-86");
+    const v = view(issueClient(), "/wt/issues/WT-86");
     expect(await v.findByRole("tab", { name: /^Questions/ })).toHaveAttribute("aria-selected", "true");
     expect(panel(v, /^Questions/)).toBeVisible();
     expect(v.getByRole("tab", { name: "Watches" })).toHaveAttribute("aria-selected", "false");
   });
 
   it("selects the Watches tab when the issue has no open question", async () => {
-    const v = view(fakeClient({ answered: async () => [answered], runs }), "/issues/WT-86");
+    const v = view(fakeClient({ answered: async () => [answered], runs }), "/wt/issues/WT-86");
     expect(await v.findByRole("tab", { name: "Watches" })).toHaveAttribute("aria-selected", "true");
     expect(v.getByRole("tab", { name: "Questions" })).toHaveTextContent(/^Questions$/);
   });
 
   it("lists an open question that does not wait with no count, no first select and no call to answer", async ({ signal }) => {
     const user = setupUser(signal);
-    const v = view(fakeClient({ open: async () => [question({ issue: "WT-86", runId: "r1", waits: false })], runs }), "/issues/WT-86");
+    const v = view(fakeClient({ open: async () => [question({ issue: "WT-86", runId: "r1", waits: false })], runs }), "/wt/issues/WT-86");
     expect(await v.findByRole("tab", { name: "Watches" })).toHaveAttribute("aria-selected", "true");
     const questions = v.getByRole("tab", { name: "Questions" });
     expect(questions).toHaveTextContent(/^Questions$/);
     await openTab(user, v, "Questions");
     const card = within(panel(v, "Questions")).getByRole("article", { name: "Which store holds agent messages?" });
     expect(within(card).queryByRole("link", { name: "Answer in the watch" })).not.toBeInTheDocument();
-    expect(within(card).getByRole("link", { name: "Open the watch" })).toHaveAttribute("href", "/watches/w1");
+    expect(within(card).getByRole("link", { name: "Open the watch" })).toHaveAttribute("href", "/wt/watches/w1");
   });
 
   it("keeps the selected tab when a load brings an open question", async () => {
@@ -203,7 +203,7 @@ describe("issue page tabs", () => {
     let open = false;
     const v = view(
       fakeClient({ open: async () => (open ? [question({ issue: "WT-86" })] : []), runs }),
-      "/issues/WT-86",
+      "/wt/issues/WT-86",
     );
     expect(await v.findByRole("tab", { name: "Watches" })).toHaveAttribute("aria-selected", "true");
     open = true;
@@ -216,7 +216,7 @@ describe("issue page tabs", () => {
 
   it("moves between the tabs with the arrow keys, and wraps at the ends", async ({ signal }) => {
     const user = setupUser(signal);
-    const v = view(fakeClient(), "/issues/WT-86");
+    const v = view(fakeClient(), "/wt/issues/WT-86");
     await user.click(await v.findByRole("tab", { name: "Watches" }));
     await user.keyboard("{ArrowLeft}");
     expect(v.getByRole("tab", { name: "Answers" })).toHaveFocus();
@@ -239,13 +239,13 @@ describe("issue page tabs", () => {
           watch({ id: "w1", issue: "WT-86" }),
         ],
       }),
-      "/issues/WT-86",
+      "/wt/issues/WT-86",
     );
     const rows = within(await v.findByRole("tabpanel", { name: "Watches" })).getAllByRole("listitem");
     expect(rows.map((r) => within(r).getByRole("link").getAttribute("href"))).toEqual([
-      "/watches/w2",
-      "/watches/w1",
-      "/watches/w3",
+      "/wt/watches/w2",
+      "/wt/watches/w1",
+      "/wt/watches/w3",
     ]);
     expect(rows[0]).toHaveTextContent(/^Watch started .+ Latest run running$/);
     expect(rows[1]).toHaveTextContent(/^Watch started [A-Z][a-z]{2} \d{1,2}, \d{4}$/);
@@ -271,7 +271,7 @@ describe("issue page tabs", () => {
         runs: async () => [],
         watches: async () => [watch({ id: "w2", issue: "WT-86" }), watch({ id: "w1", issue: "WT-86" })],
       }),
-      "/issues/WT-86",
+      "/wt/issues/WT-86",
     );
     const rows = within(await v.findByRole("tabpanel", { name: "Watches" })).getAllByRole("listitem");
     expect(rows).toHaveLength(2);
@@ -280,11 +280,11 @@ describe("issue page tabs", () => {
 
   it("shows the open questions as links to the watch, with no answer form", async () => {
     const client = issueClient();
-    const v = view(client, "/issues/WT-86");
+    const v = view(client, "/wt/issues/WT-86");
     const card = await within(await v.findByRole("tabpanel", { name: /^Questions/ })).findByRole("article", {
       name: "Which store holds agent messages?",
     });
-    expect(within(card).getByRole("link", { name: "Answer in the watch" })).toHaveAttribute("href", "/watches/w1");
+    expect(within(card).getByRole("link", { name: "Answer in the watch" })).toHaveAttribute("href", "/wt/watches/w1");
     expect(within(card).queryByRole("radio")).not.toBeInTheDocument();
     expect(within(card).queryByRole("button", { name: "Confirm answer" })).not.toBeInTheDocument();
     expect(client.questions.list).toHaveBeenCalledWith({ status: "open", issue: "WT-86" });
@@ -292,9 +292,9 @@ describe("issue page tabs", () => {
 
   it("links each question to its watch from the runs of the issue, with no get of a run by its ID", async () => {
     const client = issueClient();
-    const v = view(client, "/issues/WT-86");
+    const v = view(client, "/wt/issues/WT-86");
     const open = await v.findByRole("article", { name: "Which store holds agent messages?" });
-    expect(within(open).getByRole("link", { name: "Answer in the watch" })).toHaveAttribute("href", "/watches/w1");
+    expect(within(open).getByRole("link", { name: "Answer in the watch" })).toHaveAttribute("href", "/wt/watches/w1");
     expect(client.runs.get).not.toHaveBeenCalled();
   });
 
@@ -305,7 +305,7 @@ describe("issue page tabs", () => {
       open: async () => [question({ issue: "WT-86", runId: "r9" })],
       answered: async () => [{ ...answered, runId: "r9" }],
     });
-    const v = view(client, "/issues/WT-86");
+    const v = view(client, "/wt/issues/WT-86");
     const open = await v.findByRole("article", { name: "Which store holds agent messages?" });
     expect(within(open).queryByRole("link")).not.toBeInTheDocument();
     await openTab(user, v, "Answers");
@@ -323,12 +323,12 @@ describe("issue page tabs", () => {
       answer: { optionKey: "sqlite", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:00:00.000Z", via: null },
     });
     const client = fakeClient({ answered: async () => [older, answered], runs: issueClient().runs.list });
-    const v = view(client, "/issues/WT-86");
+    const v = view(client, "/wt/issues/WT-86");
     await openTab(user, v, "Answers");
     const cards = within(panel(v, "Answers")).getAllByRole("article");
     expect(cards.map((c) => c.getAttribute("aria-label"))).toEqual(["Which port?", "Which host?"]);
     expect(cards[0]).toHaveTextContent("Use 8100.");
-    expectWatchIcon(cards[0]!, "Open the watch", "/watches/w1");
+    expectWatchIcon(cards[0]!, "Open the watch", "/wt/watches/w1");
     expect(client.questions.list).toHaveBeenCalledWith({ status: "answered", issue: "WT-86" });
   });
 
@@ -344,7 +344,7 @@ describe("issue page tabs", () => {
       ...answered,
       answer: { optionKey: "sqlite", text: "Keep it local.", answeredBy: "user", answeredAt: "2026-10-21T10:00:00.000Z", via: null },
     });
-    const v = view(fakeClient({ answered: async () => [auto, byUser], runs }), "/issues/WT-86");
+    const v = view(fakeClient({ answered: async () => [auto, byUser], runs }), "/wt/issues/WT-86");
     await openTab(user, v, "Answers");
     const autoCard = await v.findByRole("article", { name: "Which store?" });
     const userCard = v.getByRole("article", { name: "Which port?" });
@@ -366,7 +366,7 @@ describe("issue page tabs", () => {
   ])("shows the answer of $name with its overseer words in the card meta line", async ({ answeredBy, via, words }, { signal }) => {
     const user = setupUser(signal);
     const q = question({ ...answered, answer: { ...answered.answer!, answeredBy, via } });
-    const v = view(fakeClient({ answered: async () => [q], runs }), "/issues/WT-86");
+    const v = view(fakeClient({ answered: async () => [q], runs }), "/wt/issues/WT-86");
     await openTab(user, v, "Answers");
     const card = await v.findByRole("article", { name: "Which port?" });
     const meta = card.querySelector(".card-meta") as HTMLElement;
@@ -376,7 +376,7 @@ describe("issue page tabs", () => {
 
   it("shows the empty state of each tab", async ({ signal }) => {
     const user = setupUser(signal);
-    const v = view(fakeClient(), "/issues/WT-86");
+    const v = view(fakeClient(), "/wt/issues/WT-86");
     expect(await v.findByText("No watches on this issue.")).toBeVisible();
     await openTab(user, v, "Questions");
     expect(v.getByText("No open questions on this issue.")).toBeVisible();
@@ -385,7 +385,7 @@ describe("issue page tabs", () => {
   });
 
   it("shows the error state", async () => {
-    const v = view(fakeClient({ runs: () => Promise.reject(new Error("HTTP 500")) }), "/issues/WT-86");
+    const v = view(fakeClient({ runs: () => Promise.reject(new Error("HTTP 500")) }), "/wt/issues/WT-86");
     expect(await v.findByRole("alert")).toHaveTextContent("Could not load: HTTP 500");
   });
 
@@ -411,7 +411,7 @@ describe("start dev run", () => {
     const client = issueClient();
     client.runs.create.mockResolvedValue(run({ id: "r9", watchId: "w2", issue: "WT-86", kind: "dev" }));
     client.watches.get.mockResolvedValue({ ...watch({ id: "w2", issue: "WT-86" }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], usage: null, runs: [] });
-    const v = view(client, "/issues/WT-86");
+    const v = view(client, "/wt/issues/WT-86");
     await v.findByRole("tablist");
     await user.click(v.getByRole("button", { name: "Start dev run" }));
 
@@ -429,7 +429,7 @@ describe("start dev run", () => {
       }),
       getWatch: async () => ({ ...watch({ id: "w9", issue: "WT-86" }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], usage: null, runs: [] }),
     });
-    const v = view(client, "/issues/WT-86");
+    const v = view(client, "/wt/issues/WT-86");
     await v.findByText("No watches on this issue.");
     await user.click(v.getByRole("button", { name: "Start dev run" }));
 
@@ -448,7 +448,7 @@ describe("start dev run", () => {
       }),
       getWatch: async () => ({ ...watch({ id: "w9", issue: "WT-86" }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], usage: null, runs: [] }),
     });
-    const v = view(client, "/issues/WT-86");
+    const v = view(client, "/wt/issues/WT-86");
     await v.findByRole("tablist");
     await user.click(v.getByRole("button", { name: "Start dev run" }));
 
@@ -468,7 +468,7 @@ describe("start dev run", () => {
       getWatch: async () => ({ ...watch({ id: "w9", issue: "WT-86" }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], usage: null, runs: [] }),
     });
     client.runs.create.mockRejectedValue(new ApiRequestError(409, { error: "the watch is done" }));
-    const v = view(client, "/issues/WT-86");
+    const v = view(client, "/wt/issues/WT-86");
     await v.findByRole("tablist");
     await user.click(v.getByRole("button", { name: "Start dev run" }));
 
@@ -484,7 +484,7 @@ describe("start dev run", () => {
     client.runs.create.mockRejectedValue(
       new ApiRequestError(409, { error: "issue WT-86 already has a queued, running, waiting or interrupted run" }),
     );
-    const v = view(client, "/issues/WT-86");
+    const v = view(client, "/wt/issues/WT-86");
     await v.findByRole("tablist");
     await user.click(v.getByRole("button", { name: "Start dev run" }));
     expect(await v.findByRole("alert")).toHaveTextContent(
@@ -497,7 +497,7 @@ describe("start dev run", () => {
     const user = setupUser(signal);
     const client = issueClient();
     client.runs.create.mockRejectedValue(new Error("the watch already has a queued, running, waiting or interrupted run"));
-    const v = view(client, "/issues/WT-86");
+    const v = view(client, "/wt/issues/WT-86");
     await v.findByRole("tablist");
     await user.click(v.getByRole("button", { name: "Start dev run" }));
     expect(await v.findByRole("alert")).toHaveTextContent(
@@ -530,7 +530,7 @@ describe("ADR of a decision", () => {
 
   it("shows the ADR as a link that opens in a new tab, with the URL as href", async ({ signal }) => {
     const user = setupUser(signal);
-    const v = view(adrClient(adrFile), "/issues/WT-86");
+    const v = view(adrClient(adrFile), "/wt/issues/WT-86");
     const link = within(await decisionCard(user, v)).getByRole("link", { name: "0005-watch-tower-is-full-typescript.md" });
     expect(link).toHaveAttribute("href", adrFile);
     expect(link).toHaveAttribute("target", "_blank");
@@ -539,7 +539,7 @@ describe("ADR of a decision", () => {
 
   it("shows a PR link as owner/repo and its number", async ({ signal }) => {
     const user = setupUser(signal);
-    const v = view(adrClient(adrPr), "/issues/WT-86");
+    const v = view(adrClient(adrPr), "/wt/issues/WT-86");
     const link = within(await decisionCard(user, v)).getByRole("link", { name: "buzdyk/watchtower#12" });
     expect(link).toHaveAttribute("href", adrPr);
   });
@@ -547,7 +547,7 @@ describe("ADR of a decision", () => {
   it("shows a PR of a second repo with its own owner/repo", async ({ signal }) => {
     const user = setupUser(signal);
     const url = "https://github.com/buzdyk/rental-ledger/pull/12";
-    const v = view(adrClient(url), "/issues/WT-86");
+    const v = view(adrClient(url), "/wt/issues/WT-86");
     const link = within(await decisionCard(user, v)).getByRole("link", { name: "buzdyk/rental-ledger#12" });
     expect(link).toHaveAttribute("href", url);
   });
@@ -555,21 +555,21 @@ describe("ADR of a decision", () => {
   it("shows a URL that is not on GitHub as the full URL", async ({ signal }) => {
     const user = setupUser(signal);
     const url = "https://example.com/adr/5";
-    const v = view(adrClient(url), "/issues/WT-86");
+    const v = view(adrClient(url), "/wt/issues/WT-86");
     expect(within(await decisionCard(user, v)).getByRole("link", { name: url })).toHaveAttribute("href", url);
   });
 
   it("shows a decision whose ADR URL has a bad percent escape", async ({ signal }) => {
     const user = setupUser(signal);
     const url = "https://github.com/a/b/blob/main/docs/adrs/100%.md";
-    const v = view(adrClient(url), "/issues/WT-86");
+    const v = view(adrClient(url), "/wt/issues/WT-86");
     const link = within(await decisionCard(user, v)).getByRole("link", { name: "100%.md" });
     expect(link).toHaveAttribute("href", url);
   });
 
   it("gives the focus back to the button and announces the result after Cancel, Save and Remove", async ({ signal }) => {
     const user = setupUser(signal);
-    const v = view(adrClient(adrFile), "/issues/WT-86");
+    const v = view(adrClient(adrFile), "/wt/issues/WT-86");
     const card = await decisionCard(user, v);
     await user.click(within(card).getByRole("button", { name: "Change" }));
     await user.click(within(card).getByRole("button", { name: "Cancel" }));
@@ -591,7 +591,7 @@ describe("ADR of a decision", () => {
 
   it("announces a second link again: the status is empty while the form is open", async ({ signal }) => {
     const user = setupUser(signal);
-    const v = view(adrClient(null), "/issues/WT-86");
+    const v = view(adrClient(null), "/wt/issues/WT-86");
     const card = await decisionCard(user, v);
     for (const adr of [adrFile, adrPr]) {
       await user.click(within(card).getByRole("button", { name: /^(Link ADR|Change)$/ }));
@@ -608,7 +608,7 @@ describe("ADR of a decision", () => {
   it("sets the ADR of a decision without one", async ({ signal }) => {
     const user = setupUser(signal);
     const client = adrClient(null);
-    const v = view(client, "/issues/WT-86");
+    const v = view(client, "/wt/issues/WT-86");
     const card = await decisionCard(user, v);
     expect(card).toHaveTextContent("ADRNone");
     await user.click(within(card).getByRole("button", { name: "Link ADR" }));
@@ -623,7 +623,7 @@ describe("ADR of a decision", () => {
   it("changes the ADR", async ({ signal }) => {
     const user = setupUser(signal);
     const client = adrClient(adrFile);
-    const v = view(client, "/issues/WT-86");
+    const v = view(client, "/wt/issues/WT-86");
     const card = await decisionCard(user, v);
     await user.click(within(card).getByRole("button", { name: "Change" }));
     const field = within(card).getByRole("textbox", { name: "ADR URL" });
@@ -639,7 +639,7 @@ describe("ADR of a decision", () => {
   it("clears the ADR", async ({ signal }) => {
     const user = setupUser(signal);
     const client = adrClient(adrFile);
-    const v = view(client, "/issues/WT-86");
+    const v = view(client, "/wt/issues/WT-86");
     const card = await decisionCard(user, v);
     await user.click(within(card).getByRole("button", { name: "Change" }));
     await user.click(within(card).getByRole("button", { name: "Remove" }));
@@ -655,7 +655,7 @@ describe("ADR of a decision", () => {
     client.questions.update.mockRejectedValue(
       new ApiRequestError(400, { error: "validation failed", issues: [{ path: "adr", message: "an http or https URL" }] }),
     );
-    const v = view(client, "/issues/WT-86");
+    const v = view(client, "/wt/issues/WT-86");
     const card = await decisionCard(user, v);
     await user.click(within(card).getByRole("button", { name: "Link ADR" }));
     const field = within(card).getByRole("textbox", { name: "ADR URL" });

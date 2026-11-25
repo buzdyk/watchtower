@@ -1,4 +1,5 @@
 import { type Effort, HOLD_GLOB_MESSAGE, INT4_MAX, isHoldGlob, MODEL_KINDS, type TeamSettings } from "@watchtower/contract";
+import { teamPath } from "./team.tsx";
 
 // The runner settings of each team (ADR 0036): the groups of the form, each with its heading and its keys.
 export const SETTING_GROUPS = [
@@ -50,7 +51,7 @@ export const CHOICE_LABELS = {
   releaseCheckWrites: Record<"off" | "on", string>;
 };
 
-export const settingsPath = (team: string) => `/settings/${encodeURIComponent(team)}`;
+export const settingsPath = (team: string) => teamPath(team, "/settings");
 export const settingsVersionPath = (team: string, number: number) => `${settingsPath(team)}/versions/${number}`;
 
 // The value as JSON with the keys of each object in sorted order: the store does not keep the order of the kinds of

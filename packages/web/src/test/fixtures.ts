@@ -45,6 +45,7 @@ export function question(overrides: Partial<Question> = {}): Question {
     watchId: "w1",
     chatId: null,
     issue: "WT-12",
+    team: "WT",
     question: "Which store holds agent messages?",
     options: [
       { key: "sqlite", label: "SQLite file", description: "One file next to the API." },
