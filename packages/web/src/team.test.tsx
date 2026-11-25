@@ -534,7 +534,8 @@ describe("the signals of the switcher", () => {
     expect(await nameOf("NS")).toBe("NS, 2 questions wait, runner online");
     expect(within(teamLink("NS")).getByText("2")).toHaveClass("count");
     expect(client.questions.list).toHaveBeenCalledWith({ waits: true });
-    expect(client.questions.list).not.toHaveBeenCalledWith(expect.objectContaining({ team: expect.anything() }));
+    // The counts of the nav have their own load, of the team of the pages only.
+    expect(client.questions.list).toHaveBeenCalledWith({ waits: true, team: "WT" });
   });
 
   it("says 1 question waits for one question", async () => {

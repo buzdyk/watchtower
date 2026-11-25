@@ -311,9 +311,11 @@ describe("questions", () => {
     expect(await v.findByRole("heading", { level: 1, name: "Questions" })).toBeInTheDocument();
     const cards = await v.findAllByRole("article");
     expect(cards.map((c) => within(c).getByRole("heading").textContent)).toEqual(["Which port?", "Which store holds agent messages?"]);
-    // The questions come only from the shared load of the questions that wait, the same as the count in the nav.
-    expect(client.questions.list).toHaveBeenCalledTimes(1);
-    expect(client.questions.list).toHaveBeenCalledWith({ waits: true, team: "WT" });
+    // The questions come only from the shared load of the questions that wait, the same as the count in the nav. The other
+    // load is the load of the team switcher, with no team.
+    expect(new Set(client.questions.list.mock.calls.map(([q]) => JSON.stringify(q)))).toEqual(
+      new Set([JSON.stringify({ waits: true, team: "WT" }), JSON.stringify({ waits: true })]),
+    );
   });
 
   it("links the watch of a question to the page under the team of its issue", async () => {
@@ -324,6 +326,8 @@ describe("questions", () => {
     });
     const v = view(client, "/ns/inbox/questions");
     const open = await card(v);
+    // The link of the watch shows after the load of the runs, which can end after the card shows.
+    await within(open).findByRole("link", { name: "Open the watch" });
     expectWatchIcon(open, "Open the watch", "/ns/watches/w1");
     expect(within(open).getByRole("link", { name: "NS-4" })).toHaveAttribute("href", "/ns/issues/NS-4");
   });

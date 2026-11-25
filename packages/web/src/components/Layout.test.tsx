@@ -536,12 +536,13 @@ describe("layout", () => {
 
   it("takes an answered question out of the Questions page and the Questions count at once", async ({ signal }) => {
     const user = setupUser(signal);
-    // Only the first load gives the question. A page with a load of its own gets a list that is not the list of the count.
+    // Only the first load of the team gives the question. A page with a load of its own gets a list that is not the list
+    // of the count. The load of the switcher has no team.
     let loads = 0;
     const v = view(
       fakeClient({
         runs: async () => [run()],
-        open: async () => (++loads === 1 ? [question()] : []),
+        open: async ({ team }) => (team !== undefined && ++loads === 1 ? [question()] : []),
         answer: async () => question({ status: "answered" }),
       }),
       "/inbox/questions",
@@ -556,13 +557,14 @@ describe("layout", () => {
   });
 
   it("shows the error on the Questions page and marks Questions when the open questions could not load", async () => {
-    // Only the first load fails. A page with a load of its own gets a result that is not the result of the count.
+    // Only the first load of the team fails. A page with a load of its own gets a result that is not the result of the
+    // count. The load of the switcher has no team.
     let loads = 0;
     const v = view(
       fakeClient({
         runs: async () => [run()],
-        open: async () => {
-          if (++loads === 1) throw new Error("down");
+        open: async ({ team }) => {
+          if (team !== undefined && ++loads === 1) throw new Error("down");
           return [question()];
         },
       }),

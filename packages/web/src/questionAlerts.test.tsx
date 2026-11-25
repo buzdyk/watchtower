@@ -89,8 +89,8 @@ describe("question alerts", () => {
     const v = view(fakeClient({ open, runners: async () => [runnerState("WT"), runnerState("NS")] }), "/wt/inbox/questions");
     await waitFor(() => expect(document.title).toBe("(1) Watch Tower"));
     const aside = within(v.getByRole("complementary"));
-    await user.click(aside.getByRole("button", { name: /^Team of the pages/ }));
-    await user.click(await within(aside.getByRole("list", { name: "Teams" })).findByRole("link", { name: "NS" }));
+    await user.click(aside.getByRole("button", { name: /^Team [A-Z]+(\.|$)/ }));
+    await user.click(await within(aside.getByRole("list", { name: "Teams" })).findByRole("link", { name: /^NS,/ }));
     await waitFor(() => expect(document.title).toBe("(2) Watch Tower"));
     await tick();
     expect(shown).toEqual([]);

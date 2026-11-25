@@ -139,8 +139,8 @@ describe("the nav counts", () => {
     const side = within(v.getByRole("navigation", { name: "Main" }));
     expect(await side.findByRole("link", { name: /^Questions\s*1\s*that waits$/ })).toBeInTheDocument();
     const aside = within(v.getByRole("complementary"));
-    await user.click(aside.getByRole("button", { name: /^Team of the pages/ }));
-    await user.click(await within(aside.getByRole("list", { name: "Teams" })).findByRole("link", { name: "NS" }));
+    await user.click(aside.getByRole("button", { name: /^Team [A-Z]+(\.|$)/ }));
+    await user.click(await within(aside.getByRole("list", { name: "Teams" })).findByRole("link", { name: /^NS,/ }));
     expect(side.getByRole("link", { name: "Questions" })).toBeInTheDocument();
     release();
     expect(await side.findByRole("link", { name: /^Questions\s*2\s*that wait$/ })).toBeInTheDocument();

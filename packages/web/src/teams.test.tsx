@@ -458,8 +458,8 @@ describe("the team of the Ops page", () => {
     const v = view(client, "/wt/ops?tab=commands");
     await v.findByRole("list", { name: "Ops actions" });
     const aside = within(v.getByRole("complementary"));
-    await user.click(aside.getByRole("button", { name: /^Team of the pages/ }));
-    await user.click(await within(aside.getByRole("list", { name: "Teams" })).findByRole("link", { name: "NS" }));
+    await user.click(aside.getByRole("button", { name: /^Team [A-Z]+(\.|$)/ }));
+    await user.click(await within(aside.getByRole("list", { name: "Teams" })).findByRole("link", { name: /^NS,/ }));
     const list = await v.findByRole("list", { name: "Ops actions" });
     // The active op of NS disables its button. The active-op check reads that team only.
     expect(await within(list).findByText("running")).toBeInTheDocument();

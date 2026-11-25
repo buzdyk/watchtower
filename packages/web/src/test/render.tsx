@@ -47,8 +47,11 @@ const ofTeam = <T,>(rows: T[], team: string | undefined, teamOfRow: (row: T) => 
   team === undefined ? rows : rows.filter((row) => [null, team].includes(teamOfRow(row)));
 const keyTeam = (key: string | null) => (key === null ? null : teamOfIssue(key));
 
+type QuestionsParams = NonNullable<Parameters<WebClient["questions"]["list"]>[0]>;
+
 export function fakeClient(overrides: {
-  open?: () => Promise<Question[]>;
+  // The query of the list, so that a test can tell the load of the team from the load of the switcher with no team.
+  open?: (params: QuestionsParams) => Promise<Question[]>;
   answered?: () => Promise<Question[]>;
   answer?: WebClient["questions"]["answer"];
   getQuestion?: WebClient["questions"]["get"];
@@ -180,7 +183,7 @@ export function fakeClient(overrides: {
   createTeamToken?: WebClient["teamTokens"]["create"];
   revokeTeamToken?: WebClient["teamTokens"]["revoke"];
 } = {}) {
-  const open = overrides.open ?? (() => Promise.resolve([]));
+  const open = overrides.open ?? ((_: QuestionsParams) => Promise.resolve([]));
   const answered = overrides.answered ?? (() => Promise.resolve([]));
   return {
     health: vi.fn<WebClient["health"]>(overrides.health ?? (() => Promise.resolve({ ok: true as const }))),
@@ -191,8 +194,8 @@ export function fakeClient(overrides: {
           if (params.issue && overrides.ofIssue) return overrides.ofIssue(params);
           if (params.status === "answered") return answered();
           // waits=true gives open questions only (QuestionsQuery).
-          if (params.status === "open" || params.waits) return open();
-          return overrides.all ? overrides.all() : [...(await open()), ...(await answered())];
+          if (params.status === "open" || params.waits) return open(params);
+          return overrides.all ? overrides.all() : [...(await open(params)), ...(await answered())];
         })();
         return ofTeam(rows, params.team, (q) => q.team);
       }),
