@@ -86,7 +86,7 @@ const head = (r: HTMLElement) => r.querySelector(".runner-head")!;
 // The items of a card-meta line. The flex gap spaces them, so their text has no space between them.
 const parts = (line: Element | null) => [...line!.children].map((c) => c.textContent);
 
-describe.each(["/ops"])("the runner rows on %s", (path) => {
+describe.each(["/ops?tab=runners"])("the runner rows on %s", (path) => {
   it("shows one row for each team, in the order of GET /runners, with the team, the repo, the lease, the version, the checkout and the disks", async () => {
     const client = fakeClient(twoTeams());
     const v = view(client, path);
@@ -258,7 +258,7 @@ describe.each(["/ops"])("the runner rows on %s", (path) => {
 
 // The head of the runner row of WT-553: Online or Offline with the last heartbeat, the host and the code, and the running
 // runs of an online runner.
-describe.each(["/ops"])("the heartbeat, the host, the code and the runs of a runner row on %s", (path) => {
+describe.each(["/ops?tab=runners"])("the heartbeat, the host, the code and the runs of a runner row on %s", (path) => {
   const commit = "0123456789abcdef0123456789abcdef01234567";
   const digest = "fedcba9876543210".repeat(4);
   const over = { runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: ago(3 * 60_000) };
@@ -421,7 +421,7 @@ describe("the team of the Ops page", () => {
     await waitFor(() => expect(picker(v)).not.toBeNull());
     expect(within(picker(v)!).getAllByRole("option").map((o) => o.textContent)).toEqual(["WT", "NS"]);
     expect(picker(v)).toHaveValue("WT");
-    expect(tabs(v)).toEqual(["Releases", "Commands", "Stacks", "Health"]);
+    expect(tabs(v)).toEqual(["Releases", "Commands", "Stacks", "Health", "Runners"]);
     expect(client.ops.get).toHaveBeenCalledWith({ team: "WT" });
     expect(client.ops.get).not.toHaveBeenCalledWith({ team: "NS" });
   });
@@ -441,7 +441,7 @@ describe("the team of the Ops page", () => {
     expect(client.ops.get).toHaveBeenCalledWith({ team: "WT" });
   });
 
-  it("reads the team from the URL, and has only the tabs Commands, Stacks and Health and the button Restart the runner for NS", async ({ signal }) => {
+  it("reads the team from the URL, and has only the tabs Commands, Stacks, Health and Runners and the button Restart the runner for NS", async ({ signal }) => {
     const user = setupUser(signal);
     const client = fakeClient(
       twoTeams({
@@ -453,7 +453,7 @@ describe("the team of the Ops page", () => {
     const v = view(client, "/ops?team=NS");
     const list = await v.findByRole("list", { name: "Ops actions" });
     expect(picker(v)).toHaveValue("NS");
-    expect(tabs(v)).toEqual(["Commands", "Stacks", "Health"]);
+    expect(tabs(v)).toEqual(["Commands", "Stacks", "Health", "Runners"]);
     expect(within(list).getAllByRole("button").map((b) => b.textContent)).toEqual(["Restart the runner"]);
     expect(client.ops.get).toHaveBeenCalledWith({ team: "NS" });
     expect(client.ops.get).not.toHaveBeenCalledWith({ team: "WT" });
@@ -541,7 +541,7 @@ describe("the team of the Ops page", () => {
   it("opens the Commands tab of NS for a Releases tab in the URL", async () => {
     const v = view(fakeClient(twoTeams({ ops: async () => ops })), "/ops?team=NS&tab=releases");
     expect(await v.findByRole("list", { name: "Ops actions" })).toBeInTheDocument();
-    expect(tabs(v)).toEqual(["Commands", "Stacks", "Health"]);
+    expect(tabs(v)).toEqual(["Commands", "Stacks", "Health", "Runners"]);
     expect(v.getByRole("tab", { name: "Commands" })).toHaveAttribute("aria-selected", "true");
   });
 

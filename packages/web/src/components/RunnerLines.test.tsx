@@ -14,13 +14,16 @@ const unnamed = { name: "" };
 // The head of a runner row comes first and has statuses of its own: the lease and the version.
 const outsideHead = (statuses: HTMLElement[]) => statuses.filter((s) => !s.closest(".runner-head"));
 
+// The statuses of the runner rows. The Ops page has statuses of its own, before the tabs.
+const rowStatuses = () => within(screen.getByRole("list", { name: "Runners" })).getAllByRole("status", unnamed);
+
 const down = async (): Promise<never> => {
   throw new Error("down");
 };
 
 
-// The runner rows show on the Ops page.
-const renderApp = (client: ReturnType<typeof fakeClient>) => renderAt(client, "/ops");
+// The runner rows show in the Runners tab of the Ops page.
+const renderApp = (client: ReturnType<typeof fakeClient>) => renderAt(client, "/ops?tab=runners");
 
 describe("the primary checkout", () => {
   const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
@@ -165,11 +168,11 @@ describe("the primary checkout", () => {
     expect(await line()).toHaveTextContent("Checkout at abc1234");
     load = () => new Promise((done) => (resolve = done));
     await reload();
-    expect(outsideHead(screen.getAllByRole("status", unnamed))[0]).toHaveTextContent("Checkout at abc1234");
+    expect(outsideHead(rowStatuses())[0]).toHaveTextContent("Checkout at abc1234");
     // No timer runs, so the clock stays old. The load that ends renders the line again.
     vi.setSystemTime(Date.now() + 6 * 60_000);
     await act(async () => resolve({ report: r }));
-    expect(outsideHead(screen.getAllByRole("status", unnamed))[0]).toHaveTextContent(/^No report from the runner\.$/);
+    expect(outsideHead(rowStatuses())[0]).toHaveTextContent(/^No report from the runner\.$/);
   });
 
   it("turns a report into no report when it grows old, also when no load ends", async () => {
@@ -180,8 +183,8 @@ describe("the primary checkout", () => {
     expect(await line()).toHaveTextContent("Checkout at abc1234");
     load = () => new Promise(() => {});
     await act(() => vi.advanceTimersByTimeAsync(60_000));
-    expect(outsideHead(screen.getAllByRole("status", unnamed))[0]).toHaveTextContent(/^No report from the runner\.$/);
-    expect(outsideHead(screen.getAllByRole("status", unnamed))[0]!.closest("p")).toHaveTextContent("Last report: 5 minutes ago.");
+    expect(outsideHead(rowStatuses())[0]).toHaveTextContent(/^No report from the runner\.$/);
+    expect(outsideHead(rowStatuses())[0]!.closest("p")).toHaveTextContent("Last report: 5 minutes ago.");
   });
 
   it("says that it could not refresh, and does not blame the runner, when the api fails until the report is old", async () => {
@@ -191,8 +194,8 @@ describe("the primary checkout", () => {
     expect(await line()).toHaveTextContent("Checkout at abc1234");
     load = down;
     await reload(5 * 60_000);
-    expect(outsideHead(screen.getAllByRole("status", unnamed))[0]).toHaveTextContent(/^Could not refresh the state of the checkout\.$/);
-    expect(outsideHead(screen.getAllByRole("status", unnamed))[0]!.closest("p")).toHaveTextContent("Last report: 7 minutes ago.");
+    expect(outsideHead(rowStatuses())[0]).toHaveTextContent(/^Could not refresh the state of the checkout\.$/);
+    expect(outsideHead(rowStatuses())[0]!.closest("p")).toHaveTextContent("Last report: 7 minutes ago.");
     expect(screen.queryByText(/No report from the runner/)).not.toBeInTheDocument();
   });
 
@@ -203,7 +206,7 @@ describe("the primary checkout", () => {
     expect(await line()).toHaveTextContent("Checkout at abc1234");
     load = down;
     await reload();
-    expect(outsideHead(screen.getAllByRole("status", unnamed))[0]).toHaveTextContent("Checkout at abc1234, current with origin/main.");
+    expect(outsideHead(rowStatuses())[0]).toHaveTextContent("Checkout at abc1234, current with origin/main.");
     unmount();
 
     renderApp(fakeClient({ checkout: down }));
@@ -308,7 +311,7 @@ describe("the claim of the runner", () => {
     };
     renderApp(fakeClient({ checkout: async () => ({ report }), runners: down }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/^Could not load the state of the claim of the runner\.$/);
-    expect(outsideHead(screen.getAllByRole("status", unnamed))[0]).toHaveTextContent("Checkout at abc1234, current with origin/main.");
+    expect(outsideHead(rowStatuses())[0]).toHaveTextContent("Checkout at abc1234, current with origin/main.");
   });
 
   it("keeps the stop and says that it could not refresh when a refresh fails", async () => {
