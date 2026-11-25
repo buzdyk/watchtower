@@ -1,4 +1,4 @@
-import type { CheckoutReport, DiskReport, RunnerReport, RunnerState } from "@watchtower/contract";
+import { isContractStop, type CheckoutReport, type DiskReport, type RunnerReport, type RunnerState } from "@watchtower/contract";
 import { teamPath } from "./team.tsx";
 
 // The warning tests of the lines of a runner row. Each place that warns of a runner state uses them, so all warn in
@@ -53,3 +53,15 @@ export const usagePaused = (report: RunnerReport | null | undefined, now: number
 
 // True while the runner stopped claiming runs.
 export const claimStopped = (report: RunnerReport | null | undefined): boolean => !!report?.claimStop;
+
+// The state of the runner of a team on the dot of the team switcher. stopped: no runner holds the lease, or no report.
+// contract: the runner holds the lease but claims no run, as its contract is not the contract of the api. unknown: the
+// runner reports a contract, and the contract of the api is unknown, so the dot cannot tell online from contract.
+export type RunnerDot = "online" | "stopped" | "contract" | "unknown";
+
+export const runnerDot = (runner: RunnerState | undefined, contract: string | undefined, now: number): RunnerDot => {
+  if (!runner?.report || leaseOver(runner, now)) return "stopped";
+  if (isContractStop(runner.report.claimStop)) return "contract";
+  if ((runner.report.contract ?? null) !== null && contract === undefined) return "unknown";
+  return olderContract(runner, contract) ? "contract" : "online";
+};

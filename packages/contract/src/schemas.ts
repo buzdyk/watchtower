@@ -1864,6 +1864,13 @@ export const Stacks = z.object({
 
 // --- Runner ------------------------------------------------------------------
 
+// The first sentence of the reason of each contract stop of a runner. isContractStop tells a contract stop from the
+// other claim stops by it.
+export const CONTRACT_STOP_LEAD = "The contract of this runner is not the contract of the api.";
+
+export const isContractStop = (stop: { reason: string } | null | undefined): boolean =>
+  !!stop && stop.reason.startsWith(CONTRACT_STOP_LEAD);
+
 // The claim of the runner stopped. The causes: a claimed run had no readable ID, so the runner could not
 // fail it, or the claim response body could not be read, or the contract of the runner is not the
 // contract of the api (GET /health). A claim of an unreadable run sets one more run running until the

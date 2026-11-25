@@ -678,7 +678,7 @@ describe("mobile menu", () => {
     const nav = popup(v);
     expect(nav).toBeInTheDocument();
     expect(menuButton(v).getAttribute("aria-controls")).toBe(nav?.parentElement?.id);
-    expect(within(nav!.parentElement!).getByRole("button", { name: /^Team of the pages/ })).toHaveFocus();
+    expect(within(nav!.parentElement!).getByRole("button", { name: /^Team [A-Z]+(\.|$)/ })).toHaveFocus();
 
     await user.keyboard("{Escape}");
     expect(popup(v)).not.toBeInTheDocument();

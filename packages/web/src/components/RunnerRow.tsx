@@ -12,7 +12,7 @@ import { CopySha } from "./CopyButton.tsx";
 import { DiskLine } from "./DiskLine.tsx";
 import { Time } from "./Time.tsx";
 import { ownerPath, teamOf } from "../owner.ts";
-import { teamPath } from "../team.tsx";
+import { teamPath, useTeam } from "../team.tsx";
 
 // The Commands tab of the Ops page of the team, which has Restart the runner.
 export const restartLink = (team: string) => teamPath(team, `/ops?${team === MAIN_TEAM ? "" : `team=${encodeURIComponent(team)}&`}tab=commands`);
@@ -102,27 +102,17 @@ function RunningRuns({ team }: { team: string }) {
   );
 }
 
-// One row for each team (ADR 0033), in the order of GET /runners. WT is always one of them. After a failed first
-// load of the teams, only WT shows, and a line after the list says why. The claim line of the WT row already alerts
-// the failed load, so this line is a status.
-export function RunnerRows() {
-  const teams = useTeams();
-  const failed = useTeamsFailed();
+// The runner row of the team of the pages, or of the team that the Ops page picks. No page shows the runner of
+// another team (WT-874): the dot of the team switcher tells it.
+export function TeamRunnerRow({ team: picked }: { team?: string }) {
+  const pages = useTeam();
+  const team = picked ?? pages;
   return (
-    <>
-      <ul className="runner-rows" aria-label="Runners">
-        {teams.map((team) => (
-          <li key={team}>
-            <RunnerRow team={team} />
-          </li>
-        ))}
-      </ul>
-      {failed && (
-        <p className="card-meta" role="status">
-          Could not load the teams: only the runner of WT shows.
-        </p>
-      )}
-    </>
+    <ul className="runner-rows" aria-label="Runners">
+      <li>
+        <RunnerRow team={team} />
+      </li>
+    </ul>
   );
 }
 

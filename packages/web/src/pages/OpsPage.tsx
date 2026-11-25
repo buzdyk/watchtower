@@ -16,7 +16,7 @@ import { useClient } from "../client.tsx";
 import { CopyButton } from "../components/CopyButton.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { WatchIconLink } from "../components/IconLinks.tsx";
-import { RunnerRows } from "../components/RunnerRow.tsx";
+import { TeamRunnerRow } from "../components/RunnerRow.tsx";
 import { RunnerWarning } from "../components/RunnerWarning.tsx";
 import { MAIN_TEAM, pickerTeams, useRunners, useTeams } from "../runners.tsx";
 import { topicsOf } from "../topics.ts";
@@ -82,8 +82,8 @@ const teamOf = (params: URLSearchParams, teams: string[]): string => {
   return team && teams.includes(team) ? team : MAIN_TEAM;
 };
 
-// The ops of one team (ADR 0033), with a picker of the team when the api has two teams or more. The runner rows are in
-// the Runners tab.
+// The ops of one team (ADR 0033), with a picker of the team when the api has two teams or more. The runner row of the
+// picked team is in the Runners tab.
 export function OpsPage() {
   const id = useId();
   const [params, setParams] = useSearchParams();
@@ -351,7 +351,7 @@ function OpsTeam({ team }: { team: string }) {
           {tab === t.key && t.key === "health" && (
             <HealthPanel health={health.data} loading={health.loading} error={health.error} />
           )}
-          {tab === t.key && t.key === "runners" && <RunnerRows />}
+          {tab === t.key && t.key === "runners" && <TeamRunnerRow team={team} />}
         </div>
       ))}
     </>

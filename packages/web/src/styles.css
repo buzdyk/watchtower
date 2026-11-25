@@ -423,6 +423,70 @@ a {
   font-weight: 600;
 }
 
+/* The link of a team: the runner dot at the left of the name, and the count of the questions that wait at the right
+   edge. */
+.team-switcher .nav-sub a {
+  gap: var(--space-2);
+  justify-content: flex-start;
+}
+
+/* The runner of the team: the colors of the live sign. Stopped has the warn color of the runner row. Each state also has
+   a shape, so that the color is not the only sign (WCAG 1.4.1). The ring and the dashed ring need 10px to show. */
+.runner-dot {
+  flex: none;
+  box-sizing: border-box;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.runner-dot-online {
+  color: var(--success-fg);
+}
+
+.runner-dot-stopped {
+  color: var(--attention-fg);
+}
+
+.runner-dot-contract {
+  color: var(--danger-fg);
+}
+
+.runner-dot-unknown {
+  color: var(--neutral-emphasis);
+}
+
+.runner-dot[data-shape="dot"] {
+  background: currentColor;
+}
+
+.runner-dot[data-shape="ring"] {
+  border: 2px solid currentColor;
+}
+
+/* The square is smaller than the circle: at the same size, it looks larger. */
+.runner-dot[data-shape="square"] {
+  width: 8px;
+  height: 8px;
+  margin: 1px;
+  border-radius: 1px;
+  background: currentColor;
+}
+
+.runner-dot[data-shape="dashed-ring"] {
+  border: 2px dashed currentColor;
+}
+
+/* In forced-colors mode the browser removes the background colors, and the dot and the square do not show. The rings
+   show, because the browser keeps the border. */
+@media (forced-colors: active) {
+  .runner-dot[data-shape="dot"],
+  .runner-dot[data-shape="square"] {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+}
+
 /* The team of the page, in the look of the link of the current page. */
 .team-switcher .nav-links > li > a[aria-current="true"] {
   font-weight: 600;

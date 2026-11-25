@@ -1,12 +1,15 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useLocation, useNavigationType } from "react-router";
 import { describe, expect, it } from "vitest";
-import { ApiRequestError } from "@watchtower/contract";
+import { ApiRequestError, CONTRACT_STOP_LEAD, type RunnerReport } from "@watchtower/contract";
 import { App } from "./App.tsx";
+import { switcherName } from "./components/TeamSwitcher.tsx";
 import { ChangesProvider } from "./changes.tsx";
 import { ClientProvider } from "./client.tsx";
 import { LAST_TEAM_KEY, switchPath, teamPath } from "./team.tsx";
-import { chatWithRuns, inProgressWatch, run, runnerState, settingsVersion, watch } from "./test/fixtures.ts";
+import { chatWithRuns, inProgressWatch, question, run, runnerState, settingsVersion, watch } from "./test/fixtures.ts";
 import { changes, fakeClient, setupUser } from "./test/render.tsx";
 
 type Overrides = Parameters<typeof fakeClient>[0];
@@ -51,11 +54,19 @@ function renderAt(path: string, over: Overrides = twoTeams()) {
 }
 
 const side = () => within(screen.getByRole("complementary"));
-const switcher = () => side().getByRole("button", { name: /^Team of the pages/ });
-// The team that the switcher shows: the name of its button.
-const expectTeam = (team: string) => expect(switcher()).toHaveAccessibleName(`Team of the pages: ${team}`);
+// The name of the switcher button starts with the word Team and the team, then the summary of the other teams.
+const SWITCHER = /^Team [A-Z]+(\.|$)/;
+const switcher = () => side().getByRole("button", { name: SWITCHER });
+// The team that the switcher shows: the start of the name of its button.
+const expectTeam = (team: string) => expect(switcher().getAttribute("aria-label")).toMatch(new RegExp(`^Team ${team}(\\.|$)`));
 // The links of the teams in the open list of the switcher.
 const teamLinks = (scope = side()) => within(scope.getByRole("list", { name: "Teams" })).getAllByRole("link");
+// The link of a team in the list of the switcher, by the start of its name: the team, then its signals. The list opens
+// first when it is closed.
+const teamLink = (team: string) => {
+  if (side().queryByRole("list", { name: "Teams" }) === null) fireEvent.click(switcher());
+  return within(side().getByRole("list", { name: "Teams" })).getByRole("link", { name: new RegExp(`^${team},`) });
+};
 const expectAt = (at: { path: string }, path: string) => waitFor(() => expect(at.path).toBe(path));
 
 describe("teamPath", () => {
@@ -404,7 +415,7 @@ describe("the switcher", () => {
     const { at } = renderAt("/wt/inbox/questions");
     await user.click(switcher());
     await waitFor(() => expect(teamLinks()).toHaveLength(2));
-    await user.click(side().getByRole("link", { name: "NS" }));
+    await user.click(side().getByRole("link", { name: /^NS,/ }));
     await expectAt(at, "/ns/inbox/questions");
     expectTeam("NS");
     expect(switcher()).toHaveAttribute("aria-expanded", "false");
@@ -431,7 +442,7 @@ describe("the switcher", () => {
     await screen.findByRole("heading", { level: 1, name: /WT-3/ });
     await user.click(switcher());
     await waitFor(() => expect(teamLinks()).toHaveLength(2));
-    await user.click(side().getByRole("link", { name: "NS" }));
+    await user.click(side().getByRole("link", { name: /^NS,/ }));
     await expectAt(at, "/ns/dashboard");
     expect(await screen.findByRole("heading", { level: 1, name: "Dashboard" })).toBeInTheDocument();
   });
@@ -443,8 +454,19 @@ describe("the switcher", () => {
     await screen.findByRole("heading", { level: 1, name: "Settings of WT v1" });
     await user.click(switcher());
     await waitFor(() => expect(teamLinks()).toHaveLength(2));
-    await user.click(side().getByRole("link", { name: "NS" }));
+    await user.click(side().getByRole("link", { name: /^NS,/ }));
     await expectAt(at, "/ns/dashboard");
+  });
+
+  it("the link of the team of the pages stays on the page and keeps its query", async ({ signal }) => {
+    const user = setupUser(signal);
+    const { at } = renderAt("/wt/watches/w1?tab=runs", twoTeams({ getWatch: async () => watchOf("WT") }));
+    await screen.findByRole("heading", { level: 1, name: /WT-3/ });
+    await user.click(switcher());
+    await waitFor(() => expect(teamLinks()).toHaveLength(2));
+    await user.click(teamLink("WT"));
+    await act(async () => {});
+    expect(at.path).toBe("/wt/watches/w1?tab=runs");
   });
 
   it("is in the mobile menu too, and a pick closes the list and the menu", async ({ signal }) => {
@@ -452,11 +474,11 @@ describe("the switcher", () => {
     const { at } = renderAt("/wt/ops");
     await user.click(screen.getByRole("button", { name: "Menu" }));
     const popup = within(document.getElementById("nav-popup")!);
-    const button = popup.getByRole("button", { name: "Team of the pages: WT" });
+    const button = popup.getByRole("button", { name: /^Team WT(\.|$)/ });
     await user.click(button);
     expect(button).toHaveAttribute("aria-expanded", "true");
     await waitFor(() => expect(teamLinks(popup)).toHaveLength(2));
-    await user.click(popup.getByRole("link", { name: "NS" }));
+    await user.click(popup.getByRole("link", { name: /^NS,/ }));
     await expectAt(at, "/ns/ops");
     expect(screen.getByRole("button", { name: "Menu" })).toHaveAttribute("aria-expanded", "false");
     expect(popup.queryByRole("list", { name: "Teams" })).not.toBeInTheDocument();
@@ -468,13 +490,258 @@ describe("the switcher", () => {
     const menu = screen.getByRole("button", { name: "Menu" });
     await user.click(menu);
     const popup = within(document.getElementById("nav-popup")!);
-    await user.click(popup.getByRole("button", { name: /^Team of the pages/ }));
+    await user.click(popup.getByRole("button", { name: SWITCHER }));
     await waitFor(() => expect(teamLinks(popup)).toHaveLength(2));
     await user.keyboard("{Escape}");
     expect(menu).toHaveAttribute("aria-expanded", "false");
     await user.click(menu);
-    expect(popup.getByRole("button", { name: /^Team of the pages/ })).toHaveAttribute("aria-expanded", "false");
+    expect(popup.getByRole("button", { name: SWITCHER })).toHaveAttribute("aria-expanded", "false");
     expect(popup.queryByRole("list", { name: "Teams" })).not.toBeInTheDocument();
+  });
+});
+
+// The signals of the switcher that cross teams (WT-1001): the questions that wait of each other team, and the dot of the
+// runner of each team.
+describe("the signals of the switcher", () => {
+  const CONTRACT = "7";
+  const report = (over: Partial<RunnerReport> = {}): RunnerReport => ({
+    claimStop: null, usageLimit: null, repo: null, contract: CONTRACT, slots: null, host: null, code: null, openPrs: null,
+    reportedAt: new Date().toISOString(),
+    ...over,
+  });
+  const held = { runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: new Date(Date.now() + 60_000).toISOString() };
+  const online = (team: string, over: Partial<RunnerReport> = {}) => runnerState(team, { report: report(over), lease: held });
+  const withSignals = (over: Overrides = {}): Overrides =>
+    twoTeams({
+      runners: async () => [online("NS"), online("WT")],
+      health: async () => ({ ok: true, contract: CONTRACT }),
+      ...over,
+    });
+  // The name of the link of a team: the team, the questions that wait and the runner.
+  const nameOf = async (team: string) => (await waitFor(() => teamLink(team))).getAttribute("aria-label");
+  const dotOf = (team: string) => teamLink(team).querySelector(".runner-dot");
+
+  it("shows the count of the questions that wait of another team, from one load with no team", async () => {
+    const open = async () => [
+      question({ id: "q1", team: "NS", issue: "NS-1" }),
+      question({ id: "q2", team: "NS", issue: "NS-2" }),
+      question({ id: "q3", team: "WT", issue: "WT-3" }),
+    ];
+    const { client } = renderAt("/wt/inbox/questions", withSignals({ open }));
+    await waitFor(() => expect(teamLink("NS")).toHaveTextContent("NS2"));
+    expect(await nameOf("NS")).toBe("NS, 2 questions wait, runner online");
+    expect(within(teamLink("NS")).getByText("2")).toHaveClass("count");
+    expect(client.questions.list).toHaveBeenCalledWith({ waits: true });
+    expect(client.questions.list).not.toHaveBeenCalledWith(expect.objectContaining({ team: expect.anything() }));
+  });
+
+  it("says 1 question waits for one question", async () => {
+    renderAt("/wt", withSignals({ open: async () => [question({ team: "NS", issue: "NS-1" })] }));
+    await waitFor(() => expect(teamLink("NS")).toHaveTextContent("NS1"));
+    expect(await nameOf("NS")).toBe("NS, 1 question waits, runner online");
+  });
+
+  it("shows the dot only for the team of the pages, also with questions that wait", async () => {
+    renderAt("/wt", withSignals({ open: async () => [question({ team: "WT" }), question({ id: "q2", team: "NS", issue: "NS-1" })] }));
+    await waitFor(() => expect(teamLink("NS")).toHaveTextContent("NS1"));
+    const wt = teamLink("WT");
+    expect(wt).toHaveAttribute("aria-current", "true");
+    expect(wt.textContent).toBe("WT");
+    expect(wt.querySelector(".count")).toBeNull();
+    expect(dotOf("WT")).toHaveClass("runner-dot-online");
+    expect(await nameOf("WT")).toBe("WT, runner online");
+  });
+
+  it("shows the dot only for another team with no question that waits", async () => {
+    renderAt("/wt", withSignals({ open: async () => [question({ team: "WT" })] }));
+    await waitFor(() => expect(dotOf("NS")).toHaveClass("runner-dot-online"));
+    expect(teamLink("NS").textContent).toBe("NS");
+    expect(teamLink("NS").querySelector(".count")).toBeNull();
+    expect(await nameOf("NS")).toBe("NS, runner online");
+  });
+
+  it("shows online for a runner that holds the lease with no stop", async () => {
+    renderAt("/wt", withSignals());
+    await waitFor(() => expect(dotOf("NS")).toHaveClass("runner-dot-online"));
+    expect(dotOf("NS")).toHaveAttribute("aria-hidden", "true");
+    expect(await nameOf("NS")).toBe("NS, runner online");
+  });
+
+  it.each([
+    ["a released lease", runnerState("NS", { report: report(), lease: null })],
+    ["an expired lease", runnerState("NS", { report: report(), lease: { ...held, expiresAt: new Date(Date.now() - 1000).toISOString() } })],
+    ["no report", runnerState("NS", { lease: held })],
+  ])("shows stopped for a runner with %s", async (_, ns) => {
+    renderAt("/wt", withSignals({ runners: async () => [ns, online("WT")] }));
+    await waitFor(() => expect(dotOf("NS")).toHaveClass("runner-dot-stopped"));
+    expect(await nameOf("NS")).toBe("NS, runner stopped");
+    expect(dotOf("WT")).toHaveClass("runner-dot-online");
+  });
+
+  it("shows stopped for the team of the page with no runner report", async () => {
+    renderAt("/xy/settings", withSignals());
+    await waitFor(() => expect(dotOf("XY")).toHaveClass("runner-dot-stopped"));
+    expect(await nameOf("XY")).toBe("XY, runner stopped");
+  });
+
+  it.each([
+    // PROJECT_CONTRACT_STOP of the runner, the reason of the contract stop of a team other than WT.
+    ["PROJECT_CONTRACT_STOP", { claimStop: { reason: `${CONTRACT_STOP_LEAD} The supervisor installs the runner package of the api when no run of the team runs, or run the runner action of the Ops page`, since: new Date().toISOString(), retryAt: new Date().toISOString() } }],
+    ["an older contract", { contract: "6" }],
+  ])("shows a contract stop for a runner with %s", async (_, over) => {
+    renderAt("/wt", withSignals({ runners: async () => [online("NS", over), online("WT")] }));
+    await waitFor(() => expect(dotOf("NS")).toHaveClass("runner-dot-contract"));
+    expect(await nameOf("NS")).toBe("NS, runner stopped at a contract change");
+  });
+
+  it("shows online for a runner with a claim stop of another reason: its runner row tells the stop", async () => {
+    // A reason of the runner for a claim response body that it cannot read.
+    const reason = "The claim response body cannot be read as JSON: Unexpected end of JSON input";
+    const claimStop = { reason, since: new Date().toISOString(), retryAt: new Date().toISOString() };
+    renderAt("/wt", withSignals({ runners: async () => [online("NS", { claimStop }), online("WT")] }));
+    await waitFor(() => expect(dotOf("NS")).toHaveClass("runner-dot-online"));
+    expect(await nameOf("NS")).toBe("NS, runner online");
+  });
+
+  it("says that the state of the runner is unknown when the runner reports a contract and the contract of the api does not load", async () => {
+    renderAt("/wt", withSignals({ runners: async () => [online("NS", { contract: "6" }), online("WT")], health: async () => { throw new Error("down"); } }));
+    await waitFor(() => expect(dotOf("NS")).toHaveClass("runner-dot-unknown"));
+    expect(dotOf("NS")).not.toHaveClass("runner-dot-online");
+    expect(await nameOf("NS")).toBe("NS, runner state unknown");
+  });
+
+  it("says that the state of the runner is unknown after a failed reload of the runners", async () => {
+    let runners = async () => [online("NS"), online("WT")];
+    renderAt("/wt", withSignals({ runners: () => runners() }));
+    await waitFor(() => expect(dotOf("NS")).toHaveClass("runner-dot-online"));
+    runners = async () => {
+      throw new Error("down");
+    };
+    await act(async () => changes.ready());
+    await waitFor(() => expect(dotOf("NS")).toHaveClass("runner-dot-unknown"));
+    expect(await nameOf("NS")).toBe("NS, runner state unknown");
+  });
+
+  it("says that the count of the questions is unknown when the questions do not load", async () => {
+    renderAt("/wt", withSignals({ open: async () => { throw new Error("down"); } }));
+    await waitFor(() => expect(within(teamLink("NS")).getByText("could not load")).toBeInTheDocument());
+    expect(await nameOf("NS")).toBe("NS, question count unknown, runner online");
+    expect(await nameOf("WT")).toBe("WT, runner online");
+  });
+
+  it("says that the count of the questions is unknown before the first load of the questions, with no failed mark", async () => {
+    renderAt("/wt", withSignals({ open: () => new Promise<never>(() => {}) }));
+    await waitFor(() => expect(dotOf("NS")).toHaveClass("runner-dot-online"));
+    expect(await nameOf("NS")).toBe("NS, question count unknown, runner online");
+    expect(within(teamLink("NS")).queryByText("could not load")).toBeNull();
+    expect(teamLink("NS").querySelector(".count")).toBeNull();
+  });
+
+  it("says that the count of the questions is unknown after a failed reload, and does not show the old count", async () => {
+    let open = async () => [question({ id: "q1", team: "NS", issue: "NS-1" }), question({ id: "q2", team: "NS", issue: "NS-2" })];
+    renderAt("/wt", withSignals({ open: () => open() }));
+    await waitFor(() => expect(teamLink("NS")).toHaveTextContent("NS2"));
+    expect(await nameOf("NS")).toBe("NS, 2 questions wait, runner online");
+    open = async () => {
+      throw new Error("down");
+    };
+    await act(async () => changes.ready());
+    await waitFor(() => expect(within(teamLink("NS")).getByText("could not load")).toBeInTheDocument());
+    expect(await nameOf("NS")).toBe("NS, question count unknown, runner online");
+    expect(teamLink("NS")).not.toHaveTextContent("NS2");
+  });
+
+  it("says that the state of the runner is unknown when the runners do not load", async () => {
+    renderAt("/wt", withSignals({ runners: async () => { throw new Error("down"); } }));
+    await waitFor(() => expect(dotOf("WT")).toHaveClass("runner-dot-unknown"));
+    expect(await nameOf("WT")).toBe("WT, runner state unknown");
+  });
+
+  // The closed button shows the signals of the other teams (WT-874): the total of their open questions as a count, and a
+  // mark when the runner of another team is not online.
+  const button = () => switcher();
+  const stopped = (team: string) => runnerState(team, { report: report(), lease: null });
+
+  it("shows an open NS question on the closed button while the team of the pages is WT", async () => {
+    const open = async () => [
+      question({ id: "q1", team: "NS", issue: "NS-1" }),
+      question({ id: "q2", team: "NS", issue: "NS-2" }),
+      question({ id: "q3", team: "WT", issue: "WT-3" }),
+    ];
+    renderAt("/wt/inbox/questions", withSignals({ open }));
+    await waitFor(() => expect(button()).toHaveAccessibleName("Team WT. 2 open questions in other teams"));
+    expect(button()).toHaveAttribute("aria-expanded", "false");
+    expect(side().queryByRole("list", { name: "Teams" })).toBeNull();
+    expect(button().querySelector(".count")).toHaveTextContent("2");
+    expect(button().querySelector(".count")).toHaveAttribute("aria-hidden", "true");
+    expect(button().querySelector(".runner-dot")).toBeNull();
+  });
+
+  it.each([
+    ["stopped", stopped("NS")],
+    ["at a contract stop", online("NS", { contract: "6" })],
+  ])("marks the closed button when the runner of another team is %s", async (_, ns) => {
+    renderAt("/wt", withSignals({ runners: async () => [ns, online("WT")] }));
+    await waitFor(() => expect(button()).toHaveAccessibleName("Team WT. 1 stopped runner in other teams"));
+    expect(button().querySelector(".runner-dot")).toHaveClass("runner-dot-stopped");
+    expect(button().querySelector(".runner-dot")).toHaveAttribute("aria-hidden", "true");
+    expect(button().querySelector(".count")).toBeNull();
+  });
+
+  it("gives the closed button both parts of the summary", async () => {
+    renderAt("/wt", withSignals({ runners: async () => [stopped("NS"), online("WT")], open: async () => [question({ team: "NS", issue: "NS-1" })] }));
+    await waitFor(() => expect(button()).toHaveAccessibleName("Team WT. 1 open question and 1 stopped runner in other teams"));
+    expect(button().querySelector(".count")).toHaveTextContent("1");
+    expect(button().querySelector(".runner-dot-stopped")).not.toBeNull();
+  });
+
+  it("shows no summary for the questions and the runner of the team of the pages", async () => {
+    renderAt("/wt", withSignals({ runners: async () => [online("NS"), stopped("WT")], open: async () => [question({ team: "WT" })] }));
+    await waitFor(() => expect(teamLink("WT").querySelector(".runner-dot")).toHaveClass("runner-dot-stopped"));
+    fireEvent.click(button());
+    expect(button()).toHaveAccessibleName("Team WT");
+    expect(button().querySelector(".count")).toBeNull();
+    expect(button().querySelector(".runner-dot")).toBeNull();
+  });
+
+  it("shows no summary before the loads of the runners and the questions", async () => {
+    renderAt("/wt", withSignals({ runners: () => new Promise<never>(() => {}), open: () => new Promise<never>(() => {}) }));
+    await waitFor(() => expectTeam("WT"));
+    expect(button()).toHaveAccessibleName("Team WT");
+    expect(button().querySelector(".runner-dot")).toBeNull();
+  });
+
+  it("names more than one question and runner in the plural", () => {
+    expect(switcherName("WT", 3, 2)).toBe("Team WT. 3 open questions and 2 stopped runners in other teams");
+    expect(switcherName("NS", 0, 0)).toBe("Team NS");
+  });
+
+  // The color is not the only sign of the state (WCAG 1.4.1): each state has its shape.
+  const SHAPES = { online: "dot", stopped: "ring", contract: "square", unknown: "dashed-ring" };
+  it("gives each of the four states of the dot a different shape", () => {
+    expect(new Set(Object.values(SHAPES)).size).toBe(4);
+  });
+
+  it.each([
+    ["online", withSignals()],
+    ["stopped", withSignals({ runners: async () => [runnerState("NS", { report: report(), lease: null }), online("WT")] })],
+    ["contract", withSignals({ runners: async () => [online("NS", { contract: "6" }), online("WT")] })],
+    ["unknown", withSignals({ runners: async () => [online("NS", { contract: "6" }), online("WT")], health: async () => { throw new Error("down"); } })],
+  ] as const)("shows the shape of the state %s", async (state, over) => {
+    renderAt("/wt", over);
+    await waitFor(() => expect(dotOf("NS")).toHaveClass(`runner-dot-${state}`));
+    expect(dotOf("NS")).toHaveAttribute("data-shape", SHAPES[state]);
+  });
+
+  // jsdom applies no media query, so the test reads the rule of styles.css.
+  it("keeps the fill of the dot and the square in forced-colors mode, where the browser removes the background colors", () => {
+    const css = readFileSync(resolve(import.meta.dirname, "styles.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const forced = /@media\s*\(forced-colors:\s*active\)\s*\{([\s\S]*?\})\s*\}/.exec(css)?.[1] ?? "";
+    for (const shape of ["dot", "square"]) {
+      const rule = new RegExp(`\\.runner-dot\\[data-shape="${shape}"\\][^{]*\\{([^}]*)\\}`).exec(forced)?.[1];
+      expect(rule).toMatch(/forced-color-adjust:\s*none;/);
+      expect(rule).toMatch(/background:\s*CanvasText;/);
+    }
   });
 });
 
