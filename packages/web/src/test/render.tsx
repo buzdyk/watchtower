@@ -1,7 +1,7 @@
 import { act, type BoundFunctions, type queries, render, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, useLocation } from "react-router";
 import { expect, vi } from "vitest";
 import { ApiRequestError, type Ask, type ChangeTopic, type Extraction, type Question, type Run, type Sighting } from "@watchtower/contract";
 import { App } from "../App.tsx";
@@ -443,6 +443,29 @@ export function renderApp(client: WebClient, path = "/") {
       </ChangesProvider>
     </ClientProvider>,
   );
+}
+
+// The App at path, and the path and the search of the URL after each change.
+export function viewAt(client: WebClient, path: string): { v: View; at: { current: string } } {
+  const at = { current: "" };
+  const Probe = () => {
+    const location = useLocation();
+    at.current = location.pathname + location.search;
+    return null;
+  };
+  const v = within(
+    render(
+      <ClientProvider client={client}>
+        <ChangesProvider source={changes}>
+          <MemoryRouter initialEntries={[path]}>
+            <App />
+            <Probe />
+          </MemoryRouter>
+        </ChangesProvider>
+      </ClientProvider>,
+    ).container,
+  );
+  return { v, at };
 }
 
 // The queries of the container of one test. A test that passes its timeout goes on after vitest cleans up and

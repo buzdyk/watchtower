@@ -76,10 +76,25 @@ export function TeamShell({ routes }: { routes: RouteObject[] }) {
 export function TeamRoute() {
   const { team, known, unknown, pending } = useTeamOfPath();
   const { live } = useRunners();
+  const teams = useTeams();
+  const failed = useTeamsFailed();
+  const { pathname, search, hash } = useLocation();
   const loaded = live.data !== undefined;
+  const asked = new URLSearchParams(search).get("team");
   useEffect(() => {
-    if (known && loaded && team) writeLastTeam(team);
-  }, [known, loaded, team]);
+    if (asked === null && known && loaded && team) writeLastTeam(team);
+  }, [asked, known, loaded, team]);
+  // An old URL of a team picker (/wt/ops?team=NS): the same path and query under the team of the query, with no team in
+  // the query. A team that is not in the teams after the load, or after a failed first load, drops the query only.
+  if (asked !== null) {
+    const to = asked.toUpperCase();
+    if (!teams.includes(to) && !loaded && !failed) return <Loading />;
+    const params = new URLSearchParams(search);
+    params.delete("team");
+    const query = params.toString();
+    const path = teams.includes(to) ? teamPath(to, pathname.replace(/^\/[^/]+/, "") || "/") : pathname;
+    return <Navigate to={`${path}${query ? `?${query}` : ""}${hash}`} replace />;
+  }
   if (unknown)
     return (
       <section className="page">

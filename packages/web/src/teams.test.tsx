@@ -3,7 +3,7 @@ import type { CheckoutReport, DiskReport, RunnerState } from "@watchtower/contra
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mockClipboard } from "./test/clipboard.ts";
 import { run, sighting, stacks, stackRow, stackRun, watch } from "./test/fixtures.ts";
-import { fakeClient, findNoOpenChats, reload, setupUser, type View, view } from "./test/render.tsx";
+import { fakeClient, findNoOpenChats, reload, setupUser, type View, view, viewAt } from "./test/render.tsx";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -475,6 +475,35 @@ describe("the team of the Ops page", () => {
     expect(v.queryByRole("list", { name: "Ops actions" })).toBeNull();
     expect(client.ops.get).not.toHaveBeenCalled();
     expect(client.ops.start).not.toHaveBeenCalled();
+  });
+
+  // The removed team pickers of Ops and Metrics wrote the team in the query. An old URL with ?team= goes to the same
+  // path and query under that team, and the page of the team of the path does not load.
+  it.each(["/wt/ops?team=NS&tab=commands", "/ops?team=NS&tab=commands", "/wt/ops?team=ns&tab=commands"])(
+    "goes from %s to /ns/ops?tab=commands, and reads the ops of NS only",
+    async (path) => {
+      const client = fakeClient(twoTeams({ ops: async () => ops }));
+      const { v, at } = viewAt(client, path);
+      expect(await v.findByRole("list", { name: "Ops actions" })).toBeInTheDocument();
+      expect(at.current).toBe("/ns/ops?tab=commands");
+      expect(tabs(v)).toEqual(["Commands", "Stacks", "Health"]);
+      expect(client.ops.get).toHaveBeenCalledWith({ team: "NS" });
+      expect(client.ops.get).not.toHaveBeenCalledWith({ team: "WT" });
+    },
+  );
+
+  it("goes from /wt/metrics?team=NS to /ns/metrics", async () => {
+    const { v, at } = viewAt(fakeClient(twoTeams()), "/wt/metrics?team=NS");
+    expect(await v.findByRole("heading", { level: 1, name: "Metrics" })).toBeInTheDocument();
+    expect(at.current).toBe("/ns/metrics");
+  });
+
+  it("drops a team that is not in the teams from the query, and stays on the team of the path", async () => {
+    const client = fakeClient(twoTeams({ ops: async () => ops }));
+    const { v, at } = viewAt(client, "/wt/ops?team=XX&tab=commands");
+    expect(await v.findByRole("list", { name: "Ops actions" })).toBeInTheDocument();
+    expect(at.current).toBe("/wt/ops?tab=commands");
+    expect(client.ops.get).toHaveBeenCalledWith({ team: "WT" });
   });
 
   it("opens the Commands tab of NS for a Releases tab in the URL", async () => {
