@@ -6,7 +6,7 @@ import { App } from "./App.tsx";
 import { ChangesProvider } from "./changes.tsx";
 import { ClientProvider } from "./client.tsx";
 import { LAST_TEAM_KEY, switchPath, teamPath } from "./team.tsx";
-import { chatWithRuns, run, runnerState, settingsVersion, watch } from "./test/fixtures.ts";
+import { chatWithRuns, extraction, run, runnerState, settingsVersion, watch } from "./test/fixtures.ts";
 import { changes, fakeClient, setupUser } from "./test/render.tsx";
 
 type Overrides = Parameters<typeof fakeClient>[0];
@@ -319,30 +319,25 @@ describe("a failed load of GET /runners", () => {
 });
 
 describe("a link to an item", () => {
-  // The runner rows of the Ops page list the running runs of each team, also on a page of WT.
-  it("goes to the page under the team of the item, so a link to an NS watch from a WT page switches to NS", async ({ signal }) => {
+  // The Extractions page of a team lists the extractions that file into the team, also from a watch of another team.
+  it("goes to the page under the team of the item, so a link to a WT watch from an NS page switches to WT", async ({ signal }) => {
     const user = setupUser(signal);
     const { at } = renderAt(
-      "/wt/ops",
+      "/ns/inbox/extractions",
       twoTeams({
-        // An online runner of NS: its row lists its running runs.
-        runners: async () => [
-          runnerState("NS", { lease: { runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: new Date(Date.now() + 30_000).toISOString() } }),
-          runnerState("WT"),
-        ],
-        runs: async (params) => (params?.team === "NS" ? [run({ id: "r2", watchId: "w2", issue: "NS-3", status: "running" })] : []),
-        getWatch: async () => watchOf("NS", "w2"),
+        // A run of the WT watch w1 found work for NS.
+        allExtractions: async () => [extraction({ id: "e1", watchId: "w1", team: "NS", title: "Work for NS" })],
+        watches: async () => [watch({ id: "w1", team: "WT", issue: "WT-3" })],
+        getWatch: async () => watchOf("WT", "w1"),
       }),
     );
-    const list = await within(screen.getByRole("main")).findByRole("list", { name: "Running runs of NS" });
-    const link = within(list).getByRole("link", { name: "NS-3" });
-    expect(link).toHaveAttribute("href", "/ns/watches/w2");
-    await user.click(link);
-    await expectAt(at, "/ns/watches/w2");
-    expect(await screen.findByRole("heading", { level: 1, name: /NS-3/ })).toBeInTheDocument();
-    expectTeam("NS");
-    expect(side().getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/ns");
-    expect(localStorage.getItem(LAST_TEAM_KEY)).toBe("NS");
+    const card = await within(screen.getByRole("main")).findByRole("article", { name: "Work for NS" });
+    await user.click(within(card).getByRole("link", { name: "Open the watch" }));
+    await expectAt(at, "/wt/watches/w1");
+    expect(await screen.findByRole("heading", { level: 1, name: /WT-3/ })).toBeInTheDocument();
+    expectTeam("WT");
+    expect(side().getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/wt");
+    expect(localStorage.getItem(LAST_TEAM_KEY)).toBe("WT");
   });
 });
 
