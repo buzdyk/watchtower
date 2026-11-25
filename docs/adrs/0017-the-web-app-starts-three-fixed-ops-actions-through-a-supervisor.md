@@ -8,13 +8,13 @@
 
 [ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves the runner settings to the store. A change of the settings needs no `runner` action.
 
-WT-818 adds a drain before a restart of the runner. The go-on question of `runner`, `up` and `release` has three options: `go-on`, `drain` and `stop`. For `drain`, `op_execute` writes a drain record to the api before the command. The record is data in the api, not a signal to the runner process. It names the lease of the current runner. That runner claims no run and resumes no run until the record goes.
+WT-818 adds a drain before a restart of the runner. `runner`, `up` and `release` drain with no question: `op_execute` writes a drain record to the api just before the command that restarts the runner. The record is data in the api, not a signal to the runner process. It names the lease of the current runner. That runner claims no run and resumes no run until the record goes. An op that started before WT-997 can have the go-on question, with the options `go-on`, `drain` and `stop`, or `go-on` and `stop` before WT-818. `op_execute` reads the newest answer to it: `go-on` gives no drain, `drain` gives the drain, and `stop` makes `op_execute` refuse. No answer gives the drain.
 
 WT-847 adds the request and the stop. While a drain record names the runner, the runner asks each running non-ops run to stop at a safe point. A PostToolUse hook adds the drain request to the result of the next tool call of the main agent, once per turn. The request gives the safe point of the kind of the run, for example no merge in progress and the changes committed with no push. The agent saves its state and calls the tool `drain_stop` with a note: where the work stopped and the next step. The turn ends, and the run is `interrupted` with a `drained` wakeup. The `INTERRUPT_LIMIT` count skips a `drained` wakeup. `drain_stop` refuses when no drain names the runner. An agent whose work ends first ends its turn as usual.
 
 After the restart, or after the record goes with no restart, the runner resumes the same session first, with the note of `drain_stop`. While the record names the runner, it resumes no `drained` wakeup.
 
-When no non-ops run of the team is `running` at the start of the drain, `op_execute` writes no record and runs the command at once. If not, `op_execute` waits until no non-ops run of the team is `running`, until `DRAIN_MS` (20 min) passes, or until a person presses "Go on now". Then it removes the record and runs the command. The timeline names each run that stopped at a safe point, with its note. At `DRAIN_MS`, it names the runs that are still in a turn: the restart cuts them, and each gets a `runner-restarted` wakeup, as with no drain. When `op_execute` stops with no cleanup, the record stays. The runner ignores the record after its `until` time. The api removes the record when its ops run ends.
+When no non-ops run of the team is `running` at the start of the drain, `op_execute` writes no record and runs the command at once. If not, `op_execute` waits until no non-ops run of the team is `running`, until `DRAIN_MS` (20 min) passes, or until a person ends it on the drain line of the Ops page. Then it removes the record and runs the command. Force removes the record, and the command runs at once. Stop sets `stopAt` of the record: the drain removes the record, and `op_execute` runs neither the command nor a step after it. The agent then ends the op `failed` with the summary "Stopped by the user." A record that the removal gives with a `stopAt` also ends the drain as a stop, also at `DRAIN_MS` or when no run is `running`. The timeline names each run that stopped at a safe point, with its note. At `DRAIN_MS`, it names the runs that are still in a turn: the restart cuts them, and each gets a `runner-restarted` wakeup, as with no drain. When `op_execute` stops with no cleanup, the record stays. The runner ignores the record after its `until` time. The api removes the record when its ops run ends.
 
 The drain waits only for `running` runs. A run at a question is `waiting`, so the drain does not wait for it. `make runner` and `make up` in a console drain through `watchtower-runner drain` before they stop the runner, unless `DRAIN=0`. The supervisor runs them with `DRAIN=0`, so its drain is only the drain of `op_execute`. The ops agent gets no new tool, and `op_execute` runs no new command. An ops run gets no drain request and no `drain_stop`.
 
@@ -136,8 +136,9 @@ locks of a killed `git fetch` or `git push`, or a lock of a git that failed with
 `runner` and `up` do not read the lock. A lock age is no rule: `git commit` with an open editor
 holds the lock for as long as the editor is open.
 
-`op_execute` refuses `runner` and `up` while other runs are running, unless the user approved the
-action in an answer to a question of this ops run.
+`op_execute` does not refuse `runner` and `up` while other runs are running: it drains the runner
+of the team before the restart. In an op that started before WT-997, the answer `stop` to the go-on
+question makes it refuse.
 
 An ops run does not start another action. A pull names the follow-up action from the files that it
 changed, and the user presses its button. A change to the runner settings of the team is not a
@@ -173,8 +174,8 @@ Rejected:
   a turn at the end of the drain. A cut run counts toward `INTERRUPT_LIMIT`, so a run at the limit
   of interrupts in a row fails and does not resume. Ctrl-C during the drain of `make runner` or
   `make up` stops `make`, and the runner does not restart. The runs resume as WT-32 says. When
-  `op_check` finds running runs, the agent asks the user before it executes. When the user
-  answers `stop` or does not answer, `op_execute` refuses.
+  `op_check` finds running runs, the agent does not ask the user: `op_execute` drains. The user
+  ends the drain with Force or Stop on the drain line of the Ops page.
 - When the supervisor does not run, the web app disables the buttons. The user runs
   `make supervisor` or `make up` in a console.
 - A pull that changes the code of the api or of the web app takes effect at once: `tsx watch` and

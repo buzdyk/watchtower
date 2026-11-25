@@ -658,10 +658,15 @@ export function createClient(options: ClientOptions) {
       drain: (input: s.StartDrain, { team }: TeamOption) =>
         call("PUT", `/runner/drain${query({ team })}`, s.RunnerDrain, input),
       // Removes the drain record of the team. With since, only the record with that since goes: the caller gives the
-      // since of the record that it wrote. 204 also when no record goes.
-      endDrain: async ({ team, since }: s.EndDrainQuery): Promise<void> => {
-        await request("DELETE", `/runner/drain${query({ team, since })}`);
+      // since of the record that it wrote. The result is the record that went, with its stopAt (WT-997). Null on a 204:
+      // no record went, or an older api that does not send the record.
+      endDrain: async ({ team, since }: s.EndDrainQuery): Promise<s.RunnerDrain | null> => {
+        const json = await request("DELETE", `/runner/drain${query({ team, since })}`);
+        return json === undefined ? null : s.RunnerDrain.parse(json);
       },
+      // Stops the drain record of the team with that since: the api sets its stopAt, and the drain of the ops run ends
+      // with no restart (WT-997). 404 when no record has that since, 409 when the record has no ops run.
+      stopDrain: ({ team, since }: s.StopDrainQuery) => call("POST", `/runner/drain/stop${query({ team, since })}`, s.RunnerDrain),
     },
     ops: {
       // A new watch without an issue and its queued ops run. A 409 is no error: the result has started false and

@@ -12,6 +12,7 @@ import {
   type RunnerState,
   ReportRunner,
   StartDrain,
+  StopDrainQuery,
   TakeLease,
   type Team,
 } from "@watchtower/contract";
@@ -35,10 +36,10 @@ const leaseColumns = {
 // The drain record of the row, or null when the row has none or its until passed.
 function drainOf(row: typeof runnerReport.$inferSelect | undefined): RunnerDrain | null {
   if (!row?.drainRunner || !row.drainSince || !row.drainUntil || Date.parse(row.drainUntil) <= Date.now()) return null;
-  return { opsRunId: row.drainOpsRunId, runner: row.drainRunner, since: row.drainSince, until: row.drainUntil };
+  return { opsRunId: row.drainOpsRunId, runner: row.drainRunner, since: row.drainSince, until: row.drainUntil, stopAt: row.drainStopAt };
 }
 
-const noDrain = { drainOpsRunId: null, drainRunner: null, drainSince: null, drainUntil: null };
+const noDrain = { drainOpsRunId: null, drainRunner: null, drainSince: null, drainUntil: null, drainStopAt: null };
 
 // The state of the runner of the team from its row. No row: no report, no lease, no drain and no heartbeat.
 function stateOf(team: Team, row: typeof runnerReport.$inferSelect | undefined): RunnerState {
@@ -262,20 +263,46 @@ export function runnerRoutes(db: Api) {
           const at = new Date();
           const since = at.toISOString();
           const until = new Date(at.getTime() + DRAIN_MS).toISOString();
-          const set = { drainOpsRunId: opsRunId, drainRunner: runner, drainSince: since, drainUntil: until };
+          const set = { drainOpsRunId: opsRunId, drainRunner: runner, drainSince: since, drainUntil: until, drainStopAt: null };
           await tx.insert(runnerReport).values({ team, ...set }).onConflictDoUpdate({ target: runnerReport.team, set });
-          return { opsRunId, runner, since, until } satisfies RunnerDrain;
+          return { opsRunId, runner, since, until, stopAt: null } satisfies RunnerDrain;
         });
         return c.json(drain);
       })
       // Removes the drain record of the team. With since, only the record with that since goes, so that a late end of
-      // an older drain does not remove the record of a newer drain. With no since, any record goes. 204 also when no
-      // record goes: then the write changes no row and sends no event.
+      // an older drain does not remove the record of a newer drain. With no since, any record goes. 200 with the record
+      // that goes, also after its until: its stopAt tells the drain that a person stopped it (WT-997). The read and the
+      // removal are in one write, and each write takes the write lock, so a stop comes before both or gets 404. 204
+      // when no record goes: then the write changes no row and sends no event.
       .delete("/drain", async (c) => {
         const { team, since } = validate(EndDrainQuery, teamQuery(c));
         const ofSince = since === undefined ? undefined : eq(runnerReport.drainSince, since);
-        await db.write((tx) => clearDrain(tx, and(eq(runnerReport.team, team), ofSince)));
-        return c.body(null, 204);
+        const removed = await db.write(async (tx) => {
+          const where = and(eq(runnerReport.team, team), ofSince, isNotNull(runnerReport.drainRunner));
+          const row = await first(tx.select().from(runnerReport).where(where).limit(1));
+          if (!row?.drainRunner || !row.drainSince || !row.drainUntil) return null;
+          await clearDrain(tx, where);
+          return { opsRunId: row.drainOpsRunId, runner: row.drainRunner, since: row.drainSince, until: row.drainUntil, stopAt: row.drainStopAt } satisfies RunnerDrain;
+        });
+        return removed ? c.json(removed) : c.body(null, 204);
+      })
+      // Stops the drain record of the team with that since (WT-997): sets its stopAt by the clock of the API. The drain
+      // of the ops run of the record reads it, removes the record and skips the restart. 404 when the team has no
+      // record with that since, also after its until. 409 when the record has no ops run: a drain of make runner or make
+      // up in a console reads no stop. A second stop keeps the first stopAt.
+      .post("/drain/stop", async (c) => {
+        const { team, since } = validate(StopDrainQuery, teamQuery(c));
+        const drain = await db.write(async (tx) => {
+          const row = await first(tx.select().from(runnerReport).where(eq(runnerReport.team, team)).limit(1));
+          const current = drainOf(row);
+          if (!current || Date.parse(current.since) !== Date.parse(since)) throw new HttpError(404, { error: `team ${team} has no drain record with since ${since}` });
+          if (current.opsRunId === null) throw new HttpError(409, { error: "the drain record has no ops run: only a drain of an op can stop" });
+          if (current.stopAt !== null) return current;
+          const stopAt = new Date().toISOString();
+          await tx.update(runnerReport).set({ drainStopAt: stopAt }).where(and(eq(runnerReport.team, team), eq(runnerReport.drainSince, since)));
+          return { ...current, stopAt } satisfies RunnerDrain;
+        });
+        return c.json(drain);
       })
   );
 }
