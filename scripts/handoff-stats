@@ -103,12 +103,13 @@
 // count of the runs on a merged PR with an unknown band, and the date of the last commit of origin/main. reverts counts
 // the merged handoff of such a PR as 0, but its revert is not known. The lines of a run are the codeLines of its shape,
 // as the size rule of the runner counts them: a test file does not count. A shape has no codeLines when it is from
-// before WT-916 or has no Jev answer, apart from a read range of merges of the base (no Jev token, the user override,
-// a failed Jev call or a failed git read). Such a run keeps the count of each file, test files too: the added and the removed lines of git diff -z
-// --numstat --no-renames <merge>^1 <merge>, in the checkout of the current directory, with a rename as a delete and an
-// add. As the size rule, a binary code file keeps a run out of ≤skim. The shape does not tell which binary file is a test file:
-// a shape of a size rule that failed with its codeLines in the limit had a binary code file. A shape that the size rule
-// gave skim had none. With any other shape, a binary file of the merge keeps the run out of ≤skim. The merge commit is
+// before WT-916 or has no Jev answer, apart from a read range of merges of the base (no Jev token, the user override, a
+// failed Jev call or a failed git read). Such a run keeps the count of each file, test files too: the added and the
+// removed lines of git diff -z --numstat --no-renames <merge>^1 <merge>, in the checkout of the current directory, with
+// a rename as a delete and an add. As the size rule, a binary code file keeps a run out of ≤skim. The shape does not
+// tell which binary file is a test file: a shape of a size rule that failed with its codeLines in the limit had a
+// binary code file. A shape that the size rule gave skim had none. With any other shape, a binary file of the merge
+// keeps the run out of ≤skim. The merge commit is
 // "Merge pull request #N from …", or else a squash on the first-parent history of origin/main whose subject ends
 // "(#N)". The script reads no GitHub api. A row with fewer than 10 runs gets a * and a note: too few runs for a change
 // of a threshold.
