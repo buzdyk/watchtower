@@ -316,8 +316,13 @@ describe("questions", () => {
     expect(client.questions.list).toHaveBeenCalledWith({ waits: true, team: "WT" });
   });
 
-  it("links the watch of a question of another team to the page under the team of its issue", async () => {
-    const v = view(fakeClient({ runs: async () => runs, open: async () => [question({ issue: "NS-4" })] }), "/wt/inbox/questions");
+  it("links the watch of a question to the page under the team of its issue", async () => {
+    const client = fakeClient({
+      runs: async () => runs,
+      runners: async () => [runnerState("WT"), runnerState("NS")],
+      open: async () => [question({ issue: "NS-4", team: "NS" })],
+    });
+    const v = view(client, "/ns/inbox/questions");
     const open = await card(v);
     expectWatchIcon(open, "Open the watch", "/ns/watches/w1");
     expect(within(open).getByRole("link", { name: "NS-4" })).toHaveAttribute("href", "/ns/issues/NS-4");
