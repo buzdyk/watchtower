@@ -30,6 +30,7 @@ row: an issue is also In Review with a document of the issue and no PR.
   - With `id` and `append: true`, the content is a section. The runner reads the stored content
     of the document and adds the section at its end, and the title stays
     ([ADR 0031](0031-the-runner-picks-the-shape-of-a-handoff-run.md)). A failed read writes nothing.
+    When the stored content already ends with the section, nothing is written.
 - A dev run and a handoff run have the tool. A merge run, an answer run, a scoping run, a check run
   and a chat do not.
 - A dev run and a handoff run have `upload_proof({ path, title? })`

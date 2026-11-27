@@ -203,7 +203,8 @@ merge of the base has no changes of its own.
   runner reads the stored markdown of the document from Linear and adds the section at its end.
   The Linear MCP gives the shots of a document as links that expire after 5 minutes, so a full
   write by the agent can break the shots. When the runner cannot read the stored content, it
-  writes nothing.
+  writes nothing. When the stored content already ends with the section, it writes nothing: a
+  second append after a timeout does not add the section again.
 - The section names the sha of the shots. `## Walkthrough` of the PR body keeps the sha of the
   shots and gets the line `Output after <short sha>: <link>`. A re-record appends a new section
   that names the section that it replaces.
