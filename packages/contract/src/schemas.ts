@@ -1612,9 +1612,9 @@ export const UpdateRun = z
     // The first-parent commits of the worktree from Run.exchangeHead to HEAD, oldest first, for the exchange that the
     // turn closes (ExchangeCommit). Only with the change to waiting, done or failed. Without it: no commits.
     commits: z.array(ExchangeCommit),
-    // The runner puts back a run that it set running for a turn whose agent did not start (putBack of poll.ts, a stop
-    // before the turn). Only with the change to waiting, done or failed. The API drops the exchange that the change to
-    // running opened: the input waits for a later turn, and that turn opens it again.
+    // The runner puts back a run that it set running for a turn whose agent did not start. Only with the change to
+    // waiting, done or failed. The API drops the exchange that the change to running opened: the input waits for a
+    // later turn, and that turn opens it again.
     putBack: z.literal(true),
   })
   .partial()
@@ -1657,7 +1657,7 @@ export const UpdateRun = z
 // drained: the agent stopped the turn at a safe point with drain_stop. The wakeup is drained, and reason is
 // the drainedError of the note. It is not counted in the INTERRUPT_LIMIT count, and it does not reset that count.
 // commits: the commits of the open exchange, as in UpdateRun. The API reads them only when the interrupt fails the run.
-// putBack: as in UpdateRun, for a run that was interrupted before the change to running. Not with resumeAt or drained.
+// putBack: as in UpdateRun. Not with resumeAt or drained.
 export const InterruptRun = z
   .object({
     reason: z.string().trim().min(1),
