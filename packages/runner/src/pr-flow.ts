@@ -2,6 +2,7 @@ import {
   ApiRequestError,
   type Client,
   type InProgressWatch,
+  isClosed,
   isUnfiledBlock,
   type ReplyRound,
   type ReplyRoundStatus,
@@ -107,6 +108,10 @@ export function createPrFlow({
   // The same commits of each issue whose merge had no conflicts at the last check, with mergeMain conflicts.
   // The API and git merge-tree get no new call until one of the two commits moves.
   const noConflicts = new Map<string, string>();
+  // The same commits of each issue that Linear gave closed at the last check. The claim fails a merge run of a
+  // closed issue (claim.ts), so the check queues none. Linear gets no new read, and the log no new line, until one
+  // of the two commits moves.
+  const closedIssues = new Map<string, string>();
   // Checks the PRs of the open watches for a merge in the background, at most once each mergeMs, and ends the
   // watch of a merged PR. Then the WT runner polls the watches with waiting checks. mergeMain does not turn it off.
   // Each of the two passes reads the target once, after its list (RunnerRepos).
@@ -176,7 +181,7 @@ export function createPrFlow({
     const watches = await ownWatches();
     // An issue that left the list loses its entries, so that the maps do not grow.
     const issues = new Set(watches.map((w) => w.issue));
-    for (const map of [mergeErrors, mergeBranches, noOpenPr, noConflicts]) {
+    for (const map of [mergeErrors, mergeBranches, noOpenPr, noConflicts, closedIssues]) {
       for (const issue of map.keys()) if (!issues.has(issue)) map.delete(issue);
     }
     let merging = watches.filter((w) => w.latestRun?.kind === "merge" && ACTIVE.includes(w.latestRun.status)).length;
@@ -211,7 +216,13 @@ export function createPrFlow({
     // One value of merge_main for the whole check of the watch. The skip of noConflicts is only for conflicts.
     const { mergeMain } = settings();
     if (mergeMain === "never") return false;
-    if (noOpenPr.get(issue)?.commits === commits || (mergeMain === "conflicts" && noConflicts.get(issue) === commits)) return false;
+    if (
+      noOpenPr.get(issue)?.commits === commits ||
+      closedIssues.get(issue) === commits ||
+      (mergeMain === "conflicts" && noConflicts.get(issue) === commits)
+    ) {
+      return false;
+    }
     const { runs } = await client.watches.get(w.id);
     if (runs.some((r) => r.kind === "merge" && r.baseSha === baseSha)) return false;
     // The fix commits of an answer run stay local until the user sends its round (ADR 0025). A merge run pushes
@@ -242,6 +253,14 @@ export function createPrFlow({
       return false;
     }
     noOpenPr.delete(issue);
+    // The live issue decides, as at the claim: the in-progress list keeps a watch of a closed issue until it is done.
+    const live = await linear.getIssue(issue);
+    if (isClosed(live)) {
+      log(`merge check ${issue}: ${issue} is ${live.status || "closed"}, no merge run`);
+      closedIssues.set(issue, commits);
+      return false;
+    }
+    closedIssues.delete(issue);
     try {
       const r = await client.runs.create({ watchId: w.id, kind: "merge", baseSha });
       log(`run ${r.id}: queued a merge of origin/${prBase} at ${baseSha.slice(0, 7)} into ${branch}`);
