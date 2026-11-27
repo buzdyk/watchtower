@@ -68,6 +68,15 @@ describe("the PR log of a watch", () => {
     expect((await log()).map((r) => r.url)).toEqual([pr]);
   });
 
+  it("writes no row when a null expectedPrUrl does not hold, and a row when it holds", async () => {
+    const { client, db, watch, log } = await withPr();
+    await client.watches.setPr(watch.id, { prUrl: other, expectedPrUrl: null });
+    expect((await log()).map((r) => r.url)).toEqual([pr]);
+    const { watch: empty } = await client.watches.create({ issue: "WT-2" });
+    const set = await client.watches.setPr(empty.id, { prUrl: other, openedAt, expectedPrUrl: null });
+    expect(await db.select(watchPrFields).from(watchPrs).where(eq(watchPrs.watchId, empty.id))).toEqual([{ url: other, openedAt: set.prOpenedAt, mergedAt: null, closedAt: null }]);
+  });
+
   it("gives the row of the PR the mergedAt that the api stores, and keeps the first one", async () => {
     const { client, watch, log } = await withPr();
     // The run is still running, so the watch stays open: the api stores only prMergedAt.

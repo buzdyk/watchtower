@@ -1,10 +1,11 @@
 import { tool, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
-import { samePr, type Client, type Finding, type Question } from "@watchtower/contract";
+import { GitHubPrUrl, type Client, type Finding, type Question } from "@watchtower/contract";
 import { z } from "zod";
 import type { GitHubPort } from "./github.ts";
 import { LinearLastingError, type LinearPort } from "./linear.ts";
 import { describeError } from "./post.ts";
 import { prOf } from "./pr-url.ts";
+import type { SamePrOfRepo } from "./same-pr.ts";
 
 // The run of the agent. The runner supplies it. The model never sees it.
 export type RunContext = {
@@ -27,6 +28,8 @@ export type IssueToolContext = {
   github: GitHubPort;
   // The branch that the PR goes into, read at each open_pr.
   base: () => Promise<string>;
+  // True when a PR URL that the watch gives is the PR that open_pr opened, also after a move of the repo.
+  samePrOfRepo: SamePrOfRepo;
   // The documents that the run created. The runner keeps the set for the run, so a save with the id in a later
   // turn, after a record that failed, still records "created". Without it, the set lives for this toolset.
   created?: Set<string>;
@@ -146,13 +149,32 @@ export function createIssueTools(
               .join("\n\n"),
           });
           opened = prUrl;
-          // The watch holds the PR. The run keeps the record that it opened the PR. The watch comes first: a failed
-          // write to the watch must not give the run a new PR. For a PR that the watch has, with a new URL after a
-          // move of the repo, the watch keeps its URL and time. A PR that the user opened gives its open time on
-          // GitHub. A new PR gives none, and the API writes the time of the call.
+          // The watch holds the PR, and the run keeps the record that it opened it. The watch comes first: a failed
+          // write to the watch must not give the run a new PR. A new URL of the PR of the watch (a moved repo) keeps
+          // the URL and time of the watch. The write sends the URL that it read as expectedPrUrl (WT-934), but not a
+          // stored URL that is not a GitHub PR URL. samePrOfRepo checks the PR of the read and the PR of the write.
           const current = (await client.watches.get(r.watchId)).prUrl;
-          if (!current || !samePr(current, prUrl)) {
-            await client.watches.setPr(r.watchId, createdAt ? { prUrl, openedAt: createdAt } : { prUrl });
+          if (!current || !(await ctx.samePrOfRepo(prUrl, current))) {
+            const set = await client.watches.setPr(r.watchId, {
+              prUrl,
+              ...(createdAt && { openedAt: createdAt }),
+              ...((current === null || GitHubPrUrl.safeParse(current).success) && { expectedPrUrl: current }),
+            });
+            const stop = "Do not call open_pr again: tell the user which PR the watch must hold.";
+            const watchPr = set.prUrl;
+            // A failed read of the repo of the watch URL gets the same instruction: a second open_pr gives the same PR.
+            const same =
+              watchPr !== null &&
+              (await ctx.samePrOfRepo(prUrl, watchPr).catch((err: unknown) => {
+                throw new Error(
+                  `The watch holds the PR ${watchPr}, and the runner cannot check that it is the PR ${prUrl} that open_pr opened: ${describeError(err)}. ${stop}`,
+                );
+              }));
+            if (!same) {
+              throw new Error(
+                `The watch holds the PR ${watchPr ?? "none"}, not the PR ${prUrl} that open_pr opened: another writer set the PR of the watch. ${stop}`,
+              );
+            }
           }
           held = true;
           await client.runs.update(r.id, { prUrl });

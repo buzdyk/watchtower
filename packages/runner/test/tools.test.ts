@@ -1,6 +1,7 @@
 import { ApiRequestError, Finding, Review } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { prTitle } from "../src/issue-tools.ts";
+import { createSamePrOfRepo } from "../src/same-pr.ts";
 import { createToolset, LIST_REVIEWS_CHARS } from "../src/tools.ts";
 import { BEFORE_RUN, draft, extraction, fakeClient, fakeGitHub, fakeLinear, linearComment, question, RUN_CREATED_AT, RUNNER_ID, watchWithRuns } from "./fakes.ts";
 
@@ -717,7 +718,7 @@ function issueSetup(linear = fakeLinear()) {
     client,
     runId: "run1",
     issue: "WT-12",
-    work: { run, linear, github, base: async () => "main" },
+    work: { run, linear, github, base: async () => "main", samePrOfRepo: createSamePrOfRepo({ github, cwd: "/repo" }) },
   });
   const call = (name: string, args: Record<string, unknown>) =>
     toolset.tools.find((t) => t.name === name)!.handler(args, {});
@@ -755,7 +756,7 @@ describe("issue tools", () => {
       body: "Adds a table.\n\nLinear: [WT-12](https://linear.app/vibegarage/issue/WT-12)",
     });
     expect(fake.runs.update).toHaveBeenCalledWith("run1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9" });
-    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9" });
+    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9", expectedPrUrl: null });
     expect(linear.setStatus).toHaveBeenCalledWith("WT-12", "In Review");
     expect(JSON.parse(text(res))).toEqual({ prUrl: "https://github.com/buzdyk/watchtower/pull/9" });
   });
@@ -766,7 +767,92 @@ describe("issue tools", () => {
     github.openDraftPr.mockResolvedValueOnce({ url: "https://github.com/buzdyk/watchtower/pull/9", createdAt });
     const res = await call("open_pr", { title: "Store the runs", body: "Adds a table." });
     expect(res.isError).toBeUndefined();
-    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9", openedAt: createdAt });
+    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9", openedAt: createdAt, expectedPrUrl: null });
+  });
+
+  // The PR of the watch that open_pr read is the precondition of its write: a PR that another writer set after the read
+  // stays.
+  describe("open_pr with a PR that another writer set after its read", () => {
+    const opened = "https://github.com/buzdyk/watchtower/pull/9";
+    const other = "https://github.com/buzdyk/watchtower/pull/11";
+
+    it("sends the PR of the watch that it read as expectedPrUrl", async () => {
+      const { fake, call, toolset } = issueSetup();
+      const old = "https://github.com/buzdyk/watchtower/pull/7";
+      fake.watches.get.mockResolvedValue(watchWithRuns({ id: "w1", prUrl: old }));
+      const res = await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+      expect(res.isError).toBeUndefined();
+      expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl: opened, expectedPrUrl: old });
+      expect(toolset.pr()).toEqual({ url: opened });
+    });
+
+    it("writes the PR when the watch that it read holds the PR with the same number of another repo", async () => {
+      const { fake, call, toolset } = issueSetup();
+      const otherRepo = "https://github.com/acme/other/pull/9";
+      fake.watches.get.mockResolvedValue(watchWithRuns({ id: "w1", prUrl: otherRepo }));
+      const res = await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+      expect(res.isError).toBeUndefined();
+      expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl: opened, expectedPrUrl: otherRepo });
+      expect(toolset.pr()).toEqual({ url: opened });
+    });
+
+    it("holds the PR when the watch gives a new URL of the same PR", async () => {
+      const { fake, github, call, toolset } = issueSetup();
+      const renamed = "https://github.com/buzdyk/tower/pull/9";
+      // GitHub gives the repo buzdyk/tower its current name buzdyk/watchtower.
+      github.repoInfo.mockResolvedValue({ fullName: "buzdyk/watchtower", gitHubName: "buzdyk/watchtower", defaultBranch: "main" });
+      fake.watches.setPr.mockImplementationOnce(async (id, input) => ({ ...(await fake.watches.setPr.getMockImplementation()!(id, input)), prUrl: renamed }));
+      const res = await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+      expect(res.isError).toBeUndefined();
+      expect(toolset.pr()).toEqual({ url: opened });
+    });
+
+    it("fails with the read error, names both PRs, and tells the agent to stop when the check of the PR that the watch gives cannot read the repo", async () => {
+      const { fake, github, call, toolset } = issueSetup();
+      const renamed = "https://github.com/buzdyk/tower/pull/9";
+      github.repoInfo.mockRejectedValue(new Error("gh: connection reset"));
+      fake.watches.setPr.mockImplementationOnce(async (id, input) => ({ ...(await fake.watches.setPr.getMockImplementation()!(id, input)), prUrl: renamed }));
+      const res = await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+      expect(res.isError).toBe(true);
+      expect(text(res)).toBe(
+        `The PR ${opened} is open. The watch holds the PR ${renamed}, and the runner cannot check that it is the PR ${opened} that open_pr opened: gh: connection reset. Do not call open_pr again: tell the user which PR the watch must hold.`,
+      );
+      expect(toolset.pr()).not.toHaveProperty("url");
+      expect(fake.runs.update).not.toHaveBeenCalledWith("run1", { prUrl: opened });
+    });
+
+    it("fails, names both PRs, and does not give the run the PR when the watch gives another PR", async () => {
+      const { fake, linear, call, toolset } = issueSetup();
+      fake.watches.setPr.mockImplementationOnce(async (id, input) => ({ ...(await fake.watches.setPr.getMockImplementation()!(id, input)), prUrl: other }));
+      const res = await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+      expect(res.isError).toBe(true);
+      expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl: opened, expectedPrUrl: null });
+      expect(text(res)).toBe(
+        `The PR ${opened} is open. The watch holds the PR ${other}, not the PR ${opened} that open_pr opened: another writer set the PR of the watch. Do not call open_pr again: tell the user which PR the watch must hold.`,
+      );
+      expect(toolset.pr()).toEqual({ error: text(res), pushed: true, opened });
+      expect(fake.runs.update).not.toHaveBeenCalledWith("run1", { prUrl: opened });
+      expect(linear.setStatus).not.toHaveBeenCalledWith("WT-12", "In Review");
+    });
+
+    it("fails and does not give the run the PR when the watch gives the PR with the same number of another repo", async () => {
+      const { fake, call, toolset } = issueSetup();
+      const otherRepo = "https://github.com/acme/other/pull/9";
+      fake.watches.setPr.mockImplementationOnce(async (id, input) => ({ ...(await fake.watches.setPr.getMockImplementation()!(id, input)), prUrl: otherRepo }));
+      const res = await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+      expect(res.isError).toBe(true);
+      expect(text(res)).toContain(`The watch holds the PR ${otherRepo}, not the PR ${opened} that open_pr opened`);
+      expect(toolset.pr()).not.toHaveProperty("url");
+      expect(fake.runs.update).not.toHaveBeenCalledWith("run1", { prUrl: opened });
+    });
+
+    it("sends no expectedPrUrl for a stored URL that is not a GitHub PR URL", async () => {
+      const { fake, call } = issueSetup();
+      fake.watches.get.mockResolvedValue(watchWithRuns({ id: "w1", prUrl: "https://example.com/review" }));
+      const res = await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+      expect(res.isError).toBeUndefined();
+      expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl: opened });
+    });
   });
 
   it("open_pr lists the decisions this run took without asking, oldest first", async () => {
@@ -1017,7 +1103,7 @@ describe("secret masking", () => {
       runId: "run1",
       issue: "WT-12",
       linear,
-      work: { run, linear, github, base: async () => "main" },
+      work: { run, linear, github, base: async () => "main", samePrOfRepo: createSamePrOfRepo({ github, cwd: "/repo" }) },
       scoping: { turn: "t1" },
       // A handoff kind for the reviewer tools.
       kind: "handoff",

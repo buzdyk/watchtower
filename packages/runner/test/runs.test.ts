@@ -303,7 +303,7 @@ describe("claim", () => {
       ["run1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9" }],
       ["run1", { status: "done", runner: RUNNER_ID, commits: null }],
     ]);
-    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9" });
+    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9", expectedPrUrl: null });
   });
 
   // The exchanges of the run: the HEAD of the worktree at the start of the turn, and the commits since it at
@@ -3093,11 +3093,11 @@ describe("dev runs", () => {
     await runner.idle();
     expect(github.push).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" });
     expect(runUpdates()).toContainEqual(["run1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9" }]);
-    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9" });
+    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9", expectedPrUrl: null });
   });
 
   it("open_pr keeps the URL and time of the watch when gh gives its PR with a new URL after a move of the repo", async () => {
-    const { fake, runner, runUpdates } = setup({
+    const { fake, runner, github, runUpdates } = setup({
       script: async function* ({ call }) {
         yield init("sdk-1");
         await call("open_pr", { title: "Store the runs", body: "Adds a table." });
@@ -3105,6 +3105,8 @@ describe("dev runs", () => {
       },
     });
     fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl: "https://github.com/greg/old-name/pull/9" }));
+    // GitHub gives the repo greg/old-name its current name buzdyk/watchtower.
+    github.repoInfo.mockResolvedValue({ fullName: "buzdyk/watchtower", gitHubName: "buzdyk/watchtower", defaultBranch: "main" });
     await runner.claim();
     await runner.idle();
     expect(fake.watches.setPr).not.toHaveBeenCalled();
@@ -3123,7 +3125,7 @@ describe("dev runs", () => {
     fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl: "https://github.com/buzdyk/watchtower/pull/7" }));
     await runner.claim();
     await runner.idle();
-    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9" });
+    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9", expectedPrUrl: "https://github.com/buzdyk/watchtower/pull/7" });
   });
 
   it("open_pr gives the watch its PR in place of a URL with no PR number", async () => {
@@ -3179,7 +3181,7 @@ describe("dev runs", () => {
     });
     await runner.claim();
     await runner.idle();
-    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9" });
+    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9", expectedPrUrl: null });
     expect(JSON.stringify(text)).toContain("The PR https://github.com/buzdyk/watchtower/pull/9 is open. HTTP 503");
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null }]);
   });
@@ -5526,7 +5528,7 @@ describe("handoff runs", () => {
     const { fake, runner, calls } = setup({ queue: [handoffRun()], found: inReview });
     await runner.claim();
     await runner.idle();
-    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl, openedAt: PR_OPENED_AT });
+    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl, openedAt: PR_OPENED_AT, expectedPrUrl: null });
     expect(calls[0]!.prompt).toBe(SAFE_PROMPT);
   });
 
@@ -5536,7 +5538,30 @@ describe("handoff runs", () => {
     github.findOpenPr.mockResolvedValueOnce({ url: prUrl, base: "main", createdAt });
     await runner.claim();
     await runner.idle();
-    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl, openedAt: createdAt });
+    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl, openedAt: createdAt, expectedPrUrl: null });
+  });
+
+  // setPr writes nothing and gives the watch with the PR that another writer set after the read.
+  it("fail when setPr gives the watch with another PR than the open PR, and start no agent", async () => {
+    const { fake, runner, calls, runUpdates } = setup({ queue: [handoffRun()], found: inReview });
+    const other = "https://github.com/buzdyk/watchtower/pull/11";
+    fake.watches.setPr.mockImplementationOnce(async (id, input) => ({ ...(await fake.watches.setPr.getMockImplementation()!(id, input)), prUrl: other }));
+    await runner.claim();
+    await runner.idle();
+    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl, openedAt: PR_OPENED_AT, expectedPrUrl: null });
+    expect(calls).toHaveLength(0);
+    expect(runUpdates()).toEqual([
+      ["run1", { status: "failed", error: `The open PR of greg/wt-12-store-the-runs changed from ${other} to ${prUrl}.`, runner: RUNNER_ID }],
+    ]);
+  });
+
+  it("work on the open PR when setPr gives the watch with a new URL of the same PR", async () => {
+    const { fake, runner, calls } = setup({ queue: [handoffRun()], found: inReview });
+    const renamed = "https://github.com/Buzdyk/WatchTower/pull/9";
+    fake.watches.setPr.mockImplementationOnce(async (id, input) => ({ ...(await fake.watches.setPr.getMockImplementation()!(id, input)), prUrl: renamed }));
+    await runner.claim();
+    await runner.idle();
+    expect(calls[0]!.prompt).toBe(SAFE_PROMPT);
   });
 
   it("fail when the open PR of the branch is not the PR of the watch, and start no agent", async () => {
@@ -5971,7 +5996,7 @@ describe("handoff runs", () => {
     fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl: null }));
     await runner.poll();
     await runner.idle();
-    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl, openedAt: PR_OPENED_AT });
+    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl, openedAt: PR_OPENED_AT, expectedPrUrl: null });
     expect(calls[0]!.options.allowedTools).toContain("mcp__watchtower__update_pr");
   });
 
@@ -6253,7 +6278,7 @@ describe("answer runs", () => {
     const { fake, runner, calls } = setup({ queue: [answerRun()], found: inReview });
     await runner.claim();
     await runner.idle();
-    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl, openedAt: PR_OPENED_AT });
+    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl, openedAt: PR_OPENED_AT, expectedPrUrl: null });
     expect(calls[0]!.prompt).toBe("/wt:answer-pr 9");
   });
 
@@ -6669,7 +6694,7 @@ describe("merge runs", () => {
     const { fake, runner, calls } = setup({ queue: [mergeRun()], found: inReview });
     await runner.claim();
     await runner.idle();
-    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl, openedAt: PR_OPENED_AT });
+    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl, openedAt: PR_OPENED_AT, expectedPrUrl: null });
     expect(calls[0]!.prompt).toContain("Merge origin/main into the branch of PR #9.");
   });
 

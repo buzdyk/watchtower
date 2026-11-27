@@ -4,6 +4,7 @@ import { guarded, runStopped } from "../src/abort.ts";
 import { createFetchQueue } from "../src/fetch-queue.ts";
 import type { GitHubPort } from "../src/github.ts";
 import { LEASE_LAPSED } from "../src/lease.ts";
+import { createSamePrOfRepo } from "../src/same-pr.ts";
 import { createToolset } from "../src/tools.ts";
 import { fakeClient, fakeGitHub, fakeLinear, question, RUN_CREATED_AT, RUNNER_ID, watchWithRuns } from "./fakes.ts";
 
@@ -32,7 +33,7 @@ function setup({
     runId: "run1",
     issue: "WT-12",
     linear,
-    work: { run: { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree, createdAt: RUN_CREATED_AT, runner: RUNNER_ID }, linear, github: workGithub, base },
+    work: { run: { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree, createdAt: RUN_CREATED_AT, runner: RUNNER_ID }, linear, github: workGithub, base, samePrOfRepo: createSamePrOfRepo({ github: workGithub, cwd: "/repo" }) },
     ...(handoff ? { handoff: { prUrl } } : {}),
     ...(prCheck ? { prCheck: { watchId: "w1", github, cwd: "/repo" } } : {}),
     kind: handoff ? "handoff" : "dev",
