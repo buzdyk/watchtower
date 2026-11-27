@@ -46,6 +46,9 @@ describe("marksOf", () => {
     // Open work that changes the paths of the run (ADR 0042) holds it too.
     const overlap = run({ status: "queued", statusAt: ago(QUEUED_LIMIT_MS + 1000), heldByPaths: [{ issue: "WT-9", paths: ["docs/"] }] });
     expect(kinds(inProgressWatch({ latestRun: overlap }))).toEqual([]);
+    // A forced run does not wait for the open work on its paths.
+    const forced = run({ ...overlap, forcedAt: ago(QUEUED_LIMIT_MS + 1000) });
+    expect(marksOf(inProgressWatch({ latestRun: forced }), NOW)).toEqual([{ kind: "waits-long", text: "Waits long" }]);
     // A queued check run that another check run holds (ADR 0027) does not wait long.
     const held = run({ status: "queued", statusAt: ago(QUEUED_LIMIT_MS + 1000), waitsForCheck: { runId: "r9", watchId: "w9", release: null } });
     expect(kinds(inProgressWatch({ latestRun: held }))).toEqual([]);
