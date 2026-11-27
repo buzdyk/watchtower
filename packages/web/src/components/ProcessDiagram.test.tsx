@@ -40,7 +40,7 @@ describe("ProcessDiagram", () => {
     }
   });
 
-  it("draws the stroke of an arrow and the halo of its label at the widths of the layout, at each root font size", () => {
+  it("draws the stroke of an arrow and the halo of its label in rem, at the widths of the layout at 16px", () => {
     // The strokes are in rem in the stylesheet, so they scale with the root font size as k does.
     const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     const rem = (selector: string) => {
