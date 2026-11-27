@@ -142,7 +142,7 @@ export type OpsToolset = {
   // runner in a project: true when watchtower install of op_execute in this process exited 0.
   installed: () => boolean;
   // release: the failed report and its summary lines when a turn ends with no op_finish. release is null when the
-  // sha of HEAD cannot be read. first: the first line of the summary, with the cause and the next step (WT-1037).
+  // sha of HEAD cannot be read. first: the first line of the summary, with the cause and the next step.
   failedRelease: () => Promise<{ release: PutRelease | null; first: string; lines: string[] }>;
   // The change to the code that the supervisor loads, by the steps of this run, by an earlier turn of the run, or by
   // an earlier run whose make install did not succeed. Files that git cannot read count as a change.
@@ -727,7 +727,7 @@ export function createOpsTools({
       const end = status === "done" && release?.put === null ? "failed" : status;
       const lines = [summary, ...facts(end, followUp), ...(release !== undefined ? releaseFacts(release) : [])];
       if (end !== status) lines.push(NO_SHA_FAILED);
-      // The line of a failed release comes first, so that the Ops page shows it (WT-1037).
+      // The line of a failed release comes first, so that the Ops page shows it.
       if (end === "failed" && release !== undefined) lines.unshift(failedLine(release));
       finished = { status: end, summary: mask(lines.join("\n\n")), followUp, ...(release !== undefined ? { release: release.put } : {}) };
       return ok({ status: end, followUp, result: "The run ends now." });

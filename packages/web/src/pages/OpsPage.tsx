@@ -822,7 +822,7 @@ function ReleaseRow({ release, op }: { release: ReleaseListItem; op: Run | null 
           </ul>
         </>
       )}
-      {/* A failed release shows its line, not its summary: the watch shows the whole summary (WT-1037). */}
+      {/* A failed release shows its line, not its summary: the watch shows the whole summary. */}
       {release.status !== "failed" && <ReleaseSummary summary={release.summary} />}
     </article>
   );

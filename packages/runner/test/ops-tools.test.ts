@@ -2036,8 +2036,8 @@ async function gitRepo(current?: string) {
 const commitOf = (sha: string, subject: string) => ({ sha, subject, url: `https://github.com/o/r/commit/${sha}` });
 const prOf = (number: number, title: string) => ({ number, title, url: `https://github.com/o/r/pull/${number}` });
 
-// The Ops page shows the first line of the summary of a failed release: the failed step, the cause and the next step
-// (WT-1037). The agent summary and the output come after it.
+// The Ops page shows the first line of the summary of a failed release: the failed step, the cause and the next step.
+// The agent summary and the output come after it.
 describe("the first line of the summary of a failed release", () => {
   const paragraphs = (summary: string) => summary.split("\n\n");
   const failed = async (over: Partial<ExecState>, health = false) => {
