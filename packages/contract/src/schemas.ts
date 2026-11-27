@@ -1559,7 +1559,9 @@ export const StartChatRun = z.object({ prompt: z.string().trim().min(1) });
 export const MergedWatch = z.object({ prUrl: SetWatchPr.shape.prUrl, mergedAt: Timestamp });
 
 // A PR of a watch in its PR log: one row for each PR that the watch had, with the time that it opened, merged and
-// closed with no merge. closedAt goes back to null when the PR opens again.
+// closed with no merge. closedAt is the time of the runner check that saw the close, not the time of the close.
+// closedAt goes back to null when the PR opens again. The runner checks only the PRs of watches that are not done:
+// a null mergedAt or closedAt is not known when the watch became done before the runner saw the merge or close.
 export const WatchPr = z.object({
   url: SetWatchPr.shape.prUrl,
   openedAt: Timestamp,

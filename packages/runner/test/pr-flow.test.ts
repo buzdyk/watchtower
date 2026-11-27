@@ -163,7 +163,6 @@ describe("createPrFlow", () => {
     expect(flow.closedPr("w1", url)).toBe(false);
   });
 
-  // The PR log of the API (WT-1050): the merged check reports a close with no merge, and an open after a close.
   describe("the report of the PR state", () => {
     const url = "https://github.com/buzdyk/watchtower/pull/9";
     const watch = { id: "w1", issue: "WT-12", team: "WT", prUrl: url, prMergedAt: null, mergeDoneAt: null };

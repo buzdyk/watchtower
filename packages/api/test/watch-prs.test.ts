@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import { watchPrFields, watchPrs } from "../src/db/schema.ts";
 import { agentRun, setup } from "./helpers.ts";
 
-// The PR log of a watch (WT-1050): one row for each PR, written with the PR fields of the watch.
 describe("the PR log of a watch", () => {
   const pr = "https://github.com/buzdyk/watchtower/pull/9";
   const other = "https://github.com/buzdyk/watchtower/pull/10";

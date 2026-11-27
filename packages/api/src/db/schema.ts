@@ -392,9 +392,12 @@ export const watches = pgTable(
   ],
 );
 
-// The PR log of a watch: one row for each PR that the watch had (watches.prUrl). A new URL of the same PR (samePr)
-// changes url of its row. openedAt is the prOpenedAt of the watch when it got the PR, mergedAt the first prMergedAt.
-// closedAt: the runner saw the PR closed with no merge. It goes back to null when the runner sees the PR open again.
+// The PR log of a watch: one row for each PR that the watch had (watches.prUrl). When a new URL of the same PR
+// (samePr) replaces the URL of the watch, the row of that URL gets the new URL. openedAt is the prOpenedAt of the
+// watch when it got the PR, mergedAt the first prMergedAt. closedAt: the time of the runner check that saw the PR
+// closed with no merge, not the time of the close. It goes back to null when the runner sees the PR open again.
+// The runner checks only the PRs of watches that are not done: a null mergedAt or closedAt is not known when the
+// watch became done before the runner saw the merge or close.
 export const watchPrs = pgTable(
   "watch_prs",
   {
