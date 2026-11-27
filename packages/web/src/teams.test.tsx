@@ -615,16 +615,13 @@ describe("the team of a sighting and of a watch", () => {
   });
 });
 
-describe.each(["/watches/scoping"])("the checkouts on %s", (path) => {
-  it("shows the checkout of each team, with the team and the repo", async () => {
-    const v = view(fakeClient(twoTeams()), path);
-    const list = await v.findByRole("list", { name: "Checkouts" });
-    const items = await within(list).findAllByRole("listitem");
-    expect(items).toHaveLength(2);
-    await waitFor(() => expect(parts(items[0]!.querySelector(".runner-head"))).toEqual(["NS", "acme/ns"]));
-    expect(parts(items[1]!.querySelector(".runner-head"))).toEqual(["WT", "acme/watchtower"]);
-    expect(await within(items[0]!).findByText(/^No report from the runner\.$/)).toBeInTheDocument();
-    expect(await within(items[1]!).findByText(/Checkout at/)).toHaveTextContent("Checkout at abc1234, current with origin/main.");
+describe("the Scoping page", () => {
+  it("shows no checkouts of the runners", async () => {
+    const client = fakeClient(twoTeams());
+    const v = view(client, "/watches/scoping");
+    await waitFor(() => expect(client.runners.list).toHaveBeenCalled());
+    expect(v.queryByRole("list", { name: "Checkouts" })).not.toBeInTheDocument();
+    expect(v.queryByText(/Checkout at/)).not.toBeInTheDocument();
   });
 });
 
@@ -659,26 +656,16 @@ describe("the stacks of done watches on the Done page", () => {
   });
 });
 
-describe("a failed load of the teams on Scoping and Done", () => {
-  it.each(["/watches/scoping"])("says on %s that only the checkout of WT shows", async (path) => {
-    const v = view(fakeClient(twoTeams({ runners: down })), path);
-    expect(await v.findByText(/^Could not load the teams/)).toHaveTextContent("Could not load the teams: only the checkout of WT shows.");
-    expect(v.getByText(/^Could not load the teams/)).toHaveAttribute("role", "status");
-    const list = v.getByRole("list", { name: "Checkouts" });
-    expect(within(list).getAllByRole("listitem")).toHaveLength(1);
-    // The list stays right after the title, as the spacing rule of the page (.page h1 + .runner-rows) needs.
-    expect(v.getByRole("heading", { level: 1 }).nextElementSibling).toBe(list);
-  });
-
+describe("a failed load of the teams on Done", () => {
   it("says on the Done page that only the stacks of WT show", async () => {
     const v = view(fakeClient(twoTeams({ runners: down })), "/watches/done");
     expect(await v.findByText(/^Could not load the teams/)).toHaveTextContent("Could not load the teams: only the stacks of WT show.");
     expect(v.getByText(/^Could not load the teams/)).toHaveAttribute("role", "status");
   });
 
-  it.each(["/watches/scoping", "/watches/done"])("says nothing on %s when the teams load", async (path) => {
+  it("says nothing on the Done page when the teams load", async () => {
     const client = fakeClient(twoTeams());
-    const v = view(client, path);
+    const v = view(client, "/watches/done");
     await waitFor(() => expect(client.runners.list).toHaveBeenCalled());
     await act(async () => {
       await client.runners.list.mock.results[0]!.value;
