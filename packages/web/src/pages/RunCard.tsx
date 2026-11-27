@@ -121,7 +121,9 @@ function RunIds({ run }: { run: Run }) {
 
 // Why an axis of the shape took its value (ADR 0031). size names the limit that the shape recorded, and the code lines
 // and the test lines when the shape has them: a shape from before WT-916 has none. review-path names the paths of the
-// branch that matched the full review paths. hold-path is the rule 4 of a shape from before WT-845.
+// branch that matched the full review paths. hold-path is the rule 4 of a shape from before WT-845. merge is the skim
+// review of a handoff run after a merge run whose range has only merges of the base (WT-1012): the range line of the
+// shape names the commits.
 const SHAPE_REASONS: Record<ShapeReason, (shape: HandoffShape) => string> = {
   jev: () => "Jev was sure",
   "jev-unsure": () => "Jev was not sure",
@@ -133,6 +135,7 @@ const SHAPE_REASONS: Record<ShapeReason, (shape: HandoffShape) => string> = {
     codeLines !== null && testLines !== null
       ? `small PR, ${codeLines} code lines (${testLines} test lines), at most ${skimMaxLines}`
       : `small PR, at most ${skimMaxLines} lines`,
+  merge: () => "after a merge run",
 };
 
 // The shape of a handoff run (ADR 0031). Nothing for a run with no shape. prUrl is the PR URL of the watch.

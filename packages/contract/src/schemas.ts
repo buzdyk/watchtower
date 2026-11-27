@@ -805,12 +805,14 @@ export const HandoffProof = z.enum(["shots", "output"]);
 // /handoff-pr.
 export const HandoffReview = z.enum(["skim", "light", "full"]);
 // Why an axis of the shape took its value: Jev was sure, Jev was not sure, no Jev answer, a full review path (rule 4,
-// only for the review), the fullHandoff flag of the watch, or a small branch (the size rule, only for the review).
-// hold-path: a merge hold path, the rule 4 of before WT-845. Only a stored shape has it.
-export const ShapeReason = z.enum(["jev", "jev-unsure", "no-jev", "review-path", "hold-path", "user", "size"]);
+// only for the review), the fullHandoff flag of the watch, a small branch (the size rule, only for the review), or a
+// range after a merge run (the merge rule, only for the review, only with a range: skim). hold-path: a merge hold path,
+// the rule 4 of before WT-845. Only a stored shape has it.
+export const ShapeReason = z.enum(["jev", "jev-unsure", "no-jev", "review-path", "hold-path", "user", "size", "merge"]);
 // The most paths that a shape records in reviewPaths.
 export const REVIEW_PATHS_MAX = 20;
-// The reasons that end the pick (ADR 0031, rules 1 and 2): both axes have the same one, and no Jev answer.
+// The reasons that end the pick (ADR 0031, rules 1 and 2): both axes have the same one, and no Jev answer. A no-jev
+// proof with the review reason merge or review-path does not end the pick: a read range of merges of the base.
 const pickEnds: ReadonlySet<string> = new Set(["user", "no-jev"]);
 // The threshold that the read gives each axis of a stored shape with a Jev answer and no threshold keys: the fixed
 // threshold of the pick before WT-814.
@@ -824,8 +826,8 @@ export const REVIEW_RANGE_FILES_MAX = 100;
 // The changes after the newest closed review round (ADR 0031). from: the coversSha of the round. to: the head at the
 // pick. commits: the commits from from to to with changes of their own (ownCommits of MergeInput), the newest first.
 // A clean merge of the base has no changes of its own, so it is not in commits. files: the paths that the own changes
-// of the commits change, sorted, at most REVIEW_RANGE_FILES_MAX. Null when the pick did not read them: no Jev token,
-// or a failed read.
+// of the commits change, sorted, at most REVIEW_RANGE_FILES_MAX. Null when the pick did not read them: a failed read,
+// or no Jev token and a range with a commit that is not a merge of the base.
 export const ReviewRange = z
   .object({
     from: Sha,
@@ -856,14 +858,15 @@ const ShapeFields = z
     // The skimMaxLines of the settings of the team at the pick: the limit of the size rule. Null when no Jev answer.
     skimMaxLines: z.number().int().min(0).nullable(),
     // The paths of the branch that matched the fullReviewPaths of the settings of the team at the pick (rule 4),
-    // sorted, at most REVIEW_PATHS_MAX. [] when none matched. Null when no Jev answer.
+    // sorted, at most REVIEW_PATHS_MAX. [] when none matched. Null when no Jev answer, apart from a read range of merges
+    // of the base.
     reviewPaths: z.array(z.string().min(1)).max(REVIEW_PATHS_MAX).nullable(),
     // The maxHandoffRounds of the settings of the team at the pick: the most review rounds after the first review. The
     // first message of the run gives it. Null only in a stored shape from before WT-921.
     maxRounds: z.number().int().min(0).nullable(),
     // The added and removed lines of the files that the pick read: of the files that match no testPaths glob of the
     // settings of the team at the pick, and of the files that match one. A binary file has no lines. Null when no
-    // Jev answer.
+    // Jev answer, apart from a read range of merges of the base.
     codeLines: z.number().int().min(0).nullable(),
     testLines: z.number().int().min(0).nullable(),
     // The range of a handoff run after a merge run (ADR 0031): the review and the pick read only the commits of the
@@ -877,6 +880,34 @@ const ShapeFields = z
       { key: "review", value: shape.review, reason: shape.reviewReason, safe: "full", cheap: "light" },
     ] as const;
     const jevKeys = ["model", "pOutput", "pLight", "outputThreshold", "lightThreshold", "skimMaxLines"] as const;
+    // The reasons of the review axis only.
+    for (const reason of ["hold-path", "review-path", "size", "merge"] as const) {
+      if (shape.proofReason === reason) fail("proofReason", `${reason} applies only to the review`);
+    }
+    if (shape.reviewReason === "hold-path" && shape.review !== "full") fail("review", "hold-path gives the full review");
+    if (shape.reviewReason === "review-path" && shape.review !== "full") fail("review", "review-path gives the full review");
+    // The size rule and the merge rule: only they give skim. The size rule only with output proof, the merge rule only
+    // with a range, and with either proof.
+    if (shape.reviewReason === "size" && shape.review !== "skim") fail("review", "size gives the skim review");
+    if (shape.reviewReason === "merge" && shape.review !== "skim") fail("review", "merge gives the skim review");
+    if (shape.reviewReason === "merge" && shape.range === undefined) fail("range", "merge applies only to a shape with a range");
+    if (shape.review === "skim" && shape.reviewReason !== "size" && shape.reviewReason !== "merge") {
+      fail("reviewReason", "only size and merge give the skim review");
+    }
+    if (shape.reviewReason === "size" && shape.proof !== "output") fail("proof", "the skim review of the size rule has output proof");
+    if (shape.proofReason === "no-jev" && (shape.reviewReason === "merge" || shape.reviewReason === "review-path")) {
+      // A range of merges of the base that the pick read, and no Jev answer: rule 2 gives the proof, rule 4 or the merge
+      // rule the review. The shape has the review paths and the line counts of the read of the range, and no Jev keys.
+      if (shape.proof !== "shots") fail("proof", "no-jev gives the safe value");
+      for (const key of jevKeys) {
+        if (shape[key] !== null) fail(key, "a shape with no Jev answer has no Jev model, no probabilities, no thresholds and no size limit");
+      }
+      for (const key of ["reviewPaths", "codeLines", "testLines"] as const) {
+        if (shape[key] === null) fail(key, "a shape with a read of the range has the review paths and the line counts");
+      }
+      if (!shape.range?.files) fail("range", "no-jev with merge or review-path needs a range that the pick read");
+      return;
+    }
     if (pickEnds.has(shape.proofReason) || pickEnds.has(shape.reviewReason)) {
       // Rules 1 and 2: the pick ends with the safe value of each axis, the same reason on both, and no Jev answer.
       if (shape.proofReason !== shape.reviewReason) fail("reviewReason", "user and no-jev apply to both axes");
@@ -900,27 +931,18 @@ const ShapeFields = z
       if (axis.reason === "jev" && axis.value !== axis.cheap) fail(axis.key, "jev gives the cheap value");
       if (axis.reason === "jev-unsure" && axis.value !== axis.safe) fail(axis.key, "jev-unsure gives the safe value");
     }
-    if (shape.proofReason === "hold-path") fail("proofReason", "hold-path applies only to the review");
-    if (shape.reviewReason === "hold-path" && shape.review !== "full") fail("review", "hold-path gives the full review");
-    if (shape.proofReason === "review-path") fail("proofReason", "review-path applies only to the review");
-    if (shape.reviewReason === "review-path" && shape.review !== "full") fail("review", "review-path gives the full review");
-    // The size rule: only it gives skim, and only with output proof.
-    if (shape.proofReason === "size") fail("proofReason", "size applies only to the review");
-    if (shape.reviewReason === "size" && shape.review !== "skim") fail("review", "size gives the skim review");
-    if (shape.review === "skim" && shape.reviewReason !== "size") fail("reviewReason", "only size gives the skim review");
-    if (shape.review === "skim" && shape.proof !== "output") fail("proof", "the skim review has output proof");
   });
 // The shape that the runner writes. Rule 3 also: jev needs a probability at or above the threshold of its axis, and
 // jev-unsure a probability below it. Rule 4: with a Jev answer, reviewPaths is a sorted list with no repeats, and
-// review-path is the review reason exactly when the list is not empty. With a Jev answer, codeLines and testLines are
-// not null. hold-path is only for a stored shape.
+// review-path is the review reason exactly when the list is not empty, also with a read of a range and no Jev answer.
+// With a Jev answer, codeLines and testLines are not null. hold-path is only for a stored shape.
 export const HandoffShape = ShapeFields.superRefine((shape, ctx) => {
   const fail = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
   if (shape.maxRounds === null) fail("maxRounds", "the runner records the round cap of the settings in the shape");
   for (const key of ["proofReason", "reviewReason"] as const) {
     if (shape[key] === "hold-path") fail(key, "hold-path is only for a stored shape: rule 4 gives review-path");
   }
-  if (shape.model !== null) {
+  if (shape.model !== null || shape.reviewPaths !== null) {
     const paths = shape.reviewPaths;
     if (paths === null) fail("reviewPaths", "a shape with a Jev answer has the review paths");
     else {

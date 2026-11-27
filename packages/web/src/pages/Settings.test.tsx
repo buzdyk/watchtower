@@ -613,6 +613,7 @@ describe("settings page", () => {
     expect(output).toHaveAccessibleDescription(expect.stringContaining("no more changed lines in its code files than the skim size limit, when the PR touches no full review path"));
     expect(output).not.toHaveAccessibleDescription(expect.stringMatching(/\d+ changed lines/));
     expect(light).toHaveAccessibleDescription(expect.stringContaining("gets light review"));
+    expect(light).toHaveAccessibleDescription(expect.stringContaining("A handoff run after a merge run whose range has only merges of the base gets skim review."));
     await user.clear(output);
     await user.type(output, "0.65");
     await user.clear(light);
