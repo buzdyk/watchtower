@@ -7594,12 +7594,44 @@ describe("merge runs that the runner queues", () => {
   });
 
   it("take the branch of an issue from Linear only once", async () => {
-    const { runner, linear, later } = behind([watchRow({ latestRun: run({ kind: "scoping", status: "done" }) })]);
+    const { runner, github, linear, later } = behind([watchRow({ latestRun: run({ kind: "scoping", status: "done" }) })]);
+    // Up to date: the check ends before the read of the live issue, so each call to Linear is a read of the branch.
+    github.behind.mockResolvedValue(0);
     for (let i = 0; i < 3; i++) {
       await runner.queueMerges();
       later();
     }
+    expect(github.behind).toHaveBeenCalledTimes(3);
     expect(linear.getIssue).toHaveBeenCalledTimes(1);
+  });
+
+  // The claim fails a merge run of a closed issue (WT-717): the check reads the live issue and queues none.
+  it("queue no merge run when the issue is Canceled, and read Linear again only when a commit moves", async () => {
+    const lines: string[] = [];
+    const { fake, runner, github, linear, later } = behind([watchRow()], { log: (l) => lines.push(l) });
+    linear.getIssue.mockResolvedValue(issue({ status: "Canceled" }));
+    await runner.queueMerges();
+    expect(linear.getIssue).toHaveBeenCalledWith("WT-12");
+    expect(fake.runs.create).not.toHaveBeenCalled();
+    // The same commits: Linear gets no new read, and the log no new line.
+    later();
+    await runner.queueMerges();
+    expect(linear.getIssue).toHaveBeenCalledTimes(1);
+    expect(lines.filter((l) => l.includes("WT-12 is Canceled"))).toHaveLength(1);
+    // main moves: the check reads Linear again.
+    github.head.mockResolvedValue("c".repeat(40));
+    later();
+    await runner.queueMerges();
+    expect(linear.getIssue).toHaveBeenCalledTimes(2);
+    expect(fake.runs.create).not.toHaveBeenCalled();
+  });
+
+  it("queue no merge run when the issue has a closedAt and an open status", async () => {
+    const { fake, runner, linear } = behind([watchRow()]);
+    linear.getIssue.mockResolvedValue(issue({ status: "In Review", closedAt: "2026-11-01T00:00:00.000Z" }));
+    await runner.queueMerges();
+    expect(linear.getIssue).toHaveBeenCalledWith("WT-12");
+    expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
   it("serve queues a merge run, and stop waits for the check that runs", async () => {
