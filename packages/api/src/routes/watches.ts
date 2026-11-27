@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, count, desc, eq, exists, gt, inArray, isNotNull, isNull, ne, notExists, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, exists, gt, inArray, isNotNull, isNull, ne, notExists, or, type SQL, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { Hono } from "hono";
 import {
@@ -536,8 +536,8 @@ async function startRun(store: Store, id: string, input: { kind: StartKind; prom
 // A new URL of the same PR (samePr), for example after a rename of the repo, keeps them. The same URL writes nothing.
 // A done watch takes it too: it starts no run. The time is openedAt, else the time of the call.
 // With expectedPrUrl, it writes only while the stored URL is exactly expectedPrUrl, else it gives the stored watch:
-// a PR that another call set after the caller's read stays.
-async function setPr(store: Store, id: string, prUrl: string, openedAt?: string, expectedPrUrl?: string): Promise<Watch> {
+// a PR that another call set after the caller's read stays. A null expectedPrUrl writes only while the watch has no PR.
+async function setPr(store: Store, id: string, prUrl: string, openedAt?: string, expectedPrUrl?: string | null): Promise<Watch> {
   const watch = await requireWatch(store, id);
   if (expectedPrUrl !== undefined && watch.prUrl !== expectedPrUrl) return watch;
   if (watch.prUrl === prUrl) return watch;
@@ -545,11 +545,17 @@ async function setPr(store: Store, id: string, prUrl: string, openedAt?: string,
   const [row] = await store
     .update(watches)
     .set({ prUrl, prOpenedAt: openedAt ?? now(), ...merge })
-    .where(and(eq(watches.id, watch.id), expectedPrUrl !== undefined ? eq(watches.prUrl, expectedPrUrl) : undefined))
+    .where(and(eq(watches.id, watch.id), expected(expectedPrUrl)))
     .returning(watchFields);
   if (!row) return requireWatch(store, id);
   await logPr(store, row.id, watch.prUrl, prUrl, row.prOpenedAt!);
   return row;
+}
+
+// The condition of the expectedPrUrl of setPr on the stored PR URL: none for undefined, no PR for null.
+function expected(expectedPrUrl: string | null | undefined): SQL | undefined {
+  if (expectedPrUrl === undefined) return undefined;
+  return expectedPrUrl === null ? isNull(watches.prUrl) : eq(watches.prUrl, expectedPrUrl);
 }
 
 // The PR log of the watch (watchPrs) after setPr wrote url in place of previous. A URL with a row keeps its row and

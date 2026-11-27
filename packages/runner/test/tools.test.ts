@@ -755,7 +755,7 @@ describe("issue tools", () => {
       body: "Adds a table.\n\nLinear: [WT-12](https://linear.app/vibegarage/issue/WT-12)",
     });
     expect(fake.runs.update).toHaveBeenCalledWith("run1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9" });
-    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9" });
+    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9", expectedPrUrl: null });
     expect(linear.setStatus).toHaveBeenCalledWith("WT-12", "In Review");
     expect(JSON.parse(text(res))).toEqual({ prUrl: "https://github.com/buzdyk/watchtower/pull/9" });
   });
@@ -766,7 +766,55 @@ describe("issue tools", () => {
     github.openDraftPr.mockResolvedValueOnce({ url: "https://github.com/buzdyk/watchtower/pull/9", createdAt });
     const res = await call("open_pr", { title: "Store the runs", body: "Adds a table." });
     expect(res.isError).toBeUndefined();
-    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9", openedAt: createdAt });
+    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9", openedAt: createdAt, expectedPrUrl: null });
+  });
+
+  // The PR of the watch that open_pr read is the precondition of its write: a PR that another writer set after the
+  // read stays (WT-934).
+  describe("open_pr with a PR that another writer set after its read", () => {
+    const opened = "https://github.com/buzdyk/watchtower/pull/9";
+    const other = "https://github.com/buzdyk/watchtower/pull/11";
+
+    it("sends the PR of the watch that it read as expectedPrUrl", async () => {
+      const { fake, call, toolset } = issueSetup();
+      const old = "https://github.com/buzdyk/watchtower/pull/7";
+      fake.watches.get.mockResolvedValue(watchWithRuns({ id: "w1", prUrl: old }));
+      const res = await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+      expect(res.isError).toBeUndefined();
+      expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl: opened, expectedPrUrl: old });
+      expect(toolset.pr()).toEqual({ url: opened });
+    });
+
+    it("holds the PR when the watch gives a new URL of the same PR", async () => {
+      const { fake, call, toolset } = issueSetup();
+      const renamed = "https://github.com/buzdyk/tower/pull/9";
+      fake.watches.setPr.mockImplementationOnce(async (id, input) => ({ ...(await fake.watches.setPr.getMockImplementation()!(id, input)), prUrl: renamed }));
+      const res = await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+      expect(res.isError).toBeUndefined();
+      expect(toolset.pr()).toEqual({ url: opened });
+    });
+
+    it("fails, names both PRs, and does not give the run the PR when the watch gives another PR", async () => {
+      const { fake, linear, call, toolset } = issueSetup();
+      fake.watches.setPr.mockImplementationOnce(async (id, input) => ({ ...(await fake.watches.setPr.getMockImplementation()!(id, input)), prUrl: other }));
+      const res = await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+      expect(res.isError).toBe(true);
+      expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl: opened, expectedPrUrl: null });
+      expect(text(res)).toBe(
+        `The PR ${opened} is open. The watch holds the PR ${other}, not the PR ${opened} that open_pr opened: another writer set the PR of the watch.`,
+      );
+      expect(toolset.pr()).toEqual({ error: text(res), pushed: true, opened });
+      expect(fake.runs.update).not.toHaveBeenCalledWith("run1", { prUrl: opened });
+      expect(linear.setStatus).not.toHaveBeenCalledWith("WT-12", "In Review");
+    });
+
+    it("sends no expectedPrUrl for a stored URL that is not a GitHub PR URL", async () => {
+      const { fake, call } = issueSetup();
+      fake.watches.get.mockResolvedValue(watchWithRuns({ id: "w1", prUrl: "https://example.com/review" }));
+      const res = await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+      expect(res.isError).toBeUndefined();
+      expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl: opened });
+    });
   });
 
   it("open_pr lists the decisions this run took without asking, oldest first", async () => {

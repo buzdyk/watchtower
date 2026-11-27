@@ -869,13 +869,15 @@ export function createAgentTurn({
   // After a rename or a move of the repo, gh gives the PR a new URL. The run works on that URL, and the watch
   // keeps its URL and the time of the open: GitHub redirects the old URL. A failed read of the repo name throws.
   // kind: the kind of the run, for the error of a PR that merged or closed.
+  // The write to a watch with no PR sends expectedPrUrl: null. A PR that another writer set after the read stays, and
+  // the check takes that PR (WT-934).
   async function watchPr(watchId: string, cwd: string, branch: string, kind: RunKind): Promise<OpenPr> {
     const open = await github.findOpenPr({ cwd, branch });
     if (!open) throw await noOpenPr(watchId, cwd, branch, kind);
-    const { prUrl } = await client.watches.get(watchId);
+    let { prUrl } = await client.watches.get(watchId);
     if (!prUrl) {
-      await client.watches.setPr(watchId, { prUrl: open.url, openedAt: open.createdAt });
-      return open;
+      ({ prUrl } = await client.watches.setPr(watchId, { prUrl: open.url, openedAt: open.createdAt, expectedPrUrl: null }));
+      if (!prUrl) throw new Error(`The watch did not take the open PR ${open.url} of ${branch}.`);
     }
     if (!(await samePrOfRepo(open.url, prUrl))) throw new Error(`The open PR of ${branch} changed from ${prUrl} to ${open.url}.`);
     return open;

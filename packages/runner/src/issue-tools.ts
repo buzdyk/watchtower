@@ -1,5 +1,5 @@
 import { tool, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
-import { samePr, type Client, type Finding, type Question } from "@watchtower/contract";
+import { GitHubPrUrl, samePr, type Client, type Finding, type Question } from "@watchtower/contract";
 import { z } from "zod";
 import type { GitHubPort } from "./github.ts";
 import { LinearLastingError, type LinearPort } from "./linear.ts";
@@ -149,10 +149,19 @@ export function createIssueTools(
           // The watch holds the PR. The run keeps the record that it opened the PR. The watch comes first: a failed
           // write to the watch must not give the run a new PR. For a PR that the watch has, with a new URL after a
           // move of the repo, the watch keeps its URL and time. A PR that the user opened gives its open time on
-          // GitHub. A new PR gives none, and the API writes the time of the call.
+          // GitHub. A new PR gives none, and the API writes the time of the call. The write sends the URL that it read
+          // (expectedPrUrl): a PR that another writer set after the read stays, and the tool fails (WT-934). A stored
+          // URL that is not a GitHub PR URL (an old row) is no valid precondition: that write goes without one.
           const current = (await client.watches.get(r.watchId)).prUrl;
           if (!current || !samePr(current, prUrl)) {
-            await client.watches.setPr(r.watchId, createdAt ? { prUrl, openedAt: createdAt } : { prUrl });
+            const set = await client.watches.setPr(r.watchId, {
+              prUrl,
+              ...(createdAt && { openedAt: createdAt }),
+              ...((current === null || GitHubPrUrl.safeParse(current).success) && { expectedPrUrl: current }),
+            });
+            if (!set.prUrl || !samePr(set.prUrl, prUrl)) {
+              throw new Error(`The watch holds the PR ${set.prUrl ?? "none"}, not the PR ${prUrl} that open_pr opened: another writer set the PR of the watch.`);
+            }
           }
           held = true;
           await client.runs.update(r.id, { prUrl });
