@@ -396,8 +396,8 @@ export const watches = pgTable(
 // (samePr) replaces the URL of the watch, the row of that URL gets the new URL. openedAt is the prOpenedAt of the
 // watch when it got the PR, mergedAt the first prMergedAt. closedAt: the time of the runner check that saw the PR
 // closed with no merge, not the time of the close. It goes back to null when the runner sees the PR open again.
-// The runner reports the close or merge of a done watch only while the watch has waiting release checks: a null
-// mergedAt or closedAt of a done watch with no waiting release checks is not known.
+// The runner reports the close or merge of a done watch while the watch has waiting release checks, and once at each
+// start of the runner for its current PR (GET /watches/unsettled-prs): there, closedAt is the close time of GitHub.
 export const watchPrs = pgTable(
   "watch_prs",
   {

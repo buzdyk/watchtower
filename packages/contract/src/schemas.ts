@@ -1561,9 +1561,9 @@ export const MergedWatch = z.object({ prUrl: SetWatchPr.shape.prUrl, mergedAt: T
 // A PR of a watch in its PR log: one row for each PR that the watch had, with the time that it opened, merged and
 // closed with no merge. closedAt is the time of the runner check that saw the close, not the time of the close.
 // closedAt goes back to null when the PR opens again. The runner checks only the PR of the watch: a null mergedAt or
-// closedAt of a PR that a later PR replaced is not known. The runner reports the close or merge of a done watch only
-// while the watch has waiting release checks: a null mergedAt or closedAt of a done watch with no waiting release
-// checks is not known.
+// closedAt of a PR that a later PR replaced is not known. The runner reports the close or merge of a done watch while
+// the watch has waiting release checks, and once at each start of the runner for its current PR (UnsettledPr): there,
+// closedAt is the close time of GitHub.
 export const WatchPr = z.object({
   url: SetWatchPr.shape.prUrl,
   openedAt: Timestamp,
