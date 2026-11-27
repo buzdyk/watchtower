@@ -25,7 +25,7 @@ The bundle of `WT` of the worktree stack comes from the primary api. The command
 
 When an entry of `node_modules/.bin` at the root of the worktree or in a `packages/*` is not an executable file, the command lists it and fails. This check also applies to an existing worktree. Without it, a command in the worktree runs the bin of another checkout on PATH. To fix it, run `pnpm install --frozen-lockfile` in the worktree again.
 
-An existing `.worktrees/<name>` that git does not list as a worktree, e.g. a plain dir or only the parent of `.worktrees/<name>/x`, makes the command fail with its path. Git commands in it use the main checkout. The command does not change it: remove it by hand, or use another name.
+An existing `.worktrees/<name>` that git does not list as a worktree or that has no `.git`, e.g. a plain dir, a worktree whose `.git` is gone, or only the parent of `.worktrees/<name>/x`, makes the command fail with its path. Git commands in it use the main checkout. The command does not change it: remove it by hand, or use another name.
 
 ## The stack of a worktree
 
