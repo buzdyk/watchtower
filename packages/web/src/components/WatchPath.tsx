@@ -67,7 +67,7 @@ export function WatchPathView({ path, now }: { path: WatchPath; now: number }) {
     : Math.max(now, ...times(lanes), start + 1);
   const endAt = new Date(end).toISOString();
   const pct = (ms: number) => ((Math.min(Math.max(ms, start), end) - start) / (end - start)) * 100;
-  // The time of a span and its text: the title of its bar and its item in the list under the bars.
+  // The time of a span and its text.
   const spanText = (span: PathSpan) => {
     // A span with no end that starts at the end of the scale has no time and no "to".
     const timeless = !span.endedAt && Date.parse(span.startedAt) >= end;

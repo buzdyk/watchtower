@@ -151,7 +151,7 @@ describe("the Path of a watch", () => {
     expect(details).not.toHaveAttribute("open");
     const items = within(details).getAllByRole("listitem");
     expect(items[0]).not.toBeVisible();
-    // One tab stop for each lane, not one for each span.
+    // One summary for each lane.
     expect(v.getAllByText(/^States of /).map((s) => s.textContent)).toEqual([
       "States of Issue WT-12",
       "States of PR #11",
