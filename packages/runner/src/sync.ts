@@ -20,7 +20,7 @@ type Cursor = { at: string | null; keys: Set<string> };
 // cursor again. The sync skips the stored ones, so it does not write an issue that did not change.
 // Before it stores them, it removes the rows of the issues that Linear deleted or moved out of the team.
 // Each stored issue goes with its status spans. After the changed issues, the sync stores the spans of the stored
-// issues with no spans (IssueCursor.noSpans), a batch on each sync.
+// issues whose spans were never read (IssueCursor.noSpans), a batch on each sync.
 // Then it reads all the "blocks" relations and replaces the stored ones: a change to a relation does not
 // always change the updatedAt of the issue.
 export function createSync({ client, linear, team }: SyncDeps) {
@@ -64,35 +64,45 @@ export function createSync({ client, linear, team }: SyncDeps) {
     }
 
     const fresh = fetched.filter((i) => !(from.at && time(i.updatedAt) === time(from.at) && from.keys.has(i.key)));
-    // Oldest first, so that a failed PUT leaves the cursor before the issues it did not store.
+    // Oldest first, so that a failed PUT or a failed Linear request leaves the cursor before the issues it did not
+    // store. Each chunk reads its spans before its PUT. Linear gives no spans of an issue that it deleted or moved
+    // after the pages: the PUT of that issue has no statusSpans, and the stored spans stay.
     fresh.sort((a, b) => time(a.updatedAt) - time(b.updatedAt));
-    // The spans of all the issues come before the first PUT, so that a failed Linear request stores nothing and
-    // leaves the cursor where it is. Linear gives no spans of an issue that it deleted or moved after the pages: the
-    // PUT of that issue has no statusSpans, and the stored spans stay.
+    for (let i = 0; i < fresh.length; i += CHUNK) {
+      const chunk = fresh.slice(i, i + CHUNK);
+      const spans = await readSpans(chunk.map((issue) => issue.key), signal);
+      signal?.throwIfAborted();
+      await client.issues.upsert(
+        chunk.map((issue) => {
+          const found = spans.get(issue.key);
+          return found ? { ...issue, statusSpans: found.statusSpans } : issue;
+        }),
+        opts,
+      );
+    }
+
+    // A stored issue whose spans were never read keeps its stored fields and updatedAt, so the API writes only its
+    // spans, and the cursor does not move past an issue that changed after the pages. Linear gives no spans of a key
+    // that it does not show to the user or that has no state history: the PUT sends no spans, so the key leaves
+    // noSpans. Linear gives the createdAt, which the API reads only when the row is gone. With no createdAt, the epoch
+    // keeps such a row not sightable.
     const goneKeys = new Set(gone);
     const freshKeys = new Set(fresh.map((i) => i.key));
     const missing = cursor.noSpans.filter((key) => !freshKeys.has(key) && !goneKeys.has(key));
-    const spans = await readSpans([...freshKeys, ...missing], signal);
-    const withSpans = fresh.map((i) => {
-      const found = spans.get(i.key);
-      return found ? { ...i, statusSpans: found.statusSpans } : i;
-    });
-    // A stored issue with no spans keeps its stored fields and updatedAt, so the API writes only its spans and the
-    // cursor does not move past an issue that changed after the pages. Linear gives the createdAt, which the API
-    // reads only when the row is gone.
-    const found = missing.filter((key) => spans.has(key));
-    const stored = found.length ? await client.issues.list({ keys: found }) : [];
-    const backfill: UpsertIssue[] = stored.map(({ syncedAt: _syncedAt, blockers: _blockers, ...issue }) => ({
-      ...issue,
-      previousKeys: [],
-      movedIn: false,
-      createdAt: spans.get(issue.key)!.createdAt,
-      statusSpans: spans.get(issue.key)!.statusSpans,
-    }));
-    const upserts = [...withSpans, ...backfill];
-    for (let i = 0; i < upserts.length; i += CHUNK) {
-      signal?.throwIfAborted();
-      await client.issues.upsert(upserts.slice(i, i + CHUNK), opts);
+    if (missing.length) {
+      const spans = await readSpans(missing, signal);
+      const stored = await client.issues.list({ keys: missing });
+      const backfill: UpsertIssue[] = stored.map(({ syncedAt: _syncedAt, blockers: _blockers, ...issue }) => ({
+        ...issue,
+        previousKeys: [],
+        movedIn: false,
+        createdAt: spans.get(issue.key)?.createdAt ?? new Date(0).toISOString(),
+        statusSpans: spans.get(issue.key)?.statusSpans ?? [],
+      }));
+      for (let i = 0; i < backfill.length; i += CHUNK) {
+        signal?.throwIfAborted();
+        await client.issues.upsert(backfill.slice(i, i + CHUNK), opts);
+      }
     }
     const blockings: IssueBlocking[] = [];
     after = null;
