@@ -278,8 +278,43 @@ describe("startRun", () => {
       await vi.advanceTimersByTimeAsync(1);
       await started;
       expect(outcome).toBe("done");
-      expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done", runner: RUNNER_ID, commits: [] });
+      expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done", runner: RUNNER_ID, activityPartial: true, commits: [] });
       expect(logs).toContain(`activity run1: 1 posts not sent after ${ACTIVITY_FLUSH_MS} ms. The run gets its status.`);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("sends no activityPartial when the activity posts end before ACTIVITY_FLUSH_MS", async () => {
+    const signal = new AbortController().signal;
+    const { fake, runner } = setup(async function* ({ options }) {
+      yield init("sdk-1");
+      const record = options.hooks!.Stop![0]!.hooks[0]!;
+      await record({ session_id: "sdk-1", transcript_path: "/t", cwd: "/repo", hook_event_name: "Stop", stop_hook_active: false } as never, undefined, { signal });
+      yield result();
+    });
+    expect(await runner.startRun(claimed, start)).toBe("done");
+    expect(fake.runs.addActivity).toHaveBeenCalled();
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done", runner: RUNNER_ID, commits: [] });
+  });
+
+  it("sends activityPartial on the interrupt of a stopped turn when an activity post does not end", async () => {
+    const { fake, runner } = setup(async function* ({ options }) {
+      yield init("sdk-1");
+      await untilAborted(options);
+    });
+    // The API never answers the post of the stop activity of the aborted turn.
+    fake.runs.addActivity.mockImplementation(() => new Promise(() => {}));
+    const run = runner.startRun(claimed, start);
+    await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledWith("run1", { sdkSessionId: "sdk-1" }));
+    vi.useFakeTimers();
+    try {
+      const stopped = runner.stop();
+      await vi.advanceTimersByTimeAsync(ACTIVITY_FLUSH_MS);
+      expect(await run).toBe("interrupted");
+      await vi.runAllTimersAsync();
+      await stopped;
+      expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", STOPPED, { runner: RUNNER_ID, commits: [], activityPartial: true });
     } finally {
       vi.useRealTimers();
     }
