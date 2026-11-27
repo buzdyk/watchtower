@@ -443,7 +443,8 @@ export function createPoll({
     if (leaseGone()) return "waiting";
     // The run runs again for the turn, so the page shows the agent at work. The change to running is the
     // lock of the turn: the runner sends it also for a run that it read as running, and starts the turn only
-    // when the change succeeds. It carries the first wakeup of the batch and this runner, and sets chatBefore
+    // when the change succeeds. It carries the first wakeup of the batch, the batch (the API builds the input of the
+    // exchange from it) and this runner, and sets chatBefore
     // of the turn (a change without it clears it). 409: the run is running, the wakeup is not pending, the
     // watch is done or another run is active. A retry of this runner after a lost response gets the run as it is.
     readBefore.set(wakeups[0]!.id, r);
@@ -456,6 +457,7 @@ export function createPoll({
         status: "running",
         error: null,
         wakeupId: wakeups[0]!.id,
+        wakeupIds: wakeups.map((w) => w.id),
         runner: runner,
         ...(before ? { chatBefore: before } : {}),
         ...(head ? { head } : {}),

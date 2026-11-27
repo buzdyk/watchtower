@@ -174,13 +174,160 @@ describe("the exchanges of a run", () => {
     await client.questions.answer(first.id, { optionKey: "b" });
     await client.questions.answer(second.id, { optionKey: null, text: "5432" });
     const [wakeup, other] = await pendingOf(db, run.id);
-    await client.runs.update(run.id, { status: "running", error: null, wakeupId: wakeup!.id, runner: RUNNER });
+    // The batch gives the answers in another order: the input keeps the order of the questions.
+    await client.runs.update(run.id, { status: "running", error: null, wakeupId: other!.id, wakeupIds: [other!.id, wakeup!.id], runner: RUNNER });
     await client.wakeups.ack(wakeup!.id);
     await client.wakeups.ack(other!.id);
     await client.runs.update(run.id, { status: "done", runner: RUNNER });
     expect(await client.runs.exchanges(run.id)).toMatchObject([
       { seq: 1, input: "start", end: "question" },
       { seq: 2, input: "answer", inputText: "Question: Which store?\nAnswer: Postgres\n\nQuestion: Which port?\nAnswer: 5432", end: "done" },
+    ]);
+  });
+
+  it("a change to running with no wakeupIds delivers only its wakeup", async () => {
+    const { client, db } = await setup();
+    const run = await claimed(client);
+    const first = await client.questions.create(questionInput(run.id));
+    const second = await client.questions.create({ ...questionInput(run.id), question: "Which port?" });
+    await client.runs.update(run.id, { status: "waiting", runner: RUNNER });
+    await client.questions.answer(first.id, { optionKey: "b" });
+    await client.questions.answer(second.id, { optionKey: null, text: "5432" });
+    const [wakeup] = await pendingOf(db, run.id);
+    await client.runs.update(run.id, { status: "running", error: null, wakeupId: wakeup!.id, runner: RUNNER });
+    expect((await openOf(db, run.id)).map((e) => e.inputText)).toEqual(["Question: Which store?\nAnswer: Postgres"]);
+  });
+
+  it("an answer whose ack failed is not in the input of a later exchange that does not deliver it", async () => {
+    const { client, db } = await setup();
+    const run = await claimed(client);
+    const first = await client.questions.create(questionInput(run.id));
+    const second = await client.questions.create({ ...questionInput(run.id), question: "Which port?" });
+    await client.runs.update(run.id, { status: "waiting", runner: RUNNER });
+    await client.questions.answer(first.id, { optionKey: "b" });
+    await client.questions.answer(second.id, { optionKey: null, text: "5432" });
+    const [wakeup, other] = await pendingOf(db, run.id);
+    await client.runs.update(run.id, { status: "running", error: null, wakeupId: wakeup!.id, wakeupIds: [wakeup!.id, other!.id], runner: RUNNER });
+    // The ack of the second answer fails: its wakeup stays pending.
+    await client.wakeups.ack(wakeup!.id);
+    const third = await client.questions.create({ ...questionInput(run.id), question: "Which host?" });
+    await client.runs.update(run.id, { status: "waiting", runner: RUNNER });
+    await client.questions.answer(third.id, { optionKey: null, text: "db.local" });
+    const next = (await pendingOf(db, run.id)).find((w) => w.refId === third.id)!;
+    await client.runs.update(run.id, { status: "running", error: null, wakeupId: next.id, wakeupIds: [next.id], runner: RUNNER });
+    await client.runs.update(run.id, { status: "done", runner: RUNNER });
+    expect((await client.runs.exchanges(run.id)).map((e) => e.inputText)).toEqual([
+      "",
+      "Question: Which store?\nAnswer: Postgres\n\nQuestion: Which port?\nAnswer: 5432",
+      "Question: Which host?\nAnswer: db.local",
+    ]);
+  });
+
+  it("ignores an ID of wakeupIds that is not a pending wakeup of the run", async () => {
+    const { client, db } = await setup();
+    const run = await claimed(client);
+    const first = await client.questions.create(questionInput(run.id));
+    const second = await client.questions.create({ ...questionInput(run.id), question: "Which port?" });
+    await client.runs.update(run.id, { status: "waiting", runner: RUNNER });
+    await client.questions.answer(first.id, { optionKey: "b" });
+    await client.questions.answer(second.id, { optionKey: null, text: "5432" });
+    const [wakeup, acked] = await pendingOf(db, run.id);
+    await client.wakeups.ack(acked!.id);
+    await client.watches.create({ issue: "WT-2" });
+    const other = (await client.runs.claim({ runner: RUNNER, team: "WT" }))!;
+    const foreign = await client.questions.create({ ...questionInput(other.id), question: "Which host?" });
+    await client.runs.update(other.id, { status: "waiting", runner: RUNNER });
+    await client.questions.answer(foreign.id, { optionKey: "a" });
+    const [theirs] = await pendingOf(db, other.id);
+    const ids = [wakeup!.id, acked!.id, theirs!.id, randomUUID()];
+    await client.runs.update(run.id, { status: "running", error: null, wakeupId: wakeup!.id, wakeupIds: ids, runner: RUNNER });
+    expect((await openOf(db, run.id)).map((e) => e.inputText)).toEqual(["Question: Which store?\nAnswer: Postgres"]);
+  });
+
+  it("a retry of the change to running with wakeupIds gives the run as it is, and opens no second exchange", async () => {
+    const { client, db } = await setup();
+    const run = await claimed(client);
+    const question = await client.questions.create(questionInput(run.id));
+    await client.runs.update(run.id, { status: "waiting", runner: RUNNER });
+    await client.questions.answer(question.id, { optionKey: "b" });
+    const wakeup = await wakeupOf(db, run.id);
+    const change = { status: "running" as const, error: null, wakeupId: wakeup.id, wakeupIds: [wakeup.id], runner: RUNNER };
+    const started = await client.runs.update(run.id, change);
+    const again = await client.runs.update(run.id, change);
+    expect(again.statusAt).toBe(started.statusAt);
+    await client.runs.update(run.id, { status: "done", runner: RUNNER });
+    expect((await client.runs.exchanges(run.id)).map((e) => e.input)).toEqual(["start", "answer"]);
+  });
+
+  it("refuses wakeupIds without wakeupId, with another first ID, or empty", async () => {
+    const { call } = await setup();
+    const [a, b] = [randomUUID(), randomUUID()];
+    for (const body of [
+      { status: "running", wakeupIds: [a] },
+      { status: "running", wakeupId: a, wakeupIds: [b, a] },
+      { status: "running", wakeupId: a, wakeupIds: [] },
+    ]) {
+      expect((await call("PATCH", "/runs/x", body)).status, JSON.stringify(body)).toBe(400);
+    }
+  });
+
+  it("a cut turn with answers closes the open exchange as question when the batch answers a question of it, and opens an answer exchange", async () => {
+    const { client, db } = await setup();
+    const run = await claimed(client);
+    const question = await client.questions.create(questionInput(run.id));
+    await client.runs.addActivity(run.id, tool({ summary: "before the cut" }));
+    await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER });
+    const restart = await wakeupOf(db, run.id);
+    await client.questions.answer(question.id, { optionKey: "b" });
+    const answer = (await pendingOf(db, run.id)).find((w) => w.reason === "question-answered")!;
+    await client.runs.update(run.id, { status: "running", error: null, wakeupId: restart.id, wakeupIds: [restart.id, answer.id], runner: RUNNER });
+    await client.runs.addActivity(run.id, tool({ summary: "after the cut" }));
+    await client.runs.update(run.id, { status: "done", runner: RUNNER });
+    const list = await client.runs.exchanges(run.id);
+    expect(list).toMatchObject([
+      { seq: 1, input: "start", end: "question" },
+      { seq: 2, input: "answer", inputText: "Question: Which store?\nAnswer: Postgres", end: "done" },
+    ]);
+    expect(list.map((e) => e.facts.trail)).toEqual([["Bash before the cut"], ["Bash after the cut"]]);
+  });
+
+  it("a cut turn with answers of an earlier exchange closes the open exchange as reply, and opens an answer exchange", async () => {
+    const { client, db } = await setup();
+    const run = await claimed(client);
+    const question = await client.questions.create(questionInput(run.id));
+    await client.runs.update(run.id, { status: "waiting", runner: RUNNER });
+    await messageTurn(client, db, run.watchId!, run.id, "Hi", { chatBefore: { status: "waiting", error: null } });
+    await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER });
+    const restart = await wakeupOf(db, run.id);
+    await client.questions.answer(question.id, { optionKey: "b" });
+    const answer = (await pendingOf(db, run.id)).find((w) => w.reason === "question-answered")!;
+    await client.runs.update(run.id, { status: "running", error: null, wakeupId: restart.id, wakeupIds: [restart.id, answer.id], runner: RUNNER });
+    await client.runs.update(run.id, { status: "done", runner: RUNNER });
+    expect(await client.runs.exchanges(run.id)).toMatchObject([
+      { seq: 1, input: "start", end: "question" },
+      { seq: 2, input: "message", inputText: "Hi", end: "reply" },
+      { seq: 3, input: "answer", inputText: "Question: Which store?\nAnswer: Postgres", end: "done" },
+    ]);
+  });
+
+  it("a cut turn with answers and no open exchange opens an answer exchange", async () => {
+    const { client, db } = await setup();
+    const run = await claimed(client);
+    const question = await client.questions.create(questionInput(run.id));
+    await client.runs.update(run.id, { status: "waiting", runner: RUNNER });
+    const review = await addWakeup(db, run.id, "review-answered");
+    await client.runs.update(run.id, { status: "running", error: null, wakeupId: review.id, runner: RUNNER, chatBefore: { status: "waiting", error: null } });
+    await client.wakeups.ack(review.id);
+    await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER });
+    expect(await openOf(db, run.id)).toEqual([]);
+    const restart = await wakeupOf(db, run.id);
+    await client.questions.answer(question.id, { optionKey: "b" });
+    const answer = (await pendingOf(db, run.id)).find((w) => w.reason === "question-answered")!;
+    await client.runs.update(run.id, { status: "running", error: null, wakeupId: restart.id, wakeupIds: [restart.id, answer.id], runner: RUNNER });
+    await client.runs.update(run.id, { status: "done", runner: RUNNER });
+    expect(await client.runs.exchanges(run.id)).toMatchObject([
+      { seq: 1, input: "start", end: "question" },
+      { seq: 2, input: "answer", inputText: "Question: Which store?\nAnswer: Postgres", end: "done" },
     ]);
   });
 
@@ -193,7 +340,7 @@ describe("the exchanges of a run", () => {
     // A gap while the run waits for a runner: it is not running time of the turn.
     await new Promise((resolve) => setTimeout(resolve, 20));
     const restart = await wakeupOf(db, run.id);
-    const resumed = await client.runs.update(run.id, { status: "running", error: null, wakeupId: restart.id, runner: RUNNER });
+    const resumed = await client.runs.update(run.id, { status: "running", error: null, wakeupId: restart.id, wakeupIds: [restart.id], runner: RUNNER });
     await client.wakeups.ack(restart.id);
     await client.runs.addActivity(run.id, tool({ summary: "after the cut" }));
     const done = await client.runs.update(run.id, { status: "done", runner: RUNNER });

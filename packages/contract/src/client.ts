@@ -508,6 +508,9 @@ export function createClient(options: ClientOptions) {
       // that is not running, and, with a runner, on a run whose turn is of another runner.
       // A change to done of a dev run with no runner gets 409 DEV_RUN_DONE_NEEDS_PR when the run has no PR after the
       // write: a prUrl in the same body counts. A clear of the PR of a done dev run with no runner gets the same 409.
+      // A change to running with wakeupIds gives the wakeups that the turn delivers, wakeupId first: the input of the
+      // exchange and the queue time of the turn come from them only. 400 without wakeupId, or when the first ID is not
+      // wakeupId. The api ignores an ID that is not a pending wakeup of the run.
       // A body with closeQuestions and status failed answers each open question of the run with that text, from
       // watchtower, with no wakeup. 400 with another status or with no status.
       // UnreadableRunError when the run of a 2xx does not parse: the api did the write.
