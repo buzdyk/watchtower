@@ -18,7 +18,7 @@ import {
 import type { Api, Reader } from "../db/index.ts";
 import { doneHowSql } from "../done-how.ts";
 import { chats, issues, runs, watches } from "../db/schema.ts";
-import { HttpError, validate } from "../http.ts";
+import { HttpError, teamQuery, validate } from "../http.ts";
 import { waitsRule } from "./question-waits.ts";
 
 // The events feed of the Events page (GET /feed). It has no table of its own: one query makes the events from the
@@ -378,7 +378,7 @@ export async function feedPage(store: Reader, query: { before?: string; limit: n
 
 export function feedRoutes(db: Api) {
   return new Hono().get("/", async (c) => {
-    const query = validate(FeedQuery, c.req.query());
+    const query = validate(FeedQuery, teamQuery(c));
     return c.json((await feedPage(db, query)) satisfies FeedPage);
   });
 }

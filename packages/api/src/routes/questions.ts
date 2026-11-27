@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import { AnswerQuestion, CreateQuestion, Question, QuestionsQuery, RecordDecision, type Team, UpdateQuestion } from "@watchtower/contract";
 import { type Api, first, type Reader } from "../db/index.ts";
 import { chats, fields, questions, type Row as StoredRow, runs, watches } from "../db/schema.ts";
-import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
+import { conflict, HttpError, notFound, now, readBody, teamQuery, validate } from "../http.ts";
 import { requireRowTeam, requireRunTeam } from "../row-team.ts";
 import { writerOf } from "../writer.ts";
 import { ownedByTeam, requireWatchRun } from "./owner.ts";
@@ -121,7 +121,7 @@ export function questionRoutes(db: Api) {
       return c.json(toQuestion(row), repeat ? 200 : 201);
     })
     .get("/", async (c) => {
-      const { status, issue, runId, waits, team } = validate(QuestionsQuery, c.req.query());
+      const { status, issue, runId, waits, team } = validate(QuestionsQuery, teamQuery(c));
       const rows = await selectQuestions(db)
         .where(
           and(

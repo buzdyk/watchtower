@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { createTokenWriter, DEFAULT_TEAM_SETTINGS, readTeamToken } from "@watchtower/contract";
-import { isNull } from "drizzle-orm";
+import { createClient, createTokenWriter, DEFAULT_TEAM_SETTINGS, EXTRACTION_QUESTION, isRunnerState, readTeamToken } from "@watchtower/contract";
+import { eq, isNull } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { issues, releases, replies, replyRounds, sightings, teamTokens, wakeups } from "../src/db/schema.ts";
+import { extractions, issues, releases, replies, replyRounds, sightings, teamTokens, wakeups, watches } from "../src/db/schema.ts";
 import {
   agentRun,
   asHandoff,
@@ -24,6 +24,62 @@ async function withToken(options: Parameters<typeof setup>[0] = {}) {
 }
 
 const forTeam = (team: string) => ({ status: 403, body: { error: `the token is for team ${team}` } });
+
+const report = { claimStop: null, usageLimit: null };
+
+// The lists with the team of the token. Each takes ?team=, and with a team token no team gives the team of the token.
+const LISTS = [
+  "/watches",
+  "/chats",
+  "/questions",
+  "/extractions",
+  "/sightings",
+  "/sightings/hints/pending",
+  "/in-progress",
+  "/done",
+  "/feed",
+  "/asks",
+  "/issues",
+  "/issues/titles",
+  "/reviews",
+  "/metrics/prs",
+  "/metrics/jev",
+];
+
+// A token of NS, and the rows of each list in WT and in NS: an issue, a closed issue with no watch, a watch with a run
+// and a merged PR, a question, an ask, a review round, a chat, an open sighting, and an extraction that the user
+// decided after a hint of Jev, of each team. The hint and the decision differ between the teams, so /metrics/jev
+// differs too. NS has a runner report.
+async function twoTeams() {
+  const ctx = await withToken();
+  const { client, db } = ctx;
+  await client.runner.report(report, { team: "NS" });
+  await client.issues.upsert([issueInput({ key: "WT-1" }), issueInput({ key: "NS-1", team: "NS" })]);
+  for (const team of ["WT", "NS"]) {
+    const key = `${team}-1`;
+    const at = new Date().toISOString();
+    await client.issues.upsert([issueInput({ key: `${team}-9`, team, status: "Done", closedAt: at })]);
+    const run = await agentRun(client, key);
+    await db.update(watches).set({ prUrl: `https://github.com/buzdyk/${team.toLowerCase()}/pull/1`, prOpenedAt: at, prMergedAt: at }).where(eq(watches.id, run.watchId!));
+    await client.questions.create(questionInput(run.id));
+    await client.asks.record({ runId: run.id, title: "Merge the PR", body: "Merge it." });
+    await client.reviews.create(reviewInput((await asHandoff(db, run)).id));
+    await client.chats.start({ prompt: "Look", team });
+    await db.insert(sightings).values({ id: crypto.randomUUID(), issue: key, status: "open", message: null, watchId: null, createdAt: at, decidedAt: null });
+    const e = await client.extractions.record({ runId: run.id, title: "Retry the sync", team });
+    const [top, status] = team === "WT" ? (["fix", "fixed"] as const) : (["drop", "dropped"] as const);
+    const probabilities = { file: 0.05, drop: 0.05, fix: 0.05, scope: 0.05, dev: 0.05, [top]: 0.8 };
+    await client.extractions.addHint(e.id, { question: EXTRACTION_QUESTION, model: "jev-latest@1.14.0", probabilities });
+    await db.update(extractions).set({ status, decidedAt: at, decidedBy: "user" }).where(eq(extractions.id, e.id));
+  }
+  // Each list has rows of both teams: with the global token, the list of WT and the list of NS differ.
+  for (const path of LISTS) {
+    const [wt, ns] = [await ctx.call("GET", `${path}?team=WT`), await ctx.call("GET", `${path}?team=NS`)];
+    expect([path, wt.status, ns.status]).toEqual([path, 200, 200]);
+    expect([path, wt.body]).not.toEqual([path, ns.body]);
+  }
+  return ctx;
+}
 
 describe("team tokens", () => {
   it("makes a token that carries only the team, and keeps no token in the store", async () => {
@@ -127,22 +183,97 @@ describe("team tokens", () => {
     expect(await call("GET", "/token", undefined, token)).toEqual(unauthorized);
   });
 
-  it("reads another team on a list of the web app, where the team query is only a filter", async () => {
-    const { call, client, token } = await withToken();
-    const run = await agentRun(client, "WT-1");
-    const question = await client.questions.create(questionInput(run.id));
-    const res = await call("GET", "/questions?team=WT", undefined, token);
-    expect(res.status).toBe(200);
-    expect(res.body.map((q: { id: string }) => q.id)).toEqual([question.id]);
-    for (const path of ["/sightings", "/questions", "/extractions", "/asks", "/in-progress", "/watches", "/done", "/chats", "/feed", "/issues"]) {
-      expect((await call("GET", `${path}?team=WT`, undefined, token)).status, path).toBe(200);
+  it("gives 403 on a list of another team, and the lists of the token team as the global token does", async () => {
+    const { call, token } = await twoTeams();
+    expect(await call("GET", "/questions?team=WT", undefined, token)).toEqual(forTeam("NS"));
+    for (const path of LISTS) {
+      const sep = path.includes("?") ? "&" : "?";
+      expect([path, await call("GET", `${path}${sep}team=WT`, undefined, token)]).toEqual([path, forTeam("NS")]);
+      expect([path, await call("GET", `${path}${sep}team=NS`, undefined, token)]).toEqual([path, await call("GET", `${path}${sep}team=NS`)]);
     }
     expect(await call("GET", "/runs?team=WT", undefined, token)).toEqual(forTeam("NS"));
   });
 
+  it("gives only the rows of the token team on a list with no team", async () => {
+    const { call, token } = await twoTeams();
+    for (const path of LISTS) {
+      const own = await call("GET", path, undefined, token);
+      expect([path, own.status]).toEqual([path, 200]);
+      expect([path, own.body]).toEqual([path, (await call("GET", `${path}?team=NS`)).body]);
+    }
+    // The global token with no team gives the rows of both teams, as before.
+    const keys = (res: { body: { issue: string }[] }) => res.body.map((r) => r.issue).sort();
+    expect(keys(await call("GET", "/watches"))).toEqual(["NS-1", "WT-1"]);
+    expect(keys(await call("GET", "/watches", undefined, token))).toEqual(["NS-1"]);
+    expect(keys(await call("GET", "/sightings/hints/pending"))).toEqual(["NS-1", "WT-1"]);
+    expect(keys(await call("GET", "/sightings/hints/pending", undefined, token))).toEqual(["NS-1"]);
+    expect((await call("GET", "/issues/titles", undefined, token)).body.map((i: { key: string }) => i.key).sort()).toEqual(["NS-1", "NS-9"]);
+    expect((await call("GET", "/reviews")).body).toHaveLength(2);
+    expect((await call("GET", "/reviews", undefined, token)).body).toHaveLength(1);
+    expect((await call("GET", "/questions", undefined, token)).body).toHaveLength(1);
+    expect((await call("GET", "/chats", undefined, token)).body.map((c: { team: string }) => c.team)).toEqual(["NS"]);
+    // The metrics need a team with the global token, as before.
+    expect((await call("GET", "/metrics/prs")).status).toBe(400);
+    expect((await call("GET", "/metrics/jev")).status).toBe(400);
+  });
+
+  it("gives a team token the rounds on the PR of a watch of its team, also a round that a run of another team opened", async () => {
+    const { call, client, db, token } = await withToken();
+    await client.runner.report(report, { team: "NS" });
+    const nsRun = await agentRun(client, "NS-1");
+    await client.watches.setPr(nsRun.watchId!, { prUrl: "https://github.com/O/R/pull/7" });
+    const r1 = await client.reviews.create({ ...reviewInput((await asHandoff(db, nsRun)).id), repo: "o/r", pr: 7 });
+    const wtRun = await asHandoff(db, await agentRun(client, "WT-1"));
+    const r2 = await client.reviews.create({ ...reviewInput(wtRun.id), repo: "o/r", pr: 7 });
+    // A round of WT on a PR of no watch of NS.
+    const r3 = await client.reviews.create({ ...reviewInput(wtRun.id), repo: "o/r", pr: 8 });
+    const ids = (res: { body: { id: string }[] }) => res.body.map((r) => r.id);
+    expect(ids(await call("GET", "/reviews?repo=o/r&pr=7", undefined, token))).toEqual([r2.id, r1.id]);
+    expect(ids(await call("GET", "/reviews?repo=o/r&pr=8", undefined, token))).toEqual([]);
+    expect(ids(await call("GET", "/reviews", undefined, token))).toEqual([r2.id, r1.id]);
+    expect(ids(await call("GET", "/reviews?team=WT"))).toEqual([r3.id, r2.id]);
+  });
+
+  it("gives an issue of the token team, and 403 for a key of another team", async () => {
+    const { call, token } = await twoTeams();
+    expect(await call("GET", "/issues/WT-1", undefined, token)).toEqual(forTeam("NS"));
+    expect(await call("GET", "/issues/NS-1", undefined, token)).toEqual(await call("GET", "/issues/NS-1"));
+    expect((await call("GET", "/issues/WT-1")).status).toBe(200);
+  });
+
+  it("gives 403 to an NS token on the metrics of WT", async () => {
+    const { call, token } = await withToken();
+    expect(await call("GET", "/metrics/prs?team=WT", undefined, token)).toEqual(forTeam("NS"));
+    expect(await call("GET", "/metrics/jev?team=WT", undefined, token)).toEqual(forTeam("NS"));
+  });
+
+  it("gives a team token the whole runner of its team on GET /runners, and only the team key of the others", async () => {
+    const { app, call, client, token } = await withToken();
+    await client.runner.report(report, { team: "WT" });
+    await client.runner.report(report, { team: "NS" });
+    await client.runner.report(report, { team: "AB" });
+    const all = await call("GET", "/runners");
+    expect(all.body.map((r: { team: string }) => r.team)).toEqual(["AB", "NS", "WT"]);
+    expect(all.body.every((r: object) => "report" in r)).toBe(true);
+    const ns = (await call("GET", "/runner?team=NS")).body;
+    expect(await call("GET", "/runners", undefined, token)).toEqual({ status: 200, body: [{ team: "AB" }, ns, { team: "WT" }] });
+    expect(await client.runner.list()).toEqual(all.body);
+    // The contract client with the token parses the list, and isRunnerState keeps only the runner of its team.
+    const nsClient = createClient({ baseUrl: "http://watchtower.test", token, fetch: (input, init) => Promise.resolve(app.request(input instanceof Request ? input : String(input), init)) });
+    const list = await nsClient.runner.list();
+    expect(list).toEqual([{ team: "AB" }, ns, { team: "WT" }]);
+    expect(list.filter(isRunnerState)).toEqual([ns]);
+  });
+
+  it("opens GET /events to a team token, as before", async () => {
+    const { app, token } = await withToken();
+    const res = await app.request("/events", { headers: { authorization: `Bearer ${token}` } });
+    expect(res.status).toBe(200);
+    await res.body!.cancel();
+  });
+
   it("gives 403 on a route of another team, for a team in the query and in the body", async () => {
     const { call, token } = await withToken();
-    const report = { claimStop: null, usageLimit: null };
     for (const [method, path, body] of [
       ["PUT", "/runner?team=WT", report],
       ["GET", "/runner?team=WT"],
@@ -170,6 +301,8 @@ describe("team tokens", () => {
       ["POST", "/chats", { prompt: "Look", team: "WT" }],
       ["POST", "/ops", { action: "runner", team: "WT" }],
       ["GET", "/ops?team=WT"],
+      ...LISTS.map((path) => ["GET", `${path}?team=WT`] as const),
+      ["GET", "/issues/WT-1"],
     ] as const) {
       expect([method, path, await call(method, path, body, token)]).toEqual([method, path, forTeam("NS")]);
     }

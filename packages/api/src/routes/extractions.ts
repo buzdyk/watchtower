@@ -505,10 +505,10 @@ export function parseExtractionAuto(value: string | undefined): boolean {
 // auto: the API does the action of the answer of each hint for EXTRACTION_QUESTION (WATCHTOWER_EXTRACTION_AUTO).
 export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } = {}) {
   return new Hono()
-    // The extractions of all the watches, in pages: see ExtractionListQuery. The page reads one row more than
-    // the limit, to know if a next page comes.
+    // The extractions of all the teams, or of the team of the query, in pages: see ExtractionListQuery. A team token
+    // gives its team. The page reads one row more than the limit, to know if a next page comes.
     .get("/", async (c) => {
-      const { status, limit, cursor, team } = validate(ExtractionListQuery, c.req.query());
+      const { status, limit, cursor, team } = validate(ExtractionListQuery, teamQuery(c));
       const from = cursor === undefined ? undefined : decodeCursor(cursor);
       const query = db
         .select({ ...fields(extractions), seq: extractions.seq })

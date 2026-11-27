@@ -1,7 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router";
-import { createBundleWriter, createClient, createSettingsWriter, createTokenWriter } from "@watchtower/contract";
+import { createBundleWriter, createClient, createSettingsWriter, createTokenWriter, isRunnerState } from "@watchtower/contract";
 import { App } from "./App.tsx";
 import { ChangesProvider, pageChanges } from "./changes.tsx";
 import { ClientProvider } from "./client.tsx";
@@ -18,7 +18,7 @@ const api = createClient({ baseUrl: "/_api" });
 // client joins their reads and their writes.
 const client = {
   ...api,
-  runners: { list: api.runner.list, endDrain: api.runner.endDrain, stopDrain: api.runner.stopDrain },
+  runners: { list: async () => (await api.runner.list()).filter(isRunnerState), endDrain: api.runner.endDrain, stopDrain: api.runner.stopDrain },
   teamHealth: api.teams.health,
   bundles: { ...api.bundles, ...createBundleWriter({ baseUrl: "/_api" }) },
   settings: {

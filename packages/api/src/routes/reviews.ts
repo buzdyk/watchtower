@@ -1,18 +1,28 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, type SQL, sql } from "drizzle-orm";
 import { Hono } from "hono";
-import { CloseReview, CreateFinding, CreateReview, type Finding, Review } from "@watchtower/contract";
+import { CloseReview, CreateFinding, CreateReview, type Finding, Review, type Team, TeamFilter } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
-import { fields, findings, reviews, type Row as StoredRow } from "../db/schema.ts";
-import { conflict, forbidden, notFound, now, readBody, validate } from "../http.ts";
+import { fields, findings, reviews, runs, type Row as StoredRow, watches } from "../db/schema.ts";
+import { conflict, forbidden, notFound, now, readBody, teamQuery, validate } from "../http.ts";
 import { requireRunTeam } from "../row-team.ts";
 import { loadFindings, reopenReview, toFinding } from "./findings.ts";
-import { requireWatchRun } from "./owner.ts";
+import { ownedByTeam, requireWatchRun } from "./owner.ts";
 import { requireNotStopped, requireRun } from "./runs.ts";
 
-const ListQuery = Review.pick({ repo: true, pr: true }).partial();
+// team: only the rounds whose reviewer run is of a watch or a chat of the team, and the rounds on the PR of a watch of
+// the team. A round that a run of another team opened on that PR stays in the list: the merge check (newestRound) and
+// afterRound of the runner of the team read the newest round of the PR.
+const ListQuery = Review.pick({ repo: true, pr: true }).partial().extend(TeamFilter.shape);
 
 type Row = StoredRow<typeof reviews>;
+
+// The round is on the PR of a watch of the team. The watch has the URL of the PR, and the round its repo as owner/name
+// and its number: the runner reads the rounds of the URL of a watch so (merge-check.ts, review-range.ts). The repo
+// matches with no regard to letter case, as in the repo query.
+const onPrOfTeam = (team: Team): SQL =>
+  sql`exists (select 1 from ${watches} where ${watches.team} = ${team}
+    and lower(${watches.prUrl}) = lower('https://github.com/' || ${reviews.repo} || '/pull/' || ${reviews.pr}))`;
 
 async function withFindings(store: Reader, rows: Row[]): Promise<Review[]> {
   const all = await loadFindings(store, rows.map((r) => r.id));
@@ -47,8 +57,8 @@ export function reviewRoutes(db: Api) {
       return c.json({ ...row, findings: [] } satisfies Review, 201);
     })
     .get("/", async (c) => {
-      const { pr, ...query } = c.req.query();
-      const { repo, pr: prNumber } = validate(ListQuery, {
+      const { pr, ...query } = teamQuery(c);
+      const { repo, pr: prNumber, team } = validate(ListQuery, {
         ...query,
         pr: pr === undefined ? undefined : Number(pr),
       });
@@ -60,6 +70,7 @@ export function reviewRoutes(db: Api) {
             // GitHub names a repo with no regard to letter case.
             repo ? sql`lower(${reviews.repo}) = lower(${repo})` : undefined,
             prNumber !== undefined ? eq(reviews.pr, prNumber) : undefined,
+            team ? sql`(exists (select 1 from ${runs} where ${runs.id} = ${reviews.reviewerRunId} and ${ownedByTeam(runs, team)}) or ${onPrOfTeam(team)})` : undefined,
           ),
         )
         .orderBy(desc(reviews.createdAt), desc(reviews.seq));

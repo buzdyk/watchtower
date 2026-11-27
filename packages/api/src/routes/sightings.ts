@@ -10,11 +10,12 @@ import {
   SIGHTING_DEV_STATUSES,
   SightingHint,
   SightingListQuery,
+  TeamFilter,
   WAITING_STATUSES,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { fields, issues, sightingHints, sightings, watches } from "../db/schema.ts";
-import { conflict, notFound, now, readBody, validate } from "../http.ts";
+import { conflict, notFound, now, readBody, teamQuery, validate } from "../http.ts";
 import { blockersOf } from "./blockers.ts";
 import { keyOfTeam } from "./owner.ts";
 import { startWatch } from "./watches.ts";
@@ -71,15 +72,16 @@ export async function sight(store: Store, issue: { key: string; status: string; 
 export function sightingRoutes(db: Api) {
   return new Hono()
     .get("/", async (c) => {
-      const { status, team } = validate(SightingListQuery, c.req.query());
+      const { status, team } = validate(SightingListQuery, teamQuery(c));
       const rows = await selectSightings(db)
         .where(and(status ? eq(sightings.status, status) : undefined, team ? keyOfTeam(sightings.issue, team) : undefined))
         .orderBy(desc(sightings.createdAt), desc(sightings.seq));
       return c.json(rows satisfies Sighting[]);
     })
     // The open sightings that wait for a hint, oldest first. A sighting without a row for its issue has
-    // no text to read.
+    // no text to read. A team token gets only the sightings of the issues of its team.
     .get("/hints/pending", async (c) => {
+      const { team } = validate(TeamFilter, teamQuery(c));
       const rows = await db
         .select({
           sightingId: sightings.id,
@@ -91,7 +93,7 @@ export function sightingRoutes(db: Api) {
         .from(sightings)
         .innerJoin(issues, eq(issues.key, sightings.issue))
         .leftJoin(sightingHints, currentHint)
-        .where(and(eq(sightings.status, "open"), isNull(sightingHints.id)))
+        .where(and(eq(sightings.status, "open"), isNull(sightingHints.id), team ? keyOfTeam(sightings.issue, team) : undefined))
         .orderBy(asc(sightings.createdAt), asc(sightings.seq));
       return c.json(rows satisfies PendingHint[]);
     })
