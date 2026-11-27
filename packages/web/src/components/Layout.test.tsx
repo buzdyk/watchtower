@@ -69,6 +69,8 @@ describe("layout", () => {
     expect(css).not.toMatch(/\.page-head|\.start-add/);
     // The runner rows have their space under a title.
     expect(css).toMatch(/\.page h1 \+ \.runner-rows\s*\{/);
+    // No page has a line after the runner rows, so no rule spaces one.
+    expect(css).not.toMatch(/\.runner-rows \+ \.card-meta/);
   });
 
   it("opens and closes More with a click, and keeps it open on a page of More", async ({ signal }) => {
