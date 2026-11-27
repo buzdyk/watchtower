@@ -169,9 +169,13 @@ function createTransport({ baseUrl, token, fetch: doFetch = fetch, timeoutMs: de
     return schema.parse(await request(method, path, body, options));
   }
 
-  const query = (params: Record<string, string | number | undefined>) => {
+  // An array value repeats its key.
+  const query = (params: Record<string, string | number | string[] | undefined>) => {
     const q = new URLSearchParams();
-    for (const [k, v] of Object.entries(params)) if (v !== undefined) q.set(k, String(v));
+    for (const [k, v] of Object.entries(params)) {
+      if (Array.isArray(v)) for (const item of v) q.append(k, item);
+      else if (v !== undefined) q.set(k, String(v));
+    }
     const str = q.toString();
     return str ? `?${str}` : "";
   };
@@ -250,7 +254,8 @@ export function createClient(options: ClientOptions) {
     },
     reviews: {
       create: (input: s.CreateReview) => call("POST", "/reviews", s.Review, input),
-      list: (params: { repo?: string; pr?: number; team?: s.Team } = {}) =>
+      // path: the rounds with a finding on one of the paths (ListReviews).
+      list: (params: s.ListReviews & { team?: s.Team } = {}) =>
         call("GET", `/reviews${query(params)}`, z.array(s.Review)),
       get: (reviewId: string) => call("GET", `/reviews/${id(reviewId)}`, s.Review),
       addFinding: (reviewId: string, input: s.CreateFinding) =>

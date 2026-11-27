@@ -656,7 +656,7 @@ export function fakeClient() {
     reviews: {
       create: vi.fn(async () => ({ ...review(), findings: [] })),
       // Newest first, as the API gives them.
-      list: vi.fn(async (_params?: { repo?: string; pr?: number }): Promise<Review[]> => []),
+      list: vi.fn(async (_params?: { repo?: string; pr?: number; path?: string[] }): Promise<Review[]> => []),
       get: vi.fn(async () => review()),
       addFinding: vi.fn(async () => review().findings[0]!),
       // The real API closes only a round that meets the close rule: the blocking finding is accepted.

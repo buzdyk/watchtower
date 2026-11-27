@@ -5648,6 +5648,7 @@ describe("handoff runs", () => {
         "mcp__watchtower__open_review",
         "mcp__watchtower__post_finding",
         "mcp__watchtower__get_review",
+        "mcp__watchtower__list_reviews",
         "mcp__watchtower__answer_finding",
         "mcp__watchtower__resolve_finding",
         "mcp__watchtower__close_review",

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, type SQL, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, type SQL, sql } from "drizzle-orm";
 import { Hono } from "hono";
-import { CloseReview, CreateFinding, CreateReview, type Finding, Review, type Team, TeamFilter } from "@watchtower/contract";
+import { CloseReview, CreateFinding, CreateReview, type Finding, ListReviews, Review, type Team, TeamFilter } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { fields, findings, reviews, runs, type Row as StoredRow, watches } from "../db/schema.ts";
 import { conflict, forbidden, notFound, now, readBody, teamQuery, validate } from "../http.ts";
@@ -12,8 +12,8 @@ import { requireNotStopped, requireRun } from "./runs.ts";
 
 // team: only the rounds whose reviewer run is of a watch or a chat of the team, and the rounds on the PR of a watch of
 // the team. A round that a run of another team opened on that PR stays in the list: the merge check (newestRound) and
-// afterRound of the runner of the team read the newest round of the PR.
-const ListQuery = Review.pick({ repo: true, pr: true }).partial().extend(TeamFilter.shape);
+// afterRound of the runner of the team read the newest round of the PR. path: a repeated query (ListReviews).
+const ListQuery = ListReviews.extend(TeamFilter.shape);
 
 type Row = StoredRow<typeof reviews>;
 
@@ -58,9 +58,10 @@ export function reviewRoutes(db: Api) {
     })
     .get("/", async (c) => {
       const { pr, ...query } = teamQuery(c);
-      const { repo, pr: prNumber, team } = validate(ListQuery, {
+      const { repo, pr: prNumber, path, team } = validate(ListQuery, {
         ...query,
         pr: pr === undefined ? undefined : Number(pr),
+        path: c.req.queries("path"),
       });
       const rows = await db
         .select(fields(reviews))
@@ -70,6 +71,10 @@ export function reviewRoutes(db: Api) {
             // GitHub names a repo with no regard to letter case.
             repo ? sql`lower(${reviews.repo}) = lower(${repo})` : undefined,
             prNumber !== undefined ? eq(reviews.pr, prNumber) : undefined,
+            // At least one finding on one of the paths. The round keeps all its findings.
+            path?.length
+              ? sql`exists (select 1 from ${findings} where ${findings.reviewId} = ${reviews.id} and ${inArray(findings.path, path)})`
+              : undefined,
             team ? sql`(exists (select 1 from ${runs} where ${runs.id} = ${reviews.reviewerRunId} and ${ownedByTeam(runs, team)}) or ${onPrOfTeam(team)})` : undefined,
           ),
         )

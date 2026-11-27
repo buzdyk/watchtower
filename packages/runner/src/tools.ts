@@ -11,6 +11,7 @@ import {
   HandoffOutcome,
   Id,
   isLivePath,
+  ListReviews,
   RecordAsk,
   RecordCheck,
   RecordCheckResult,
@@ -123,6 +124,18 @@ export const NO_DRAIN = "No drain names the runner of this run. Do not stop: go 
 export const LIVE_GET_MAX = 50_000;
 
 type CallToolResult = Awaited<ReturnType<SdkMcpToolDefinition["handler"]>>;
+
+// The most rounds and paths of a list_reviews call.
+export const LIST_REVIEWS_MAX = 20;
+// The input of list_reviews: the repo, and pr, paths or both (ListReviews).
+const listReviewsShape = {
+  repo: ListReviews.shape.repo.unwrap(),
+  pr: ListReviews.shape.pr,
+  paths: ListReviews.shape.path.unwrap().min(1).max(LIST_REVIEWS_MAX).optional(),
+};
+const ListReviewsInput = z
+  .object(listReviewsShape)
+  .refine((input) => input.pr !== undefined || input.paths !== undefined, { message: "give pr or paths" });
 
 // The runner supplies these fields. The model never sees them.
 const { runId: _s, toolCallId: _qt, ...questionShape } = CreateQuestion.shape;
@@ -386,6 +399,17 @@ export function createToolset(context: ToolContext): Toolset {
       "Get a review round: its findings with their status, answers and verdicts, and coversSha, the PR head that the closed round covers.",
       { reviewId: Id },
       ({ reviewId }) => run(() => client.reviews.get(reviewId)),
+    ),
+    // The rounds of a PR, or the earlier findings on the paths that the run changes.
+    tool(
+      "list_reviews",
+      `List review rounds of a repo, newest first, at most ${LIST_REVIEWS_MAX}: each with its findings, answers and verdicts. Give pr for the rounds of that PR, paths for the rounds with a finding on one of the paths (an exact match), or both.`,
+      listReviewsShape,
+      (args) =>
+        call(ListReviewsInput, args, async ({ repo, pr, paths }) => {
+          const rounds = await client.reviews.list({ repo, ...(pr !== undefined ? { pr } : {}), ...(paths ? { path: paths } : {}) });
+          return rounds.slice(0, LIST_REVIEWS_MAX);
+        }),
     ),
     tool(
       "answer_finding",

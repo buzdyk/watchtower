@@ -468,6 +468,46 @@ describe("watchtower tools", () => {
     });
   });
 
+  it("list_reviews lists the rounds of a PR, of paths, or of both, and gives a tool error with neither", async () => {
+    const { fake, call } = setup();
+    const repo = "buzdyk/rental-ledger";
+    expect((await call("list_reviews", { repo, pr: 7 })).isError).toBeUndefined();
+    expect(fake.reviews.list).toHaveBeenLastCalledWith({ repo, pr: 7 });
+    expect((await call("list_reviews", { repo, paths: ["src/a.ts", "src/b.ts"] })).isError).toBeUndefined();
+    expect(fake.reviews.list).toHaveBeenLastCalledWith({ repo, path: ["src/a.ts", "src/b.ts"] });
+    expect((await call("list_reviews", { repo, pr: 7, paths: ["src/a.ts"] })).isError).toBeUndefined();
+    expect(fake.reviews.list).toHaveBeenLastCalledWith({ repo, pr: 7, path: ["src/a.ts"] });
+    expect(fake.reviews.list).toHaveBeenCalledTimes(3);
+
+    const neither = await call("list_reviews", { repo });
+    expect(neither.isError).toBe(true);
+    expect(neither.content[0]).toMatchObject({ text: expect.stringContaining("give pr or paths") });
+    for (const bad of [{ pr: 7 }, { repo: "no-owner", pr: 7 }, { repo, paths: [] }, { repo, paths: Array.from({ length: 21 }, (_, i) => `f${i}.ts`) }]) {
+      expect((await call("list_reviews", bad)).isError, JSON.stringify(bad)).toBe(true);
+    }
+    expect(fake.reviews.list).toHaveBeenCalledTimes(3);
+  });
+
+  it("list_reviews gives the newest 20 rounds, with their findings", async () => {
+    const { fake, call } = setup();
+    const round = await fake.reviews.get();
+    const rounds = Array.from({ length: 25 }, (_, i) => ({ ...round, id: `r${i}` }));
+    fake.reviews.list.mockResolvedValueOnce(rounds);
+    const res = await call("list_reviews", { repo: "buzdyk/rental-ledger", pr: 7 });
+    const listed = JSON.parse(res.content[0]!.type === "text" ? res.content[0]!.text : "");
+    expect(listed.map((r: { id: string }) => r.id)).toEqual(rounds.slice(0, 20).map((r) => r.id));
+    expect(listed[0].findings).toEqual(JSON.parse(JSON.stringify(round.findings)));
+    expect(listed[0].findings.length).toBeGreaterThan(0);
+  });
+
+  it("list_reviews returns an API error as a tool error", async () => {
+    const { fake, call } = setup();
+    fake.reviews.list.mockRejectedValueOnce(new ApiRequestError(403, { error: "forbidden" }));
+    const res = await call("list_reviews", { repo: "buzdyk/rental-ledger", pr: 7 });
+    expect(res.isError).toBe(true);
+    expect(res.content[0]).toMatchObject({ text: expect.stringContaining("forbidden") });
+  });
+
   it("returns API errors as tool errors", async () => {
     const { fake, toolset, call } = setup();
     fake.questions.create.mockRejectedValueOnce(
@@ -819,7 +859,7 @@ describe("scoping tools", () => {
       scoping: { turn: "t1" },
     });
     const names = toolset.tools.map((t) => t.name);
-    expect(names).toEqual(["ask_question", "record_decision", "record_extraction", "record_ask", "record_check", "fix_extraction", "link_adr", "get_review", "answer_finding", "drain_stop"]);
+    expect(names).toEqual(["ask_question", "record_decision", "record_extraction", "record_ask", "record_check", "fix_extraction", "link_adr", "get_review", "list_reviews", "answer_finding", "drain_stop"]);
   });
 
   it("give the draft tools and record_extraction only to a scoping toolset, and no write_spec", () => {
