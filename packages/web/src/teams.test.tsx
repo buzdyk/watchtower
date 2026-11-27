@@ -3,6 +3,7 @@ import type { CheckoutReport, DiskReport, RunnerState } from "@watchtower/contra
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mockClipboard } from "./test/clipboard.ts";
 import { run, sighting, stacks, stackRow, stackRun, watch } from "./test/fixtures.ts";
+import { STACK_REPORT_LIMIT_MS } from "./pages/RunCard.tsx";
 import { fakeClient, findNoOpenChats, reload, setupUser, type View, view, viewAt } from "./test/render.tsx";
 
 afterEach(() => {
@@ -615,74 +616,134 @@ describe("the team of a sighting and of a watch", () => {
   });
 });
 
-describe.each(["/watches/scoping"])("the checkouts on %s", (path) => {
-  it("shows the checkout of each team, with the team and the repo", async () => {
-    const v = view(fakeClient(twoTeams()), path);
+// The Done and Scoping pages show the stacks and the checkout of the team of the context only (WT-874, WT-1007).
+const switchTo = async (v: View, user: ReturnType<typeof setupUser>, team: string) => {
+  const aside = within(v.getByRole("complementary"));
+  await user.click(aside.getByRole("button", { name: /^Team [A-Z]+(\.|$)/ }));
+  await user.click(await within(aside.getByRole("list", { name: "Teams" })).findByRole("link", { name: new RegExp(`^${team},`) }));
+};
+// A promise that the test settles.
+const deferred = <T,>() => {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => (resolve = r));
+  return { promise, resolve };
+};
+
+describe("the checkout on Scoping", () => {
+  it("shows only the checkout of the team of the context, with the team and the repo, right after the title", async () => {
+    const client = fakeClient(twoTeams());
+    const v = view(client, "/ns/watches/scoping");
     const list = await v.findByRole("list", { name: "Checkouts" });
-    const items = await within(list).findAllByRole("listitem");
-    expect(items).toHaveLength(2);
+    const items = within(list).getAllByRole("listitem");
+    expect(items).toHaveLength(1);
     await waitFor(() => expect(parts(items[0]!.querySelector(".runner-head"))).toEqual(["NS", "acme/ns"]));
-    expect(parts(items[1]!.querySelector(".runner-head"))).toEqual(["WT", "acme/watchtower"]);
     expect(await within(items[0]!).findByText(/^No report from the runner\.$/)).toBeInTheDocument();
-    expect(await within(items[1]!).findByText(/Checkout at/)).toHaveTextContent("Checkout at abc1234, current with origin/main.");
+    // The list stays right after the title, as the spacing rule of the page (.page h1 + .runner-rows) needs.
+    expect(v.getByRole("heading", { level: 1 }).nextElementSibling).toBe(list);
+    expect(client.checkout.get).toHaveBeenCalledWith({ team: "NS" });
+    expect(client.checkout.get).not.toHaveBeenCalledWith({ team: "WT" });
+  });
+
+  it("loads the checkout of the new team after a switch, and keeps no data of the old team", async ({ signal }) => {
+    const user = setupUser(signal);
+    const ns = deferred<{ report: CheckoutReport }>();
+    const client = fakeClient(twoTeams({ checkout: async ({ team }) => (team === "NS" ? ns.promise : { report: checkoutReport() }) }));
+    const v = view(client, "/wt/watches/scoping");
+    const wt = await v.findByRole("list", { name: "Checkouts" });
+    expect(await within(wt).findByText(/Checkout at/)).toHaveTextContent("Checkout at abc1234, current with origin/main.");
+    await switchTo(v, user, "NS");
+    await waitFor(() => expect(client.checkout.get).toHaveBeenCalledWith({ team: "NS" }));
+    const list = v.getByRole("list", { name: "Checkouts" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+    expect(within(list).getByText("NS")).toBeInTheDocument();
+    expect(within(list).queryByText("WT")).not.toBeInTheDocument();
+    expect(within(list).queryByText(/Checkout at/)).not.toBeInTheDocument();
+    await act(async () => ns.resolve({ report: checkoutReport({ commit: "fed9876abc1234" }) }));
+    expect(await within(list).findByText(/Checkout at/)).toHaveTextContent("Checkout at fed9876, current with origin/main.");
+  });
+
+  it("shows the checkout of the team of the context, and no status of the teams, when the runners do not load", async () => {
+    const v = view(fakeClient(twoTeams({ runners: down })), "/wt/watches/scoping");
+    const list = await v.findByRole("list", { name: "Checkouts" });
+    expect(await within(list).findByText(/Checkout at/)).toBeInTheDocument();
+    expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+    expect(within(list).getByText("WT")).toBeInTheDocument();
+    expect(v.queryByText(/^Could not load the teams/)).not.toBeInTheDocument();
+    expect(v.getByRole("heading", { level: 1 }).nextElementSibling).toBe(list);
   });
 });
 
 describe("the stacks of done watches on the Done page", () => {
   const doneUp = (project: string) => stackRow({ project, run: stackRun({ watchDone: true, status: "done" }) });
-
-  it("shows one line for each team, with the team in the line and a link to the Stacks tab of the team", async () => {
-    const client = fakeClient(
-      twoTeams({
-        stacks: async ({ team }) => stacks({ stacks: team === "NS" ? [doneUp("ns-1"), doneUp("ns-2")] : [doneUp("wt-1")] }),
-      }),
-    );
-    const v = view(client, "/watches/done");
-    const ns = await v.findByRole("link", { name: "2 stacks of done watches of NS still up" });
-    expect(ns).toHaveAttribute("href", "/ns/ops?tab=stacks");
-    const wt = await v.findByRole("link", { name: "1 stack of done watches of WT still up" });
-    expect(wt).toHaveAttribute("href", "/wt/ops?tab=stacks");
-    // The order of GET /runners: NS, then WT.
-    expect(ns.compareDocumentPosition(wt) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const lines = (v: View) => v.queryAllByRole("link", { name: /still up$|^Could not read the stacks/ });
+  const readsOnlyNS = (client: ReturnType<typeof fakeClient>) => {
     expect(client.stacks.get).toHaveBeenCalledWith({ team: "NS" });
-    expect(client.stacks.get).toHaveBeenCalledWith({ team: "WT" });
-  });
-
-  it("says that it could not read the stacks of one team, and keeps the line of the other team", async () => {
-    const client = fakeClient(
-      twoTeams({ stacks: async ({ team }) => (team === "NS" ? down() : stacks({ stacks: [doneUp("wt-1")] })) }),
-    );
-    const v = view(client, "/watches/done");
-    const ns = await v.findByRole("link", { name: "Could not read the stacks of NS" });
-    expect(ns).toHaveAttribute("href", "/ns/ops?tab=stacks");
-    expect(await v.findByRole("link", { name: "1 stack of done watches of WT still up" })).toBeInTheDocument();
-  });
-});
-
-describe("a failed load of the teams on Scoping and Done", () => {
-  it.each(["/watches/scoping"])("says on %s that only the checkout of WT shows", async (path) => {
-    const v = view(fakeClient(twoTeams({ runners: down })), path);
-    expect(await v.findByText(/^Could not load the teams/)).toHaveTextContent("Could not load the teams: only the checkout of WT shows.");
-    expect(v.getByText(/^Could not load the teams/)).toHaveAttribute("role", "status");
-    const list = v.getByRole("list", { name: "Checkouts" });
-    expect(within(list).getAllByRole("listitem")).toHaveLength(1);
-    // The list stays right after the title, as the spacing rule of the page (.page h1 + .runner-rows) needs.
-    expect(v.getByRole("heading", { level: 1 }).nextElementSibling).toBe(list);
-  });
-
-  it("says on the Done page that only the stacks of WT show", async () => {
-    const v = view(fakeClient(twoTeams({ runners: down })), "/watches/done");
-    expect(await v.findByText(/^Could not load the teams/)).toHaveTextContent("Could not load the teams: only the stacks of WT show.");
-    expect(v.getByText(/^Could not load the teams/)).toHaveAttribute("role", "status");
-  });
-
-  it.each(["/watches/scoping", "/watches/done"])("says nothing on %s when the teams load", async (path) => {
-    const client = fakeClient(twoTeams());
-    const v = view(client, path);
-    await waitFor(() => expect(client.runners.list).toHaveBeenCalled());
+    expect(client.stacks.get).not.toHaveBeenCalledWith({ team: "WT" });
+  };
+  // Waits until the load of the stacks settles, so that a check that the line is absent does not pass before the load.
+  const stacksLoaded = async (client: ReturnType<typeof fakeClient>) => {
+    await waitFor(() => expect(client.stacks.get).toHaveBeenCalled());
     await act(async () => {
-      await client.runners.list.mock.results[0]!.value;
+      await client.stacks.get.mock.results[0]!.value.catch(() => undefined);
     });
+  };
+
+  it("shows one line of the team of the context, with no team name, and a link to the Stacks tab of the team", async () => {
+    const client = fakeClient(
+      twoTeams({ stacks: async ({ team }) => stacks({ stacks: team === "NS" ? [doneUp("ns-1"), doneUp("ns-2")] : [doneUp("wt-1")] }) }),
+    );
+    const v = view(client, "/ns/watches/done");
+    const line = await v.findByRole("link", { name: "2 stacks of done watches still up" });
+    expect(line).toHaveAttribute("href", "/ns/ops?tab=stacks");
+    expect(lines(v)).toEqual([line]);
+    readsOnlyNS(client);
+  });
+
+  it.each([
+    ["the count is 0", () => stacks({ stacks: [stackRow({ run: stackRun() })] })],
+    ["the snapshot is old", () => stacks({ reportedAt: ago(STACK_REPORT_LIMIT_MS + 1000), stacks: [doneUp("ns-1")] })],
+    ["there is no snapshot", () => stacks({ reportedAt: null })],
+  ])("shows no line when %s", async (_, snapshot) => {
+    const client = fakeClient(twoTeams({ stacks: async ({ team }) => (team === "NS" ? snapshot() : stacks({ stacks: [doneUp("wt-1")] })) }));
+    const v = view(client, "/ns/watches/done");
+    await stacksLoaded(client);
+    expect(lines(v)).toEqual([]);
+    readsOnlyNS(client);
+  });
+
+  it.each([
+    ["the load fails", () => down()],
+    ["the snapshot has an error", async () => stacks({ error: "docker compose ls failed" })],
+  ])("says that it could not read the stacks when %s, with a link to the Stacks tab of the team", async (_, load) => {
+    const client = fakeClient(twoTeams({ stacks: async ({ team }) => (team === "NS" ? load() : stacks({ stacks: [doneUp("wt-1")] })) }));
+    const v = view(client, "/ns/watches/done");
+    const line = await v.findByRole("link", { name: "Could not read the stacks" });
+    expect(line).toHaveAttribute("href", "/ns/ops?tab=stacks");
+    expect(lines(v)).toEqual([line]);
+    readsOnlyNS(client);
+  });
+
+  it("loads the stacks of the new team after a switch, and keeps no line of the old team", async ({ signal }) => {
+    const user = setupUser(signal);
+    const ns = deferred<ReturnType<typeof stacks>>();
+    const client = fakeClient(twoTeams({ stacks: async ({ team }) => (team === "NS" ? ns.promise : stacks({ stacks: [doneUp("wt-1")] })) }));
+    const v = view(client, "/wt/watches/done");
+    expect(await v.findByRole("link", { name: "1 stack of done watches still up" })).toHaveAttribute("href", "/wt/ops?tab=stacks");
+    await switchTo(v, user, "NS");
+    await waitFor(() => expect(client.stacks.get).toHaveBeenCalledWith({ team: "NS" }));
+    expect(lines(v)).toEqual([]);
+    await act(async () => ns.resolve(stacks({ stacks: [doneUp("ns-1"), doneUp("ns-2")] })));
+    const line = await v.findByRole("link", { name: "2 stacks of done watches still up" });
+    expect(line).toHaveAttribute("href", "/ns/ops?tab=stacks");
+    expect(lines(v)).toEqual([line]);
+  });
+
+  it("shows the line of the team of the context, and no status of the teams, when the runners do not load", async () => {
+    const client = fakeClient(twoTeams({ runners: down, stacks: async () => stacks({ stacks: [doneUp("wt-1")] }) }));
+    const v = view(client, "/wt/watches/done");
+    expect(await v.findByRole("link", { name: "1 stack of done watches still up" })).toHaveAttribute("href", "/wt/ops?tab=stacks");
     expect(v.queryByText(/^Could not load the teams/)).not.toBeInTheDocument();
+    expect(client.stacks.get).not.toHaveBeenCalledWith({ team: "NS" });
   });
 });
+

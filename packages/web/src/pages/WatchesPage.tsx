@@ -20,7 +20,6 @@ import { PrLink } from "../components/PrLink.tsx";
 import { PrMergedBadge } from "../components/PrMergedBadge.tsx";
 import { RunStatusIcon } from "../components/RunStatusIcon.tsx";
 import { TeamCheckouts } from "../components/RunnerRow.tsx";
-import { useTeams, useTeamsFailed } from "../runners.tsx";
 import { formatDate, formatDuration } from "../time.ts";
 import { Time } from "../components/Time.tsx";
 import { type Live, useLive, useNow } from "../useLive.ts";
@@ -289,30 +288,18 @@ export function DonePage() {
   );
 }
 
-// One line for each team of the runners, each from the stacks report of the runner of its team (ADR 0033). With two
-// teams or more, each line names its team. After a failed first load of the teams, only WT shows, and a status says
-// why.
+// The line of the stacks of the team of the context, from the stacks report of the runner of that team (ADR 0033). No
+// page shows the stacks of another team (WT-874): the switcher crosses the teams. A change of the team loads the
+// stacks of the new team, with no data of the old team.
 function TeamStacksStillUp() {
-  const teams = useTeams();
-  const failed = useTeamsFailed();
-  return (
-    <>
-      {failed && (
-        <p className="card-meta" role="status">
-          Could not load the teams: only the stacks of WT show.
-        </p>
-      )}
-      {teams.map((team) => (
-        <TeamStacks key={team} team={team} named={teams.length > 1} />
-      ))}
-    </>
-  );
+  const team = useTeam();
+  return <TeamStacks key={team} team={team} />;
 }
 
-function TeamStacks({ team, named }: { team: string; named: boolean }) {
+function TeamStacks({ team }: { team: string }) {
   const client = useClient();
   const stacks = useLive(() => client.stacks.get({ team }), topicsOf("stacks"));
-  return <StacksStillUp team={team} named={named} snapshot={stacks.data} error={stacks.error} />;
+  return <StacksStillUp team={team} snapshot={stacks.data} error={stacks.error} />;
 }
 
 // The count of the stacks of done watches that are still up, for example in a target repo with no down target, so
@@ -321,10 +308,9 @@ function TeamStacks({ team, named }: { team: string; named: boolean }) {
 // When the load fails with no data, or a fresh snapshot has an error, the count is unknown and is not 0: a line says
 // so and links to the Stacks tab. When a refresh fails, the last data stays, as on the other pages: the line shows
 // the count of that data while it is fresh. The link opens the Stacks tab of the team.
-function StacksStillUp({ team, named, snapshot, error }: { team: string; named: boolean; snapshot?: Stacks; error?: Error }) {
+function StacksStillUp({ team, snapshot, error }: { team: string; snapshot?: Stacks; error?: Error }) {
   const now = useNow();
-  const of = named ? ` of ${team}` : "";
-  const unread = <StacksLine team={team}>Could not read the stacks{of}</StacksLine>;
+  const unread = <StacksLine team={team}>Could not read the stacks</StacksLine>;
   if (!snapshot) return error ? unread : null;
   if (!snapshot.reportedAt || stacksAreOld(snapshot.reportedAt, now)) return null;
   if (snapshot.error !== null) return unread;
@@ -332,7 +318,7 @@ function StacksStillUp({ team, named, snapshot, error }: { team: string; named: 
   if (count === 0) return null;
   return (
     <StacksLine team={team}>
-      {plural(count, "stack", "stacks")} of done watches{of} still up
+      {plural(count, "stack", "stacks")} of done watches still up
     </StacksLine>
   );
 }
