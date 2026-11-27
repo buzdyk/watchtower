@@ -208,6 +208,23 @@ describe("team tokens", () => {
     expect((await call("GET", "/metrics/jev")).status).toBe(400);
   });
 
+  it("gives a team token the rounds on the PR of a watch of its team, also a round that a run of another team opened", async () => {
+    const { call, client, db, token } = await withToken();
+    await client.runner.report(report, { team: "NS" });
+    const nsRun = await agentRun(client, "NS-1");
+    await client.watches.setPr(nsRun.watchId!, { prUrl: "https://github.com/o/r/pull/7" });
+    const r1 = await client.reviews.create({ ...reviewInput((await asHandoff(db, nsRun)).id), repo: "o/r", pr: 7 });
+    const wtRun = await asHandoff(db, await agentRun(client, "WT-1"));
+    const r2 = await client.reviews.create({ ...reviewInput(wtRun.id), repo: "o/r", pr: 7 });
+    // A round of WT on a PR of no watch of NS.
+    const r3 = await client.reviews.create({ ...reviewInput(wtRun.id), repo: "o/r", pr: 8 });
+    const ids = (res: { body: { id: string }[] }) => res.body.map((r) => r.id);
+    expect(ids(await call("GET", "/reviews?repo=o/r&pr=7", undefined, token))).toEqual([r2.id, r1.id]);
+    expect(ids(await call("GET", "/reviews?repo=o/r&pr=8", undefined, token))).toEqual([]);
+    expect(ids(await call("GET", "/reviews", undefined, token))).toEqual([r2.id, r1.id]);
+    expect(ids(await call("GET", "/reviews?team=WT"))).toEqual([r3.id, r2.id]);
+  });
+
   it("gives an issue of the token team, and 403 for a key of another team", async () => {
     const { call, token } = await twoTeams();
     expect(await call("GET", "/issues/WT-1", undefined, token)).toEqual(forTeam("NS"));
