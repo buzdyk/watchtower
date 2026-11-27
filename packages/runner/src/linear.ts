@@ -100,13 +100,18 @@ export type UploadInput = {
   title: string;
 };
 
-export type SaveDocumentInput = {
-  issue: string;
-  title: string;
-  content: string;
-  // The document to update. It must be a document of the issue. Undefined: a new document.
-  id?: string;
-};
+// append: content is a section to add at the end of the stored content of the document with the id, after an empty
+// line. The document keeps its stored title. Else the title and the content replace the old ones.
+export type SaveDocumentInput =
+  | {
+      issue: string;
+      title: string;
+      content: string;
+      // The document to update. It must be a document of the issue. Undefined: a new document.
+      id?: string;
+      append?: false;
+    }
+  | { issue: string; content: string; id: string; append: true };
 
 // A comment of an issue. createdAt is an ISO time.
 export type LinearComment = { body: string; createdAt: string };
@@ -149,8 +154,10 @@ export type LinearPort = {
   findIssue: (id: string) => Promise<string | null>;
   // Uploads the file to Linear and attaches it to the issue. Returns the asset URL of the file.
   uploadAttachment: (input: UploadInput) => Promise<string>;
-  // Creates a document on the issue, or updates the document of the issue with the id.
-  saveDocument: (input: SaveDocumentInput) => Promise<{ id: string; url: string }>;
+  // Creates a document on the issue, or updates the document of the issue with the id. Returns the title that the
+  // document has after the save. An append reads the stored content first: a failed read, or a document with no
+  // content, throws and writes nothing.
+  saveDocument: (input: SaveDocumentInput) => Promise<{ id: string; url: string; title: string }>;
 };
 
 // One query for each page. The lazy fields of the SDK models would make a request for each issue.
@@ -471,11 +478,12 @@ type RelationCreateData = {
 
 const DOCUMENT_ISSUE_QUERY = `
   query WatchtowerDocumentIssue($id: String!) {
-    document(id: $id) { id issue { id } }
+    document(id: $id) { id title content issue { id } }
   }
 `;
 
-type DocumentIssueData = { document: { id: string; issue: { id: string } | null } | null };
+// content: the stored markdown of the document. An upload in it has its stored URL, not a signed URL.
+type DocumentIssueData = { document: { id: string; title: string; content: string | null; issue: { id: string } | null } | null };
 
 const DOCUMENT_CREATE_MUTATION = `
   mutation WatchtowerDocumentCreate($input: DocumentCreateInput!) {
@@ -813,7 +821,9 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
       return file.assetUrl;
     },
 
-    async saveDocument({ issue: key, title, content, id }) {
+    async saveDocument(save) {
+      const { issue: key, content, id } = save;
+      let title = save.append ? "" : save.title;
       const found = (await request<IssueIdData>(ISSUE_ID_QUERY, { key }, `get ${key}`))?.issue;
       if (!found) throw new Error(`Linear sent no issue ${key}.`);
       let saved: DocumentPayload | undefined;
@@ -822,7 +832,16 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
         const doc = await request<DocumentIssueData>(DOCUMENT_ISSUE_QUERY, { id }, `get the document ${id}`);
         if (!doc?.document) throw new Error(`Linear has no document ${id}.`);
         if (doc.document.issue?.id !== found.id) throw new Error(`The document ${id} is not a document of ${key}.`);
-        const input = { title, content };
+        let text = content;
+        if (save.append) {
+          // The section goes after the stored content, as Linear stores it. With no stored content, nothing is written:
+          // a write of the section only would delete the content.
+          const stored = doc.document.content;
+          if (!stored) throw new Error(`Linear sent no content of the document ${id}, so the runner did not add the section. Nothing is written.`);
+          title = doc.document.title;
+          text = `${stored}\n\n${content}`;
+        }
+        const input = { title, content: text };
         const res = await request<{ documentUpdate: DocumentPayload }>(
           DOCUMENT_UPDATE_MUTATION,
           { id, input },
@@ -844,7 +863,7 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
       }
       const doc = saved?.success ? saved.document : null;
       if (!doc) throw new Error(`Linear did not save the document "${title}" on ${key}.`);
-      return { id: doc.id, url: doc.url };
+      return { id: doc.id, url: doc.url, title };
     },
   };
 }

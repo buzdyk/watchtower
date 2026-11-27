@@ -355,6 +355,7 @@ export function fakeLinear(found: LinearIssue = issue()) {
     saveDocument: vi.fn(async (input: SaveDocumentInput) => ({
       id: input.id ?? "doc1",
       url: `https://linear.app/vibegarage/document/${input.id ?? "doc1"}`,
+      title: input.append ? "WT-12 proof" : input.title,
     })),
   };
 }
