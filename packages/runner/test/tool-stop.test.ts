@@ -207,6 +207,25 @@ describe("a stop of the turn during a tool call", () => {
     }
   });
 
+  // WT-1043: the fetch of close_review writes the refs of origin, which the worktrees share, so it waits in the queue.
+  it("close_review: the fetch of the conflict check waits for the work before it in the queue of the fetches", async () => {
+    const { fake, github, queue, call } = setup({ handoff: true, queued: true });
+    const fetch = pending();
+    github.fetch.mockImplementationOnce(() => fetch.promise);
+    const fetched = queue.fetchOrigin("/repo");
+    const res = call("close_review", { reviewId: "r1", coversSha: "b".repeat(40) });
+    await expect.poll(() => github.prState.mock.calls.length).toBe(1);
+    await settle();
+    expect(github.fetch).toHaveBeenCalledTimes(1);
+    expect(github.conflicts).not.toHaveBeenCalled();
+    fetch.resolve();
+    await fetched;
+    expect((await res).isError).toBeUndefined();
+    expect(github.fetch).toHaveBeenCalledTimes(2);
+    expect(github.fetch).toHaveBeenLastCalledWith(expect.objectContaining({ cwd: worktree }));
+    expect(fake.reviews.close).toHaveBeenCalled();
+  });
+
   it("open_pr: a stop during the check of the worktree does not read the base", async () => {
     const { github, base, call, text, stop } = setup();
     github.uncommitted.mockImplementationOnce(async () => {
