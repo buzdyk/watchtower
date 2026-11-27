@@ -67,6 +67,15 @@ export function WatchPathView({ path, now }: { path: WatchPath; now: number }) {
     : Math.max(now, ...times(lanes), start + 1);
   const endAt = new Date(end).toISOString();
   const pct = (ms: number) => ((Math.min(Math.max(ms, start), end) - start) / (end - start)) * 100;
+  // The time of a span and its text: the title of its bar and its item in the list under the bars.
+  const spanText = (span: PathSpan) => {
+    // A span with no end that starts at the end of the scale has no time and no "to".
+    const timeless = !span.endedAt && Date.parse(span.startedAt) >= end;
+    const time = timeless ? null : formatDuration(span.startedAt, span.endedAt ?? end);
+    const range = `${formatDate(span.startedAt)} to ${span.endedAt ? formatDate(span.endedAt) : path.to ? formatDate(endAt) : "now"}`;
+    const text = timeless ? `${span.state} · from ${formatDate(span.startedAt)}` : `${span.state} · ${time} · ${range}`;
+    return { timeless, time, text };
+  };
   if (lanes.length === 0) return <p className="state">The watch has no issue, PR or run yet.</p>;
   return (
     <div className="path">
@@ -96,33 +105,41 @@ export function WatchPathView({ path, now }: { path: WatchPath; now: number }) {
               ) : lane.spans.length === 0 ? (
                 <span className="path-none">No states</span>
               ) : (
-                <ol className="path-bars" aria-label={lane.label}>
-                  {lane.spans.map((span, i) => {
-                    const from = Date.parse(span.startedAt);
-                    const to = span.endedAt ? Date.parse(span.endedAt) : end;
-                    // A span with no end that starts at the end of the scale has no time and no "to".
-                    const timeless = !span.endedAt && from >= end;
-                    const time = timeless ? null : formatDuration(span.startedAt, span.endedAt ?? end);
-                    const range = `${formatDate(span.startedAt)} to ${span.endedAt ? formatDate(span.endedAt) : path.to ? formatDate(endAt) : "now"}`;
-                    const title = timeless ? `${span.state} · from ${formatDate(span.startedAt)}` : `${span.state} · ${time} · ${range}`;
-                    return (
-                      <li
-                        key={`${span.state}-${span.startedAt}-${i}`}
-                        className={`path-bar path-${ROLES[span.state] ?? "neutral"}`}
-                        style={timeless ? { right: 0, width: "0%" } : { left: `${pct(from)}%`, width: `${pct(to) - pct(from)}%` }}
-                        title={title}
-                      >
-                        <span className="path-state">{span.state}</span>
-                        {time && (
-                          <>
-                            {" "}
-                            <span className="path-time">{time}</span>
-                          </>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ol>
+                <>
+                  <ol className="path-bars" aria-label={lane.label}>
+                    {lane.spans.map((span, i) => {
+                      const from = Date.parse(span.startedAt);
+                      const to = span.endedAt ? Date.parse(span.endedAt) : end;
+                      const { timeless, time, text } = spanText(span);
+                      return (
+                        <li
+                          key={`${span.state}-${span.startedAt}-${i}`}
+                          className={`path-bar path-${ROLES[span.state] ?? "neutral"}`}
+                          style={timeless ? { right: 0, width: "0%" } : { left: `${pct(from)}%`, width: `${pct(to) - pct(from)}%` }}
+                          title={text}
+                        >
+                          <span className="path-state">{span.state}</span>
+                          {time && (
+                            <>
+                              {" "}
+                              <span className="path-time">{time}</span>
+                            </>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ol>
+                  {/* The text of each bar, for a user with no pointer to read its title (WT-1057). Collapsed: one
+                      tab stop for each lane. */}
+                  <details className="path-list">
+                    <summary>States of {lane.label}</summary>
+                    <ol>
+                      {lane.spans.map((span, i) => (
+                        <li key={`${span.state}-${span.startedAt}-${i}`}>{spanText(span).text}</li>
+                      ))}
+                    </ol>
+                  </details>
+                </>
               )}
             </li>
           ))}
