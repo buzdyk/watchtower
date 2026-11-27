@@ -1038,6 +1038,19 @@ describe("agent status card", () => {
     expect(within(card()).getByRole("link", { name: "Open the watch of the check run" })).toHaveAttribute("href", "/watches/w0");
   });
 
+  it("says which blockers hold a queued dev run, with a link to each issue", () => {
+    render(
+      <MemoryRouter>
+        <InTeam>
+          <AgentWorking run={run({ kind: "dev", issue: "WT-12", heldBy: ["WT-7", "WT-8"] })} />
+        </InTeam>
+      </MemoryRouter>,
+    );
+    expect(card()).toHaveTextContent(/Queued\. Waiting for WT-7, WT-8$/);
+    expect(card()).not.toHaveTextContent("No runner has claimed");
+    expect(within(card()).getByRole("link", { name: "WT-7" })).toHaveAttribute("href", "/wt/issues/WT-7");
+  });
+
   it("says which open work changes the paths of a queued dev run, with a link to each issue", () => {
     const heldByPaths = [{ issue: "WT-993", paths: ["docs/team-tokens.md"] }];
     render(

@@ -473,9 +473,19 @@ export function StartNow({ run, onStarted, inline = false }: { run: Run; onStart
 // The blockers that hold a queued dev run. The runner claims the run when no open blocker has an active dev run
 // and no branch on origin, and fewer than two open blockers have a branch. Null for a run that is not held.
 export function HeldBy({ run }: { run: Run }) {
-  if (run.status !== "queued" || run.heldBy.length === 0) return null;
+  if (!isHeldBy(run)) return null;
   return (
     <p className="run-held">
+      <HeldByText run={run} />
+    </p>
+  );
+}
+
+const isHeldBy = (run: Run) => run.status === "queued" && run.heldBy.length > 0;
+
+function HeldByText({ run }: { run: Run }) {
+  return (
+    <>
       Waiting for{" "}
       {run.heldBy.map((key, i) => (
         <span key={key}>
@@ -483,7 +493,7 @@ export function HeldBy({ run }: { run: Run }) {
           <IssueLink issue={key} />
         </span>
       ))}
-    </p>
+    </>
   );
 }
 
@@ -728,6 +738,10 @@ export function AgentWorking({ run, withWaiting = false, children }: { run: Run 
     run.status === "queued" && run.waitsForCheck ? (
       <span className="working-text copy-row">
         Queued. <WaitsForCheckText wait={run.waitsForCheck} />
+      </span>
+    ) : isHeldBy(run) ? (
+      <span className="working-text">
+        Queued. <HeldByText run={run} />
       </span>
     ) : isHeldByPaths(run) ? (
       <span className="working-text">
