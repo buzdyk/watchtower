@@ -1,5 +1,6 @@
-import { act, renderHook } from "@testing-library/react";
-import { createElement, type ReactNode } from "react";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { createElement, type ReactNode, useLayoutEffect } from "react";
+import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChangesProvider } from "./changes.tsx";
 import { fakeChanges } from "./test/render.tsx";
@@ -242,6 +243,51 @@ describe("useLive", () => {
     expect(result.current.data).toBeUndefined();
     await act(async () => b.resolve("B"));
     expect(result.current.data).toBe("B");
+  });
+
+  // Outside act, React runs the passive effects of a render in a later task, as in the browser. A load of the old key
+  // that ends after the render with the new key and before the cleanup of the effect of the old key does not become
+  // the data of the new key.
+  it("drops a load of the old key that ends after the render with the new key and before the cleanup of its effect", async () => {
+    const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const actEnvironment = env.IS_REACT_ACT_ENVIRONMENT;
+    env.IS_REACT_ACT_ENVIRONMENT = false;
+    const late = deferred<string>();
+    const b = deferred<string>();
+    const load = vi
+      .fn<() => Promise<string>>()
+      .mockResolvedValueOnce("A")
+      .mockReturnValueOnce(late.promise)
+      .mockReturnValueOnce(b.promise);
+    const seen: { key: string; data: string | undefined; loading: boolean }[] = [];
+    function Probe({ id }: { id: string }) {
+      const { data, loading } = useLive(load, ["runs"], id);
+      seen.push({ key: id, data, loading });
+      // The layout effect runs in the commit of the new key, before the cleanup of the effect of the old key.
+      useLayoutEffect(() => {
+        if (id === "B") late.resolve("late A");
+      }, [id]);
+      return null;
+    }
+    const root = createRoot(document.createElement("div"));
+    const show = (id: string) => root.render(createElement(ChangesProvider, { source, children: createElement(Probe, { id }) }));
+    try {
+      show("A");
+      await waitFor(() => expect(seen.at(-1)).toEqual({ key: "A", data: "A", loading: false }));
+      source.change("runs");
+      expect(load).toHaveBeenCalledTimes(2);
+      show("B");
+      await waitFor(() => expect(load).toHaveBeenCalledTimes(3));
+      await late.promise;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(seen.filter((s) => s.key === "B" && s.data !== undefined)).toEqual([]);
+      expect(seen.at(-1)).toEqual({ key: "B", data: undefined, loading: true });
+      b.resolve("B");
+      await waitFor(() => expect(seen.at(-1)).toEqual({ key: "B", data: "B", loading: false }));
+    } finally {
+      root.unmount();
+      env.IS_REACT_ACT_ENVIRONMENT = actEnvironment;
+    }
   });
 });
 
