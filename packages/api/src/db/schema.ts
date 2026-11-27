@@ -392,6 +392,27 @@ export const watches = pgTable(
   ],
 );
 
+// The PR log of a watch: one row for each PR that the watch had (watches.prUrl). A new URL of the same PR (samePr)
+// changes url of its row. openedAt is the prOpenedAt of the watch when it got the PR, mergedAt the first prMergedAt.
+// closedAt: the runner saw the PR closed with no merge. It goes back to null when the runner sees the PR open again.
+export const watchPrs = pgTable(
+  "watch_prs",
+  {
+    seq,
+    watchId: text("watch_id")
+      .notNull()
+      .references(() => watches.id),
+    url: text("url").notNull(),
+    openedAt: timestamptz("opened_at").notNull(),
+    mergedAt: timestamptz("merged_at"),
+    closedAt: timestamptz("closed_at"),
+  },
+  (t) => [primaryKey({ columns: [t.watchId, t.url] })],
+);
+
+// The columns of WatchPr.
+export const watchPrFields = fieldsWithout(watchPrs, "watchId");
+
 // The reason of an end of a watch by Watch Tower (watches.doneReason).
 export type DoneReason = "left-team" | "run-end";
 

@@ -3,6 +3,7 @@ import {
   type Client,
   type InProgressWatch,
   isUnfiledBlock,
+  type PrStateKind,
   type ReplyRound,
   type ReplyRoundStatus,
   type Team,
@@ -130,6 +131,10 @@ export function createPrFlow({
   const waitingLines = new Map<string, string>();
   // The PR URL of each open watch whose PR closed with no merge at the last merged check.
   const closedPrs = new Map<string, string>();
+  // The PR state that the merged check last reported to the PR log of the API (POST /watches/:id/pr-state) for each
+  // open watch: its PR URL and closed or open. The first check after a start of the runner reports each state once,
+  // so a PR that opened again while the runner was down gets its open.
+  const reportedPrs = new Map<string, { prUrl: string; state: PrStateKind }>();
   // Runs the merge rule on the PRs of the open watches in the background, at most once each mergeMs, stores each
   // verdict and merges on merge (merge-check.ts).
   const checkingVerdicts = periodic({ name: "merge verdict", every: mergeMs, run: () => mergeCheck.check(), now, log });
@@ -272,6 +277,7 @@ export function createPrFlow({
     const ids = new Set(watches.map((w) => w.id));
     for (const id of mergedLines.keys()) if (!ids.has(id)) mergedLines.delete(id);
     for (const id of closedPrs.keys()) if (!ids.has(id)) closedPrs.delete(id);
+    for (const id of reportedPrs.keys()) if (!ids.has(id)) reportedPrs.delete(id);
     for (const w of watches) {
       if (stopped()) return;
       if (!w.prUrl || w.mergeDoneAt) continue;
@@ -297,6 +303,7 @@ export function createPrFlow({
     let mergedAt = w.prMergedAt;
     if (!mergedAt) {
       const pr = await github.prState({ cwd: root, url: prUrl });
+      await reportPrState(w.id, prUrl, pr.state === "CLOSED" ? "closed" : "open", name);
       if (pr.state === "CLOSED") {
         closedPrs.set(w.id, prUrl);
         return null;
@@ -332,6 +339,20 @@ export function createPrFlow({
     if (blocked) return `merged check ${name}: ${prUrl} merged, but the watch stays open: ${blocked}`;
     if (watch.mergeDoneAt) log(`merged check ${name}: ${prUrl} merged, so the watch is done`);
     return null;
+  }
+
+  // Reports the state of the PR of the watch to its PR log when it is not the state that the runner last reported:
+  // closed for a PR closed with no merge, open for a PR that is open or merged. at is the time of the check. A failed
+  // report logs, and the next check reports again.
+  async function reportPrState(watchId: string, prUrl: string, state: PrStateKind, name: string): Promise<void> {
+    const last = reportedPrs.get(watchId);
+    if (last?.prUrl === prUrl && last.state === state) return;
+    try {
+      await client.watches.prState(watchId, { prUrl, state, at: new Date(now()).toISOString() });
+      reportedPrs.set(watchId, { prUrl, state });
+    } catch (err) {
+      log(`merged check ${name}: report of ${prUrl} ${state}: ${err}`);
+    }
   }
 
   // The watches with a PR and waiting checks (ADR 0024). A failure for one watch logs, and the next check tries again.
