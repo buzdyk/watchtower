@@ -1325,9 +1325,26 @@ check "a marker with no worktree: a new worktree, no WARN, the marker is gone" \
 # refuses a branch q beside a branch q/x, so NAME=q gets another BRANCH.
 mw NAME=pre/x >/dev/null 2>&1
 echo work >"$repo/.worktrees/pre/x/work.txt"
+# .worktrees/pre is only the parent of the worktree pre/x, with no marker: NAME=pre fails with the
+# path and the worktrees in it, and changes nothing.
 out=$(mw NAME=pre 2>&1); rc=$?
-check "nested NAMEs: NAME=pre after NAME=pre/x does not remove .worktrees/pre and the work in pre/x" \
-  '[ $rc -eq 0 ] && [[ $out != *WARN* ]] && [ "$(cat "$repo/.worktrees/pre/x/work.txt" 2>/dev/null)" = work ] && [ -d "$repo/.worktrees/pre/x/.git" -o -f "$repo/.worktrees/pre/x/.git" ]'
+check "a dir that is only the parent of a worktree, no marker: exit not 0, a message that names it and its worktrees, no WORKTREE=" \
+  '[ $rc -ne 0 ] && [[ $out == *"scripts/worktree: .worktrees/pre is not a worktree: git commands in it use the main checkout. It is only the parent of other worktrees: $repo/.worktrees/pre/x."* ]] && [[ $out != *WARN* ]] && [[ $out != *WORKTREE=* ]]'
+check "a dir that is only the parent of a worktree, no marker: the dir, the work and the worktree in it stay" \
+  '[ "$(cat "$repo/.worktrees/pre/x/work.txt" 2>/dev/null)" = work ] && git -C "$repo" worktree list --porcelain | grep -qxF "worktree $repo/.worktrees/pre/x" && [ ! -e "$repo/.worktrees/pre/.env" ] && [ ! -e "$making/pre" ]'
+# A plain dir with no marker: NAME=plain fails with the path, and the dir stays.
+mkdir -p "$repo/.worktrees/plain"
+echo work >"$repo/.worktrees/plain/work.txt"
+out=$(mw NAME=plain 2>&1); rc=$?
+check "a plain dir, no marker: exit not 0, a message with the path, no WORKTREE=, the dir stays" \
+  '[ $rc -ne 0 ] && [[ $out == *"scripts/worktree: .worktrees/plain is not a worktree: git commands in it use the main checkout. Remove .worktrees/plain by hand, or use another NAME."* ]] && [[ $out != *WORKTREE=* ]] && [ "$(cat "$repo/.worktrees/plain/work.txt" 2>/dev/null)" = work ] && [ ! -e "$repo/.worktrees/plain/.env" ] && [ ! -e "$making/plain" ]'
+# A worktree whose .git is gone, and a prune removed its entry, with no marker: the same failure.
+mw NAME=gone >/dev/null 2>&1
+echo work >"$repo/.worktrees/gone/work.txt"
+rm "$repo/.worktrees/gone/.git" && git -C "$repo" worktree prune
+out=$(mw NAME=gone 2>&1); rc=$?
+check "a worktree whose .git is gone, no marker: exit not 0, a message with the path, no WORKTREE=, the dir stays" \
+  '[ $rc -ne 0 ] && [[ $out == *"scripts/worktree: .worktrees/gone is not a worktree: git commands in it use the main checkout. Remove .worktrees/gone by hand, or use another NAME."* ]] && [[ $out != *WORKTREE=* ]] && [ "$(cat "$repo/.worktrees/gone/work.txt" 2>/dev/null)" = work ] && [ ! -e "$making/gone" ]'
 mw NAME=q/x >/dev/null 2>&1
 git -C "$repo" worktree remove --force "$repo/.worktrees/q/x" && rmdir "$repo/.worktrees/q"
 out=$(mw NAME=q BRANCH=q-top 2>&1); rc=$?
@@ -1338,14 +1355,14 @@ out=$(mw NAME=r/x 2>&1); rc=$?
 check "nested NAMEs: a stale marker of NAME=r does not stop NAME=r/x" \
   '[ $rc -eq 0 ] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$repo/.worktrees/r/x" ] && [ ! -e "$making/r:x" ]'
 rm -f "$making/r"
-# A stale marker of NAME=s, and .worktrees/s is only the parent of the worktree s/x: NAME=s does
-# not remove .worktrees/s and the work in s/x.
+# A stale marker of NAME=s, and .worktrees/s is only the parent of the worktree s/x: NAME=s fails,
+# and does not remove .worktrees/s and the work in s/x. The marker goes.
 : >"$making/s"
 mw NAME=s/x >/dev/null 2>&1
 echo work >"$repo/.worktrees/s/x/work.txt"
 out=$(mw NAME=s BRANCH=s-top 2>&1); rc=$?
-check "a stale marker of a NAME whose dir is only the parent of a worktree: no WARN, the work and the worktree stay, the marker goes" \
-  '[ $rc -eq 0 ] && [[ $out != *WARN* ]] && [[ $out == *".worktrees/s exists: no change."* ]] && [ "$(cat "$repo/.worktrees/s/x/work.txt" 2>/dev/null)" = work ] && git -C "$repo" worktree list --porcelain | grep -qxF "worktree $repo/.worktrees/s/x" && [ ! -e "$making/s" ]'
+check "a stale marker of a NAME whose dir is only the parent of a worktree: exit not 0, a message with the path, no WARN, the work and the worktree stay, the marker goes" \
+  '[ $rc -ne 0 ] && [[ $out != *WARN* ]] && [[ $out != *WORKTREE=* ]] && [[ $out == *"scripts/worktree: .worktrees/s is not a worktree: git commands in it use the main checkout. It is only the parent of other worktrees: $repo/.worktrees/s/x."* ]] && [ "$(cat "$repo/.worktrees/s/x/work.txt" 2>/dev/null)" = work ] && git -C "$repo" worktree list --porcelain | grep -qxF "worktree $repo/.worktrees/s/x" && [ ! -e "$making/s" ]'
 # .worktrees/t is a half-made worktree, and the worktree t/x is in it (git allows it): NAME=t
 # fails, and does not remove .worktrees/t and the work in t/x.
 mw NAME=t BRANCH=t-top >/dev/null 2>&1
@@ -1502,13 +1519,13 @@ check "no flock, the branch in a worktree with a marker: exit 1, a message with 
   '[ $rc -ne 0 ] && [[ $out == *"scripts/worktree: $repo/.worktrees/nofl-h has a making marker ($making/nofl-h), and flock is missing"* ]] && [[ $out != *WARN* ]] && [ -d "$repo/.worktrees/nofl-h" ] && [ -f "$making/nofl-h" ] && [ ! -e "$repo/.worktrees/nofl-t" ]'
 rm -f "$making/nofl" "$making/nofl-h"
 # No flock, a stale marker of a NAME whose dir is only the parent of a worktree: the marker can be
-# of a make that runs, so it stays, and the dir does not change.
+# of a make that runs, so it stays. The run fails, and the dir does not change.
 mw NAME=nofp/x >/dev/null 2>&1
 echo work >"$repo/.worktrees/nofp/x/work.txt"
 : >"$making/nofp"
 out=$(PATH="$tmp/noflock" mw NAME=nofp BRANCH=nofp-top 2>&1); rc=$?
-check "no flock, a stale marker of a NAME whose dir is only the parent of a worktree: exit 0, no change, the work and the marker stay" \
-  '[ $rc -eq 0 ] && [[ $out != *WARN* ]] && [[ $out == *".worktrees/nofp exists: no change."* ]] && [ "$(cat "$repo/.worktrees/nofp/x/work.txt" 2>/dev/null)" = work ] && [ -f "$making/nofp" ]'
+check "no flock, a stale marker of a NAME whose dir is only the parent of a worktree: exit not 0, a message with the path, the work and the marker stay" \
+  '[ $rc -ne 0 ] && [[ $out != *WARN* ]] && [[ $out != *WORKTREE=* ]] && [[ $out == *"scripts/worktree: .worktrees/nofp is not a worktree: git commands in it use the main checkout. It is only the parent of other worktrees: $repo/.worktrees/nofp/x."* ]] && [ "$(cat "$repo/.worktrees/nofp/x/work.txt" 2>/dev/null)" = work ] && [ -f "$making/nofp" ]'
 rm -f "$making/nofp"
 
 # Errors.

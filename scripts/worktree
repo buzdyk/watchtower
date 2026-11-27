@@ -40,7 +40,10 @@
 # An existing branch is never put on $BASE again.
 #
 # An existing ready .worktrees/$NAME is not changed: the script exits 0, or 1 when the bin check
-# fails. When $BRANCH is checked out in a ready worktree under .worktrees/, the script uses that
+# fails. The script uses an existing .worktrees/$NAME only when git worktree list --porcelain lists
+# it. Any other existing .worktrees/$NAME, e.g. a plain dir or only the parent of the worktree
+# .worktrees/$NAME/x, makes the run fail with the path, and the run does not change it: git
+# commands in it use the main checkout. When $BRANCH is checked out in a ready worktree under .worktrees/, the script uses that
 # worktree and does not change it: git allows one worktree for each branch. When $BRANCH is
 # checked out in the primary checkout or in a worktree outside .worktrees/, the script fails. A
 # run that fails, or that gets SIGTERM, SIGINT or SIGHUP, removes the worktree that it added, the
@@ -61,8 +64,9 @@
 # removal fails, or another worktree is in that worktree, the run fails and the marker stays. A
 # marker with no worktree, e.g. after a SIGKILL before git worktree add, changes nothing: the run
 # makes the worktree as new. When .worktrees/$NAME is only the parent of worktrees, e.g. of
-# .worktrees/$NAME/x, the run removes the marker and does not change .worktrees/$NAME. When it is
-# not a worktree and has no worktree in it, the run fails with the path and the marker stays.
+# .worktrees/$NAME/x, the run removes the marker (with no flock, the marker stays), and then fails
+# with the path. When it is not a worktree and has no worktree in it, the run fails with the path
+# and the marker stays.
 #
 # The lock: each run holds a flock on <git common dir>/watchtower-worktree-making/<key>@lock from
 # before its checks to its exit. A second run with the same NAME fails, and does not change the
@@ -208,7 +212,7 @@ registered() {
 }
 # This run holds the lock of $NAME: no other make makes $WT now, so a marker is of a cut make.
 # The removal is only for a worktree. On a $WT that is only the parent of worktrees, the marker is
-# stale, and goes. Any other $WT can hold files that git does not know, e.g. a cut undo removed
+# stale, and goes. The check after this block then fails the run. Any other $WT can hold files that git does not know, e.g. a cut undo removed
 # its .git: the run fails, and the marker stays.
 if [[ -e "$WT" && -f "$marker" ]]; then
   if registered "$WT"; then
@@ -219,6 +223,14 @@ if [[ -e "$WT" && -f "$marker" ]]; then
   else
     fail "$WT has a making marker ($marker), and it is not a worktree: git commands in it use the main checkout. Remove $WT by hand, then run make worktree again."
   fi
+fi
+# Only a registered $WT is used. Git commands in any other $WT use the main checkout: the run
+# fails and does not change it.
+if [[ -e "$WT" ]] && ! registered "$WT"; then
+  inner=$(worktrees_under "$WT")
+  [[ -z "$inner" ]] ||
+    fail "$WT is not a worktree: git commands in it use the main checkout. It is only the parent of other worktrees: ${inner//$'\n'/, }. Use another NAME."
+  fail "$WT is not a worktree: git commands in it use the main checkout. Remove $WT by hand, or use another NAME. Then run make worktree again."
 fi
 if [[ -e "$WT" ]]; then
   check_bins "$ROOT/$WT" "$(reinstall_fix "$ROOT/$WT")"
