@@ -5140,6 +5140,13 @@ describe("restarts", () => {
       await a.runner.idle();
       expect(a.calls).toHaveLength(0);
       expect(fake.wakeups.ack.mock.calls).toEqual(acks);
+      // The api drops the exchange of the turn at the ack of a given back chat-reply wakeup, so the ack comes before
+      // the end of the turn, and the end sends no putBack (WT-1033).
+      const writes = fake.runs.update.mock.calls.map(([, body]) => body as { status?: string; putBack?: boolean });
+      const end = writes.findIndex((body) => body.status !== undefined && body.status !== "running");
+      expect(end).toBeGreaterThanOrEqual(0);
+      expect(fake.wakeups.ack.mock.invocationCallOrder[0]).toBeLessThan(fake.runs.update.mock.invocationCallOrder[end]!);
+      expect(writes.filter((body) => body.putBack !== undefined)).toEqual([]);
     });
 
     // stop() aborts the setup of each claimed run with SETUP_RUNNER_STOP (WT-709). No turn starts, and the run is not

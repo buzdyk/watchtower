@@ -143,6 +143,18 @@ export async function dropPutBackExchange(tx: Store, run: { id: string; status: 
   return dropped.length > 0 ? setHead(tx, run.id, null) : undefined;
 }
 
+// The ack with delivered false of a chat-reply wakeup (POST /wakeups/:id/ack): the runner gave the message back, for
+// example because a check failed before the agent started. When the running turn of the run is of this wakeup, the
+// exchange that its change to running opened drops, as at a put back: the message waits for a later turn, which opens
+// it again, and the failed end of this turn closes no exchange.
+export async function dropGivenBackExchange(tx: Store, wakeup: { id: string; runId: string }) {
+  const run = await first(
+    tx.select({ id: runs.id, status: runs.status, statusAt: runs.statusAt, turnWakeupId: runs.turnWakeupId }).from(runs).where(eq(runs.id, wakeup.runId)).limit(1),
+  );
+  if (!run || run.turnWakeupId !== wakeup.id) return undefined;
+  return dropPutBackExchange(tx, run);
+}
+
 // The options of the end of an exchange. commits: the commits of the worktree in the exchange, oldest first. null or
 // no key: not known, for example a write of the heartbeat check, or a stop (stopRun). stopped:
 // a stop of the user, or the interrupt limit, ended the turn: the end is failed. kept: a chat turn ended in the status
