@@ -2,7 +2,7 @@ import type { Run, RunnerReport } from "@watchtower/contract";
 import { useId } from "react";
 import { Link } from "react-router";
 import { useClient } from "../client.tsx";
-import { useRunners, useTeams, useTeamsFailed } from "../runners.tsx";
+import { useRunners } from "../runners.tsx";
 import { leaseOver, olderContract } from "../runnerWarnings.ts";
 import { topicsOf } from "../topics.ts";
 import { useLive, useNow } from "../useLive.ts";
@@ -212,33 +212,5 @@ function RunnerHead({ id, team }: { id: string; team: string }) {
         </>
       )}
     </p>
-  );
-}
-
-// The checkout part of each runner row: the team, the repo and the line of its checkout. Scoping runs and chats read
-// the primary checkout of the runner of their team. After a failed first load of the teams, only WT shows, and a
-// status after the list says why. The list stays next to the title, so the spacing of the page does not change.
-export function TeamCheckouts() {
-  const teams = useTeams();
-  const failed = useTeamsFailed();
-  return (
-    <>
-      <ul className="runner-rows" aria-label="Checkouts">
-        {teams.map((team) => (
-          <li key={team}>
-            <p className="card-meta runner-head">
-              <span className="runner-team">{team}</span>
-              <RepoOf team={team} />
-            </p>
-            <CheckoutLine team={team} />
-          </li>
-        ))}
-      </ul>
-      {failed && (
-        <p className="card-meta" role="status">
-          Could not load the teams: only the checkout of WT shows.
-        </p>
-      )}
-    </>
   );
 }

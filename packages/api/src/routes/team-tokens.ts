@@ -6,11 +6,14 @@ import { teamTokenHash } from "../auth.ts";
 import { type Api, first } from "../db/index.ts";
 import { fields, teamTokens } from "../db/schema.ts";
 import { forbidden, notFound, now, readBody } from "../http.ts";
+import { writerOf } from "../writer.ts";
 
 const tokenFields = (({ tokenHash: _, ...rest }) => rest)(fields(teamTokens));
+const onlyPerson = () => forbidden("only a person makes and revokes tokens");
 
 // The team tokens (docs/team-tokens.md). Only the global token makes, lists and revokes them: a team token gets
-// 403. The store keeps the sha256 of each token, and only the answer of the create has the token.
+// 403. The store keeps the sha256 of each token, and only the answer of the create has the token. The headers of the
+// overseer get 403 on the make and the revoke (ADR 0040), and not on the list.
 export function teamTokenRoutes(db: Api) {
   return new Hono()
     .use("*", async (c, next) => {
@@ -18,6 +21,7 @@ export function teamTokenRoutes(db: Api) {
       await next();
     })
     .post("/", async (c) => {
+      if (writerOf(c).marked) throw onlyPerson();
       const { team } = await readBody(c, TeamTokenCreate);
       const token = makeTeamToken({ team });
       const [row] = await db.write((tx) =>
@@ -35,6 +39,7 @@ export function teamTokenRoutes(db: Api) {
     })
     // Sets revokedAt. A revoked token stays revoked, with its first revokedAt: a second DELETE gives the same row.
     .delete("/:id", async (c) => {
+      if (writerOf(c).marked) throw onlyPerson();
       const id = c.req.param("id");
       const row = await db.write(async (tx) => {
         const found = await first(tx.select(tokenFields).from(teamTokens).where(eq(teamTokens.id, id)).limit(1));

@@ -433,6 +433,21 @@ describe("the headers of the overseer", () => {
     expect((await call("GET", "/teams/WT/settings/versions")).body).toHaveLength(1);
   });
 
+  it("either header on POST and DELETE /team-tokens: 403, and no token made or revoked; GET lists as before", async () => {
+    const { app, call } = await setup();
+    const made = await call("POST", "/team-tokens", { team: "NS" });
+    expect(made.status).toBe(201);
+    const only = { status: 403, body: { error: "only a person makes and revokes tokens" } };
+    for (const headers of [OVERSEER, ON_BEHALF]) {
+      expect(await callWith(app, "POST", "/team-tokens", headers, { team: "WT" })).toEqual(only);
+      expect(await callWith(app, "DELETE", `/team-tokens/${made.body.id}`, headers)).toEqual(only);
+      const list = await callWith(app, "GET", "/team-tokens", headers);
+      expect(list.status).toBe(200);
+      expect(list.body).toEqual([{ ...made.body, token: undefined }].map(({ token: _, ...t }) => t));
+    }
+    expect((await call("DELETE", `/team-tokens/${made.body.id}`)).status).toBe(200);
+  });
+
   it("GET /feed?actor=user has no event of the overseer and has the on-behalf write with via overseer; ?actor=overseer has the overseer", async () => {
     const { app, client } = await setup();
     const overseer = clientWith(app, OVERSEER);

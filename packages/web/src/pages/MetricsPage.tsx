@@ -296,7 +296,7 @@ function Groups({ prs, tab, by }: { prs: MetricsPr[]; tab: Exclude<Tab, "jev">; 
         )}
         {tab === "time" && betweenEstimate && <>≈ on Between turns: {BETWEEN_ESTIMATE}. </>}
         {tab !== "rework" && open && <>≥: {PARTIAL_TITLE.toLowerCase()}.</>}{" "}
-        {tab !== "rework" && by === "model" && other && <>+: {lowerFirst(OTHER_MODEL_TITLE)}.</>}
+        {by === "model" && other && <>+: {lowerFirst(OTHER_MODEL_TITLE)}.</>}
       </p>
       {groups.map((g) => (
         <GroupSection key={g.key} group={g} tab={tab} by={by} />
@@ -312,7 +312,7 @@ function GroupSection({ group, tab, by }: { group: Group; tab: Exclude<Tab, "jev
       <h2 id={`${id}-title`}>
         {groupTitle(group, by)} <span className="metrics-count">· {plural(group.prs.length, "PR", "PRs")}</span>
       </h2>
-      {tab === "time" ? <TimeTables group={group} by={by} /> : tab === "cost" ? <CostTables group={group} by={by} /> : <ReworkTables group={group} />}
+      {tab === "time" ? <TimeTables group={group} by={by} /> : tab === "cost" ? <CostTables group={group} by={by} /> : <ReworkTables group={group} by={by} />}
     </section>
   );
 }
@@ -621,7 +621,7 @@ function CostTables({ group, by }: { group: Group; by: GroupBy }) {
 // The rework of the PRs of the group. The group shows the p50, the p90 and the total of each count, then the counts of
 // each PR. A count that is not known shows "–", and the p50, the p90 and the total take only the PRs with a known
 // count. A group that has only the runs of mixed PRs has no PR: it shows a line in place of the tables.
-function ReworkTables({ group }: { group: Group }) {
+function ReworkTables({ group, by }: { group: Group; by: GroupBy }) {
   if (group.prs.length === 0) return <p className="state">No PR has the totals in this group.</p>;
   return (
     <>
@@ -639,6 +639,7 @@ function ReworkTables({ group }: { group: Group }) {
         caption="PRs. Extractions: filed / dropped / fixed. Not taken: user / overseer."
         head={[
           "PR",
+          ...(by === "model" ? ["Models"] : []),
           "Rounds",
           "Blocking",
           "Re-grill",
@@ -653,13 +654,19 @@ function ReworkTables({ group }: { group: Group }) {
           "Not taken",
         ]}
       >
-        {group.prs.map(({ pr }) => {
+        {group.prs.map((p) => {
+          const { pr } = p;
           const r = pr.rework;
           return (
             <tr key={pr.watchId}>
               <td>
                 <PrCell pr={pr} />
               </td>
+              {by === "model" && (
+                <td>
+                  <ModelList prs={p} />
+                </td>
+              )}
               <td>{r.rounds}</td>
               <td>{r.blockingFindings}</td>
               <td>{r.regrillBlocking ?? "–"}</td>

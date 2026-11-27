@@ -1,9 +1,19 @@
 import { createHash } from "node:crypto";
-import { readTeamToken } from "@watchtower/contract";
+import { createTokenWriter, DEFAULT_TEAM_SETTINGS, readTeamToken } from "@watchtower/contract";
 import { isNull } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { releases, replies, replyRounds, sightings, teamTokens, wakeups } from "../src/db/schema.ts";
-import { agentRun, asHandoff, decisionInput, findingInput, questionInput, reviewInput, setup } from "./helpers.ts";
+import { issues, releases, replies, replyRounds, sightings, teamTokens, wakeups } from "../src/db/schema.ts";
+import {
+  agentRun,
+  asHandoff,
+  decisionInput,
+  findingInput,
+  issueInput,
+  questionInput,
+  reviewInput,
+  setup,
+  TOKEN,
+} from "./helpers.ts";
 
 // A store and a token of team NS, made with the global token.
 async function withToken(options: Parameters<typeof setup>[0] = {}) {
@@ -165,6 +175,106 @@ describe("team tokens", () => {
     }
   });
 
+  it("checks the team in the path of /teams/:team/... against the team of the token", async () => {
+    const { call, token } = await withToken();
+    expect((await call("POST", "/bundles", { name: "ns" })).status).toBe(201);
+    const file = { path: "docs/skills/a/SKILL.md", content: "a", executable: false };
+    expect((await call("POST", "/bundles/ns/versions", { base: null, note: "first", files: [file] })).status).toBe(201);
+    const base = async (team: string) => (await call("GET", `/teams/${team}/settings/versions`)).body.length || null;
+    for (const team of ["NS", "WT"]) {
+      expect((await call("PUT", `/teams/${team}/bundle`, { bundle: "ns" })).status).toBe(200);
+      const settings = { base: await base(team), note: "first", settings: { ...DEFAULT_TEAM_SETTINGS, maxRuns: 5 } };
+      expect((await call("POST", `/teams/${team}/settings/versions`, settings)).status).toBe(201);
+    }
+    const secondOf = async (team: string) => ({ base: await base(team), note: "second", settings: { ...DEFAULT_TEAM_SETTINGS, maxRuns: 7 } });
+    const second = { NS: await secondOf("NS"), WT: await secondOf("WT") };
+
+    const routes = (team: "NS" | "WT") =>
+      [
+        ["GET", `/teams/${team}/bundle`],
+        ["PUT", `/teams/${team}/bundle`, { bundle: "ns" }],
+        ["GET", `/teams/${team}/settings`],
+        ["GET", `/teams/${team}/settings/versions`],
+        ["GET", `/teams/${team}/settings/versions/1`],
+        ["POST", `/teams/${team}/settings/versions`, second[team]],
+        ["GET", `/teams/${team}/health`],
+      ] as const;
+    for (const [method, path, body] of routes("NS")) {
+      const res = await call(method, path, body, token);
+      expect([method, path, res.status]).toEqual([method, path, method === "POST" ? 201 : 200]);
+    }
+    for (const [method, path, body] of routes("WT")) {
+      expect([method, path, await call(method, path, body, token)]).toEqual([method, path, forTeam("NS")]);
+    }
+    // No write for the 403: WT keeps its settings versions.
+    expect(await base("WT")).toBe(second.WT.base);
+    // The global token as before.
+    for (const [method, path, body] of routes("WT")) {
+      expect((await call(method, path, body)).status, `${method} ${path}`).toBe(method === "POST" ? 201 : 200);
+    }
+  });
+
+  it("writes the issues of the team of the token on PUT /issues, also with a previous key of another team", async () => {
+    const { call, db, token } = await withToken();
+    expect((await call("PUT", "/issues", [issueInput({ key: "WT-5" })])).status).toBe(200);
+
+    for (const issue of [issueInput({ key: "WT-6" }), issueInput({ key: "WT-6", team: "NS" }), issueInput({ key: "NS-6", team: "WT" })]) {
+      const batch = [issueInput({ key: "NS-1", team: "NS" }), issue];
+      expect(await call("PUT", "/issues", batch, token)).toEqual(forTeam("NS"));
+    }
+    expect((await db.select({ key: issues.key }).from(issues)).map((r) => r.key)).toEqual(["WT-5"]);
+
+    // An NS runner syncs an issue that moved from WT to NS: the api stores the NS key and drops the WT key.
+    const moved = issueInput({ key: "NS-12", team: "NS", previousKeys: ["WT-5"], updatedAt: "2026-10-02T00:00:00.000Z" });
+    const put = await call("PUT", "/issues", [moved], token);
+    expect(put.status).toBe(200);
+    expect((await db.select({ key: issues.key }).from(issues)).map((r) => r.key)).toEqual(["NS-12"]);
+
+    // The global token as before.
+    expect((await call("PUT", "/issues", [issueInput({ key: "WT-7" })])).status).toBe(200);
+  });
+
+  it("removes only the keys of the team of the token on POST /issues/remove", async () => {
+    const { call, db, token } = await withToken();
+    await call("PUT", "/issues", [issueInput({ key: "WT-5" }), issueInput({ key: "NS-5", team: "NS" })]);
+    expect(await call("POST", "/issues/remove", ["NS-5", "WT-5"], token)).toEqual(forTeam("NS"));
+    const keys = async () => (await db.select({ key: issues.key }).from(issues)).map((r) => r.key).sort();
+    expect(await keys()).toEqual(["NS-5", "WT-5"]);
+    expect(await call("POST", "/issues/remove", ["NS-5"], token)).toEqual({ status: 200, body: ["NS-5"] });
+    expect(await call("POST", "/issues/remove", ["WT-5"])).toEqual({ status: 200, body: ["WT-5"] });
+    expect(await keys()).toEqual([]);
+  });
+
+  it("sets only the blockers of the issues of the team of the token on PUT /issues/blockers", async () => {
+    const { call, token } = await withToken();
+    await call("PUT", "/issues", [issueInput({ key: "WT-1" }), issueInput({ key: "NS-1", team: "NS" })]);
+    const blocker = (key: string) => ({ key, status: "In Progress", closedAt: null });
+    const own = { issue: "NS-1", blocker: blocker("WT-1") };
+    const blocked = async (key: string) => (await call("GET", `/issues/${key}`)).body.blockers.map((b: { key: string }) => b.key);
+    expect(await call("PUT", "/issues/blockers", [own, { issue: "WT-1", blocker: blocker("NS-1") }], token)).toEqual(forTeam("NS"));
+    expect([await blocked("NS-1"), await blocked("WT-1")]).toEqual([[], []]);
+    // A blocker of another team passes.
+    expect((await call("PUT", "/issues/blockers", [own], token)).status).toBe(200);
+    expect(await blocked("NS-1")).toEqual(["WT-1"]);
+    // The global token as before.
+    expect((await call("PUT", "/issues/blockers?team=WT", [{ issue: "WT-1", blocker: blocker("NS-1") }])).status).toBe(200);
+    expect(await blocked("WT-1")).toEqual(["NS-1"]);
+  });
+
+  it("gives 403 to a team token on the writes of the bundle store, and serves its reads", async () => {
+    const { call, token } = await withToken();
+    expect((await call("POST", "/bundles", { name: "wt" })).status).toBe(201);
+    const version = { base: null, note: "first", files: [{ path: "a", content: "a", executable: false }] };
+    const only = { status: 403, body: { error: "only the global token writes bundles" } };
+    expect(await call("POST", "/bundles", { name: "ns" }, token)).toEqual(only);
+    expect(await call("POST", "/bundles/wt/versions", version, token)).toEqual(only);
+    expect((await call("GET", "/bundles/wt/versions")).body).toEqual([]);
+    expect((await call("POST", "/bundles/wt/versions", version)).status).toBe(201);
+    for (const path of ["/bundles", "/bundles/wt/versions", "/bundles/wt/versions/1"]) {
+      expect((await call("GET", path, undefined, token)).status, path).toBe(200);
+    }
+  });
+
   it("gives the team of the token to a route that takes a team, when the request has none", async () => {
     const { call, token } = await withToken();
     expect((await call("PUT", "/runner", { claimStop: null, usageLimit: null }, token)).status).toBe(200);
@@ -196,12 +306,18 @@ describe("team tokens", () => {
     expect((await call("GET", "/health", undefined, null)).status).toBe(200);
   });
 
-  it("has the client calls", async () => {
-    const { client } = await setup();
-    const made = await client.teamTokens.create({ team: "NS" });
+  it("has the client calls: the list in createClient, the make and the revoke in createTokenWriter", async () => {
+    const { app, client } = await setup();
+    const writer = createTokenWriter({
+      baseUrl: "http://watchtower.test",
+      token: TOKEN,
+      fetch: (input, init) => Promise.resolve(app.request(input instanceof Request ? input : String(input), init)),
+    });
+    const made = await writer.create({ team: "NS" });
     expect(readTeamToken(made.token)).toEqual({ team: "NS" });
     expect(await client.teamTokens.list()).toEqual([{ ...made, token: undefined }].map(({ token: _, ...t }) => t));
-    expect((await client.teamTokens.revoke(made.id)).revokedAt).not.toBeNull();
+    expect((await writer.revoke(made.id)).revokedAt).not.toBeNull();
+    expect(Object.keys(client.teamTokens)).toEqual(["list"]);
     expect(await client.token.self()).toEqual({ team: null });
   });
 });
