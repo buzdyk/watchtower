@@ -679,9 +679,26 @@ describe("hand_back of a handoff run (WT-193)", () => {
       expect(error).toContain("Merge origin/main again as in step 0, resolve the conflicts, re-grill the merge commits, then call close_review at the new head.");
     });
 
+    // A stacked PR goes into the branch of another PR: the close checks against the base of the PR, not against work.base.
+    it("checks against the base of the PR, not against the base of the run, and the error names that base", async () => {
+      const t = setup();
+      t.github.prState.mockResolvedValue({ state: "OPEN", mergedAt: null, base: "greg/wt-11" });
+      t.github.conflicts.mockResolvedValueOnce(true);
+      t.github.head.mockResolvedValueOnce("d".repeat(40));
+      const res = await t.call("close_review", { reviewId: "r1", coversSha: sha });
+      expect(t.github.prState).toHaveBeenCalledWith({ cwd: worktree, url: prUrl });
+      expect(t.github.conflicts).toHaveBeenCalledWith({ cwd: worktree, branch: "greg/wt-12", base: "greg/wt-11", head: sha });
+      expect(t.github.head).toHaveBeenCalledWith({ cwd: worktree, ref: "origin/greg/wt-11" });
+      expect(res.isError).toBe(true);
+      expect(t.text(res)).toContain(`a merge of origin/greg/wt-11 at ${"d".repeat(40)} into ${sha} has conflicts`);
+      expect(t.text(res)).toContain("Merge origin/greg/wt-11 again");
+      expect(t.client.reviews.close).not.toHaveBeenCalled();
+    });
+
     for (const [name, fail] of [
       ["fetch", (g: ReturnType<typeof fakeGitHub>) => g.fetch.mockRejectedValueOnce(new Error("could not read from remote"))],
       ["git check", (g: ReturnType<typeof fakeGitHub>) => g.conflicts.mockRejectedValueOnce(new Error("git merge-tree failed: bad ref"))],
+      ["read of the PR", (g: ReturnType<typeof fakeGitHub>) => g.prState.mockRejectedValueOnce(new Error("gh pr view gave the base \"\" for the PR"))],
     ] as const) {
       it(`closes the round and logs one line when the ${name} fails`, async () => {
         const lines: string[] = [];

@@ -86,7 +86,7 @@ export type ToolContext = {
   // The abortController.signal of the agent turn. After its abort, a tool makes no more calls to GitHub, Linear or the
   // api, and gives a tool error (WT-711). A call that started before the abort runs to its end. Without it, no check.
   signal?: AbortSignal;
-  // The log of the runner. close_review of a handoff run logs a conflict check that failed.
+  // The log of the runner.
   log?: (message: string) => void;
 };
 
@@ -432,16 +432,16 @@ export function createToolset(context: ToolContext): Toolset {
         }),
     ),
   );
-  // A handoff run closes its round only at a head with no conflict against origin/<base> (ADR 0021): the merge check
-  // skips a watch with an active run, so a conflict from a merge to the base during the run waits for the end of the
-  // run otherwise (WT-1043). Returns the error of the close, or null. A failed fetch or git check logs and gives null:
-  // the merge check covers the PR after the run.
+  // ADR 0021: the merge check skips a watch with an active run, so the close checks the head against origin/<base>, with
+  // the base of the PR (WT-1043). Returns the error of the close, or null. A failed read, fetch or check logs and gives
+  // null: the merge check covers the PR.
   async function baseConflict(coversSha: string): Promise<string | null> {
-    if (!work) return null;
+    if (!work || !handoff) return null;
     const { worktree, branch } = work.run;
     let base: string;
     try {
-      base = await work.base();
+      // A stacked PR goes into the branch of another PR, not into prBase.
+      ({ base } = await work.github.prState({ cwd: worktree, url: handoff.prUrl }));
       await work.github.fetch({ cwd: worktree, ...(signal ? { signal } : {}) });
       if (!(await work.github.conflicts({ cwd: worktree, branch, base, head: coversSha }))) return null;
     } catch (err) {
