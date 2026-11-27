@@ -728,20 +728,33 @@ describe("hand_back of a handoff run (WT-193)", () => {
       expect(t.client.reviews.close).not.toHaveBeenCalled();
     });
 
-    for (const [name, fail] of [
-      ["fetch", (g: ReturnType<typeof fakeGitHub>) => g.fetch.mockRejectedValueOnce(new Error("could not read from remote"))],
-      ["git check", (g: ReturnType<typeof fakeGitHub>) => g.conflicts.mockRejectedValueOnce(new Error("git merge-tree failed: bad ref"))],
-      ["read of the PR", (g: ReturnType<typeof fakeGitHub>) => g.prState.mockRejectedValueOnce(new Error("gh pr view gave the base \"\" for the PR"))],
+    it("does not close on a conflict when the read of the sha of the base fails, and the error has no sha", async () => {
+      const t = setup();
+      t.github.conflicts.mockResolvedValueOnce(true);
+      t.github.head.mockRejectedValueOnce(new Error("git rev-parse failed"));
+      const res = await t.call("close_review", { reviewId: "r1", coversSha: sha });
+      expect(res.isError).toBe(true);
+      expect(t.client.reviews.close).not.toHaveBeenCalled();
+      const error = t.text(res);
+      expect(error).toContain(`a merge of origin/main into ${sha} has conflicts`);
+      expect(error).not.toContain("origin/main at ");
+    });
+
+    for (const [name, failure, fail] of [
+      ["fetch", "could not read from remote", (g: ReturnType<typeof fakeGitHub>, e: Error) => g.fetch.mockRejectedValueOnce(e)],
+      ["git check", "git merge-tree failed: bad ref", (g: ReturnType<typeof fakeGitHub>, e: Error) => g.conflicts.mockRejectedValueOnce(e)],
+      ["read of the PR", 'gh pr view gave the base "" for the PR', (g: ReturnType<typeof fakeGitHub>, e: Error) => g.prState.mockRejectedValueOnce(e)],
     ] as const) {
       it(`closes the round and logs one line when the ${name} fails`, async () => {
         const lines: string[] = [];
         const t = setup({ log: (line) => lines.push(line) });
-        fail(t.github);
+        fail(t.github, new Error(failure));
         const res = await t.call("close_review", { reviewId: "r1", coversSha: sha });
         expect(res.isError).toBeUndefined();
         expect(t.client.reviews.close).toHaveBeenCalledWith("r1", { coversSha: sha, authorRunId: "run1" });
         expect(lines).toHaveLength(1);
         expect(lines[0]).toContain(`run run1: close_review closes the round with no conflict check of ${sha}`);
+        expect(lines[0]).toContain(failure);
       });
     }
   });
