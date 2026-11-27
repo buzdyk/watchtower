@@ -1,7 +1,7 @@
 import { act, cleanup, render, waitFor, within } from "@testing-library/react";
 import type { WatchPath } from "@watchtower/contract";
 import { afterEach, describe, expect, it } from "vitest";
-import { WatchPathView } from "./WatchPath.tsx";
+import { pathLanes, WatchPathView } from "./WatchPath.tsx";
 import { formatDate } from "../time.ts";
 import { run, watch } from "../test/fixtures.ts";
 import { changes, fakeClient, view } from "../test/render.tsx";
@@ -122,6 +122,15 @@ describe("the Path of a watch", () => {
     const v = within(render(<WatchPathView path={twice} now={Date.parse(t(20))} />).container);
     expect(bars(v, "dev run 1")).toHaveLength(9);
     expect(bars(v, "dev run 2").map((b) => b.textContent)).toEqual(["Running 1h 0m"]);
+  });
+
+  it("names the repo of two PRs with the same number in different repos", () => {
+    const spans = [{ state: "PrOpen", startedAt: t(1), endedAt: null }];
+    const prs = [
+      { url: merged, spans },
+      { url: "https://github.com/buzdyk/other/pull/12", spans },
+    ];
+    expect(pathLanes({ ...path, issue: null, prs, runs: [] }).map((l) => l.label)).toEqual(["buzdyk/watchtower PR #12", "buzdyk/other PR #12"]);
   });
 
   it("marks a run from before the turn log as partial", () => {

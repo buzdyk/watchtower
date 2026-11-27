@@ -24,17 +24,24 @@ const ROLES: Record<string, string> = {
 // spans: null when the sync did not read the states of the issue yet.
 type Lane = { key: string; label: string; partial: boolean; spans: PathSpan[] | null };
 
-// The number of a GitHub PR URL, for example "PR #12". The URL as it is when it has no number.
-const prLabel = (url: string) => {
-  const n = /\/pull\/(\d+)/.exec(url)?.[1];
-  return n ? `PR #${n}` : url;
+// The number of a GitHub PR URL, for example "PR #12", with its repo when repo is true ("owner/repo PR #12"). The URL
+// as it is when it has no number.
+const prLabel = (url: string, repo = false) => {
+  const m = /([^/]+\/[^/]+)\/pull\/(\d+)/.exec(url);
+  if (!m) return url;
+  return repo ? `${m[1]} PR #${m[2]}` : `PR #${m[2]}`;
 };
 
-// The lanes of the Path. Each lane of a label that repeats gets a number, for example "dev run 1" and "dev run 2".
+// The lanes of the Path. A PR whose number repeats gets its repo in its label. Each lane of a label that repeats after
+// that gets a number, for example "dev run 1" and "dev run 2".
 export function pathLanes(path: WatchPath): Lane[] {
+  const numbers = path.prs.map((pr) => prLabel(pr.url));
   const lanes = [
     ...(path.issue ? [{ key: "issue", label: `Issue ${path.issue.key}`, partial: false, spans: path.issue.spans }] : []),
-    ...path.prs.map((pr) => ({ key: `pr-${pr.url}`, label: prLabel(pr.url), partial: false, spans: pr.spans })),
+    ...path.prs.map((pr, i) => {
+      const label = prLabel(pr.url, numbers.filter((n) => n === numbers[i]).length > 1);
+      return { key: `pr-${pr.url}`, label, partial: false, spans: pr.spans };
+    }),
     ...path.runs.map((r) => ({ key: `run-${r.id}`, label: `${r.kind ? KIND_NAMES[r.kind] : "run"} run`, partial: r.partial, spans: r.spans })),
   ];
   const count = (label: string) => lanes.filter((l) => l.label === label).length;
