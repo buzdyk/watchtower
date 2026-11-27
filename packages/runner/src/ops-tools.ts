@@ -1074,9 +1074,12 @@ export function createOpsTools({
       if (step === MERGE_STEP && stoppedByCheck(executed)) {
         const check = executed.conflictCheck!;
         if ("error" in check) return { cause: "git merge-tree failed, so the merge did not run", next: null };
+        // op_resolve did not run in this turn. With a resolver session, op_resolve of a new release resolves the conflict
+        // (ADR 0041).
+        const person = "a person merges origin/main into main, resolves the conflict and pushes main";
         return {
           cause: `git merge-tree found a conflict of origin/main and the local commits in ${check.conflicts.join(", ")}, so the merge did not run`,
-          next: "a person merges origin/main into main, resolves the conflict and pushes main, then starts a new release",
+          next: action === "release" && resolveSession ? `start a new release, whose ${OP_RESOLVE} resolves the conflict, or ${person}` : `${person}, then starts a new release`,
         };
       }
       if (step === MERGE_STEP && executed.aborted !== undefined) {

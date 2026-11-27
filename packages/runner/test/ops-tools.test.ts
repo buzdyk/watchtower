@@ -2150,8 +2150,8 @@ describe("the first line of the summary of a failed release", () => {
   // git merge --abort fails on a stale entry, so git reset --merge after it fails too.
   const STALE = "error: Entry 'docs/x.md' not uptodate. Cannot merge.\nfatal: Could not reset index file to revision 'HEAD'.\n";
   // The line that the summary of op_finish and the end of a turn with no op_finish both give.
-  const both = async (over: Partial<ExecState>) => {
-    const { call, tools } = await opsSetup("release", over);
+  const both = async (over: Partial<ExecState>, context: Parameters<typeof opsSetup>[2] = {}) => {
+    const { call, tools } = await opsSetup("release", over, context);
     await call(OP_EXECUTE);
     const first = (await tools.failedRelease()).first;
     await call(OP_FINISH, { status: "failed", summary: "The release failed." });
@@ -2202,6 +2202,11 @@ describe("the first line of the summary of a failed release", () => {
       "a conflict that the check of git merge-tree finds",
       () => both(CONFLICT),
       `Failed at ${MERGE_STEP}: git merge-tree found a conflict of origin/main and the local commits in docs/x.md, so the merge did not run. Next: a person merges origin/main into main, resolves the conflict and pushes main, then starts a new release.`,
+    ],
+    [
+      "a conflict that the check of git merge-tree finds, with a resolver session and no op_resolve",
+      () => both(CONFLICT, { resolveSession: vi.fn() }),
+      `Failed at ${MERGE_STEP}: git merge-tree found a conflict of origin/main and the local commits in docs/x.md, so the merge did not run. Next: start a new release, whose ${OP_RESOLVE} resolves the conflict, or a person merges origin/main into main, resolves the conflict and pushes main.`,
     ],
     [
       "a check of git merge-tree that fails",
