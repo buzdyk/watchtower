@@ -1051,6 +1051,29 @@ describe("set the PR of a watch with an expected PR URL", () => {
     return { ...t, watch };
   }
 
+  // The next transaction of db runs the write of a rival before its first update: the rival sets values on the watch
+  // after the read of setPr and before its update.
+  function rivalBeforeUpdate(db: Awaited<ReturnType<typeof setup>>["db"], watchId: string, values: Partial<typeof watches.$inferInsert>) {
+    const transaction = db.transaction.bind(db);
+    vi.spyOn(db, "transaction").mockImplementationOnce(((fn: (tx: typeof db) => Promise<unknown>) =>
+      transaction(async (tx) => {
+        const rival = (table: typeof watches) => ({
+          set: (update: object) => ({
+            where: (cond: SQL | undefined) => ({
+              returning: async (fields: typeof watchFields) => {
+                await tx.update(watches).set(values).where(eq(watches.id, watchId));
+                return tx.update(table).set(update).where(cond).returning(fields);
+              },
+            }),
+          }),
+        });
+        const proxy = new Proxy(tx, {
+          get: (t, key) => (key === "update" ? rival : typeof Reflect.get(t, key) === "function" ? Reflect.get(t, key).bind(t) : Reflect.get(t, key)),
+        });
+        return fn(proxy as never);
+      })) as never);
+  }
+
   it("writes the new URL of the same PR and keeps the merge fields when the expected URL is the stored URL", async () => {
     const { client, watch } = await merged();
     const set = await client.watches.setPr(watch.id, { prUrl: renamed, openedAt: "2026-10-26T10:00:00.000Z", expectedPrUrl: pr });
@@ -1089,24 +1112,7 @@ describe("set the PR of a watch with an expected PR URL", () => {
   // matches no row, and the call gives the watch with PR 11.
   it("writes nothing when the stored URL changes between the read and the update, and gives the watch as it is now", async () => {
     const { client, db, watch } = await merged();
-    const transaction = db.transaction.bind(db);
-    vi.spyOn(db, "transaction").mockImplementationOnce(((fn: (tx: typeof db) => Promise<unknown>) =>
-      transaction(async (tx) => {
-        const rival = (table: typeof watches) => ({
-          set: (values: object) => ({
-            where: (cond: SQL | undefined) => ({
-              returning: async (fields: typeof watchFields) => {
-                await tx.update(watches).set({ prUrl: other, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null }).where(eq(watches.id, watch.id));
-                return tx.update(table).set(values).where(cond).returning(fields);
-              },
-            }),
-          }),
-        });
-        const proxy = new Proxy(tx, {
-          get: (t, key) => (key === "update" ? rival : typeof Reflect.get(t, key) === "function" ? Reflect.get(t, key).bind(t) : Reflect.get(t, key)),
-        });
-        return fn(proxy as never);
-      })) as never);
+    rivalBeforeUpdate(db, watch.id, { prUrl: other, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null });
     const set = await client.watches.setPr(watch.id, { prUrl: renamed, expectedPrUrl: pr });
     expect(set).toMatchObject({ prUrl: other, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null });
     expect(await client.watches.get(watch.id)).toMatchObject(set);
@@ -1132,24 +1138,7 @@ describe("set the PR of a watch with an expected PR URL", () => {
   it("writes nothing when the expected URL is null and a PR is set between the read and the update", async () => {
     const { client, db } = await setup();
     const { watch } = await client.watches.create({ issue: "WT-1" });
-    const transaction = db.transaction.bind(db);
-    vi.spyOn(db, "transaction").mockImplementationOnce(((fn: (tx: typeof db) => Promise<unknown>) =>
-      transaction(async (tx) => {
-        const rival = (table: typeof watches) => ({
-          set: (values: object) => ({
-            where: (cond: SQL | undefined) => ({
-              returning: async (fields: typeof watchFields) => {
-                await tx.update(watches).set({ prUrl: other }).where(eq(watches.id, watch.id));
-                return tx.update(table).set(values).where(cond).returning(fields);
-              },
-            }),
-          }),
-        });
-        const proxy = new Proxy(tx, {
-          get: (t, key) => (key === "update" ? rival : typeof Reflect.get(t, key) === "function" ? Reflect.get(t, key).bind(t) : Reflect.get(t, key)),
-        });
-        return fn(proxy as never);
-      })) as never);
+    rivalBeforeUpdate(db, watch.id, { prUrl: other });
     const set = await client.watches.setPr(watch.id, { prUrl: pr, expectedPrUrl: null });
     expect(set).toMatchObject({ prUrl: other });
     expect(await client.watches.get(watch.id)).toMatchObject({ prUrl: other });
