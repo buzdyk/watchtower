@@ -67,17 +67,33 @@ function lineParts(line: string): { words: string[]; op: string | null }[] {
 }
 
 // The words of the program of a part, with no leading assignments of variables (CI=1 pnpm test) and no wrapper: env
-// with its options and assignments, timeout with its options and its duration, and time.
-function programWords(all: string[]): string[] {
+// with its options and assignments, timeout with its options and its duration, and time. dirs gets the directory of
+// each -C or --chdir of env, in order (-C dir, -Cdir, --chdir dir, --chdir=dir).
+function programWords(all: string[], dirs: string[] = []): string[] {
   let words = all;
   for (;;) {
     const [first = "", ...rest] = words;
     if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(first)) words = rest;
-    else if (first === "env") words = skipOptions(rest, new Set(["-u", "--unset", "-C", "--chdir", "-S", "--split-string"]));
-    else if (first === "timeout") words = skipOptions(rest, new Set(["-s", "--signal", "-k", "--kill-after"])).slice(1);
+    else if (first === "env") {
+      dirs.push(...envDirs(rest));
+      words = skipOptions(rest, new Set(["-u", "--unset", "-C", "--chdir", "-S", "--split-string"]));
+    } else if (first === "timeout") words = skipOptions(rest, new Set(["-s", "--signal", "-k", "--kill-after"])).slice(1);
     else if (first === "time") words = skipOptions(rest, new Set(["-f", "--format", "-o", "--output"]));
     else return words;
   }
+}
+
+// The directories of the -C and --chdir options of env, in order, from the words after env.
+function envDirs(words: string[]): string[] {
+  const dirs: string[] = [];
+  for (let i = 0; i < words.length && words[i]!.startsWith("-"); i++) {
+    const w = words[i]!;
+    if (w === "-C" || w === "--chdir") dirs.push(words[++i] ?? "");
+    else if (w.startsWith("--chdir=")) dirs.push(w.slice("--chdir=".length));
+    else if (/^-C./.test(w)) dirs.push(w.slice(2));
+    else if (w === "-u" || w === "--unset" || w === "-S" || w === "--split-string") i++;
+  }
+  return dirs;
 }
 
 // The words after the leading options, each option with its value when it is in withValue.
@@ -109,12 +125,23 @@ function isTestCall(all: string[]): boolean {
   return false;
 }
 
-// The directory of the words `cd <dir>`, with no leading ./ and no trailing /: "" for the current directory. null when the
-// words are not cd with one directory.
+// The directory of the words `cd <dir>` or `pushd <dir>`, with no leading ./ and no trailing /: "" for the current
+// directory. null when the words are not cd or pushd with one directory.
 function cdDir(words: string[]): string | null {
-  if (words.length !== 2 || words[0] !== "cd") return null;
-  const dir = posix.normalize(words[1]!).replace(/(?<=.)\/+$/, "");
-  return dir === "." ? "" : dir;
+  if (words.length !== 2 || (words[0] !== "cd" && words[0] !== "pushd")) return null;
+  return normalDir(words[1]!);
+}
+
+// The directory dir with no leading ./, no trailing / and no .. that it can resolve: "" for the current directory.
+function normalDir(dir: string): string {
+  const normal = posix.normalize(dir).replace(/(?<=.)\/+$/, "");
+  return normal === "." ? "" : normal;
+}
+
+// The directory into after the directory dir: an absolute directory replaces dir, and a relative one goes on from it.
+function enter(dir: string, into: string): string {
+  if (into.startsWith("/")) return normalDir(into);
+  return into ? normalDir(posix.join(dir, into)) : dir;
 }
 
 // The test command of a Bash line: null when the line runs no test command. known is true only when the line is one
@@ -128,22 +155,27 @@ export function testCommand(line: string): { known: boolean } | null {
   return { known: rest.length === 1 && rest[0]!.op === null && isTestCall(rest[0]!.words) };
 }
 
-// The test call of a Bash line, as one text: the directory of the cd parts before it (`cd packages/runner && `), then
-// the words of the program with no leading assignment, no wrapper and no redirection. It is the key of the last run of
-// a test (ops-tools.ts). So a run alone after a run with a pipe counts as the next run of the same test, and the same
-// command in two directories is two tests. null when the line runs no test command.
-export function testKey(line: string): string | null {
-  let dir = "";
+// The test call of a Bash line, as one text: the directory of the test, then the words of the program with no leading
+// assignment, no wrapper and no redirection (`cd packages/runner && pnpm test`). It is the key of the last run of a
+// test (ops-tools.ts). The directory of the test starts at cwd, the directory of the Bash call relative to the scratch
+// worktree ("" for the scratch worktree, an absolute path outside it), then goes into each cd part before the test and
+// each -C or --chdir of env. So a run alone after a run with a pipe counts as the next run of the same test, and the
+// same command in two directories is two tests. The same test from the scratch worktree with `cd packages/runner &&`
+// and from packages/runner with no cd has one key. An option of the program that changes its directory (pnpm -C,
+// npm --prefix, yarn --cwd, make -C) stays in the words, so two of its directories are two keys. null when the line
+// runs no test command.
+export function testKey(line: string, cwd = ""): string | null {
+  let dir = normalDir(cwd);
   for (const part of lineParts(line)) {
     const into = cdDir(part.words);
     if (into !== null) {
-      // A cd to an absolute directory replaces the directory, and a relative one goes on from it.
-      if (into.startsWith("/")) dir = into;
-      else if (into) dir = cdDir(["cd", posix.join(dir, into)])!;
+      dir = enter(dir, into);
       continue;
     }
     if (!isTestCall(part.words)) continue;
-    const words = programWords(part.words);
+    const chdirs: string[] = [];
+    const words = programWords(part.words, chdirs);
+    for (const d of chdirs) dir = enter(dir, normalDir(d));
     // A redirection (2>&1, > out.txt) is not part of the test call.
     const redirect = words.findIndex((w) => /^(?:\d*>|&>|<)/.test(w));
     const call = (redirect === -1 ? words : words.slice(0, redirect)).join(" ");

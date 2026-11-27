@@ -1,3 +1,4 @@
+import { isAbsolute, relative } from "node:path";
 import type { HookCallback, HookInput, Options } from "@anthropic-ai/claude-agent-sdk";
 import type { Client, Question } from "@watchtower/contract";
 import { pushGate } from "./gate.ts";
@@ -21,8 +22,10 @@ export const RESOLVER_TIMEOUT_MS = 20 * 60_000;
 export const RESOLVER_TOOLS = ["Read", "Glob", "Grep", "Edit", "Write", "Bash"];
 
 // A test command of the session and its exit code. exitCode is null when the exit of the Bash call is not the exit of
-// the test: the line has a pipe, a chain or a background part, or the call runs in the background.
-export type TestRun = { command: string; exitCode: number | null };
+// the test: the line has a pipe, a chain or a background part, or the call runs in the background. dir: the working
+// directory of the Bash call relative to the scratch worktree, an absolute path outside it, none for the scratch
+// worktree. The working directory of Bash carries over from one call to the next, so the same line can run two tests.
+export type TestRun = { command: string; exitCode: number | null; dir?: string };
 
 export type ResolveSessionInput = {
   // The ops run: the session asks its questions on it, and posts its text to it.
@@ -48,8 +51,10 @@ export type ResolveSession = (input: ResolveSessionInput) => Promise<ResolveSess
 
 // The test run of a Bash call of the session, or null when the call ran no test command. A Bash call that exits with a
 // code other than 0 is a failed tool call: its error has "Exit code <n>". An interrupted call gives 130. The exit code
-// is null when the line is not one test command alone (testCommand), or when the call runs in the background.
-export function testRun(input: HookInput): TestRun | null {
+// is null when the line is not one test command alone (testCommand), or when the call runs in the background. root:
+// the scratch worktree. cwd: the working directory of the call, from the PreToolUse input of the call: the cwd of a
+// PostToolUse input can be the directory after a cd of the line.
+export function testRun(input: HookInput, root: string, cwd: string = input.cwd): TestRun | null {
   if (input.hook_event_name !== "PostToolUse" && input.hook_event_name !== "PostToolUseFailure") return null;
   if (input.tool_name !== "Bash") return null;
   const toolInput = input.tool_input as { command?: unknown; run_in_background?: unknown } | null;
@@ -57,15 +62,23 @@ export function testRun(input: HookInput): TestRun | null {
   if (typeof command !== "string") return null;
   const test = testCommand(command);
   if (!test) return null;
+  const dir = callDir(root, cwd);
+  const run = (exitCode: number | null): TestRun => ({ command, exitCode, ...(dir ? { dir } : {}) });
   if (input.hook_event_name === "PostToolUse") {
     const response = input.tool_response as { backgroundTaskId?: string; interrupted?: boolean } | null;
-    if (response?.backgroundTaskId || toolInput?.run_in_background === true) return { command, exitCode: null };
-    if (response?.interrupted) return { command, exitCode: 130 };
-    return { command, exitCode: test.known ? 0 : null };
+    if (response?.backgroundTaskId || toolInput?.run_in_background === true) return run(null);
+    if (response?.interrupted) return run(130);
+    return run(test.known ? 0 : null);
   }
-  if (!test.known) return { command, exitCode: null };
+  if (!test.known) return run(null);
   const code = /Exit code (\d+)/.exec(input.error)?.[1];
-  return { command, exitCode: code ? Number(code) : 1 };
+  return run(code ? Number(code) : 1);
+}
+
+// The directory cwd relative to root: "" for root, the absolute path cwd outside root.
+function callDir(root: string, cwd: string): string {
+  const rel = relative(root, cwd);
+  return rel === ".." || rel.startsWith("../") || isAbsolute(rel) ? cwd : rel;
 }
 
 const SYSTEM_APPEND = [
@@ -110,8 +123,16 @@ export function createResolveSession({
     timeout.addEventListener("abort", stop, { once: true });
     if (signal.aborted) stop();
     const stopAfter: HookCallback = async () => (question ? { continue: false, stopReason: "Waiting for an answer in Watch Tower." } : {});
+    // The working directory of each Bash call before it runs, by its tool use ID.
+    const callDirs = new Map<string, string>();
+    const before: HookCallback = async (input) => {
+      if (input.hook_event_name === "PreToolUse") callDirs.set(input.tool_use_id, input.cwd);
+      return {};
+    };
     const record: HookCallback = async (input) => {
-      const test = testRun(input);
+      const id = "tool_use_id" in input ? input.tool_use_id : "";
+      const test = testRun(input, cwd, callDirs.get(id) ?? input.cwd);
+      callDirs.delete(id);
       if (test) tests.push(test);
       return {};
     };
@@ -131,7 +152,7 @@ export function createResolveSession({
       hooks: {
         // The gate of an agent run: no push, no write outside the scratch worktree, no change of .git. Its deny reasons
         // name the work of the resolver session, not open_pr.
-        PreToolUse: [{ hooks: [pushGate(cwd, { resolver: true })] }],
+        PreToolUse: [{ hooks: [pushGate(cwd, { resolver: true })] }, { matcher: "Bash", hooks: [before] }],
         PostToolUse: [
           { matcher: `mcp__${SERVER}__${ASK_QUESTION}`, hooks: [stopAfter] },
           { matcher: "Bash", hooks: [record] },

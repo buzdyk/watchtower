@@ -1306,18 +1306,21 @@ function merged(e: ExecuteResult): boolean {
 }
 
 // The last run of each test of the resolver session, in the order of the last run. The key is the test call of the
-// line (testKey): a run alone after a run with a pipe is the next run of the same test.
+// line in the working directory of the Bash call (testKey): a run alone after a run with a pipe is the next run of the
+// same test, and the same line in two directories is two tests.
 function lastTests(runs: TestRun[]): TestRun[] {
   const last = new Map<string, TestRun>();
   for (const t of runs) {
-    const key = testKey(t.command) ?? t.command;
+    const key = testKey(t.command, t.dir) ?? `${t.dir ?? ""}\0${t.command}`;
     last.delete(key);
     last.set(key, t);
   }
   return [...last.values()];
 }
 
-const testLine = (t: TestRun) => `${t.command} (exit ${t.exitCode ?? "unknown"})`;
+// A test run as a line of the result: the line, then the directory of the Bash call when it is not the scratch
+// worktree, and the exit code.
+const testLine = (t: TestRun) => `${t.command} (${t.dir ? `in ${t.dir}, ` : ""}exit ${t.exitCode ?? "unknown"})`;
 
 // The line of the summary about op_resolve (ADR 0041). moved: the fast-forward to the merge commit exited 0.
 function resolveLine(r: ResolveResult, moved = false): string {

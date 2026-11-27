@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Question } from "@watchtower/contract";
@@ -9,9 +9,10 @@ import type { HookInput } from "@anthropic-ai/claude-agent-sdk";
 import { OP_EXECUTE, OP_FINISH, OP_HEALTH, OP_RESOLVE, type OpsToolContext, RESOLVE_NEXT, RESOLVE_STOP, type ResolveState } from "../src/ops-tools.ts";
 import { TOOL_TIMEOUT_MS } from "../src/mcp-servers.ts";
 import { DRAIN_MS } from "@watchtower/contract";
-import { createOps, type Exec, INSTALL_TIMEOUT_MS, MERGE_TIMEOUT_MS, MERGE_STEP, PUSH_STEP, PUSH_TIMEOUT_MS, resolvedStep, scratchName, spawnExec } from "../src/ops.ts";
+import { createOps, type Exec, INSTALL_TIMEOUT_MS, SCRATCH_GIT_TIMEOUT_MS, MERGE_TIMEOUT_MS, MERGE_STEP, PUSH_STEP, PUSH_TIMEOUT_MS, resolvedStep, scratchName, spawnExec } from "../src/ops.ts";
 import { REPEATED_CHANGE, RESOLVER_TEST_ALONE, mergePrompt, resolverPrompt } from "../src/prompts.ts";
 import { BLOCKS } from "../src/handoff/blocks.ts";
+import { testKey } from "../src/test-command.ts";
 import { createResolveSession, RESOLVER_TIMEOUT_MS, type ResolveSession, type ResolveSessionInput, type TestRun, testRun } from "../src/resolver.ts";
 import { assistant, init, question, releaseItem, result } from "./fakes.ts";
 import { callTool, fakeOrigin, HEALTHY, opsSetup, stubDocker } from "./ops-fakes.ts";
@@ -25,11 +26,13 @@ const TESTS: TestRun[] = [
   { command: "pnpm typecheck", exitCode: 0 },
 ];
 
-// The hook input of a Bash call of the session that exits 0, with the extra fields of the tool response.
+// The hook input of a Bash call of the session in the scratch worktree /x that exits 0, with the extra fields of the
+// tool response. cwd: the working directory of the Bash call, which carries over from the cd of an earlier call.
 const HOOK_BASE = { session_id: "s", transcript_path: "", cwd: "/x", tool_use_id: "t" };
-const bash = (command: string, response: Record<string, unknown> = {}) =>
-  testRun({ ...HOOK_BASE, hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: { command }, tool_response: { stdout: "", stderr: "", interrupted: false, ...response } } as HookInput);
-const bashFails = (command: string, error: string) => testRun({ ...HOOK_BASE, hook_event_name: "PostToolUseFailure", tool_name: "Bash", tool_input: { command }, error } as HookInput);
+const bash = (command: string, response: Record<string, unknown> = {}, cwd = "/x") =>
+  testRun({ ...HOOK_BASE, cwd, hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: { command }, tool_response: { stdout: "", stderr: "", interrupted: false, ...response } } as HookInput, "/x");
+const bashFails = (command: string, error: string, cwd = "/x") =>
+  testRun({ ...HOOK_BASE, cwd, hook_event_name: "PostToolUseFailure", tool_name: "Bash", tool_input: { command }, error } as HookInput, "/x");
 
 // A bare origin, the checkout of the supervisor and a second clone that pushes to origin. Each commit has its own
 // minute. The checkout logs MERGE_HEAD after each command of the supervisor, in mergeHeads.
@@ -310,6 +313,22 @@ describe("op_resolve", () => {
       /The tests fail: cd packages\/runner && pnpm test \(exit 1\)\./,
     ],
     [
+      "the runner tests fail and the api tests pass with the same line, in the directory of an earlier cd of Bash",
+      async (input, o) => {
+        await keepOrigin(input, o);
+        return { tests: [bashFails("pnpm test", "Exit code 1", "/x/packages/runner")!, bash("pnpm test", {}, "/x/packages/api")!] };
+      },
+      /The tests fail: pnpm test \(in packages\/runner, exit 1\)\./,
+    ],
+    [
+      "the runner tests fail and the api tests pass with the same line, each with env -C",
+      async (input, o) => {
+        await keepOrigin(input, o);
+        return { tests: [bashFails("env -C packages/runner pnpm test", "Exit code 1")!, bash("env -C packages/api pnpm test")!] };
+      },
+      /The tests fail: env -C packages\/runner pnpm test \(exit 1\)\./,
+    ],
+    [
       "the session writes a tracked file of the checkout",
       async (input, o) => {
         await keepOrigin(input, o);
@@ -383,6 +402,19 @@ describe("op_resolve", () => {
     ]);
     await s.call(OP_EXECUTE);
     expect((await s.call(OP_RESOLVE)).json).toMatchObject({ status: "resolved", exitCode: 0, tests: ["pnpm --filter @watchtower/runner test (exit 0)", "pnpm typecheck (exit 0)"] });
+  });
+
+  it("a test with cd from the scratch worktree and the same test from its directory with no cd are one test: the last run counts", async () => {
+    const o = await gitRepo();
+    await repeatedChange(o);
+    const s = await release(o, [
+      async (input, r) => {
+        await keepOrigin(input, r);
+        return { tests: [bashFails("cd packages/runner && pnpm test", "Exit code 1")!, bash("pnpm test", {}, "/x/packages/runner")!, TESTS[1]!] };
+      },
+    ]);
+    await s.call(OP_EXECUTE);
+    expect((await s.call(OP_RESOLVE)).json).toMatchObject({ status: "resolved", exitCode: 0, tests: ["pnpm test (in packages/runner, exit 0)", "pnpm typecheck (exit 0)"] });
   });
 
   it("main moved during the session: failed, the checkout does not move to the commit, and nothing is aborted", async () => {
@@ -473,6 +505,25 @@ describe("op_resolve at the edges", () => {
     const s = await release(o, [], new Map(), { log, ops: { ...o.ops, removeScratch: async () => ["git branch -D release-merge-ops1 exited with 1: locked"] } });
     expect((await s.call(OP_RESOLVE)).error).toBe(true);
     expect(log).toHaveBeenCalledWith("ops run ops1: the scratch worktree stays: git branch -D release-merge-ops1 exited with 1: locked");
+  });
+
+  it("each git command of the removal of the scratch worktree has a timeout, and a rev-parse that times out is an error", async () => {
+    const root = await mkdtemp(join(tmpdir(), "ops-scratch-"));
+    onTestFinished(() => rm(root, { recursive: true, force: true }));
+    await mkdir(join(root, ".worktrees", scratchName("ops1")), { recursive: true });
+    const calls: { line: string; timeout?: number }[] = [];
+    const exec: Exec = async (file, args, options) => {
+      calls.push({ line: [file, ...args].join(" "), timeout: options.timeout });
+      return { exitCode: 0, output: "" };
+    };
+    const ops = createOps({ exec, cwd: root, env: {}, origin: fakeOrigin(exec) });
+    expect(await ops.removeScratch("ops1")).toEqual([]);
+    expect(calls.map((c) => c.line.split(" ").slice(0, 3).join(" "))).toEqual(["git worktree remove", "git worktree prune", "git rev-parse -q", "git branch -D"]);
+    for (const c of calls) expect(c.timeout, c.line).toBe(SCRATCH_GIT_TIMEOUT_MS);
+    // A git command that times out exits 124: the removal goes on and gives the error.
+    const timedOut: Exec = async (file, args) => ({ exitCode: args[0] === "rev-parse" ? 124 : 0, output: "" });
+    const errors = await createOps({ exec: timedOut, cwd: root, env: {}, origin: fakeOrigin(timedOut) }).removeScratch("ops1");
+    expect(errors).toEqual([`git rev-parse of the branch ${scratchName("ops1")} exited with 124: no output`]);
   });
 
   it("a message that fails after the checks: op_resolve throws, and the scratch worktree and its branch go", async () => {
@@ -580,18 +631,53 @@ describe("the resolver session", () => {
 
   it("records each Bash test command with its exit code, not other commands, and no exit code for a background command", () => {
     const base = { session_id: "s", transcript_path: "", cwd: "/x", tool_use_id: "t" };
-    expect(testRun({ ...base, hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: { command: "pnpm --filter @watchtower/runner test" }, tool_response: { stdout: "", stderr: "", interrupted: false } })).toEqual({
+    expect(testRun({ ...base, hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: { command: "pnpm --filter @watchtower/runner test" }, tool_response: { stdout: "", stderr: "", interrupted: false } }, "/x")).toEqual({
       command: "pnpm --filter @watchtower/runner test",
       exitCode: 0,
     });
-    expect(testRun({ ...base, hook_event_name: "PostToolUseFailure", tool_name: "Bash", tool_input: { command: "pnpm typecheck" }, error: "Exit code 2\nsrc/a.ts(1,1): error" })).toEqual({ command: "pnpm typecheck", exitCode: 2 });
-    expect(testRun({ ...base, hook_event_name: "PostToolUseFailure", tool_name: "Bash", tool_input: { command: "WATCHTOWER_RUN=1 bash test/make.sh" }, error: "failed" })).toEqual({
+    expect(testRun({ ...base, hook_event_name: "PostToolUseFailure", tool_name: "Bash", tool_input: { command: "pnpm typecheck" }, error: "Exit code 2\nsrc/a.ts(1,1): error" }, "/x")).toEqual({ command: "pnpm typecheck", exitCode: 2 });
+    expect(testRun({ ...base, hook_event_name: "PostToolUseFailure", tool_name: "Bash", tool_input: { command: "WATCHTOWER_RUN=1 bash test/make.sh" }, error: "failed" }, "/x")).toEqual({
       command: "WATCHTOWER_RUN=1 bash test/make.sh",
       exitCode: 1,
     });
-    expect(testRun({ ...base, hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: { command: "git status" }, tool_response: {} })).toBeNull();
-    expect(testRun({ ...base, hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: { command: "pnpm typecheck" }, tool_response: { backgroundTaskId: "b1" } })).toEqual({ command: "pnpm typecheck", exitCode: null });
-    expect(testRun({ ...base, hook_event_name: "PostToolUse", tool_name: "Read", tool_input: { command: "pnpm test" }, tool_response: {} })).toBeNull();
+    expect(testRun({ ...base, hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: { command: "git status" }, tool_response: {} }, "/x")).toBeNull();
+    expect(testRun({ ...base, hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: { command: "pnpm typecheck" }, tool_response: { backgroundTaskId: "b1" } }, "/x")).toEqual({ command: "pnpm typecheck", exitCode: null });
+    expect(testRun({ ...base, hook_event_name: "PostToolUse", tool_name: "Read", tool_input: { command: "pnpm test" }, tool_response: {} }, "/x")).toBeNull();
+  });
+
+  it("keys a test by the directory of the Bash call, each cd before it and each -C of env", () => {
+    // The directory of the Bash call and the cd of the line give one directory.
+    expect(testKey("pnpm test", "packages/runner")).toBe("cd packages/runner && pnpm test");
+    expect(testKey("cd packages/runner && pnpm test")).toBe("cd packages/runner && pnpm test");
+    expect(testKey("cd ../api && pnpm test", "packages/runner")).toBe("cd packages/api && pnpm test");
+    expect(testKey("cd /w/packages/api && pnpm test", "packages/runner")).toBe("cd /w/packages/api && pnpm test");
+    expect(testKey("pushd packages/runner && pnpm test")).toBe("cd packages/runner && pnpm test");
+    expect(testKey("pnpm test", "packages/api")).not.toBe(testKey("pnpm test", "packages/runner"));
+    // Each form of the -C option of env.
+    for (const line of ["env -C packages/runner pnpm test", "env -Cpackages/runner pnpm test", "env --chdir=packages/runner pnpm test", "env --chdir packages/runner pnpm test", "env -u HOME -C packages/runner CI=1 pnpm test"]) {
+      expect(testKey(line), line).toBe("cd packages/runner && pnpm test");
+    }
+    expect(testKey("env -C runner pnpm test", "packages")).toBe("cd packages/runner && pnpm test");
+    // An option of the program that changes its directory stays in the key.
+    for (const [a, b] of [
+      ["pnpm -C packages/runner test", "pnpm -C packages/api test"],
+      ["pnpm --dir packages/runner test", "pnpm --dir packages/api test"],
+      ["pnpm --dir=packages/runner test", "pnpm --dir=packages/api test"],
+      ["npm --prefix packages/runner test", "npm --prefix packages/api test"],
+      ["yarn --cwd packages/runner test", "yarn --cwd packages/api test"],
+      ["make -C packages/runner test", "make -C packages/api test"],
+    ]) {
+      expect(testKey(a!), a).not.toBeNull();
+      expect(testKey(a!), a).not.toBe(testKey(b!));
+    }
+  });
+
+  it("records the directory of the Bash call relative to the scratch worktree, and an absolute directory outside it", () => {
+    expect(bash("pnpm test", {}, "/x/packages/runner")).toEqual({ command: "pnpm test", exitCode: 0, dir: "packages/runner" });
+    expect(bashFails("pnpm test", "Exit code 1", "/x/packages/runner/")).toEqual({ command: "pnpm test", exitCode: 1, dir: "packages/runner" });
+    expect(bash("pnpm test", {}, "/x")).toEqual({ command: "pnpm test", exitCode: 0 });
+    expect(bash("pnpm test", {}, "/y/packages/runner")).toEqual({ command: "pnpm test", exitCode: 0, dir: "/y/packages/runner" });
+    expect(bash("pnpm test", {}, "/x2")).toEqual({ command: "pnpm test", exitCode: 0, dir: "/x2" });
   });
 
   it("asks on the ops run with no token in its env, and gives the session, the question and the tests", async () => {
@@ -605,7 +691,9 @@ describe("the resolver session", () => {
         yield init("sess1");
         const hooks = params.options.hooks!;
         const input = { session_id: "sess1", transcript_path: "", cwd: "/w", tool_use_id: "t1" };
-        for (const m of hooks.PostToolUseFailure!) for (const h of m.hooks) await h({ ...input, hook_event_name: "PostToolUseFailure", tool_name: "Bash", tool_input: { command: "pnpm typecheck" }, error: "Exit code 1" }, "t1", { signal: new AbortController().signal });
+        // The directory of the call is the cwd before it runs (PreToolUse): the cwd after it can differ.
+        for (const m of hooks.PreToolUse!.filter((m) => m.matcher === "Bash")) for (const h of m.hooks) await h({ ...input, cwd: "/w/packages/runner", hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "pnpm typecheck" } }, "t1", { signal: new AbortController().signal });
+        for (const m of hooks.PostToolUseFailure!) for (const h of m.hooks) await h({ ...input, cwd: "/w/packages/api", hook_event_name: "PostToolUseFailure", tool_name: "Bash", tool_input: { command: "pnpm typecheck" }, error: "Exit code 1" }, "t1", { signal: new AbortController().signal });
         const server = params.options.mcpServers!.watchtower as unknown as { instance: { _registeredTools: Record<string, { handler: (a: unknown, e: unknown) => Promise<unknown> }> } };
         const ask = server.instance._registeredTools.ask_question!;
         await ask.handler({ question: "Keep #580?", options: [{ key: "go", label: "Go" }, { key: RESOLVE_STOP, label: "Stop" }], recommendation: "go" }, {});
@@ -615,7 +703,7 @@ describe("the resolver session", () => {
     }) as unknown as import("../src/runner.ts").QueryFn;
     const session = createResolveSession({ query, client, env: { PATH: "/usr/bin", GH_TOKEN: "gh-secret", WATCHTOWER_TOKEN: "wt-secret", HOME: "/home/x" } });
     const end = await session({ runId: "ops1", cwd: "/w", prompt: { head: "a".repeat(40), origin: "b".repeat(40), files: ["ops.ts"], branch: "release-merge-ops1" }, resume: null, signal: new AbortController().signal });
-    expect(end).toEqual({ sessionId: "sess1", question: "q9", error: null, tests: [{ command: "pnpm typecheck", exitCode: 1 }] });
+    expect(end).toEqual({ sessionId: "sess1", question: "q9", error: null, tests: [{ command: "pnpm typecheck", exitCode: 1, dir: "packages/runner" }] });
     expect(fake.questions.create).toHaveBeenCalledWith(expect.objectContaining({ runId: "ops1", question: "Keep #580?" }));
     const options = seen!.options;
     expect(options.cwd).toBe("/w");

@@ -138,6 +138,10 @@ export const FETCH_TIMEOUT_MS = 60_000;
 export const MERGE_TIMEOUT_MS = 60_000;
 // The most time that git push origin main of a pull runs.
 export const PUSH_TIMEOUT_MS = 120_000;
+// The most time of each git command of the removal of the scratch worktree of op_resolve. A git command that hangs
+// does not hold the turn of the ops agent, the idle and the halt of the supervisor: after the timeout it exits with a
+// code other than 0, and the removal goes on.
+export const SCRATCH_GIT_TIMEOUT_MS = 30_000;
 // The most time that make install of a pull runs, and watchtower install of runner in a project.
 export const INSTALL_TIMEOUT_MS = 10 * 60_000;
 // The timeout of each step of a pull (ADR 0017, ADR 0035), by its line. A step that runs longer exits 124, and the
@@ -1176,15 +1180,19 @@ export function createOps({
   async function removeScratch(runId: string): Promise<string[]> {
     const path = scratchPath(runId);
     const errors: string[] = [];
+    const gitRun = (...args: string[]) => exec("git", args, { ...options, timeout: SCRATCH_GIT_TIMEOUT_MS });
     if (await lstat(path).then(() => true, () => false)) {
-      const removed = await run("git", "worktree", "remove", "--force", "--force", path);
+      const removed = await gitRun("worktree", "remove", "--force", "--force", path);
       // A directory that git does not know as a worktree, for example after a failed git worktree add, goes too.
       if (removed.exitCode !== 0) await rm(path, { recursive: true, force: true }).catch((err: Error) => errors.push(`cannot remove ${path}: ${err.message}`));
     }
-    await run("git", "worktree", "prune");
-    const branch = await run("git", "rev-parse", "-q", "--verify", `refs/heads/${scratchName(runId)}`);
+    await gitRun("worktree", "prune");
+    const branch = await gitRun("rev-parse", "-q", "--verify", `refs/heads/${scratchName(runId)}`);
+    // git rev-parse -q --verify exits 1 for a branch that is not there. Another code, for example after the timeout, is an
+    // error: the branch can stay.
+    if (branch.exitCode !== 0 && branch.exitCode !== 1) errors.push(`git rev-parse of the branch ${scratchName(runId)} exited with ${branch.exitCode}: ${tail(branch.output.trim(), 500) || "no output"}`);
     if (branch.exitCode === 0) {
-      const deleted = await run("git", "branch", "-D", scratchName(runId));
+      const deleted = await gitRun("branch", "-D", scratchName(runId));
       if (deleted.exitCode !== 0) errors.push(`git branch -D ${scratchName(runId)} exited with ${deleted.exitCode}: ${tail(deleted.output.trim(), 500)}`);
     }
     return errors;
