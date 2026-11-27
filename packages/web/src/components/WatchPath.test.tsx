@@ -74,7 +74,7 @@ describe("the Path of a watch", () => {
     expect(bars(v, "PR #11").map((b) => b.textContent)).toEqual(["PrOpen 1h 0m", "PrClosed 7h 0m"]);
     expect(bars(v, "PR #12").map((b) => b.textContent)).toEqual(["PrOpen 2h 0m", "PrMerged 4h 0m"]);
     const dev = bars(v, "dev run");
-    expect(dev.map((b) => b.querySelector(".path-state")!.textContent)).toEqual([
+    expect(dev.map((b) => b.textContent!.split(" ")[0])).toEqual([
       "Queued",
       "Running",
       "Waiting",
@@ -96,8 +96,14 @@ describe("the Path of a watch", () => {
     expect(doing).toHaveStyle({ left: "10%", width: "50%" });
     // A span with no end goes to the doneAt of the watch.
     expect(done).toHaveStyle({ left: "60%", width: "40%" });
-    expect(done).toHaveClass("path-success");
+  });
+
+  it("gives each bar the colours of the role of its state, and a state with no role the neutral colours", () => {
+    const other = { ...path, issue: { key: "WT-12", spans: [{ state: "Triage", startedAt: t(0), endedAt: null }] } };
+    const v = within(render(<WatchPathView path={other} now={Date.parse(t(20))} />).container);
+    expect(bars(v, "Issue WT-12")[0]).toHaveClass("path-neutral");
     expect(bars(v, "PR #11")[1]).toHaveClass("path-danger");
+    expect(bars(v, "PR #12")[1]).toHaveClass("path-done");
   });
 
   it("ends the scale and each span with no end at the doneAt of a done watch, not at now", () => {
@@ -120,14 +126,11 @@ describe("the Path of a watch", () => {
 
   it("marks a run from before the turn log as partial", () => {
     const v = within(render(<WatchPathView path={path} now={Date.parse(t(20))} />).container);
-    const lanes = v.getAllByRole("listitem").filter((li) => li.classList.contains("path-lane"));
-    expect(lanes.map((l) => l.querySelector(".path-label")!.textContent)).toEqual([
-      "Issue WT-12",
-      "PR #11",
-      "PR #12",
-      "dev run",
-      "scoping run partial",
-    ]);
+    const lanes = v.getAllByRole("list").filter((l) => l.hasAttribute("aria-label"));
+    expect(lanes.map((l) => l.getAttribute("aria-label"))).toEqual(["Issue WT-12", "PR #11", "PR #12", "dev run", "scoping run"]);
+    const mark = v.getByTitle(/before the turn log/);
+    expect(mark).toHaveTextContent("partial");
+    expect(within(mark.closest("li")!).getByRole("list", { name: "scoping run" })).toBeInTheDocument();
   });
 
   it("says that the states of an issue are not synced yet, and that an issue has no states", () => {
