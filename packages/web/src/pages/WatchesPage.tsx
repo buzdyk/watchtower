@@ -19,7 +19,7 @@ import { PageBody } from "../components/PageBody.tsx";
 import { PrLink } from "../components/PrLink.tsx";
 import { PrMergedBadge } from "../components/PrMergedBadge.tsx";
 import { RunStatusIcon } from "../components/RunStatusIcon.tsx";
-import { TeamCheckouts } from "../components/RunnerRow.tsx";
+import { TeamCheckout } from "../components/RunnerRow.tsx";
 import { formatDate, formatDuration } from "../time.ts";
 import { Time } from "../components/Time.tsx";
 import { type Live, useLive, useNow } from "../useLive.ts";
@@ -49,7 +49,7 @@ export function StagePage({ stage }: { stage: Stage }) {
       empty={empty}
       intro={
         <>
-          {stage === "scoping" && <TeamCheckouts />}
+          {stage === "scoping" && <TeamCheckout />}
           {result && <BulkMessage result={result} />}
         </>
       }

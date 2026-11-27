@@ -633,7 +633,7 @@ describe("the checkout on Scoping", () => {
   it("shows only the checkout of the team of the context, with the team and the repo, right after the title", async () => {
     const client = fakeClient(twoTeams());
     const v = view(client, "/ns/watches/scoping");
-    const list = await v.findByRole("list", { name: "Checkouts" });
+    const list = await v.findByRole("list", { name: "Checkout" });
     const items = within(list).getAllByRole("listitem");
     expect(items).toHaveLength(1);
     await waitFor(() => expect(parts(items[0]!.querySelector(".runner-head"))).toEqual(["NS", "acme/ns"]));
@@ -649,11 +649,11 @@ describe("the checkout on Scoping", () => {
     const ns = deferred<{ report: CheckoutReport }>();
     const client = fakeClient(twoTeams({ checkout: async ({ team }) => (team === "NS" ? ns.promise : { report: checkoutReport() }) }));
     const v = view(client, "/wt/watches/scoping");
-    const wt = await v.findByRole("list", { name: "Checkouts" });
+    const wt = await v.findByRole("list", { name: "Checkout" });
     expect(await within(wt).findByText(/Checkout at/)).toHaveTextContent("Checkout at abc1234, current with origin/main.");
     await switchTo(v, user, "NS");
     await waitFor(() => expect(client.checkout.get).toHaveBeenCalledWith({ team: "NS" }));
-    const list = v.getByRole("list", { name: "Checkouts" });
+    const list = v.getByRole("list", { name: "Checkout" });
     expect(within(list).getAllByRole("listitem")).toHaveLength(1);
     expect(within(list).getByText("NS")).toBeInTheDocument();
     expect(within(list).queryByText("WT")).not.toBeInTheDocument();
@@ -664,7 +664,7 @@ describe("the checkout on Scoping", () => {
 
   it("shows the checkout of the team of the context, and no status of the teams, when the runners do not load", async () => {
     const v = view(fakeClient(twoTeams({ runners: down })), "/wt/watches/scoping");
-    const list = await v.findByRole("list", { name: "Checkouts" });
+    const list = await v.findByRole("list", { name: "Checkout" });
     expect(await within(list).findByText(/Checkout at/)).toBeInTheDocument();
     expect(within(list).getAllByRole("listitem")).toHaveLength(1);
     expect(within(list).getByText("WT")).toBeInTheDocument();

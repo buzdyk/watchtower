@@ -219,10 +219,10 @@ function RunnerHead({ id, team }: { id: string; team: string }) {
 // Scoping runs and chats read the primary checkout of the runner of their team. No page shows the checkout of another
 // team (WT-874). A change of the team mounts the page again (teamRoutes), so the part has no data of the old team. The
 // list stays next to the title, so the spacing of the page does not change.
-export function TeamCheckouts() {
+export function TeamCheckout() {
   const team = useTeam();
   return (
-    <ul className="runner-rows" aria-label="Checkouts">
+    <ul className="runner-rows" aria-label="Checkout">
       <li>
         <p className="card-meta runner-head">
           <span className="runner-team">{team}</span>
