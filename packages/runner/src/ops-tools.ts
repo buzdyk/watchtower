@@ -50,7 +50,8 @@ export const OPS_TOOLS = [OP_CHECK, OP_EXECUTE, OP_RESOLVE, OP_HEALTH, ASK_QUEST
 
 // The result of op_resolve (ADR 0041). sha: the merge commit, when resolved. files: the files with a conflict. tests:
 // the runs of the test phase of the supervisor, in order: "<command> (exit <n>)" or "<command> (timed out after <m>
-// min)", with m the deadline of the phase (TEST_PHASE_TIMEOUT_MS). None when the phase did not start. reason: when failed or asked-stop.
+// min)", with m the deadline of the phase (TEST_PHASE_TIMEOUT_MS). None when no run of the phase ended before a stop of
+// the supervisor. reason: when failed or asked-stop.
 export type ResolveResult = {
   status: "resolved" | "asked-stop" | "failed";
   sha?: string;

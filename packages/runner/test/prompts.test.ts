@@ -899,7 +899,7 @@ describe("the resolver prompt (ADR 0041)", () => {
     const prompt = resolverPrompt({ head: "a".repeat(40), origin: "b".repeat(40), files: ["ops.ts"], branch: "release-merge-ops1" });
     const step3 = prompt.slice(prompt.indexOf("\n3. "), prompt.indexOf("\n4. "));
     expect(step3).toContain("After your commit, the supervisor runs the tests of each conflicted package and the type check in this worktree. Only its runs decide");
-    // The session no longer has a form rule for its test calls: the supervisor reads none of them.
+    // The prompt has no form rule for the test calls of the session: the supervisor reads none of them.
     expect(prompt).not.toContain("alone in its Bash call");
     expect(prompt).not.toContain("600000 ms");
   });

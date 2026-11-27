@@ -605,7 +605,7 @@ describe("the test phase of op_resolve (WT-1045)", () => {
     unmoved();
   });
 
-  it("the session ran no tests, or ran them in a pipe or a chain: no effect, only the runs of the supervisor count", async () => {
+  it("the session runs no tests: the release resolves with the runs of the supervisor only", async () => {
     const o = await gitRepo();
     await repeatedChange(o);
     // The fake session runs no test. The session end has no tests: the supervisor reads none of its Bash calls.
