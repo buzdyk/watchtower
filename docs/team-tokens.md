@@ -40,7 +40,34 @@ A bearer value that starts with `wtp.` is a team token: the api looks up its has
 
 The routes that take a team are the routes of `TeamCalls` in `packages/runner/src/team.ts` (runner, supervisor, checkout, disk, stacks, the claim and the lists of the runs, wakeups, the issue sync, and the pending lists of the extractions and the chats), and `POST /watches` (the team of the issue), `POST /chats`, `POST /ops` and `GET /ops`. `tokenTeamOf` and `teamQuery` of `packages/api/src/http.ts` do the check.
 
-The api does not check the team of a run, a watch, a chat or a question that a route reads by its ID, for example `POST /runs/:id/...`, or of a route with the team in its path (`/teams/:team/...`). The api also does not check the team on `GET /metrics/*` or on `PUT /issues`. On the lists that the web app reads (`GET /sightings`, `/questions`, `/extractions`, `/asks`, `/in-progress`, `/watches`, `/done`, `/chats`, `/feed` and `/issues`), the `team` query is only a filter: a team token reads each team there.
+The api does not check the team of a route with the team in its path (`/teams/:team/...`). The api also does not check the team on `GET /metrics/*` or on `PUT /issues`. On the lists that the web app reads (`GET /sightings`, `/questions`, `/extractions`, `/asks`, `/in-progress`, `/watches`, `/done`, `/chats`, `/feed` and `/issues`), the `team` query is only a filter: a team token reads each team there.
+
+## The team of a row
+
+A route that reads or changes a row by its ID checks the team of the row against a team token (WT-1017), for example `PATCH /runs/:id`, `POST /wakeups/:id/ack`, `POST /questions/:id/answer` and `/drafts/:root/...`. The routes by ID are the routes of `/runs`, `/watches`, `/chats`, `/questions`, `/wakeups`, `/reviews`, `/findings`, `/reply-rounds`, `/replies`, `/asks`, `/checks`, `/extractions`, `/sightings`, `/releases` and `/drafts`. A create with a run ID in its body (`POST /questions`, `/questions/decisions`, `/asks`, `/checks`, `/extractions`, `/searches` and `/reviews`) checks the team of the run. `rowTeams` of `packages/api/src/row-team.ts` gives the team of a row:
+
+| Row | Team |
+| -- | -- |
+| run | the team of its watch or its chat |
+| watch, chat | its `team` |
+| question, wakeup, ask, check, search, suggestion, release, reply round | the team of its run |
+| reply | the team of its reply round |
+| review | the team of its reviewer run |
+| finding | the team of its review |
+| draft (`/drafts/:root`) | the team of the root key, also when the draft does not exist |
+| sighting | the team of its issue key |
+| extraction | the team of its run (the owner), or its `team` (the target): each of the two passes |
+
+| Request with a team token | Result |
+| -- | -- |
+| A route by ID, and the row is of the token team | as before |
+| A route by ID, and the row is of another team | 403 `the token is for team <T>`, no change |
+| A route by ID with an unknown ID | 404, as before |
+| A run ID in the body of a run of another team | 403, no row written |
+| A repeat of a tool call (`toolCallId`) of a row of another team | 403 |
+| The global token | as before |
+
+The create of an extraction checks only the team of the run: the run makes the extraction, not the target team.
 
 ## Make a token
 
