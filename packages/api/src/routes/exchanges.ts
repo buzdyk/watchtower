@@ -7,6 +7,7 @@ import {
   type ExchangeFacts,
   type ExchangeInput,
   type RunStatus,
+  type WakeupReason,
   TRAIL_HEAD,
   TRAIL_LINE,
   TRAIL_TAIL,
@@ -91,7 +92,8 @@ async function answersText(tx: Store, ids: string[]) {
     .join("\n\n");
 }
 
-const CUTS: ReadonlySet<string> = new Set(["runner-restarted", "drained", "usage-limit"]);
+// The wakeups of a cut turn: the runner resumes the session of the turn.
+export const CUTS: readonly WakeupReason[] = ["runner-restarted", "drained", "usage-limit"];
 
 // The change to running of a turn. wakeup: the first wakeup of the batch of the turn. answers: the questions of the
 // question-answered wakeups of the batch (UpdateRun.wakeupIds). A chat-reply wakeup opens a message exchange on its
@@ -103,13 +105,13 @@ const CUTS: ReadonlySet<string> = new Set(["runner-restarted", "drained", "usage
 export async function startExchange(
   tx: Store,
   run: Owner & { exchangeHead: string | null },
-  wakeup: { reason: string; refId: string } | undefined,
+  wakeup: { reason: WakeupReason; refId: string } | undefined,
   answers: string[],
   at: string,
   head: string | null | undefined,
 ) {
   const reason = wakeup?.reason;
-  const cut = reason !== undefined && CUTS.has(reason);
+  const cut = reason !== undefined && CUTS.includes(reason);
   if (reason === "chat-reply" || reason === "question-answered" || (cut && answers.length > 0)) {
     // An exchange that a cut left open ends before the new one: as question when the batch answers a question of it.
     if (await openRow(tx, run.id)) await closeExchange(tx, run.id, "waiting", at, {}, answers);

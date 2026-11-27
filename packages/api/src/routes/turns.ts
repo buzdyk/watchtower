@@ -1,8 +1,8 @@
 import { and, asc, desc, eq, gte, inArray, isNull } from "drizzle-orm";
-import type { MetricsTurn, RunStatus, TurnEndStatus, WakeupReason } from "@watchtower/contract";
+import type { MetricsTurn, RunStatus, TurnEndStatus } from "@watchtower/contract";
 import { first, type Reader, type Store } from "../db/index.ts";
 import { runs, runTurns, wakeups } from "../db/schema.ts";
-import { endExchange, type ExchangeEndOptions, openClaimExchange, startExchange } from "./exchanges.ts";
+import { CUTS, endExchange, type ExchangeEndOptions, openClaimExchange, startExchange } from "./exchanges.ts";
 
 // The turn log of the runs (WT-953). The write of each change of status of a run writes its turn in the same
 // transaction: a claim or a change to running starts a turn, and a change to waiting, interrupted, done or failed ends
@@ -14,9 +14,6 @@ type RunTimes = Pick<typeof runs.$inferSelect, "id" | "createdAt" | "claimedAt" 
 type Wakeup = Pick<typeof wakeups.$inferSelect, "reason" | "createdAt" | "dueAt">;
 
 const TURN_ENDS: ReadonlySet<RunStatus> = new Set<TurnEndStatus>(["waiting", "interrupted", "done", "failed"]);
-
-// The wakeups of a cut turn: the runner resumes the session of the turn.
-const CUTS: WakeupReason[] = ["runner-restarted", "drained", "usage-limit"];
 
 const later = (a: string, b: string | null) => (b !== null && Date.parse(b) > Date.parse(a) ? b : a);
 
