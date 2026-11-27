@@ -103,6 +103,7 @@ export function createOrder({
   root,
   prBase = "main",
   closed = () => false,
+  log = () => {},
 }: {
   client: TeamClient;
   linear: Pick<LinearPort, "blockers">;
@@ -112,6 +113,8 @@ export function createOrder({
   prBase?: string;
   // True when the merged check saw the PR of the watch closed with no merge, as for the open PRs (pr-limit.ts).
   closed?: (watchId: string, prUrl: string) => boolean;
+  // A diff of the branch of open work that git cannot read for a reason other than a missing ref.
+  log?: (line: string) => void;
 }): OrderPort {
   // The reads that the runs of one check share. A new one for each check, so that each check reads them again.
   type Pass = {
@@ -142,18 +145,41 @@ export function createOrder({
     }
   }
 
+  // The last line of a diff that git could not read, by watch ID. The same line logs once.
+  const diffLines = new Map<string, string>();
+
+  // The files of the diff of the branch against the base. Null when git cannot read the diff. A missing ref, for
+  // example before the fetch of the checkout gets the branch, logs no line.
+  async function diffOf(w: InProgressWatch, base: string): Promise<string[] | null> {
+    try {
+      const files = await github.branchFiles({ cwd: root, branch: w.branch!, base });
+      diffLines.delete(w.id);
+      return files;
+    } catch (err) {
+      const text = err instanceof Error ? err.message : String(err);
+      if (/unknown revision|bad revision/.test(text)) return null;
+      const line = `open work ${w.issue}: git cannot read the diff of ${w.branch} against ${base}, so its files are the Paths: line of the issue: ${text}`;
+      if (diffLines.get(w.id) !== line) log(line);
+      diffLines.set(w.id, line);
+      return null;
+    }
+  }
+
   // The files of the open watch: the diff of its branch against its base when origin has the branch, else the Paths:
   // line of its issue in the API copy. The base is the base of the newest dev run of the issue when origin has it,
-  // else prBase. A diff that git cannot read, for example before the fetch of the checkout gets the branch, also gives
-  // the Paths: line. Empty when the issue has no Paths: line.
+  // else prBase. When the base is not prBase, the files are in both the diff against the base and the diff against
+  // prBase: a stacked base that origin keeps after its PR merged has no commits of prBase after the merge, so the diff
+  // against it alone also lists the files of those commits. A diff that git cannot read also gives the Paths: line.
+  // Empty when the issue has no Paths: line.
   function filesOf(w: InProgressWatch & { issue: string }, branchOnOrigin: boolean, pass: Pass): Promise<string[]> {
     let files = pass.files.get(w.id);
     if (!files) {
       files = (async () => {
         if (branchOnOrigin) {
           const base = (await onOrigin((await earlierRun(w.issue))?.base ?? null, pass)) ?? prBase;
-          const diff = await github.branchFiles({ cwd: root, branch: w.branch!, base }).catch(() => null);
-          if (diff) return diff;
+          const [diff, main] = await Promise.all([diffOf(w, base), base === prBase ? null : diffOf(w, prBase)]);
+          if (diff && base === prBase) return diff;
+          if (diff && main) return diff.filter((f) => main.includes(f));
         }
         return parsePaths((await copied(w.issue))?.description ?? "") ?? [];
       })();

@@ -92,7 +92,7 @@ type State = {
   open: InProgressWatch[];
   queued: Run[];
   remote: string[];
-  // The files of the diff of each branch on origin.
+  // The files of the diff of each branch on origin. A key <base>...<branch> gives the diff against that base.
   diffs: Record<string, string[]>;
   // The runs of each issue, newest first.
   runsOf: Record<string, Run[]>;
@@ -114,8 +114,8 @@ function setup(initial: Partial<State> = {}) {
   fake.inProgress.list.mockImplementation(async () => state.open);
   const github = fakeGitHub();
   github.remoteBranches.mockImplementation(async () => state.remote);
-  github.branchFiles.mockImplementation(async ({ branch }: { branch: string }) => {
-    const files = state.diffs[branch];
+  github.branchFiles.mockImplementation(async ({ branch, base }: { branch: string; base: string }) => {
+    const files = state.diffs[`${base}...${branch}`] ?? state.diffs[branch];
     if (!files) throw new Error(`fatal: bad revision 'origin/${branch}'`);
     return files;
   });
@@ -149,7 +149,7 @@ function setup(initial: Partial<State> = {}) {
   };
   const holds = () => lines.filter((l) => / waits for /.test(l));
   const pathWrites = () => fake.runs.update.mock.calls.filter(([, body]) => "heldByPaths" in (body as object));
-  return { state, fake, github, worktrees, runner, order, claimOnce, lines, holds, pathWrites };
+  return { state, fake, client, linear, github, worktrees, runner, order, claimOnce, lines, holds, pathWrites };
 }
 
 const blocker = (key: string): IssueBlocker => ({ key, title: null, status: "In Progress", closedAt: null });
@@ -304,6 +304,40 @@ describe("the overlap hold of a queued dev run (ADR 0042)", () => {
       "run-WT-12",
       { heldBy: [], heldByPaths: [{ issue: "WT-8", paths: ["docs/a.md"] }, { issue: "WT-100", paths: ["docs/a.md"] }] },
     ]);
+  });
+
+  it("intersects the diff against a stacked base with the diff against main: a base that origin keeps after its merge has no new commits of main", async () => {
+    const t = setup({
+      open: [watchOf("WT-8")],
+      remote: ["main", branchOf("WT-7"), branchOf("WT-8")],
+      diffs: {
+        [`${branchOf("WT-7")}...${branchOf("WT-8")}`]: ["docs/a.md", "unrelated.ts"],
+        [`main...${branchOf("WT-8")}`]: ["docs/a.md", "packages/web/b.ts"],
+      },
+      runsOf: { "WT-8": [run({ issue: "WT-8", kind: "dev", status: "done", branch: branchOf("WT-8"), base: branchOf("WT-7") })] },
+      issues: { "WT-12": { description: spec("unrelated.ts") }, "WT-14": { description: spec("docs/a.md", "packages/web/b.ts") } },
+    });
+    const check = t.order().check();
+    expect((await check(queuedOf("WT-12"))).heldByPaths).toEqual([]);
+    expect((await check(queuedOf("WT-14"))).heldByPaths).toEqual([{ issue: "WT-8", paths: ["docs/a.md"] }]);
+  });
+
+  it("logs one line when git cannot read the diff of open work for a reason other than a missing ref, and reads the Paths: line", async () => {
+    const t = setup({ ...openPr(), issues: { "WT-12": { description: spec("docs/") }, "WT-993": { description: spec("docs/b.md") } } });
+    t.github.branchFiles.mockRejectedValue(new Error("fatal: unable to read tree 1234abcd"));
+    const lines: string[] = [];
+    const order = createOrder({ client: t.client, linear: t.linear, github: t.github, root: "/repo", log: (l) => lines.push(l) });
+    expect((await order.check()(queuedOf("WT-12"))).heldByPaths).toEqual([{ issue: "WT-993", paths: ["docs/"] }]);
+    await order.check()(queuedOf("WT-12"));
+    expect(lines).toEqual([
+      `open work WT-993: git cannot read the diff of ${branchOf("WT-993")} against main, so its files are the Paths: line of the issue: fatal: unable to read tree 1234abcd`,
+    ]);
+    // A missing ref logs no line.
+    const quiet: string[] = [];
+    t.github.branchFiles.mockRejectedValue(new Error(`fatal: bad revision 'origin/${branchOf("WT-993")}'`));
+    const missing = createOrder({ client: t.client, linear: t.linear, github: t.github, root: "/repo", log: (l) => quiet.push(l) });
+    expect((await missing.check()(queuedOf("WT-12"))).heldByPaths).toEqual([{ issue: "WT-993", paths: ["docs/"] }]);
+    expect(quiet).toEqual([]);
   });
 
   it("holds a run whose issue has an earlier dev run with a branch on origin, and keeps the base of that run", async () => {
