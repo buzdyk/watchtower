@@ -38,16 +38,15 @@ export function pathLanes(path: WatchPath): Lane[] {
   ];
 }
 
-// The Path of a watch (WT-1051): a lane for its issue, each PR and each run, with a bar for each state. The width of a
-// bar is in proportion to its time from the start of the watch to its end, or to now while the watch is open. A short
-// bar keeps a floor of width (CSS), so that a span of a few seconds stays visible. A span before the start of the
-// watch starts at the left edge. Each bar has the state and the time in it. On a narrow screen the lanes scroll
-// sideways. now: the clock of the page, for an open watch and for a span with no end.
+// The Path of a watch (WT-1051): a lane for each issue, PR and run, with a bar for each state. The scale goes from the
+// start of the watch to its doneAt, or to now while the watch is open. A bar outside the scale stops at its edge. A
+// short bar keeps a floor of width (CSS). On a done watch a span with no end goes to the doneAt. On a narrow screen the
+// lanes scroll sideways. now: the clock of the page, for an open watch.
 export function WatchPathView({ path, now }: { path: WatchPath; now: number }) {
   const lanes = pathLanes(path);
   const start = Date.parse(path.from);
   const times = lanes.flatMap((l) => (l.spans ?? []).flatMap((s) => [Date.parse(s.startedAt), ...(s.endedAt ? [Date.parse(s.endedAt)] : [])]));
-  const end = Math.max(path.to ? Date.parse(path.to) : now, ...times, start + 1);
+  const end = path.to ? Math.max(Date.parse(path.to), start + 1) : Math.max(now, ...times, start + 1);
   const pct = (ms: number) => ((Math.min(Math.max(ms, start), end) - start) / (end - start)) * 100;
   if (lanes.length === 0) return <p className="state">The watch has no issue, PR or run yet.</p>;
   return (
@@ -80,7 +79,7 @@ export function WatchPathView({ path, now }: { path: WatchPath; now: number }) {
                     const from = Date.parse(span.startedAt);
                     const to = span.endedAt ? Date.parse(span.endedAt) : end;
                     const time = formatDuration(span.startedAt, span.endedAt ?? end);
-                    const range = `${formatDate(span.startedAt)} to ${span.endedAt ? formatDate(span.endedAt) : "now"}`;
+                    const range = `${formatDate(span.startedAt)} to ${span.endedAt ? formatDate(span.endedAt) : path.to ? formatDate(path.to) : "now"}`;
                     return (
                       <li
                         key={`${span.state}-${span.startedAt}-${i}`}

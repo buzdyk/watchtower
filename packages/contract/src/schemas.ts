@@ -1576,13 +1576,11 @@ export const WatchPr = z.object({
 // current state.
 export const PathSpan = z.object({ state: z.string().min(1), startedAt: Timestamp, endedAt: Timestamp.nullable() });
 
-// The response of GET /watches/:id/path: the lanes of the Path of the watch, each with its spans oldest first.
-// from: the createdAt of the watch. to: its doneAt, null while the watch is open.
-// issue: null for a watch with no issue; the spans are the status spans that end after from, null when the sync did
-// not read the spans of the issue yet.
-// prs: the PR log of the watch, in the order of openedAt. A replaced PR with no merge and no close is Unknown from the
-// openedAt of the next PR. runs: the runs of the watch, in the order of createdAt.
-// partial: the run has no turn log (a run from before WT-953), so its lane has only its current status.
+// The response of GET /watches/:id/path, each lane oldest first. from, to: the createdAt and doneAt of the watch.
+// issue: null with no issue; its spans end after from and start before to, null while the sync did not read them.
+// prs: the PR log in the order of openedAt. A replaced PR with no merge and no close is Unknown from the openedAt of the
+// next PR. runs: in the order of createdAt. partial: a claimed run with no turn log (a run from before WT-953), so its
+// lane has only its current status.
 export const WatchPath = z.object({
   from: Timestamp,
   to: Timestamp.nullable(),

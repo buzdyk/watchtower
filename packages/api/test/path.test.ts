@@ -47,6 +47,27 @@ describe("GET /watches/:id/path", () => {
     });
   });
 
+  it("gives a done watch no issue span that starts at or after its doneAt", async () => {
+    const { client, db, watchId } = await withWatch();
+    await client.issues.upsert([
+      issueInput({
+        key: "WT-1",
+        status: "Done",
+        statusSpans: [
+          { status: "In Progress", startedAt: t(1), endedAt: t(5) },
+          { status: "In Review", startedAt: t(5), endedAt: t(9) },
+          { status: "Done", startedAt: t(9), endedAt: t(12) },
+          { status: "Todo", startedAt: t(12), endedAt: null },
+        ],
+      }),
+    ]);
+    await db.update(watches).set({ doneAt: t(9) }).where(eq(watches.id, watchId));
+    expect((await client.watches.path(watchId)).issue!.spans).toEqual([
+      { state: "In Progress", startedAt: t(1), endedAt: t(5) },
+      { state: "In Review", startedAt: t(5), endedAt: t(9) },
+    ]);
+  });
+
   it("gives an issue whose spans the sync did not read null spans, and an issue with no spans in the time of the watch none", async () => {
     const { client, db, watchId } = await withWatch();
     expect((await client.watches.path(watchId)).issue).toEqual({ key: "WT-1", spans: null });

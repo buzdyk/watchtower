@@ -2,6 +2,7 @@ import { act, cleanup, render, waitFor, within } from "@testing-library/react";
 import type { WatchPath } from "@watchtower/contract";
 import { afterEach, describe, expect, it } from "vitest";
 import { WatchPathView } from "./WatchPath.tsx";
+import { formatDate } from "../time.ts";
 import { run, watch } from "../test/fixtures.ts";
 import { changes, fakeClient, view } from "../test/render.tsx";
 
@@ -97,6 +98,17 @@ describe("the Path of a watch", () => {
     expect(done).toHaveStyle({ left: "60%", width: "40%" });
     expect(done).toHaveClass("path-success");
     expect(bars(v, "PR #11")[1]).toHaveClass("path-danger");
+  });
+
+  it("ends the scale and each span with no end at the doneAt of a done watch, not at now", () => {
+    // A span that ends after the doneAt does not stretch the scale.
+    const late = { ...path, runs: [...path.runs, { id: "r2", kind: "review" as const, partial: false, spans: [{ state: "Done", startedAt: t(9), endedAt: t(30) }] }] };
+    const v = within(render(<WatchPathView path={late} now={Date.parse(t(48))} />).container);
+    const [, doing, done] = bars(v, "Issue WT-12");
+    expect(doing).toHaveStyle({ left: "10%", width: "50%" });
+    expect(done).toHaveStyle({ left: "60%", width: "40%" });
+    expect(done).toHaveAttribute("title", `Done · 4h 0m · ${formatDate(t(6))} to ${formatDate(t(10))}`);
+    expect(bars(v, "review run")[0]).toHaveStyle({ left: "90%", width: "10%" });
   });
 
   it("marks a run from before the turn log as partial", () => {
