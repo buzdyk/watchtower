@@ -1,4 +1,4 @@
-import { useId, type KeyboardEvent } from "react";
+import { useId, useLayoutEffect, useState, type KeyboardEvent } from "react";
 import { Link } from "react-router";
 import { apiGap, apiNames, type Machine, type MachineId, type ProcessItem } from "../processMap.ts";
 import { BASE_FONT, layoutDiagram, type Box } from "./processLayout.ts";
@@ -7,6 +7,28 @@ import { BASE_FONT, layoutDiagram, type Box } from "./processLayout.ts";
 function rootFontSize(): number {
   const size = parseFloat(getComputedStyle(document.documentElement).fontSize);
   return Number.isFinite(size) && size > 0 ? size : BASE_FONT;
+}
+
+// The root font size, again after each change: a hidden probe of 1rem changes size with it, and its ResizeObserver
+// renders the diagram again. Without it, a change of the font size with the page open grows the text in rem but not
+// the boxes of the layout.
+function useRootFontSize(): number {
+  const [size, setSize] = useState(rootFontSize);
+  useLayoutEffect(() => {
+    // jsdom has no ResizeObserver.
+    if (typeof ResizeObserver === "undefined") return;
+    const probe = document.createElement("span");
+    probe.setAttribute("aria-hidden", "true");
+    probe.style.cssText = "position:absolute;visibility:hidden;pointer-events:none;width:1rem;height:1rem;top:0;left:0";
+    document.body.append(probe);
+    const observer = new ResizeObserver(() => setSize(rootFontSize()));
+    observer.observe(probe);
+    return () => {
+      observer.disconnect();
+      probe.remove();
+    };
+  }, []);
+  return size;
 }
 
 // The key of the selected node: a state of the spec, or null for the entities that are not in the spec.
@@ -27,7 +49,7 @@ export function ProcessDiagram({
 }) {
   const markerId = `${useId()}-arrow`;
   // The scale of the lengths of the layout. The viewBox stays in px, so the text in rem does not scale two times.
-  const k = rootFontSize() / BASE_FONT;
+  const k = useRootFontSize() / BASE_FONT;
   const { view, nodes, unmapped: unmappedBox, arrows, stubs } = layoutDiagram(machine, k);
   const unmapped = items.filter((i) => i.state === null);
 
