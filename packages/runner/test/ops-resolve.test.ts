@@ -457,6 +457,22 @@ describe("the test phase of op_resolve (WT-1045)", () => {
     expect(o.git(o.origin, "rev-parse", "main")).toBe(res.json.sha);
   });
 
+  // A command of the phase runs the code of the commit of the session, and can write outside the scratch worktree: the
+  // checkout check comes after the phase.
+  it("the type check writes a tracked file of the checkout: failed, and the checkout does not move", async () => {
+    const o = await gitRepo();
+    await repeatedChange(o);
+    o.phase.testResult = async (c) => {
+      if (c.line === TYPECHECK) await writeFile(join(o.checkout, "Makefile"), "install:\n\t@echo changed by the type check\n");
+      return PASSED;
+    };
+    const { res, unmoved } = await phase(o);
+    expect(o.testCalls.map((c) => c.line)).toEqual([INSTALL, TYPECHECK]);
+    expect(res.json).toMatchObject({ status: "failed", tests: [`${INSTALL} (exit 0)`, `${TYPECHECK} (exit 0)`] });
+    expect(res.json.reason).toMatch(/The checkout changed during the resolver session.*These tracked files changed: Makefile\./);
+    unmoved();
+  });
+
   it("no conflicted file under packages/: only the install and the type check run", async () => {
     const o = await gitRepo();
     await repeatedChange(o);
