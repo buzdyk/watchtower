@@ -2,6 +2,8 @@
 
 [ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves `dev_after_scoping` to the runner settings of the team in the store.
 
+[ADR 0042](0042-a-dev-run-waits-for-open-work-that-changes-its-paths.md) adds a hold of a queued dev run on open work that changes its paths, next to the hold on its blockers.
+
 Status: accepted
 Date: 2026-10-31
 
