@@ -5,6 +5,7 @@ import { AckWakeup, ClaimQuery, type FileThen, type Wakeup, type WakeupReason } 
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { chats, extractions, fields, runs, wakeups, watches } from "../db/schema.ts";
 import { conflict, notFound, now, parseJson, teamQuery, validate } from "../http.ts";
+import { dropGivenBackExchange } from "./exchanges.ts";
 import { refuseMessage } from "./extractions.ts";
 import { giveBackMessage } from "./messages.ts";
 import { closeWatchAfterAck, ofClaimer } from "./runs.ts";
@@ -64,7 +65,8 @@ export function wakeupRoutes(db: Api) {
     // An ack with no body delivered the wakeup. A chat message that the runner gives back waits for a
     // run again. A chat message that the runner refused because its issue is closed or unreadable goes back only to
     // a later run that can read it, else the api withdraws it (refuseMessage). A delivered ack can end the watch of an
-    // ended ops run, check run or parent scoping run (closeWatchAfterAck). A second ack changes nothing. 409 for a
+    // ended ops run, check run or parent scoping run (closeWatchAfterAck). A chat message that the runner does not
+    // deliver drops the exchange that its turn opened (dropGivenBackExchange). A second ack changes nothing. 409 for a
     // send-replies wakeup: the end of the send acks it (PATCH /reply-rounds/:id).
     // The API reads the body as JSON for each content type: the client sends no content type with no body.
     .post("/:id/ack", async (c) => {
@@ -81,6 +83,7 @@ export function wakeupRoutes(db: Api) {
         if (acked && !delivered && acked.reason === "chat-reply") {
           if (refused) await refuseMessage(tx, acked, acked.refId);
           else await giveBackMessage(tx, acked, acked.refId);
+          await dropGivenBackExchange(tx, acked);
         }
         if (acked && delivered) await closeWatchAfterAck(tx, acked);
         return first(tx.select(columns).from(wakeups).where(eq(wakeups.id, id)).limit(1));
