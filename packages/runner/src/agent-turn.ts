@@ -38,7 +38,8 @@ export type TurnOptions = {
   // PR check or bundle load. The agent then reads no chat message of the turn.
   onStart?: (delivered: boolean) => Promise<unknown>;
   // True for a chat or review turn of a run that waits, and for its restart, usage-limit or drained turn. The turn
-  // leaves the run waiting, also when it fails.
+  // leaves the run waiting, also when it fails. A turn with no error of a run that holds the draft and has no open
+  // question goes on to the end of the draft: it can publish the draft, or end the run done.
   keepWaiting?: boolean;
   // True for a turn on a chat message, and for a restart, usage-limit or drained turn that completes a cut chat turn.
   // A chat turn on a run that handed back must not need a PR.
