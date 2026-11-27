@@ -245,7 +245,8 @@ type SpansData = {
 
 type MoreSpansData = { issue: { stateHistory: SpanConnection } | null };
 
-// The spans oldest first, with ISO times.
+// The spans oldest first, with ISO times. Of two spans with the same startedAt, the span with the earlier endedAt is
+// first, and a span with no endedAt is last.
 export const toSpans = (nodes: SpanNode[]): IssueStatusSpan[] =>
   nodes
     .map((n) => ({
@@ -253,7 +254,20 @@ export const toSpans = (nodes: SpanNode[]): IssueStatusSpan[] =>
       startedAt: new Date(n.startedAt).toISOString(),
       endedAt: n.endedAt ? new Date(n.endedAt).toISOString() : null,
     }))
-    .sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
+    .sort(
+      (a, b) =>
+        Date.parse(a.startedAt) - Date.parse(b.startedAt) ||
+        (a.endedAt === null ? 1 : 0) - (b.endedAt === null ? 1 : 0) ||
+        (a.endedAt && b.endedAt ? Date.parse(a.endedAt) - Date.parse(b.endedAt) : 0),
+    );
+
+// The cursor of the next page, or null after the last page. what: the words for the error. A next page with no cursor
+// throws, so a read does not stop before the last page.
+const nextPage = ({ hasNextPage, endCursor }: { hasNextPage: boolean; endCursor: string | null }, what: string): string | null => {
+  if (!hasNextPage) return null;
+  if (!endCursor) throw new Error(`Linear sent a next page of ${what} with no cursor.`);
+  return endCursor;
+};
 
 // The issues of the other teams, for an incremental sync. Linear has no filter for the previous keys, so
 // the query gets each issue of the other teams that changed, but only its previous keys.
@@ -681,7 +695,8 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
         if (!data) throw new Error("Linear sent no issues.");
         const { nodes, pageInfo } = data.issues;
         const gone = nodes.flatMap((n) => keysOf(n.previousIdentifiers, teams));
-        return { issues: [], gone, next: pageInfo.hasNextPage && pageInfo.endCursor ? MOVED + pageInfo.endCursor : null };
+        const next = nextPage(pageInfo, "the issues of the other teams");
+        return { issues: [], gone, next: next ? MOVED + next : null };
       }
       const filter = { team: { key: { in: teams } }, ...since };
       const data = await request<IssuesData>(ISSUES_QUERY, { filter, after }, "list the issues", signal);
@@ -693,7 +708,7 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
       const deleted = updatedSince ? nodes.filter((n) => n.trashed) : [];
       const gone = deleted.flatMap((n) => keysOf([n.identifier, ...n.previousIdentifiers], teams));
       // After the last page of the teams, an incremental sync goes on to the pages of the other teams.
-      const next = pageInfo.hasNextPage ? pageInfo.endCursor : updatedSince ? MOVED : null;
+      const next = nextPage(pageInfo, "the issues") ?? (updatedSince ? MOVED : null);
       return { issues, gone, next };
     },
 
@@ -708,13 +723,13 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
       for (const node of data.issues.nodes) {
         if (node.trashed || !keys.includes(node.identifier)) continue;
         const nodes = [...node.stateHistory.nodes];
-        let page = node.stateHistory.pageInfo;
-        while (page.hasNextPage && page.endCursor) {
-          const key = node.identifier;
-          const more = await request<MoreSpansData>(MORE_SPANS_QUERY, { key, after: page.endCursor }, `list the status spans of ${key}`, signal);
+        const key = node.identifier;
+        let after = nextPage(node.stateHistory.pageInfo, `the status spans of ${key}`);
+        while (after) {
+          const more = await request<MoreSpansData>(MORE_SPANS_QUERY, { key, after }, `list the status spans of ${key}`, signal);
           if (!more?.issue) throw new Error(`Linear sent no issue ${key}.`);
           nodes.push(...more.issue.stateHistory.nodes);
-          page = more.issue.stateHistory.pageInfo;
+          after = nextPage(more.issue.stateHistory.pageInfo, `the status spans of ${key}`);
         }
         found.push({ key: node.identifier, createdAt: node.createdAt, statusSpans: toSpans(nodes) });
       }
