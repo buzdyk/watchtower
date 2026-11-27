@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { EXTRACTION_QUESTION, readTeamToken } from "@watchtower/contract";
+import { createClient, EXTRACTION_QUESTION, isRunnerState, readTeamToken } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { extractions, sightings, teamTokens, watches } from "../src/db/schema.ts";
 import { agentRun, asHandoff, issueInput, questionInput, reviewInput, setup } from "./helpers.ts";
@@ -239,7 +239,7 @@ describe("team tokens", () => {
   });
 
   it("gives a team token the whole runner of its team on GET /runners, and only the team key of the others", async () => {
-    const { call, client, token } = await withToken();
+    const { app, call, client, token } = await withToken();
     await client.runner.report(report, { team: "WT" });
     await client.runner.report(report, { team: "NS" });
     await client.runner.report(report, { team: "AB" });
@@ -249,6 +249,11 @@ describe("team tokens", () => {
     const ns = (await call("GET", "/runner?team=NS")).body;
     expect(await call("GET", "/runners", undefined, token)).toEqual({ status: 200, body: [{ team: "AB" }, ns, { team: "WT" }] });
     expect(await client.runner.list()).toEqual(all.body);
+    // The contract client with the token parses the list, and isRunnerState keeps only the runner of its team.
+    const nsClient = createClient({ baseUrl: "http://watchtower.test", token, fetch: (input, init) => Promise.resolve(app.request(input instanceof Request ? input : String(input), init)) });
+    const list = await nsClient.runner.list();
+    expect(list).toEqual([{ team: "AB" }, ns, { team: "WT" }]);
+    expect(list.filter(isRunnerState)).toEqual([ns]);
   });
 
   it("opens GET /events to a team token, as before", async () => {
