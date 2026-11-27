@@ -82,17 +82,19 @@ describe("the layout of the Process diagrams", () => {
     }
   });
 
-  it("finds a label on a node, a label on another arrow and two crossing arrows", () => {
+  it("finds a label near a node, a label on another arrow and two crossing arrows", () => {
     const run = MACHINES.find((m) => m.id === "run")!;
     const l = layoutDiagram(run);
     const running = l.nodes.find((n) => n.state === "Running")!.box;
     const failed = l.arrows.find((a) => a.key === "Running>Failed")!;
     const done = l.arrows.find((a) => a.key === "Running>Done")!;
+    // The halo of the label is 5px right of the top corner of Running: inside the space that a label keeps from a node.
+    const w = labelBox(failed.label, l.k).w;
     const bad: Layout = {
       ...l,
       arrows: l.arrows.map((a) =>
         a.key === "Running>Failed"
-          ? { ...a, label: { ...a.label, x: running.x + running.w, y: running.y } }
+          ? { ...a, label: { ...a.label, x: running.x + running.w + 5 + LABEL_PAD + w / 2, y: running.y } }
           : a.key === "Done>Running"
             ? { ...a, label: { ...a.label, x: (done.p0.x + done.p2.x) / 2, y: (done.p0.y + done.p2.y) / 2 } }
             : a.key === "Waiting>Failed"
@@ -104,5 +106,31 @@ describe("the layout of the Process diagrams", () => {
     expect(found).toContain('label "endTurn, stop" of Running>Failed meets Running');
     expect(found).toContain('label "resume" of Done>Running meets the arrow Running>Done');
     expect(found.some((f) => /^the arrows .* cross$/.test(f))).toBe(true);
+  });
+
+  it("finds a label on an arrowhead, an arrow through a node and a label out of the view", () => {
+    const run = MACHINES.find((m) => m.id === "run")!;
+    const l = layoutDiagram(run);
+    const done = l.nodes.find((n) => n.state === "Done")!.box;
+    const head = headTriangle(arrowLine(l.arrows.find((a) => a.key === "Running>Failed")!));
+    // The middle of the curve is at the center of Done when the control point is the center of Done mirrored over
+    // the middle of the ends.
+    const through = (a: Layout["arrows"][number]) => ({ x: 2 * (done.x + done.w / 2) - (a.p0.x + a.p2.x) / 2, y: 2 * (done.y + done.h / 2) - (a.p0.y + a.p2.y) / 2 });
+    const bad: Layout = {
+      ...l,
+      arrows: l.arrows.map((a) =>
+        a.key === "Done>Running"
+          ? { ...a, label: { ...a.label, x: (head[0]!.x + head[1]!.x + head[2]!.x) / 3, y: (head[0]!.y + head[1]!.y + head[2]!.y) / 3 } }
+          : a.key === "Queued>Running"
+            ? { ...a, c: through(a) }
+            : a.key === "Waiting>Running"
+              ? { ...a, label: { ...a.label, x: l.view.x - 50 } }
+              : a,
+      ),
+    };
+    const found = faults(bad);
+    expect(found).toContain('label "resume" of Done>Running meets the arrowhead of Running>Failed');
+    expect(found).toContain("the arrow Queued>Running meets Done");
+    expect(found.some((f) => /of Waiting>Running is out of the view$/.test(f))).toBe(true);
   });
 });
