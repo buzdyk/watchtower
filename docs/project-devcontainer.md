@@ -25,7 +25,8 @@ app stay in the watchtower devcontainer. The template of a project devcontainer 
 | The shared network | `initializeCommand` makes the Docker network `watchtower-shared` when it does not exist, and `runArgs` has `--network watchtower-shared`. The watchtower devcontainer joins it with the alias `watchtower`, so the api is at `http://watchtower:8100` (`WATCHTOWER_API_URL` of `containerEnv`). |
 | The feature `watchtower-runner` | Installs the bin `watchtower`. Its `postStartCommand`, `watchtower start`, installs the runner package of the api and starts the runner and the supervisor. See [docs/runner-package.md](runner-package.md). |
 | `.env` | `.devcontainer/.env`, passed with `--env-file`. |
-| The clone | `post-create.sh` runs `repos.sh`: it clones the `origin` of `/workspace` into `WATCHTOWER_REPO`, `/workspace/repos/<name>`. `repos/` is a Docker volume. |
+| The clone | `post-create.sh` runs `repos.sh`. When `WATCHTOWER_REPO` is set, `repos.sh` clones the `origin` of `/workspace` into it, `/workspace/repos/<name>`. With a team token and an empty `WATCHTOWER_REPO`, `repos.sh` makes no clone: the runner clones the repo into `$WATCHTOWER_HOME/repos/<name>` at its start. `repos/` is a Docker volume. |
+| The home of the runner | `~/.watchtower`, the default `WATCHTOWER_HOME` of the runner, is a Docker volume. So the clone of the runner and the worktrees of open watches survive a rebuild. `repos.sh` gives `repos/` and `~/.watchtower` to the user when root owns them. |
 | The Claude login | `~/.claude` of the host is bind-mounted, and `post-create.sh` seeds `~/.claude.json` from the snapshot of `initializeCommand`. It also installs Claude Code. |
 | Docker | Its own docker-in-docker, with the address pool `10.201.0.0/16`. |
 | The lock | `devcontainer-lock.json` locks the features from the registry to the versions of the watchtower devcontainer. The address pool needs version 2.17.0 or later of docker-in-docker. |
@@ -38,13 +39,14 @@ app stay in the watchtower devcontainer. The template of a project devcontainer 
 | `LINEAR_TOKEN` | A Linear API key for the team of the project only. |
 | `WATCHTOWER_TOKEN` | A team token of the team of the project ([team-tokens.md](team-tokens.md)), or the `WATCHTOWER_TOKEN` of the `.env` of the watchtower devcontainer. Empty when the api has no token. |
 | `WATCHTOWER_TEAM` | The key of the Linear team, for example `NS`. With a team token, it can stay empty. When it is set, it must be the team of the token. |
-| `WATCHTOWER_REPO` | `/workspace/repos/<name>`. `repos.sh` of `post-create.sh` clones into it, and exits 1 when it is not a path in `/workspace/repos/`. |
+| `WATCHTOWER_REPO` | `/workspace/repos/<name>`. `repos.sh` of `post-create.sh` clones into it, and exits 1 when it is not a path in `/workspace/repos/`. With a team token, it can stay empty: the runner clones the repo into `$WATCHTOWER_HOME/repos/<name>`. With the global token or no token, it is required: `repos.sh` exits 1 when it is empty. |
 
 The runner and the supervisor read the team from a team token, and the repo from the `origin` of the checkout that
 `watchtower start` runs in, with no `WATCHTOWER_TEAM` and no `WATCHTOWER_REPO`
-([runner.md](runner.md#the-team-and-the-repo-with-a-team-token)). The template still needs
-`WATCHTOWER_REPO`, because `repos.sh` needs it. With a team token, `WATCHTOWER_TEAM` can stay empty. `containerEnv` gives `WATCHTOWER_API_URL`. The template sets
-`WATCHTOWER_WORKSPACE` to `/workspace`, so `.data/` stays there.
+([runner.md](runner.md#the-team-and-the-repo-with-a-team-token)). So with a team token, the template needs only
+`WATCHTOWER_API_URL` and the token: `WATCHTOWER_TEAM` and `WATCHTOWER_REPO` can stay empty. With the global token, both
+are required. `containerEnv` gives `WATCHTOWER_API_URL`. The template sets `WATCHTOWER_WORKSPACE` to `/workspace`, so
+`.data/` stays there.
 
 Rebuild the container after a change of `.env`.
 
