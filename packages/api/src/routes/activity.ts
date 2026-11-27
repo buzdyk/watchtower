@@ -29,8 +29,8 @@ export function parseRetentionDays(value: string | undefined): number | undefine
   return days;
 }
 
-// The time before which an activity row is older than the retention limit.
-function cutoff(retentionDays: number, nowMs = Date.now()): string {
+// The time before which an activity row, or a row of runner_lease_log, is older than the retention limit.
+export function cutoff(retentionDays: number, nowMs = Date.now()): string {
   return new Date(nowMs - retentionDays * DAY_MS).toISOString();
 }
 

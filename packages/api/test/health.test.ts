@@ -1,8 +1,8 @@
-import { eq } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Client, HEARTBEAT_GAP_MS, LEASE_TTL_MS, type RunKind } from "@watchtower/contract";
 import type { Store } from "../src/db/index.ts";
-import { runnerReport, runs } from "../src/db/schema.ts";
+import { runnerLeaseLog, runnerReport, runs } from "../src/db/schema.ts";
 import { errorGroup } from "../src/routes/health.ts";
 import { setup, startRun } from "./helpers.ts";
 
@@ -276,5 +276,74 @@ describe("the runner lease log", () => {
     expect((await client.teams.health("WT", { since: iso(T0) })).restarts).toHaveLength(2);
     // Another team has its own log.
     expect((await client.teams.health("NS", { since: iso(T0) })).restarts).toEqual([]);
+  });
+});
+
+describe("the prune of the runner lease log (WT-966)", () => {
+  const DAY = 24 * 60 * 60_000;
+  const X = { runner: "00000000-0000-4000-8000-00000000000c", pid: 303 };
+  // A row of the log of the team at ms, as a take of the runner would write it.
+  const logRow = (team: string, ms: number, who = X) => ({ team, at: iso(ms), ...who, restart: true, gapFrom: null });
+  const logOf = (db: Store) =>
+    db
+      .select({ team: runnerLeaseLog.team, at: runnerLeaseLog.at, runner: runnerLeaseLog.runner })
+      .from(runnerLeaseLog)
+      .orderBy(asc(runnerLeaseLog.seq));
+
+  it("deletes the rows of the team older than the retention in a take that writes a row, and the health gives only the rows that are left", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { client } = await setup({ activityRetentionDays: 1 });
+    at(T0);
+    await client.runner.lease(A, { team: "WT" });
+    await client.runner.release({ runner: A.runner }, { team: "WT" });
+    at(T0 + 2 * DAY);
+    await client.runner.lease(B, { team: "WT" });
+    const health = await client.teams.health("WT", { since: iso(T0 - DAY) });
+    expect(health.restarts).toEqual([{ at: iso(T0 + 2 * DAY), ...B }]);
+    expect(health.heartbeatGaps).toEqual([{ from: iso(T0), to: iso(T0 + 2 * DAY) }]);
+  });
+
+  it("deletes no row in a renew that writes no row", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { client, db } = await setup({ activityRetentionDays: 1 });
+    at(T0);
+    await client.runner.lease(A, { team: "WT" });
+    // An old row of the same runner and pid is the last row by seq, so the renew is no restart.
+    await db.insert(runnerLeaseLog).values(logRow("WT", T0 - 2 * DAY, A));
+    at(T0 + 10_000);
+    await client.runner.lease(A, { team: "WT" });
+    expect(await logOf(db)).toEqual([
+      { team: "WT", at: iso(T0), runner: A.runner },
+      { team: "WT", at: iso(T0 - 2 * DAY), runner: A.runner },
+    ]);
+  });
+
+  it("keeps the rows of another team, and the rows at or after the cutoff", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { client, db } = await setup({ activityRetentionDays: 1 });
+    await db
+      .insert(runnerLeaseLog)
+      .values([logRow("NS", T0 - 2 * DAY), logRow("WT", T0 - DAY - 1), logRow("WT", T0 - DAY), logRow("WT", T0 - DAY + 1)]);
+    at(T0);
+    await client.runner.lease(A, { team: "WT" });
+    expect(await logOf(db)).toEqual([
+      { team: "NS", at: iso(T0 - 2 * DAY), runner: X.runner },
+      { team: "WT", at: iso(T0 - DAY), runner: X.runner },
+      { team: "WT", at: iso(T0 - DAY + 1), runner: X.runner },
+      { team: "WT", at: iso(T0), runner: A.runner },
+    ]);
+  });
+
+  it("keeps the row of the take, so the restart check after a prune does not change", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { client, db } = await setup({ activityRetentionDays: 1 });
+    await db.insert(runnerLeaseLog).values(logRow("WT", T0 - 2 * DAY));
+    at(T0);
+    await client.runner.lease(A, { team: "WT" });
+    expect(await logOf(db)).toEqual([{ team: "WT", at: iso(T0), runner: A.runner }]);
+    // A renew of the same runner and pid on time is no restart.
+    at(T0 + 10_000);
+    await client.runner.lease(A, { team: "WT" });
+    expect((await client.teams.health("WT", { since: iso(T0 - 3 * DAY) })).restarts).toEqual([{ at: iso(T0), ...A }]);
   });
 });
