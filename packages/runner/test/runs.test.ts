@@ -1117,6 +1117,8 @@ describe("claim", () => {
 
     it("serve starts no tick when a turn frees its slot and no wakeup waits for a slot", async () => {
       const { fake, runner, gates, pending, end } = interrupted(2, [], undefined, { pollMs: 30_000 });
+      // Another run holds the draft, so the end of the turn reads no wakeups for the publish of the draft.
+      fake.drafts.get.mockResolvedValue(draft({ runId: "another-run" }));
       fake.wakeups.pending.mockResolvedValue(pending.slice(0, 1));
       const stop = new AbortController();
       const serving = runner.serve(stop.signal);
