@@ -794,7 +794,7 @@ export const UsagePr = z.object({
 
 // --- Exchanges ---------------------------------------------------------------
 
-// An exchange is one user input to a run and the turn of the agent that answers it (WT-399). The API records it when
+// An exchange is one user input to a run and the turn of the agent that answers it. The API records it when
 // the turn ends, with the facts of the turn. An exchange stays after the retention of the activity.
 
 // start: the first turn of the run, on Run.prompt. message: a chat-reply turn. answer: a question-answered turn.

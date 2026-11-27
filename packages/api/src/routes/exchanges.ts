@@ -13,14 +13,9 @@ import {
 import { first, type Reader, type Store } from "../db/index.ts";
 import { activity, exchanges, messages, questions, runs, wakeups } from "../db/schema.ts";
 
-// The exchanges of the runs (WT-399). An exchange is one user input to a run and the turn of the agent that answers
-// it. The writes of the turn log (turns.ts) open, drop and close it, in the transaction of the change of status: the
-// claim or a change to running opens it, a change to queued drops it, interrupted keeps it open, and a change to
-// waiting, done or failed closes it with the facts of the turn. The stop activity does not close it: the runner posts
-// one also at an interrupt. The runner flushes the activity of the turn before it sends the status, so the close
-// reads all of it.
-// Each write returns the new Run.exchangeHead, or undefined when it did not change, so that the route can give the
-// run as the write left it.
+// The exchanges of the runs (WT-399): one user input and the agent turn that answers it. The turn writes of turns.ts
+// open, drop and close it in the transaction of the change of status. The stop activity does not close it: the runner
+// also posts one at an interrupt. Each write returns the new Run.exchangeHead, or undefined when it did not change.
 
 type Owner = { id: string; watchId: string | null; chatId: string | null };
 

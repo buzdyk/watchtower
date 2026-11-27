@@ -306,7 +306,7 @@ describe("claim", () => {
     expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9" });
   });
 
-  // The exchanges of the run (WT-399): the HEAD of the worktree at the start of the turn, and the commits since it at
+  // The exchanges of the run: the HEAD of the worktree at the start of the turn, and the commits since it at
   // the end.
   describe("the exchange of a turn in a worktree with commits", () => {
     const HEAD = "a".repeat(40);

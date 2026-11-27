@@ -630,7 +630,7 @@ export const runTurns = pgTable(
   ],
 );
 
-// The exchanges of each run (WT-399): one user input and the turn of the agent that answers it. The writes of the
+// The exchanges of each run: one user input and the turn of the agent that answers it. The writes of the
 // turns open, drop and close the row (exchanges.ts). An open row has no endedAt: the close writes replyText, facts,
 // end and endedAt. No retention limit: the row keeps the facts after the API deletes the activity of the turn.
 export const exchanges = pgTable(

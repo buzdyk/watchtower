@@ -121,7 +121,7 @@ export async function startTurn(
 
 // A change of status of the run: waiting, interrupted, done or failed ends the open turn with that status. queued
 // drops the open turn: the run goes back to the queue before its agent works, for example on a hold of the claim, and
-// the next claim starts the turn again. Another status, or a run with no open turn, writes nothing. The exchange of the
+// the next claim starts the turn again. Another status, or a run with no open turn, writes no turn. The exchange of the
 // turn ends with the same status (endExchange).
 export async function endTurn(tx: Store, runId: string, status: RunStatus, at: string, exchange: ExchangeEndOptions = {}) {
   const open = and(eq(runTurns.runId, runId), isNull(runTurns.endedAt));

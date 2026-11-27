@@ -1007,7 +1007,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
       const run = await requireRun(db, c.req.param("id"));
       return c.json((await listRunActivity(db, run.id, limit, activityRetentionDays)) satisfies Activity[]);
     })
-    // The closed exchanges of the run, by seq (WT-399). The open exchange of a turn that runs is not in the list.
+    // The closed exchanges of the run, by seq. The open exchange of a turn that runs is not in the list.
     .get("/:id/exchanges", async (c) => {
       const run = await requireRun(db, c.req.param("id"));
       return c.json((await listExchanges(db, run.id)) satisfies Exchange[]);
