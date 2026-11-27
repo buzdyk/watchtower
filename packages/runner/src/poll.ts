@@ -578,7 +578,7 @@ export function createPoll({
       // an answer again.
       // delivered: false when the agent did not start. A chat-reply wakeup then gets an ack with delivered false, so
       // its message waits for a run again, and a Fix here message of it can be withdrawn.
-      const onStart = async (delivered: boolean) => {
+      const onStart = async (delivered: boolean): Promise<boolean> => {
         const reached = (w: Wakeup) => delivered || w.reason !== "chat-reply";
         const sent = await Promise.allSettled(wakeups.map((w) => (reached(w) ? client.wakeups.ack(w.id) : client.wakeups.ack(w.id, { delivered: false }))));
         sent.forEach((ack, i) => {
@@ -588,6 +588,9 @@ export function createPoll({
           log(`ack ${w.reason} ${w.refId}: ${ack.reason}. A later poll or the stop acks it.`);
         });
         for (const w of wakeups) if (w.reason === "question-answered") await logAnswer(w.refId);
+        // A failed give-back ack of a chat-reply wakeup: the API did not drop the exchange of the turn, so the end of
+        // the turn puts it back (TurnEnd.putBack).
+        return sent.some((ack, i) => ack.status === "rejected" && !reached(wakeups[i]!));
       };
       return await turns.run({ ...r, worktree, exchangeHead }, prompt, cwd, {
         resumeId: r.sdkSessionId,

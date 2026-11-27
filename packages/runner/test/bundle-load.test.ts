@@ -393,6 +393,24 @@ describe("a turn with no bundle", () => {
     expect(writes.filter((body) => body.putBack !== undefined)).toEqual([]);
   });
 
+  // A failed give-back ack leaves the exchange of the turn open: the end puts the run back, so the API drops that
+  // exchange. The wakeup stays for a later ack with delivered false (WT-1039).
+  it.each(["waiting", "failed"] as const)("puts a %s run back at the end when the ack with delivered false of a chat-reply wakeup fails", async (status) => {
+    const { fake, runner, calls } = setup();
+    fake.teams.bundle.mockRejectedValueOnce(new ApiRequestError(404, { error: "team WT has no bundle" }));
+    const error = status === "failed" ? "Earlier." : null;
+    fake.runs.get.mockResolvedValue(run({ kind: "dev", status, error, sdkSessionId: "sdk-1", branch: "greg/wt-12", worktree: "/wt" }));
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Fix the sync." })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    fake.wakeups.ack.mockRejectedValueOnce(new ApiTimeoutError(30_000));
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(fake.wakeups.ack.mock.calls).toEqual([["w1", { delivered: false }]]);
+    const ends = fake.runs.update.mock.calls.filter(([, body]) => (body as { status?: string }).status === status);
+    expect(ends).toEqual([["run1", expect.objectContaining({ status, putBack: true })]]);
+  });
+
   it("acks a question-answered wakeup as delivered when the bundle does not load", async () => {
     const { fake, runner, calls } = setup();
     fake.teams.bundle.mockRejectedValueOnce(new ApiRequestError(404, { error: "team WT has no bundle" }));

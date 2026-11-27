@@ -35,8 +35,9 @@ export type TurnOptions = {
   // The Agent SDK session that the turn resumes.
   resumeId?: string | null;
   // The acks of the wakeups of the turn. delivered: false when the turn ends before its agent starts, after a failed
-  // PR check or bundle load. The agent then reads no chat message of the turn.
-  onStart?: (delivered: boolean) => Promise<unknown>;
+  // PR check or bundle load. The agent then reads no chat message of the turn. True when the ack with delivered false
+  // of a chat-reply wakeup failed: the API did not drop the exchange of the turn, so the end puts it back.
+  onStart?: (delivered: boolean) => Promise<boolean | void>;
   // True for a chat or review turn of a run that waits, and for its restart, usage-limit or drained turn. The turn
   // leaves the run waiting, also when it fails. A turn with no error of a run that holds the draft and has no open
   // question goes on to the end of the draft: it can publish the draft, or end the run done.
@@ -81,6 +82,11 @@ export type TurnEnd = {
   // The answer that each open question of the run gets from watchtower with the failed update (closeQuestions of
   // PATCH /runs/:id). The failed run reads no answer.
   closeQuestions?: string;
+  // True when the agent did not start and the ack with delivered false of a chat-reply wakeup failed. The end of the
+  // turn (waiting, done or failed, or the interrupt after a stop of the runner) carries putBack, so the API drops the
+  // exchange that the change to running opened.
+  // An ack that landed with a lost response dropped the exchange already: the put back then changes nothing.
+  putBack?: boolean;
   // True when the abort deadline of the lease aborted the turn (LEASE_LAPSED), also when the end of the turn drops
   // the error, for example after ask_question or drain_stop, and when the lease is lapsed at the end of the turn, for
   // example after a lapse during the wait for the activity posts. Another runner can hold the run.
@@ -420,6 +426,8 @@ export function createAgentTurn({
     let started = false;
     // The answer to the open questions of the run when the PR check refused the turn (prRefusal).
     let refusedPr: string | undefined;
+    // True when the give-back ack of a chat-reply wakeup of a refused turn failed (TurnEnd.putBack).
+    let putBack = false;
     // True from the call of query(). A turn with no query gets no stop activity.
     let queried = false;
     // The plugin directory of the turn. The end of the turn removes it.
@@ -432,7 +440,7 @@ export function createAgentTurn({
         // The agent does not start. The ack ends the wakeup, so the run does not resume again. No agent read a chat
         // message of the turn.
         started = true;
-        await onStart?.(false);
+        putBack = (await onStart?.(false)) === true;
         refusedPr = masked(prRefusal(pr), env);
         throw new TurnError(pr.error);
       }
@@ -454,7 +462,7 @@ export function createAgentTurn({
       } catch (err) {
         if (abortController.signal.aborted) throw new Error(STOPPED);
         started = true;
-        await onStart?.(false);
+        putBack = (await onStart?.(false)) === true;
         throw new TurnError(err instanceof NoBundleError ? err.message : `The runner could not record the bundle version and the settings version of the turn: ${message(err)}`);
       }
       // The skills of the session, by their names in the plugin. The skill gate denies the other skills, also in a
@@ -682,8 +690,11 @@ export function createAgentTurn({
     // of the turn left controllers before the wait for the activity posts, so a lapse during that wait does not abort
     // it. The lease stays lapsed until the next held renew, and a turn that begins during a lapse gets the abort at
     // once: a lapse at the end thus came in this turn.
-    const end = (ended: TurnEnd): TurnEnd =>
-      abortController.signal.reason === LEASE_LAPSED || leaseLapsed() ? { ...ended, leaseLapsed: true } : ended;
+    const end = (ended: TurnEnd): TurnEnd => ({
+      ...ended,
+      ...(abortController.signal.reason === LEASE_LAPSED || leaseLapsed() ? { leaseLapsed: true } : {}),
+      ...(putBack ? { putBack: true } : {}),
+    });
     // The user stopped the run: the api failed it. The end of the turn writes nothing to it.
     if (stoppedByUser()) return end({ outcome: "failed", error: STOPPED_BY_USER, stoppedByUser: true });
     if (error === null && !stopped) await afterTurn?.();

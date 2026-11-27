@@ -133,7 +133,7 @@ export function createTurns({
     } finally {
       stop();
     }
-    const { outcome, error, usageLimit, prUrl, handedBack, stoppedBeforeStart, stoppedByUser, drained, leaseLapsed, closeQuestions } = ended;
+    const { outcome, error, usageLimit, prUrl, handedBack, stoppedBeforeStart, stoppedByUser, drained, leaseLapsed, closeQuestions, putBack } = ended;
     // No status and no interrupt: the api failed the run at the stop, and each such write gets 409 RUN_IS_STOPPED.
     // afterStop kills the processes of the run before it reads the commits.
     if (stoppedByUser || userStop?.reason === STOPPED_BY_USER) return afterStop(r);
@@ -165,11 +165,13 @@ export function createTurns({
       // Another interrupt does not close the exchange: its commits are not read, and not known.
       const commits = !usageLimit && drained === undefined ? await exchangeCommits(r) : null;
       // The interrupt carries this runner: 409 when another runner resumed the run.
+      // A refused turn whose give-back ack failed, and that a stop of the runner ended, is a put back too
+      // (TurnEnd.putBack): the restart turn does not continue the exchange of a message that no agent read.
       const more = {
         ...(usageLimit ? { resumeAt: new Date(usageLimit.resumeAt).toISOString() } : {}),
         ...(drained !== undefined ? { drained: true as const } : {}),
         commits,
-        ...(stoppedBeforeStart && back !== undefined && !usageLimit && drained === undefined ? { putBack: true as const } : {}),
+        ...((putBack || (stoppedBeforeStart && back !== undefined)) && !usageLimit && drained === undefined ? { putBack: true as const } : {}),
         runner: runner,
       };
       // A stop before the turn started interrupts an interrupted run again with its error, as the put back of the
@@ -198,11 +200,13 @@ export function createTurns({
     const handBack = r.kind === "handoff" && handedBack ? { handedBack: true as const } : {};
     // The commits of the exchange that the end closes: null when they are not known.
     const commits = await exchangeCommits(r);
-    // A failed end with closeQuestions answers the open questions of the run in the same write.
+    // A failed end with closeQuestions answers the open questions of the run in the same write. A refused turn whose
+    // give-back ack failed puts the run back (TurnEnd.putBack): the API drops the exchange of the turn.
+    const dropExchange = putBack ? { putBack: true as const } : {};
     const update =
       outcome === "failed"
-        ? { status: outcome, error, runner: runner, ...(closeQuestions !== undefined ? { closeQuestions } : {}), commits }
-        : { status: outcome, runner: runner, ...handBack, commits };
+        ? { status: outcome, error, runner: runner, ...(closeQuestions !== undefined ? { closeQuestions } : {}), ...dropExchange, commits }
+        : { status: outcome, runner: runner, ...handBack, ...dropExchange, commits };
     let stoppedNow = false;
     // The client throws UnreadableRunError and UnreadableBodyError only on a 2xx: the api stored the end, and only its
     // reply is not readable, for example a run with a field value that a newer release of the api added.

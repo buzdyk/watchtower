@@ -5168,6 +5168,104 @@ describe("restarts", () => {
       expect(writes.filter((body) => body.putBack !== undefined)).toEqual([]);
     });
 
+    // A failed give-back ack leaves the exchange of the turn open: the end of the turn puts the run back, so the API
+    // drops that exchange. The wakeup stays pending, and the next poll acks it with delivered false (WT-1039). An ack
+    // that landed with a lost response dropped the exchange already: the put back changes nothing in the API.
+    it.each([
+      ["fails", false],
+      ["lands and its response is lost", true],
+    ])("puts the run back at the end when the give-back ack of a chat-reply wakeup %s after a failed PR check", async (_, lands) => {
+      const { client, fake, pending } = store(stored({ kind: "handoff", status: "waiting", branch: "wt-12" }), [
+        wakeup({ reason: "chat-reply", refId: "m1" }),
+      ]);
+      fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Fix the sync." })]);
+      const ack = fake.wakeups.ack.getMockImplementation()!;
+      fake.wakeups.ack.mockImplementationOnce(async (id: string) => {
+        if (lands) await ack(id);
+        throw new ApiTimeoutError(30_000);
+      });
+      const github = fakeGitHub();
+      github.findOpenPr.mockRejectedValue(new Error("gh is down"));
+      const a = runner(client, async function* () {
+        yield result();
+      }, { github });
+      await a.runner.poll();
+      await a.runner.idle();
+      expect(a.calls).toHaveLength(0);
+      const ends = fake.runs.update.mock.calls.filter(([, body]) => (body as { status?: string }).status === "waiting");
+      expect(ends).toEqual([["run1", expect.objectContaining({ status: "waiting", runner: a.id, putBack: true })]]);
+      expect(pending.map((w) => w.id)).toEqual(lands ? [] : ["w1"]);
+      // The later ack of the wakeup runs as before: the next poll acks it with delivered false, and starts no turn.
+      await a.runner.poll();
+      await a.runner.idle();
+      const later = lands ? [] : [["w1", { delivered: false }, expect.anything()]];
+      expect(fake.wakeups.ack.mock.calls).toEqual([["w1", { delivered: false }], ...later]);
+      expect(pending).toEqual([]);
+      expect(a.calls).toHaveLength(0);
+    });
+
+    // A stop of the runner while the give-back ack waits ends the refused turn interrupted. The interrupt puts the run
+    // back too: else the restart turn continues the exchange of a message that no agent read (WT-1039).
+    it("puts the run back in the interrupt when the runner stops while the give-back ack of a chat-reply wakeup fails", async () => {
+      const { client, fake } = store(stored({ kind: "handoff", status: "waiting", branch: "wt-12" }), [wakeup({ reason: "chat-reply", refId: "m1" })]);
+      fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Fix the sync." })]);
+      const gate = deferred();
+      fake.wakeups.ack.mockImplementationOnce(async () => {
+        await gate.promise;
+        throw new ApiTimeoutError(30_000);
+      });
+      const github = fakeGitHub();
+      github.findOpenPr.mockRejectedValue(new Error("gh is down"));
+      const a = runner(client, async function* () {
+        yield result();
+      }, { github });
+      await a.runner.poll();
+      await vi.waitFor(() => expect(fake.wakeups.ack).toHaveBeenCalled());
+      const stopping = a.runner.stop();
+      gate.resolve();
+      await stopping;
+      expect(a.calls).toHaveLength(0);
+      expect(fake.runs.interrupt).toHaveBeenCalledExactlyOnceWith("run1", STOPPED, expect.objectContaining({ runner: a.id, putBack: true }));
+    });
+
+    // The put back is only for a given back chat-reply wakeup: the ack of another wakeup of a refused turn delivers
+    // it, and the end closes the exchange of the turn (WT-1039).
+    it.each([
+      ["question-answered", "q1", "waiting"],
+      ["runner-restarted", "run1", "interrupted"],
+    ] as const)("sends no putBack when the ack of a %s wakeup fails after a failed PR check", async (reason, refId, status) => {
+      const { client, fake } = store(stored({ kind: "handoff", status, branch: "wt-12" }), [wakeup({ reason, refId })]);
+      fake.wakeups.ack.mockRejectedValueOnce(new ApiTimeoutError(30_000));
+      const github = fakeGitHub();
+      github.findOpenPr.mockRejectedValue(new Error("gh is down"));
+      const a = runner(client, async function* () {
+        yield result();
+      }, { github });
+      await a.runner.poll();
+      await a.runner.idle();
+      expect(a.calls).toHaveLength(0);
+      const ends = fake.runs.update.mock.calls.filter(([, body]) => (body as { status?: string }).status !== "running");
+      expect(ends.some(([, body]) => (body as { status?: string }).status !== undefined)).toBe(true);
+      expect(ends.filter(([, body]) => (body as { putBack?: boolean }).putBack !== undefined)).toEqual([]);
+    });
+
+    // A turn whose agent started delivered its chat-reply wakeup: a failed ack does not put the run back (WT-1039).
+    it("sends no putBack when the ack of a chat-reply wakeup fails after the agent started", async () => {
+      const { client, fake } = store(stored({ kind: "handoff", status: "waiting", branch: "wt-12" }), [wakeup({ reason: "chat-reply", refId: "m1" })]);
+      fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Fix the sync." })]);
+      fake.wakeups.ack.mockRejectedValueOnce(new ApiTimeoutError(30_000));
+      const a = runner(client, async function* () {
+        yield result();
+      });
+      await a.runner.poll();
+      await a.runner.idle();
+      expect(a.calls).toHaveLength(1);
+      expect(fake.wakeups.ack.mock.calls[0]).toEqual(["w1"]);
+      const ends = fake.runs.update.mock.calls.filter(([, body]) => (body as { status?: string }).status === "waiting");
+      expect(ends).toHaveLength(1);
+      expect(ends[0]![1]).not.toHaveProperty("putBack");
+    });
+
     // stop() aborts the setup of each claimed run with SETUP_RUNNER_STOP (WT-709). No turn starts, and the run is not
     // failed: the runner interrupts it, as a run that a restart cut, and the next runner puts it back in the queue.
     it("starts no first turn of a claimed run when stop comes during the setup of the work, interrupts the run with STOPPED, and writes no PATCH status", async () => {
