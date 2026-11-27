@@ -69,7 +69,8 @@ paths. A stored shape keeps it, and the watch page shows it. A write of a new sh
 
 ### The pick
 
-The runner picks the shape at the start of a handoff run, and sets `handoffShape` once. On
+The runner picks the shape at the start of a handoff run, and sets `handoffShape` once, apart
+from the new pick below. On
 each claim of a handoff run, also when the run has a stored shape, the runner first
 fast-forwards the branch to `origin/<branch>`, as for an answer run
 ([ADR 0025](0025-answer-runs-draft-the-replies-of-a-review-round.md)). When the two diverged,
@@ -129,6 +130,17 @@ names the failed write, and a new start of the run picks again. So the stored sh
 the shape that ran.
 
 A resume of the same handoff run keeps the shape that it stored. The runner does not pick again.
+
+A run with a stored shape and no Agent SDK session went back to the queue before its agent
+started. Its agent did not run on the stored shape. When the stored shape has a range, the claim
+compares `range.to` with HEAD after the fast-forward. When they are not equal, or the runner
+cannot read HEAD, the claim picks again with the rules of a first claim, and writes the new
+shape. The new shape replaces the stored shape, and the runner logs one line with the old `to`,
+the new HEAD and the new shape. A push after the first pick thus gets a review, and the
+`skim` of the merge rule or the size rule applies only to the commits that it read. A stored
+shape with no range reads the whole branch at HEAD, so the claim keeps it. `PATCH /runs/:id`
+replaces the stored shape only on a run with no `sdkSessionId`. On a run with an
+`sdkSessionId`, another shape gets 409 `HANDOFF_SHAPE_IS_SET`.
 
 ### The range after a closed round
 
