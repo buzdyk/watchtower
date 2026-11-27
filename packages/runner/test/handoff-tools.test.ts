@@ -29,6 +29,7 @@ function setup({
   kind,
   linear = fakeLinear(),
   log = () => {},
+  signal,
 }: {
   handoff?: boolean;
   merge?: boolean;
@@ -37,6 +38,7 @@ function setup({
   kind?: RunKind;
   linear?: ReturnType<typeof fakeLinear>;
   log?: (message: string) => void;
+  signal?: AbortSignal;
 } = {}) {
   const { fake, client } = fakeClient();
   const github = fakeGitHub();
@@ -50,6 +52,7 @@ function setup({
     secrets,
     kind: kind ?? (merge ? "merge" : answer ? "answer" : handoff ? "handoff" : "dev"),
     log,
+    ...(signal ? { signal } : {}),
   });
   const call = (name: string, args: Record<string, unknown>) =>
     toolset.tools.find((t) => t.name === name)!.handler(args, {});
@@ -677,6 +680,23 @@ describe("hand_back of a handoff run (WT-193)", () => {
       const error = t.text(res);
       expect(error).toContain(`a merge of origin/main at ${"d".repeat(40)} into ${sha} has conflicts`);
       expect(error).toContain("Merge origin/main again as in step 0, resolve the conflicts, re-grill the merge commits, then call close_review at the new head.");
+    });
+
+    it("gives the stop of the run, closes nothing and logs nothing when the turn aborts during the fetch", async () => {
+      const lines: string[] = [];
+      const abort = new AbortController();
+      const t = setup({ log: (line) => lines.push(line), signal: abort.signal });
+      let reject!: (err: Error) => void;
+      t.github.fetch.mockImplementationOnce(() => new Promise<void>((_, r) => (reject = r)));
+      const res = t.call("close_review", { reviewId: "r1", coversSha: sha });
+      await expect.poll(() => t.github.fetch.mock.calls.length).toBe(1);
+      abort.abort("Stopped by the user.");
+      reject(new Error("git fetch exited with SIGTERM"));
+      const done = await res;
+      expect(done.isError).toBe(true);
+      expect(t.text(done)).toBe("The run stopped: Stopped by the user.");
+      expect(t.client.reviews.close).not.toHaveBeenCalled();
+      expect(lines).toEqual([]);
     });
 
     // A stacked PR goes into the branch of another PR: the close checks against the base of the PR, not against work.base.

@@ -445,7 +445,7 @@ export function createToolset(context: ToolContext): Toolset {
       await work.github.fetch({ cwd: worktree, ...(signal ? { signal } : {}) });
       if (!(await work.github.conflicts({ cwd: worktree, branch, base, head: coversSha }))) return null;
     } catch (err) {
-      if (signal?.aborted) throw err;
+      if (signal?.aborted) throw new Error(runStopped(signal));
       log(`run ${runId}: close_review closes the round with no conflict check of ${coversSha}: ${describeError(err)}`);
       return null;
     }
