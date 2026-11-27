@@ -63,7 +63,7 @@ describe("layout", () => {
     expect(rule(".chat-actions")).toMatch(/align-items:\s*flex-start;/);
   });
 
-  it("has no title line with a start button", () => {
+  it("has no title line with a start button, and spaces the runner rows under the title only", () => {
     // jsdom has no layout, so the test checks the rules.
     const { css } = stylesheet();
     expect(css).not.toMatch(/\.page-head|\.start-add/);
