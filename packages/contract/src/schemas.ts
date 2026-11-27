@@ -941,6 +941,9 @@ const ShapeFields = z
     // The range of a handoff run after a closed review round (ADR 0031): the review and the pick read only the commits
     // of the range. No key: the review and the pick read the branch against its base.
     range: ReviewRange.optional(),
+    // The HEAD at the pick of a skim of the size rule with no range: a claim compares it with HEAD (ADR 0031). No key
+    // in the other shapes, and when the runner could not read HEAD.
+    head: Sha.optional(),
   })
   .superRefine((shape, ctx) => {
     const fail = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
@@ -1008,6 +1011,9 @@ const ShapeFields = z
 export const HandoffShape = ShapeFields.superRefine((shape, ctx) => {
   const fail = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
   if (shape.maxRounds === null) fail("maxRounds", "the runner records the round cap of the settings in the shape");
+  if (shape.head !== undefined && (shape.reviewReason !== "size" || shape.range !== undefined)) {
+    fail("head", "only a skim of the size rule with no range has the head of the pick");
+  }
   for (const key of ["proofReason", "reviewReason"] as const) {
     if (shape[key] === "hold-path") fail(key, "hold-path is only for a stored shape: rule 4 gives review-path");
   }

@@ -246,6 +246,15 @@ describe("Run.handoffShape", () => {
     }
   });
 
+  // The claim compares the head of the pick of a skim of the size rule with HEAD (ADR 0031).
+  it("stores the head of the pick of a skim of the size rule, and the run read gives it", async () => {
+    const { client } = await setup();
+    const run = await runningHandoff(client);
+    const skim: HandoffShape = { ...jevShape, review: "skim", reviewReason: "size", head: "a".repeat(40) };
+    expect((await client.runs.update(run.id, { handoffShape: skim })).handoffShape).toEqual(skim);
+    expect((await client.runs.get(run.id)).handoffShape).toEqual(skim);
+  });
+
   it("gives 200 for the same shape again on a run with an sdkSessionId, and changes nothing", async () => {
     const { client } = await setup();
     const run = await runningHandoff(client);

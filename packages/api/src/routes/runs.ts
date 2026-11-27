@@ -643,7 +643,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         // before the early return of a waiting run, so that a waiting run does not drop the shape with 200. The
         // same shape again is a retry. The compare ignores the key order, because jsonb can change it. Another
         // shape replaces the stored shape only while the run has no Agent SDK session: the agent did not run on the
-        // stored shape, and the claim picks again when the stored range ends before HEAD.
+        // stored shape, and the claim picks again when the stored shape is from before HEAD.
         if (input.handoffShape !== undefined) {
           if (run.kind !== "handoff") throw conflict(NOT_A_HANDOFF_RUN);
           requireNotStopped(run);

@@ -5631,9 +5631,10 @@ describe("handoff runs", () => {
   });
 
   it("run the steps of a skim shape with only proof-pr, and tell the main agent that it holds the two seats (WT-825)", async () => {
-    const shape = { proof: "output", proofReason: "jev", review: "skim", reviewReason: "size", model: "jev@1", pOutput: 0.9, pLight: 0.5, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] as string[], codeLines: 40, testLines: 0, maxRounds: 2 } as const;
-    const { fake, runner, calls } = setup({ queue: [handoffRun({ handoffShape: shape })], found: inReview });
+    const shape = { proof: "output", proofReason: "jev", review: "skim", reviewReason: "size", model: "jev@1", pOutput: 0.9, pLight: 0.5, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] as string[], codeLines: 40, testLines: 0, maxRounds: 2, head: "f".repeat(40) } as const;
+    const { fake, runner, calls, github } = setup({ queue: [handoffRun({ handoffShape: shape })], found: inReview });
     withPr(fake);
+    github.head.mockResolvedValue("f".repeat(40));
     await runner.claim();
     await runner.idle();
     expect(calls[0]!.prompt).toBe(handoffPrompt(9, { proof: "output", review: "skim", maxRounds: 2 }));

@@ -324,21 +324,29 @@ export function createClaim({
         // The pick and the turn read the files of HEAD (ADR 0031), so the branch moves to origin/<branch> first, also
         // for a run with a stored shape, as for an answer run (ADR 0025).
         await step("the fast-forward of the branch", fastForward(cwd, branch));
-        // A run that has its shape keeps it, and Jev gets no second call (ADR 0031), apart from a stored range that ends
-        // before HEAD on a run with no Agent SDK session: the range misses the commits of a push after the pick, and the
-        // agent did not run on it. The claim then picks again, also when it cannot read HEAD.
+        // A run that has its shape keeps it, and Jev gets no second call (ADR 0031), apart from a run with no Agent SDK
+        // session whose stored range, or skim of the size rule with no range, is from before HEAD: the shape misses the
+        // commits of a push after the pick, and the agent did not run on it. The claim then picks again, also when it
+        // cannot read HEAD, or when the skim has no head of the pick.
         let shape = r.handoffShape;
         let repick: string | null = null;
-        if (shape?.range && !r.sdkSessionId) {
-          const to = shape.range.to.slice(0, 7);
-          const head = await step("the read of HEAD", github.head({ cwd, ref: "HEAD" })).catch((err: unknown) => {
+        const readHead = () =>
+          step("the read of HEAD", github.head({ cwd, ref: "HEAD" })).catch((err: unknown) => {
             if (setup.aborted || isStopped(err)) throw err;
             return new Error(message(err));
           });
+        if (shape && !r.sdkSessionId && (shape.range || shape.reviewReason === "size")) {
+          const at = shape.range?.to ?? shape.head;
+          const stored = !at
+            ? "the stored skim of the size rule has no head of the pick"
+            : shape.range
+              ? `the stored handoff range ends at ${at.slice(0, 7)}`
+              : `the stored skim of the size rule is of ${at.slice(0, 7)}`;
+          const head = await readHead();
           if (head instanceof Error || head === null) {
-            repick = `the stored handoff range ends at ${to}, and the runner cannot read HEAD (${head === null ? "no commit" : head.message}), so the claim picks the shape again`;
-          } else if (head !== shape.range.to) {
-            repick = `the stored handoff range ends at ${to}, and HEAD is ${head.slice(0, 7)}, so the claim picks the shape again`;
+            repick = `${stored}, and the runner cannot read HEAD (${head === null ? "no commit" : head.message}), so the claim picks the shape again`;
+          } else if (head !== at) {
+            repick = `${stored}, and HEAD is ${head.slice(0, 7)}, so the claim picks the shape again`;
           }
           if (repick) shape = null;
         }
@@ -369,7 +377,12 @@ export function createClaim({
             range = checked.range;
           }
           const input = { fullHandoff: watch.fullHandoff, worktree: cwd, base: `origin/${base}`, title: issue.title, description: issue.description, range };
-          const picked = await step("the pick of the handoff shape", handoffShape(r.id, input, setup));
+          let picked = await step("the pick of the handoff shape", handoffShape(r.id, input, setup));
+          // A skim of the size rule with no range keeps the HEAD that it read, for the compare of a later claim.
+          if (picked.reviewReason === "size" && !picked.range) {
+            const head = await readHead();
+            if (typeof head === "string") picked = { ...picked, head };
+          }
           // The error names the failed write (ADR 0031). A stop stays as it is, so that the catch below sees it.
           await step("the write of the handoff shape", client.runs.update(r.id, { handoffShape: picked, runner })).catch((err: unknown) => {
             if (setup.aborted || isStopped(err)) throw err;
