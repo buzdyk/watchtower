@@ -97,6 +97,13 @@ describe("listBlockings", () => {
     stubFetch(relations([], { hasNextPage: false, endCursor: "c2" }));
     expect(await createLinear("lin_api_test").listBlockings({ teams: ["WT"], after: null })).toEqual({ blockings: [], next: null });
   });
+
+  it("throws when Linear sends a next page with no cursor", async () => {
+    stubFetch(relations([], { hasNextPage: true, endCursor: null }));
+    await expect(createLinear("lin_api_test").listBlockings({ teams: ["WT"], after: null })).rejects.toThrow(
+      "Linear sent a next page of the relations with no cursor.",
+    );
+  });
 });
 
 describe("listIssues", () => {
@@ -663,6 +670,15 @@ describe("blockers", () => {
     stubFetch({ data: { issue: null } });
     await expect(createLinear("lin_api_test").blockers("WT-7")).rejects.toThrow("Linear sent no issue WT-7.");
   });
+
+  it("throws when Linear sends a next page with no cursor", async () => {
+    stubFetch({
+      data: { issue: { id: "uuid-wt-7", updatedAt: "2026-10-06T00:00:00.000Z", inverseRelations: { nodes: [], pageInfo: { hasNextPage: true, endCursor: null } } } },
+    });
+    await expect(createLinear("lin_api_test").blockers("WT-7")).rejects.toThrow(
+      "Linear sent a next page of the blockers of WT-7 with no cursor.",
+    );
+  });
 });
 
 describe("setBlockedBy", () => {
@@ -721,6 +737,15 @@ describe("setBlockedBy", () => {
     await expect(createLinear("lin_api_test").setBlockedBy("WT-7", ["WT-6"])).rejects.toThrow(
       "Linear did not make WT-6 block WT-7.",
     );
+  });
+
+  it("throws when Linear sends a next page with no cursor, before it makes a relation", async () => {
+    const requests = stubLinear(blockers([], { hasNextPage: true, endCursor: null }), blockers([]));
+    await expect(createLinear("lin_api_test").setBlockedBy("WT-7", ["WT-6"])).rejects.toThrow(
+      "Linear sent a next page of the blockers of WT-7 with no cursor.",
+    );
+    expect(requests).toHaveLength(1);
+    expect(requests.some((r) => r.query.includes("issueRelationCreate"))).toBe(false);
   });
 });
 
@@ -1335,5 +1360,12 @@ describe("comments", () => {
   it("throws when Linear sends no issue", async () => {
     stubRoutes([{ data: { issue: null } }]);
     await expect(createLinear("lin_api_test").comments("WT-5")).rejects.toThrow("Linear sent no issue WT-5.");
+  });
+
+  it("throws when Linear sends a next page with no cursor", async () => {
+    stubRoutes([comments(["LGTM"], { hasNextPage: true, endCursor: null })]);
+    await expect(createLinear("lin_api_test").comments("WT-5")).rejects.toThrow(
+      "Linear sent a next page of the comments of WT-5 with no cursor.",
+    );
   });
 });
