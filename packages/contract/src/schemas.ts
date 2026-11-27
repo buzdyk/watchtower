@@ -1560,7 +1560,8 @@ export const MergedWatch = z.object({ prUrl: SetWatchPr.shape.prUrl, mergedAt: T
 
 // A PR of a watch in its PR log: one row for each PR that the watch had, with the time that it opened, merged and
 // closed with no merge. closedAt is the time of the runner check that saw the close, not the time of the close.
-// closedAt goes back to null when the PR opens again. The runner reports the close or merge of a done watch only
+// closedAt goes back to null when the PR opens again. The runner checks only the PR of the watch: a null mergedAt or
+// closedAt of a PR that a later PR replaced is not known. The runner reports the close or merge of a done watch only
 // while the watch has waiting release checks: a null mergedAt or closedAt of a done watch with no waiting release
 // checks is not known.
 export const WatchPr = z.object({
@@ -1578,7 +1579,8 @@ export const PathSpan = z.object({ state: z.string().min(1), startedAt: Timestam
 // The response of GET /watches/:id/path: the lanes of the Path of the watch, each with its spans oldest first.
 // from: the createdAt of the watch. to: its doneAt, null while the watch is open.
 // issue: null for a watch with no issue; the spans are the status spans that end after from.
-// prs: the PR log of the watch, in the order of openedAt. runs: the runs of the watch, in the order of createdAt.
+// prs: the PR log of the watch, in the order of openedAt. A replaced PR with no merge and no close is Unknown from the
+// openedAt of the next PR. runs: the runs of the watch, in the order of createdAt.
 // partial: the run has no turn log (a run from before WT-953), so its lane has only its current status.
 export const WatchPath = z.object({
   from: Timestamp,

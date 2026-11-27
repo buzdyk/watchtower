@@ -23,9 +23,17 @@ const NO_STATUS = "Unknown";
 type Pr = { url: string; openedAt: string; mergedAt: string | null; closedAt: string | null };
 
 // PrOpen from openedAt, then PrMerged from mergedAt or PrClosed from closedAt. A merge wins over a close. The log keeps
-// only the last close: a PR that opened again has a null closedAt, so it is in PrOpen.
-export function prSpans(pr: Pr): PathSpan[] {
-  const end = pr.mergedAt ? { state: "PrMerged", at: pr.mergedAt } : pr.closedAt ? { state: "PrClosed", at: pr.closedAt } : null;
+// only the last close: a PR that opened again has a null closedAt, so it is in PrOpen. replacedAt: the openedAt of the
+// next PR of a PR that is not the PR of the watch. The runner checks only the PR of the watch, so a replaced PR with no
+// merge and no close is in PrOpen to replacedAt, then in an Unknown state.
+export function prSpans(pr: Pr, replacedAt: string | null = null): PathSpan[] {
+  const end = pr.mergedAt
+    ? { state: "PrMerged", at: pr.mergedAt }
+    : pr.closedAt
+      ? { state: "PrClosed", at: pr.closedAt }
+      : replacedAt
+        ? { state: NO_STATUS, at: replacedAt }
+        : null;
   if (!end) return [{ state: "PrOpen", startedAt: pr.openedAt, endedAt: null }];
   return [
     { state: "PrOpen", startedAt: pr.openedAt, endedAt: end.at },
@@ -124,7 +132,7 @@ export async function watchPath(store: Reader, id: string): Promise<WatchPath> {
     from: watch.createdAt,
     to: watch.doneAt,
     issue,
-    prs: prs.map((pr) => ({ url: pr.url, spans: prSpans(pr) })),
+    prs: prs.map((pr, i) => ({ url: pr.url, spans: prSpans(pr, pr.url === watch.prUrl ? null : (prs[i + 1]?.openedAt ?? null)) })),
     runs: runRows.map((r) => ({ id: r.id, kind: r.kind, ...runSpans(r, turnsOf.get(r.id) ?? []) })),
   };
 }

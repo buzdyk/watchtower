@@ -89,8 +89,25 @@ describe("GET /watches/:id/path", () => {
       { url: other, spans: [{ state: "PrOpen", startedAt: t(4), endedAt: null }] },
     ]);
     // The log keeps only the last close: a PR that opens again is in PrOpen from its openedAt.
-    await client.watches.prState(watchId, { prUrl: pr, state: "open", at: t(5) });
-    expect((await client.watches.path(watchId)).prs[0]!.spans).toEqual([{ state: "PrOpen", startedAt: t(1), endedAt: null }]);
+    await client.watches.prState(watchId, { prUrl: other, state: "closed", at: t(5) });
+    await client.watches.prState(watchId, { prUrl: other, state: "open", at: t(6) });
+    expect((await client.watches.path(watchId)).prs[1]!.spans).toEqual([{ state: "PrOpen", startedAt: t(4), endedAt: null }]);
+  });
+
+  it("gives a replaced PR with no seen close an Unknown end at the openedAt of the next PR", async () => {
+    const { client, watchId } = await withWatch();
+    await client.watches.setPr(watchId, { prUrl: pr, openedAt: t(1) });
+    await client.watches.setPr(watchId, { prUrl: other, openedAt: t(4) });
+    expect((await client.watches.path(watchId)).prs).toEqual([
+      {
+        url: pr,
+        spans: [
+          { state: "PrOpen", startedAt: t(1), endedAt: t(4) },
+          { state: "Unknown", startedAt: t(4), endedAt: null },
+        ],
+      },
+      { url: other, spans: [{ state: "PrOpen", startedAt: t(4), endedAt: null }] },
+    ]);
   });
 
   it("gives each turn Queued, Running and its end status to the queuedAt of the next turn, open after the last", async () => {
