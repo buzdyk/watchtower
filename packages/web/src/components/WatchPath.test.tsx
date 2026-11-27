@@ -111,6 +111,14 @@ describe("the Path of a watch", () => {
     ]);
   });
 
+  it("says that the states of an issue are not synced yet, and that an issue has no states", () => {
+    const v = within(render(<WatchPathView path={{ ...path, issue: { key: "WT-12", spans: null } }} now={Date.parse(t(20))} />).container);
+    expect(v.getByText("States not synced yet")).toBeInTheDocument();
+    cleanup();
+    const w = within(render(<WatchPathView path={{ ...path, issue: { key: "WT-12", spans: [] } }} now={Date.parse(t(20))} />).container);
+    expect(w.getByText("No states")).toBeInTheDocument();
+  });
+
   it("opens the Path tab of the watch page from #path, and loads again on a change of the watch", async () => {
     const client = fakeClient({ getWatch: async () => withRuns(), path: async () => path });
     const v = view(client, "/wt/watches/w1#path");

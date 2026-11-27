@@ -21,7 +21,8 @@ const ROLES: Record<string, string> = {
   Canceled: "danger",
 };
 
-type Lane = { key: string; label: string; partial: boolean; spans: PathSpan[] };
+// spans: null when the sync did not read the states of the issue yet.
+type Lane = { key: string; label: string; partial: boolean; spans: PathSpan[] | null };
 
 // The number of a GitHub PR URL, for example "PR #12". The URL as it is when it has no number.
 const prLabel = (url: string) => {
@@ -45,7 +46,7 @@ export function pathLanes(path: WatchPath): Lane[] {
 export function WatchPathView({ path, now }: { path: WatchPath; now: number }) {
   const lanes = pathLanes(path);
   const start = Date.parse(path.from);
-  const times = lanes.flatMap((l) => l.spans.flatMap((s) => [Date.parse(s.startedAt), ...(s.endedAt ? [Date.parse(s.endedAt)] : [])]));
+  const times = lanes.flatMap((l) => (l.spans ?? []).flatMap((s) => [Date.parse(s.startedAt), ...(s.endedAt ? [Date.parse(s.endedAt)] : [])]));
   const end = Math.max(path.to ? Date.parse(path.to) : now, ...times, start + 1);
   const pct = (ms: number) => ((Math.min(Math.max(ms, start), end) - start) / (end - start)) * 100;
   if (lanes.length === 0) return <p className="state">The watch has no issue, PR or run yet.</p>;
@@ -69,7 +70,9 @@ export function WatchPathView({ path, now }: { path: WatchPath; now: number }) {
                   </>
                 )}
               </span>
-              {lane.spans.length === 0 ? (
+              {lane.spans === null ? (
+                <span className="path-none">States not synced yet</span>
+              ) : lane.spans.length === 0 ? (
                 <span className="path-none">No states</span>
               ) : (
                 <ol className="path-bars" aria-label={lane.label}>

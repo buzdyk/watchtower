@@ -47,8 +47,14 @@ describe("GET /watches/:id/path", () => {
     });
   });
 
-  it("gives an issue with no synced spans no spans", async () => {
-    const { client, watchId } = await withWatch();
+  it("gives an issue whose spans the sync did not read null spans, and an issue with no spans in the time of the watch none", async () => {
+    const { client, db, watchId } = await withWatch();
+    expect((await client.watches.path(watchId)).issue).toEqual({ key: "WT-1", spans: null });
+    // A watch of an issue with no row.
+    await db.update(watches).set({ issue: "WT-404" }).where(eq(watches.id, watchId));
+    expect((await client.watches.path(watchId)).issue).toEqual({ key: "WT-404", spans: null });
+    await db.update(watches).set({ issue: "WT-1" }).where(eq(watches.id, watchId));
+    await client.issues.upsert([issueInput({ key: "WT-1", statusSpans: [{ status: "Todo", startedAt: t(-48), endedAt: t(-24) }] })]);
     expect((await client.watches.path(watchId)).issue).toEqual({ key: "WT-1", spans: [] });
   });
 

@@ -1,7 +1,7 @@
 import { and, asc, eq, gt, inArray, isNull, or } from "drizzle-orm";
 import type { PathSpan, RunStatus, WatchPath } from "@watchtower/contract";
-import type { Reader } from "../db/index.ts";
-import { issueStatusSpans, runs, runTurns, watchPrs } from "../db/schema.ts";
+import { first, type Reader } from "../db/index.ts";
+import { issues, issueStatusSpans, runs, runTurns, watchPrs } from "../db/schema.ts";
 import { requireWatch } from "./watches.ts";
 
 // The Path of a watch (WT-1051): a lane for its issue, each PR of its PR log and each of its runs, with the time in
@@ -77,25 +77,22 @@ export function runSpans(run: RunRow, turns: Turn[]): { spans: PathSpan[]; parti
   return { spans, partial: false };
 }
 
+// The status spans of the issue that end after from. Null when the sync did not read the spans of the issue yet, or
+// has no row of the issue.
+async function issueSpans(store: Reader, key: string, from: string): Promise<PathSpan[] | null> {
+  const row = await first(store.select({ spansReadAt: issues.spansReadAt }).from(issues).where(eq(issues.key, key)).limit(1));
+  if (!row?.spansReadAt) return null;
+  const spans = await store
+    .select({ status: issueStatusSpans.status, startedAt: issueStatusSpans.startedAt, endedAt: issueStatusSpans.endedAt })
+    .from(issueStatusSpans)
+    .where(and(eq(issueStatusSpans.issue, key), or(isNull(issueStatusSpans.endedAt), gt(issueStatusSpans.endedAt, from))))
+    .orderBy(asc(issueStatusSpans.n));
+  return spans.map((s) => ({ state: s.status ?? NO_STATUS, startedAt: s.startedAt, endedAt: s.endedAt }));
+}
+
 export async function watchPath(store: Reader, id: string): Promise<WatchPath> {
   const watch = await requireWatch(store, id);
-  const issue = watch.issue
-    ? {
-        key: watch.issue,
-        spans: (
-          await store
-            .select({ status: issueStatusSpans.status, startedAt: issueStatusSpans.startedAt, endedAt: issueStatusSpans.endedAt })
-            .from(issueStatusSpans)
-            .where(
-              and(
-                eq(issueStatusSpans.issue, watch.issue),
-                or(isNull(issueStatusSpans.endedAt), gt(issueStatusSpans.endedAt, watch.createdAt)),
-              ),
-            )
-            .orderBy(asc(issueStatusSpans.n))
-        ).map((s) => ({ state: s.status ?? NO_STATUS, startedAt: s.startedAt, endedAt: s.endedAt })),
-      }
-    : null;
+  const issue = watch.issue ? { key: watch.issue, spans: await issueSpans(store, watch.issue, watch.createdAt) } : null;
   const prs = await store
     .select({ url: watchPrs.url, openedAt: watchPrs.openedAt, mergedAt: watchPrs.mergedAt, closedAt: watchPrs.closedAt })
     .from(watchPrs)
