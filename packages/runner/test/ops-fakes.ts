@@ -291,6 +291,9 @@ export const READS = [
   MERGE_TREE,
   ORIGIN,
 ];
+// The removal of the scratch worktree of op_resolve with no scratch worktree and no branch (ADR 0041). The end of each
+// release run waits for it.
+export const isScratchRemoval = (line: string) => line === "git worktree prune" || line.startsWith("git rev-parse -q --verify refs/heads/release-merge-");
 // The pause and the unpause of the watchers around the merge step.
 export const isPause = (line: string) => /^docker compose (-p \S+ )?(pause|unpause) /.test(line);
 export const isRead = (line: string) =>

@@ -302,6 +302,14 @@ describe("op_resolve", () => {
       /The exit code of pnpm --filter @watchtower\/runner test 2>&1 \| tail -40 \(exit unknown\) is not known: a test counts only when it runs alone/,
     ],
     [
+      "the runner tests fail in their directory and the api tests pass in theirs, with the same command",
+      async (input, o) => {
+        await keepOrigin(input, o);
+        return { tests: [bashFails("cd packages/runner && pnpm test", "Exit code 1")!, bash("cd packages/api && pnpm test")!] };
+      },
+      /The tests fail: cd packages\/runner && pnpm test \(exit 1\)\./,
+    ],
+    [
       "the session writes a tracked file of the checkout",
       async (input, o) => {
         await keepOrigin(input, o);
@@ -532,8 +540,40 @@ describe("the resolver session", () => {
     }
     // A call in the background.
     expect(bash("pnpm test", { backgroundTaskId: "b1" })).toEqual({ command: "pnpm test", exitCode: null });
+    // A wrapper (env, timeout, time) before the test, and a newline or a ; at the end of the line.
+    for (const line of ["timeout 900 pnpm test", "env CI=1 pnpm test", "env -u HOME CI=1 pnpm test", "timeout -k 5 10m pnpm typecheck", "time pnpm test", "pnpm test\n", "pnpm test\n  \n", "pnpm test;"]) {
+      expect(bash(line), line).toEqual({ command: line, exitCode: 0 });
+      expect(bashFails(line, "Exit code 1"), line).toEqual({ command: line, exitCode: 1 });
+    }
     // Lines that only name a test.
     for (const line of ["npx prettier --check test/a.ts", "pnpm --filter @watchtower/test-utils build", "echo 'run pnpm test later'", "git status", "cat test/make.sh"]) {
+      expect(bash(line), line).toBeNull();
+    }
+  });
+
+  it("counts a test word only as the command of pnpm, npm or yarn, after run or exec, or as the program of npx, and not a call for the version or the help", () => {
+    for (const line of [
+      "pnpm test",
+      "pnpm typecheck",
+      "pnpm --filter @watchtower/runner test",
+      "pnpm --filter @watchtower/runner exec vitest run test/x.test.ts",
+      "pnpm -F @watchtower/api test",
+      "pnpm -C packages/runner exec tsc --noEmit",
+      "pnpm -r test",
+      "npx vitest run",
+      "npx tsc --noEmit",
+      "pnpm run test:unit",
+      "npm test",
+      "npm run typecheck",
+      "npm -w packages/api test",
+      "yarn test",
+      "yarn workspace @watchtower/api test",
+      "bash test/make.sh",
+      "make test",
+    ]) {
+      expect(bash(line), line).toEqual({ command: line, exitCode: 0 });
+    }
+    for (const line of ["pnpm add -D vitest", "pnpm why vitest", "pnpm install vitest", "npm install --save-dev typescript tsc", "npx tsc --version", "npx vitest --help", "pnpm exec tsc -v", "pnpm test --help", "pnpm --filter test build"]) {
       expect(bash(line), line).toBeNull();
     }
   });
@@ -589,6 +629,13 @@ describe("the resolver session", () => {
     const push = { session_id: "sess1", transcript_path: "", cwd: "/w", hook_event_name: "PreToolUse" as const, tool_name: "Bash", tool_input: { command: "git push origin HEAD:main" }, tool_use_id: "t2" };
     const decisions = await Promise.all(gate.map((h) => h(push, "t2", { signal: new AbortController().signal })));
     expect(decisions).toContainEqual(expect.objectContaining({ hookSpecificOutput: expect.objectContaining({ permissionDecision: "deny" }) }));
+    // Its deny reasons name the work of the resolver session: it has no open_pr and no push_branch.
+    for (const command of ["git push origin HEAD:main", "gh pr create --fill", "gh issue comment 1 -b x", "gh api -X POST repos/o/r/issues"]) {
+      const denied = await Promise.all(gate.map((h) => h({ ...push, tool_input: { command } }, "t2", { signal: new AbortController().signal })));
+      const reasons = denied.map((d) => (d as { hookSpecificOutput?: { permissionDecisionReason?: string } }).hookSpecificOutput?.permissionDecisionReason ?? "");
+      expect(reasons.join(" "), command).toContain("Commit the merge in this worktree and end your turn: the supervisor checks the commit, moves the checkout to it and pushes main.");
+      expect(reasons.join(" "), command).not.toMatch(/open_pr|push_branch|update_pr/);
+    }
     expect(seen!.prompt).toContain(`git merge --no-edit ${"b".repeat(40)}`);
     expect(fake.runs.addMessage).toHaveBeenCalledWith("ops1", { text: "Resolver session: I asked the user." }, expect.anything());
   });

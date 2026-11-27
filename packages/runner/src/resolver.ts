@@ -129,8 +129,9 @@ export function createResolveSession({
       strictMcpConfig: true,
       systemPrompt: { type: "preset", preset: "claude_code", append: SYSTEM_APPEND },
       hooks: {
-        // The gate of an agent run: no push, no write outside the scratch worktree, no change of .git.
-        PreToolUse: [{ hooks: [pushGate(cwd)] }],
+        // The gate of an agent run: no push, no write outside the scratch worktree, no change of .git. Its deny reasons
+        // name the work of the resolver session, not open_pr.
+        PreToolUse: [{ hooks: [pushGate(cwd, { resolver: true })] }],
         PostToolUse: [
           { matcher: `mcp__${SERVER}__${ASK_QUESTION}`, hooks: [stopAfter] },
           { matcher: "Bash", hooks: [record] },

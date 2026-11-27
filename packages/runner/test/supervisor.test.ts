@@ -61,7 +61,7 @@ import {
 } from "../src/supervisor.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
 import { assistant, deferred, fakeClient, init, modelUsage, question, release, releaseItem, result, run, serveRuns, settled, wakeup } from "./fakes.ts";
-import { callTool, DIFF, fakeExec, fakeOrigin, isRead, tempCheckout } from "./ops-fakes.ts";
+import { callTool, DIFF, fakeExec, fakeOrigin, isRead, isScratchRemoval, tempCheckout } from "./ops-fakes.ts";
 
 type Turn = (ctx: {
   options: Options;
@@ -326,6 +326,40 @@ describe("the supervisor and a scratch worktree with no state of op_resolve (ADR
     expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops2", expect.objectContaining({ status: "failed" }));
     expect(removed).toEqual(["ops1"]);
   });
+
+  it("the end of a release run waits for the removal of the scratch worktree, so a restart after it does not cut the removal", async () => {
+    const removal = deferred();
+    const removed: string[] = [];
+    const s = await setup(
+      [
+        async function* ({ call }) {
+          yield init("sdk-ops");
+          await call(OP_FINISH, { status: "failed", summary: "The supervisor restarted during the resolver session." });
+          yield result();
+        },
+      ],
+      {
+        ops: {
+          removeScratch: async (runId) => {
+            removed.push(runId);
+            await removal.promise;
+            removed.push(`${runId} removed`);
+            return [];
+          },
+        },
+      },
+    );
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
+    await s.supervisor.tick();
+    let ended = false;
+    const idle = s.supervisor.idle().then(() => (ended = true));
+    await vi.waitFor(() => expect(removed).toEqual(["ops1"]));
+    await settled();
+    expect(ended).toBe(false);
+    removal.resolve();
+    await idle;
+    expect(removed).toEqual(["ops1", "ops1 removed"]);
+  });
 });
 
 describe("the supervisor", () => {
@@ -456,7 +490,7 @@ describe("the supervisor", () => {
       s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
       await tickAndWait(s.supervisor);
       expect(s.calls[0]!.prompt).toBe(opsPrompt("release"));
-      expect(s.exec.lines().filter((l) => !isRead(l))).toEqual([
+      expect(s.exec.lines().filter((l) => !isRead(l) && !isScratchRemoval(l))).toEqual([
         "git fetch origin main",
         "git fetch origin main",
         "git fetch origin main",
@@ -478,7 +512,7 @@ describe("the supervisor", () => {
       const s = await setup([releaseTurn("done", "Released.")], { exec: { files: ["docs/x.md"], log: LOG } });
       s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
       await tickAndWait(s.supervisor);
-      expect(s.exec.lines().filter((l) => !isRead(l)).at(-1)).toBe("make up");
+      expect(s.exec.lines().filter((l) => !isRead(l) && !isScratchRemoval(l)).at(-1)).toBe("make up");
       expect(s.fake.releases.finish).toHaveBeenCalledWith("ops1", { status: "done", sha: HEAD, failedStep: null, prs: [], commits: [], prsError: null }, { timeoutMs: POST_TIMEOUT_MS });
     });
 
@@ -502,7 +536,7 @@ describe("the supervisor", () => {
       s.fake.questions.get.mockResolvedValue(answeredWith(GO_ON));
       s.fake.runs.get.mockResolvedValue(opsRun({ opsAction: "release", status: "waiting", sdkSessionId: "sdk-ops" }));
       await tickAndWait(s.supervisor);
-      expect(s.exec.lines().filter((l) => !isRead(l) && l !== "git fetch origin main")).toEqual(["git merge --ff-only origin/main", "make install", "make up"]);
+      expect(s.exec.lines().filter((l) => !isRead(l) && !isScratchRemoval(l) && l !== "git fetch origin main")).toEqual(["git merge --ff-only origin/main", "make install", "make up"]);
       expect(s.fake.releases.finish).toHaveBeenCalledTimes(1);
       expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "done" }));
     });
@@ -512,7 +546,7 @@ describe("the supervisor", () => {
       s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
       await tickAndWait(s.supervisor);
       expect(s.fake.questions.create).not.toHaveBeenCalled();
-      expect(s.exec.lines().filter((l) => !isRead(l))).toEqual(["git fetch origin main"]);
+      expect(s.exec.lines().filter((l) => !isRead(l) && !isScratchRemoval(l))).toEqual(["git fetch origin main"]);
       expect(s.fake.releases.finish).toHaveBeenCalledWith("ops1", { status: "failed", sha: "a".repeat(40), failedStep: null, prs: [], commits: [], prsError: null }, { timeoutMs: POST_TIMEOUT_MS });
       const end = s.fake.runs.update.mock.calls.at(-1)![1] as { status: string; summary: string };
       expect(end.status).toBe("failed");
@@ -526,7 +560,7 @@ describe("the supervisor", () => {
       await tickAndWait(s.supervisor);
       expect(s.fake.releases.finish).toHaveBeenCalledWith("ops1", { status: "failed", sha: HEAD, failedStep: "make up", prs: [], commits: [], prsError: null }, { timeoutMs: POST_TIMEOUT_MS });
       expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed", opsFollowUp: null, error: expect.stringContaining("`make up` exited with 2.") }));
-      expect(s.exec.lines().filter((l) => !isRead(l)).at(-1)).toBe("make up");
+      expect(s.exec.lines().filter((l) => !isRead(l) && !isScratchRemoval(l)).at(-1)).toBe("make up");
     });
 
     it("a health that is not healthy ends the run failed, and the release failed with failedStep op_health", async () => {
@@ -566,7 +600,7 @@ describe("the supervisor", () => {
         { id: "m1", watchId: "wops", chatId: null, author: "agent", runId: "ops1", text: executeNote("release"), subagent: null, createdAt: "2026-10-28T10:00:00.000Z", withdrawnAt: null },
       ]);
       await tickAndWait(s.supervisor);
-      expect(s.exec.lines().filter((l) => !isRead(l))).toEqual([]);
+      expect(s.exec.lines().filter((l) => !isRead(l) && !isScratchRemoval(l))).toEqual([]);
       // The restart lost the result of the steps: the failed step is op_execute, not null.
       expect(s.fake.releases.finish.mock.calls).toEqual([["ops1", { status: "failed", sha: "a".repeat(40), failedStep: "op_execute", prs: [], commits: [], prsError: null }, { timeoutMs: POST_TIMEOUT_MS }]]);
       expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed" }));

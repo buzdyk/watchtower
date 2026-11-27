@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerPrompt, answersPrompt, checkSystemAppend, handoffPrompt, issuePrompt, mergePrompt, opsPrompt, opsSystemPrompt, prNumber, resumePrompt, skillPrompt, systemAppend, chatPrompt, chatReplyPrompt } from "../src/prompts.ts";
+import { answerPrompt, answersPrompt, checkSystemAppend, handoffPrompt, issuePrompt, mergePrompt, opsPrompt, opsSystemPrompt, prNumber, resolverPrompt, resumePrompt, skillPrompt, systemAppend, chatPrompt, chatReplyPrompt } from "../src/prompts.ts";
 import { fakeClient, issue, question, review, verdictOf, wakeup } from "./fakes.ts";
 
 describe("record_extraction in the prompts", () => {
@@ -891,5 +891,12 @@ describe("the rule of no load in the prompts", () => {
     expect(runs.handoff).toMatch(subagent);
     expect(runs.answer).toMatch(subagent);
     for (const append of [runs["skim handoff"], runs.merge, runs.dev]) expect(append).not.toContain("Tell each subagent that runs tests");
+  });
+});
+
+describe("the resolver prompt (ADR 0041)", () => {
+  it("names the Bash timeout of a test call, so a long suite does not go to the background with no known exit code", () => {
+    const prompt = resolverPrompt({ head: "a".repeat(40), origin: "b".repeat(40), files: ["ops.ts"], branch: "release-merge-ops1" });
+    expect(prompt).toContain("Set the timeout of each test call to 600000 ms, the maximum of Bash");
   });
 });
