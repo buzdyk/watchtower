@@ -6,11 +6,25 @@
 // A path is a file of the repo, or a directory with a trailing /.
 
 // The paths of the first Paths: line in the Scope section of the description, in their order, each once. A path in
-// backticks is as it is. A line with no backticks is split at the commas. A leading ./ goes. Null when the section
-// has no Paths: line, or the line has no path.
+// backticks is as it is. A line with no backticks is split at the commas. A leading ./ or / goes. Null when the section
+// has no Paths: line, or the line has no path. A line in a fenced code block (``` or ~~~) is no heading and no Paths:
+// line.
 export function parsePaths(description: string): string[] | null {
   let inScope = false;
+  // The mark of the open fence: its character and its length. Null outside a fence.
+  let fence: { char: string; length: number } | null = null;
   for (const line of description.split("\n")) {
+    const mark = /^\s{0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (fence) {
+      // A closing fence has the same character, at least the same length, and nothing after it.
+      if (mark && mark[0] === fence.char && mark.length >= fence.length && line.trim() === mark) fence = null;
+      continue;
+    }
+    // An opening fence of backticks has no backtick after the mark: such a line is inline code.
+    if (mark && !(mark[0] === "`" && line.slice(line.indexOf(mark) + mark.length).includes("`"))) {
+      fence = { char: mark[0]!, length: mark.length };
+      continue;
+    }
     const heading = /^\s{0,3}#{1,6}\s+(.*?)[\s#]*$/.exec(line);
     if (heading) {
       inScope = /^scope$/i.test(heading[1]!.trim());
@@ -23,7 +37,7 @@ export function parsePaths(description: string): string[] | null {
     const quoted = [...rest.matchAll(/`([^`]+)`/g)].map((m) => m[1]!);
     // Linear escapes the marks of markdown in a path with no backticks, for example team\_tokens.
     const raw = quoted.length ? quoted : rest.split(",").map((p) => p.replace(/\\(.)/g, "$1"));
-    const paths = [...new Set(raw.map((p) => p.trim().replace(/^\.\//, "")).filter((p) => p !== "" && p !== "/"))];
+    const paths = [...new Set(raw.map((p) => p.trim().replace(/^\.?\//, "")).filter((p) => p !== ""))];
     return paths.length ? paths : null;
   }
   return null;

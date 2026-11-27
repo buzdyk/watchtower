@@ -272,9 +272,11 @@ describe("a stopped run", () => {
     expect(row).toMatchObject({ status: "failed", sdkSessionId: "sdk-9", worktree: "/w/wt-1", stoppedAt: run.stoppedAt });
   });
 
-  it("refuses an interrupt: the run is not running", async () => {
+  it("refuses an interrupt with RUN_IS_STOPPED and no write, with the runner of the turn, another runner and none", async () => {
     const { client, run } = await stopped();
-    await expect409(client.runs.interrupt(run.id, REASON, { runner: RUNNER }), "only a running run can be interrupted; the run is failed");
+    await expect409(client.runs.interrupt(run.id, REASON, { runner: RUNNER }), RUN_IS_STOPPED);
+    await expect409(client.runs.interrupt(run.id, REASON, { runner: randomUUID() }), RUN_IS_STOPPED);
+    await expect409(client.runs.interrupt(run.id, REASON), RUN_IS_STOPPED);
     expect(await client.runs.get(run.id)).toEqual(run);
   });
 

@@ -92,7 +92,7 @@ type State = {
   open: InProgressWatch[];
   queued: Run[];
   remote: string[];
-  // The files of the diff of each branch on origin.
+  // The files of the diff of each branch on origin. A key <base>...<branch> gives the diff against that base.
   diffs: Record<string, string[]>;
   // The runs of each issue, newest first.
   runsOf: Record<string, Run[]>;
@@ -114,8 +114,8 @@ function setup(initial: Partial<State> = {}) {
   fake.inProgress.list.mockImplementation(async () => state.open);
   const github = fakeGitHub();
   github.remoteBranches.mockImplementation(async () => state.remote);
-  github.branchFiles.mockImplementation(async ({ branch }: { branch: string }) => {
-    const files = state.diffs[branch];
+  github.branchFiles.mockImplementation(async ({ branch, base }: { branch: string; base: string }) => {
+    const files = state.diffs[`${base}...${branch}`] ?? state.diffs[branch];
     if (!files) throw new Error(`fatal: bad revision 'origin/${branch}'`);
     return files;
   });
@@ -149,7 +149,7 @@ function setup(initial: Partial<State> = {}) {
   };
   const holds = () => lines.filter((l) => / waits for /.test(l));
   const pathWrites = () => fake.runs.update.mock.calls.filter(([, body]) => "heldByPaths" in (body as object));
-  return { state, fake, github, worktrees, runner, order, claimOnce, lines, holds, pathWrites };
+  return { state, fake, client, linear, github, worktrees, runner, order, claimOnce, lines, holds, pathWrites };
 }
 
 const blocker = (key: string): IssueBlocker => ({ key, title: null, status: "In Progress", closedAt: null });
@@ -172,6 +172,24 @@ describe("parsePaths", () => {
   it("reads a bullet or a bold Paths: line, a line with no backticks, and drops a leading ./ and a second copy", () => {
     expect(parsePaths("## Scope\n* **Paths:** `./docs/a.md`, `docs/a.md`")).toEqual(["docs/a.md"]);
     expect(parsePaths("### Scope\n- Paths: docs/team\\_tokens.md, packages/api/test/")).toEqual(["docs/team_tokens.md", "packages/api/test/"]);
+  });
+
+  it("drops a leading / of a path, and a path that is only /", () => {
+    expect(parsePaths("## Scope\nPaths: `/docs/a.md`")).toEqual(["docs/a.md"]);
+    expect(parsePaths("## Scope\nPaths: `/packages/api/`, `/`, `docs/a.md`")).toEqual(["packages/api/", "docs/a.md"]);
+    expect(parsePaths("## Scope\nPaths: `/`")).toBeNull();
+  });
+
+  it("reads no heading and no Paths: line in a fenced code block", () => {
+    for (const fence of ["```", "~~~", "````"]) {
+      // A # line in a fence does not end the Scope section, and a Paths: line in a fence is not the line.
+      const text = ["## Scope", "", fence + "sh", "# make up", "Paths: `not/this/`", fence, "", "Paths: `docs/a.md`"].join("\n");
+      expect(parsePaths(text)).toEqual(["docs/a.md"]);
+      // A ## Scope heading in a fence does not start the section.
+      expect(parsePaths([fence, "## Scope", "Paths: `docs/a.md`", fence].join("\n"))).toBeNull();
+    }
+    // A shorter mark, or a mark of the other character, does not close the fence.
+    expect(parsePaths(["## Scope", "````", "```", "~~~", "Paths: `not/this/`", "````", "Paths: `docs/a.md`"].join("\n"))).toEqual(["docs/a.md"]);
   });
 });
 
@@ -292,6 +310,126 @@ describe("the overlap hold of a queued dev run (ADR 0042)", () => {
       "run-WT-12",
       { heldBy: [], heldByPaths: [{ issue: "WT-8", paths: ["docs/a.md"] }, { issue: "WT-100", paths: ["docs/a.md"] }] },
     ]);
+  });
+
+  it("intersects the diff against a stacked base with the diff against main: a base that origin keeps after its merge has no new commits of main", async () => {
+    const t = setup({
+      open: [watchOf("WT-8")],
+      remote: ["main", branchOf("WT-7"), branchOf("WT-8")],
+      diffs: {
+        [`${branchOf("WT-7")}...${branchOf("WT-8")}`]: ["docs/a.md", "unrelated.ts"],
+        [`main...${branchOf("WT-8")}`]: ["docs/a.md", "packages/web/b.ts"],
+      },
+      runsOf: { "WT-8": [run({ issue: "WT-8", kind: "dev", status: "done", branch: branchOf("WT-8"), base: branchOf("WT-7") })] },
+      issues: { "WT-12": { description: spec("unrelated.ts") }, "WT-14": { description: spec("docs/a.md", "packages/web/b.ts") } },
+    });
+    const check = t.order().check();
+    expect((await check(queuedOf("WT-12"))).heldByPaths).toEqual([]);
+    expect((await check(queuedOf("WT-14"))).heldByPaths).toEqual([{ issue: "WT-8", paths: ["docs/a.md"] }]);
+  });
+
+  it("logs one line when git cannot read the diff of open work for a reason other than a missing ref, and reads the Paths: line", async () => {
+    const t = setup({ ...openPr(), issues: { "WT-12": { description: spec("docs/") }, "WT-993": { description: spec("docs/b.md") } } });
+    t.github.branchFiles.mockRejectedValue(new Error("fatal: unable to read tree 1234abcd"));
+    const lines: string[] = [];
+    const order = createOrder({ client: t.client, linear: t.linear, github: t.github, root: "/repo", log: (l) => lines.push(l) });
+    expect((await order.check()(queuedOf("WT-12"))).heldByPaths).toEqual([{ issue: "WT-993", paths: ["docs/"] }]);
+    await order.check()(queuedOf("WT-12"));
+    expect(lines).toEqual([
+      `open work WT-993: git cannot read the diff of ${branchOf("WT-993")} against main, so its files are the Paths: line of the issue: fatal: unable to read tree 1234abcd`,
+    ]);
+    // A missing ref logs no line.
+    const quiet: string[] = [];
+    t.github.branchFiles.mockRejectedValue(new Error(`fatal: bad revision 'origin/${branchOf("WT-993")}'`));
+    const missing = createOrder({ client: t.client, linear: t.linear, github: t.github, root: "/repo", log: (l) => quiet.push(l) });
+    expect((await missing.check()(queuedOf("WT-12"))).heldByPaths).toEqual([{ issue: "WT-993", paths: ["docs/"] }]);
+    expect(quiet).toEqual([]);
+  });
+
+  it("logs the line of each base once when git cannot read the diffs of stacked open work", async () => {
+    const stacked = {
+      open: [watchOf("WT-8")],
+      remote: ["main", branchOf("WT-7"), branchOf("WT-8")],
+      runsOf: { "WT-8": [run({ issue: "WT-8", kind: "dev", status: "done", branch: branchOf("WT-8"), base: branchOf("WT-7") })] },
+      issues: { "WT-12": { description: spec("docs/") }, "WT-8": { description: spec("docs/b.md") } },
+    };
+    const lineOf = (base: string) =>
+      `open work WT-8: git cannot read the diff of ${branchOf("WT-8")} against ${base}, so its files are the Paths: line of the issue: fatal: unable to read tree 1234abcd`;
+    const polls = async (t: ReturnType<typeof setup>) => {
+      const lines: string[] = [];
+      const order = createOrder({ client: t.client, linear: t.linear, github: t.github, root: "/repo", log: (l) => lines.push(l) });
+      for (let i = 0; i < 3; i++) expect((await order.check()(queuedOf("WT-12"))).heldByPaths).toEqual([{ issue: "WT-8", paths: ["docs/"] }]);
+      return lines;
+    };
+    // Both diffs fail: one line for each base.
+    const both = setup(stacked);
+    both.github.branchFiles.mockRejectedValue(new Error("fatal: unable to read tree 1234abcd"));
+    expect((await polls(both)).sort()).toEqual([lineOf(branchOf("WT-7")), lineOf("main")].sort());
+    // Only the diff against main fails: one line.
+    const main = setup(stacked);
+    main.github.branchFiles.mockImplementation(async ({ base }: { base: string }) => {
+      if (base === "main") throw new Error("fatal: unable to read tree 1234abcd");
+      return ["docs/a.md"];
+    });
+    expect(await polls(main)).toEqual([lineOf("main")]);
+  });
+
+  it("holds a run whose issue has an earlier dev run with a branch on origin, and keeps the base of that run", async () => {
+    const t = setup({
+      ...openPr(),
+      remote: ["main", branchOf("WT-993"), "greg/wt-12", branchOf("WT-7")],
+      runsOf: { "WT-12": [run({ id: "dev-1", issue: "WT-12", kind: "dev", status: "failed", branch: "greg/wt-12", base: branchOf("WT-7") })] },
+      issues: { "WT-12": { description: spec("docs/team-tokens.md") } },
+    });
+    const heldByPaths = [{ issue: "WT-993", paths: ["docs/team-tokens.md"] }];
+    expect(await t.order().check()(queuedOf("WT-12"))).toEqual({ base: branchOf("WT-7"), heldBy: [], heldByPaths });
+    t.fake.runs.claim.mockResolvedValueOnce(run({ ...queuedOf("WT-12"), status: "running", claimedAt: at(10) }));
+    await t.claimOnce();
+    expect(t.fake.runs.update.mock.calls).toEqual([["run-WT-12", { status: "queued", heldBy: [], heldByPaths }]]);
+    expect(t.worktrees.ensureWorktree).not.toHaveBeenCalled();
+  });
+
+  it("puts the run back in the queue when a read of the open work fails at the claim, and does not fail it", async () => {
+    const t = setup({ ...openPr(), issues: { "WT-12": { description: spec("docs/") } } });
+    t.fake.inProgress.list.mockRejectedValue(new ApiRequestError(503, { error: "unavailable" }));
+    t.fake.runs.claim.mockResolvedValueOnce(run({ ...queuedOf("WT-12"), status: "running", claimedAt: at(10) }));
+    await t.claimOnce();
+    expect(t.fake.runs.update.mock.calls).toEqual([["run-WT-12", { status: "queued" }]]);
+    expect(t.worktrees.ensureWorktree).not.toHaveBeenCalled();
+    expect(t.lines.filter((l) => l.startsWith("run run-WT-12:"))).toEqual([
+      expect.stringMatching(/^run run-WT-12: the read of the open work failed, so the run goes back to the queue: /),
+    ]);
+  });
+
+  it("fails the run at the fourth claim in a row whose read of the open work fails, and counts again after a read that succeeds", async () => {
+    const t = setup({ ...openPr(), issues: { "WT-12": { description: spec("docs/") } } });
+    t.fake.inProgress.list.mockRejectedValue(new ApiRequestError(503, { error: "unavailable" }));
+    const claimed = () => t.fake.runs.claim.mockResolvedValueOnce(run({ ...queuedOf("WT-12"), status: "running", claimedAt: at(10) }));
+    const writes = () => t.fake.runs.update.mock.calls.filter(([id]) => id === "run-WT-12").map(([, body]) => body);
+    for (let i = 0; i < 3; i++) {
+      claimed();
+      await t.claimOnce();
+    }
+    expect(writes()).toEqual([{ status: "queued" }, { status: "queued" }, { status: "queued" }]);
+    claimed();
+    await t.claimOnce();
+    expect(writes()[3]).toEqual(expect.objectContaining({ status: "failed", error: expect.stringContaining("unavailable") }));
+    expect(t.worktrees.ensureWorktree).not.toHaveBeenCalled();
+    // The failure dropped the count: the next claim of the run puts it back in the queue again.
+    claimed();
+    await t.claimOnce();
+    expect(writes()[4]).toEqual({ status: "queued" });
+    // A claim whose read succeeds clears the count: three more failed reads put the run back in the queue.
+    t.fake.inProgress.list.mockImplementation(async () => t.state.open);
+    claimed();
+    await t.claimOnce();
+    t.fake.inProgress.list.mockRejectedValue(new ApiRequestError(503, { error: "unavailable" }));
+    t.fake.runs.update.mockClear();
+    for (let i = 0; i < 3; i++) {
+      claimed();
+      await t.claimOnce();
+    }
+    expect(writes()).toEqual([{ status: "queued" }, { status: "queued" }, { status: "queued" }]);
   });
 
   it("reads the files of each open work once in a check of the queue", async () => {

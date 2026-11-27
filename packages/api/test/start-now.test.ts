@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { ApiRequestError, INTERRUPT_LIMIT, type Run } from "@watchtower/contract";
 import { runs, watches } from "../src/db/schema.ts";
@@ -102,15 +103,16 @@ describe("POST /runs/:id/start-now", () => {
     expect(await client.runs.get(run.id)).toMatchObject({ status: "done", forcedAt: null });
   });
 
-  it("clears forcedAt when Mark done ends the run that waits for the publish of its draft", async () => {
-    const { client } = await setup();
+  it("clears forcedAt and the hold when Mark done ends the run that waits for the publish of its draft", async () => {
+    const { client, db } = await setup();
     const run = await startRun(client, "WT-1");
     await client.runs.startNow(run.id);
     await client.runs.claim({ team: "WT" });
     await client.drafts.open("WT-1", { runId: run.id, members: [{ key: "WT-1", updatedAt: "2026-10-20T10:00:00.000Z" }] });
     expect((await client.runs.update(run.id, { status: "waiting" })).forcedAt).not.toBeNull();
+    await db.update(runs).set({ heldBy: ["WT-2"], heldByPaths: [{ issue: "WT-3", paths: ["docs/"] }] }).where(eq(runs.id, run.id));
     await client.watches.done(run.watchId!);
-    expect(await client.runs.get(run.id)).toMatchObject({ status: "done", forcedAt: null });
+    expect(await client.runs.get(run.id)).toMatchObject({ status: "done", forcedAt: null, heldBy: [], heldByPaths: [] });
   });
 
   it("clears forcedAt when the run fails at the limit of the interrupts in a row", async () => {

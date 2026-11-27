@@ -532,10 +532,10 @@ describe("ops page", () => {
 
     expect(within(failed).getByText("failed")).toHaveClass("badge-failed");
     expect(within(failed).getByText("ffeeddc")).toHaveAttribute("title", "ffeeddccbbaa99887766554433221100ffeeddcc");
-    expect(within(failed).getByText("Failed step: make up")).toHaveClass("run-error");
+    expect(within(failed).getByText("Failed at make up: no cause recorded. Open the watch for the cause.")).toHaveClass("run-error");
     expectWatchIcon(failed, "Open the watch", "/runs/op2");
 
-    expect(within(done).queryByText(/Failed step/)).not.toBeInTheDocument();
+    expect(within(done).queryByText(/^Failed/)).not.toBeInTheDocument();
     const prs = within(within(done).getByRole("list", { name: "PRs" })).getAllByRole("listitem");
     expect(prs.map((pr) => pr.textContent)).toEqual(["#281 Add the release WT-639", "#280 A PR with no watch No issue"]);
     expect(within(prs[0]!).getByRole("link", { name: "#281" })).toHaveAttribute("href", "https://github.com/o/r/pull/281");
@@ -757,12 +757,12 @@ describe("ops page", () => {
     expect(await within(await releaseList(v)).findByText("Summary")).toBeInTheDocument();
   });
 
-  it("a failed release with no failed step says that no step is recorded", async () => {
+  it("a failed release with no failed step and no line of the supervisor says that no cause is recorded", async () => {
     const releases = [release({ status: "failed", failedStep: null })];
     const v = view(fakeClient({ ops: async () => ops(), releases: async () => releases }), "/ops");
     const row = within(await releaseList(v)).getByRole("article");
-    expect(within(row).getByText("No step recorded")).toHaveClass("run-error");
-    expect(within(row).queryByText(/Failed step/)).not.toBeInTheDocument();
+    expect(within(row).getByText("Failed: no cause recorded. Open the watch for the cause.")).toHaveClass("run-error");
+    expect(within(row).queryByText(/Failed at/)).not.toBeInTheDocument();
   });
 
   it("says that a done release with no SHA has no report from the supervisor, in a card", async () => {
@@ -855,8 +855,8 @@ describe("ops page", () => {
     });
 
     it.each([
-      ["a failed step and a SHA", { failedStep: "make up" }, "a1b2c3d", "Failed step: make up"],
-      ["no failed step and no SHA", { failedStep: null, sha: null }, "No SHA", "No step recorded"],
+      ["a failed step and a SHA", { failedStep: "make up" }, "a1b2c3d", "Failed at make up: no cause recorded. Open the watch for the cause."],
+      ["no failed step and no SHA", { failedStep: null, sha: null }, "No SHA", "Failed: no cause recorded. Open the watch for the cause."],
     ] as const)("a failed release with %s is one line: status, SHA, date, step and the link to the watch", async (_, overrides, sha, step) => {
       const row = await one(release({ runId: "op4", status: "failed", ...overrides }));
       expect(isLine(row)).toBe(true);
@@ -885,7 +885,7 @@ describe("ops page", () => {
       expect(isLine(row)).toBe(false);
       const prs = within(row).getByRole("list", { name: "PRs" });
       expect(within(prs).getByRole("link", { name: "#281" })).toHaveAttribute("href", pr.url);
-      expect(within(row).getByText("Failed step: make up")).toHaveClass("run-error");
+      expect(within(row).getByText("Failed at make up: no cause recorded. Open the watch for the cause.")).toHaveClass("run-error");
     });
 
     it.each([
@@ -949,10 +949,72 @@ describe("ops page", () => {
       expect(within(row).getByText(error)).toHaveClass("run-error");
     });
 
-    it("a failed release card with no failed step says that no failed step is recorded", async () => {
+    it("a failed release card with no failed step and no line of the supervisor says that no cause is recorded", async () => {
       const row = await one(release({ status: "failed", failedStep: null, prsError: "git cannot read the PRs." }));
       expect(isLine(row)).toBe(false);
-      expect(within(row).getByText("No failed step recorded. Open the watch for the cause.")).toHaveClass("run-error");
+      expect(within(row).getByText("Failed: no cause recorded. Open the watch for the cause.")).toHaveClass("run-error");
+    });
+  });
+
+  // Each row of the contract of WT-1037: a failed release shows one line from the first line of its summary, with a
+  // link to the watch, and not the whole summary. A done or a running release shows its summary as before.
+  describe("the line of a failed release", () => {
+    const one = async (r: ReleaseListItem) => {
+      const v = view(fakeClient({ ops: async () => ops(), releases: async () => [r] }), "/ops");
+      return within(await releaseList(v)).getByRole("article");
+    };
+    const pr = { number: 281, title: "Add the release", url: "https://github.com/o/r/pull/281", issue: null };
+    const LINE = "Failed at git push origin main: the push of main failed. Next: start a new release: it merges and pushes again.";
+    const OUTPUT = "The end of the output:\n```\n ! [rejected] main -> main (fetch first)\n```";
+    const SUMMARY = `${LINE}\n\nThe push failed.\n\n${OUTPUT}`;
+    // A failed release with no PRs is a line. With PRs, it is a card.
+    const SHAPES: [string, Partial<ReleaseListItem>][] = [
+      ["a line", {}],
+      ["a card", { prevSha: SHA, prs: [pr] }],
+    ];
+
+    it.for(SHAPES)("a failed release with a failed step, in %s: the failed step, the cause, the next step and a link to the watch", async ([kind, overrides]) => {
+      const row = await one(release({ runId: "op4", status: "failed", failedStep: "git push origin main", summary: SUMMARY, ...overrides }));
+      expect(isLine(row)).toBe(kind === "a line");
+      expect(within(row).getByText(LINE)).toHaveClass("run-error");
+      expectWatchIcon(row, "Open the watch", "/runs/op4");
+      // The whole summary stays on the watch.
+      expect(within(row).queryByText("Summary")).not.toBeInTheDocument();
+      expect(within(row).queryByText(/The push failed\.|rejected/)).not.toBeInTheDocument();
+    });
+
+    it.for(SHAPES)("a failed release with no failed step, in %s: the cause, and sends the user to the watch", async ([kind, overrides]) => {
+      const line = "Failed: op_execute did not run. Open the watch for the cause.";
+      const row = await one(release({ runId: "op4", status: "failed", failedStep: null, summary: `${line}\n\nThe checkout is not ready.`, ...overrides }));
+      expect(isLine(row)).toBe(kind === "a line");
+      expect(within(row).getByText(line)).toHaveClass("run-error");
+      expectWatchIcon(row, "Open the watch", "/runs/op4");
+      expect(within(row).queryByText(/The checkout is not ready/)).not.toBeInTheDocument();
+    });
+
+    // A summary whose first line is not the line of the step of the release, as of a release before WT-1037.
+    it("a failed release whose summary has no line of the supervisor gives no cause, and not the summary", async () => {
+      const row = await one(release({ status: "failed", failedStep: "make up", summary: "make up failed.\n\n`make up` exited with 2." }));
+      expect(within(row).getByText("Failed at make up: no cause recorded. Open the watch for the cause.")).toHaveClass("run-error");
+      expect(within(row).queryByText(/make up failed/)).not.toBeInTheDocument();
+    });
+
+    // A report of the release that failed: the api stores no failed step, and the summary still has the line.
+    it("a failed release with no failed step and a line with a step shows the line", async () => {
+      const summary = `${LINE}\n\nThe supervisor could not record the release: fetch failed.`;
+      const row = await one(release({ status: "failed", failedStep: null, summary }));
+      expect(within(row).getByText(LINE)).toHaveClass("run-error");
+      expect(within(row).queryByText(/no cause recorded/)).not.toBeInTheDocument();
+    });
+
+    it.for([
+      ["a done release", release({ prevSha: SHA, summary: "Released a1b2c3d." })],
+      ["a running release", release({ status: "running", sha: null, finishedAt: null, summary: "Released a1b2c3d." })],
+    ] as const)("%s keeps its summary toggle and shows no failed line", async ([, r]) => {
+      const row = await one(r);
+      expect(within(row).getByText("Summary")).toBeInTheDocument();
+      expect(within(row).getByText("Released a1b2c3d.")).toHaveClass("run-summary");
+      expect(within(row).queryByText(/^Failed/)).not.toBeInTheDocument();
     });
   });
 
