@@ -453,7 +453,7 @@ export function createToolset(context: ToolContext): Toolset {
     const at = sha ? ` at ${sha}` : "";
     return (
       `The round is not closed: a merge of origin/${base}${at} into ${coversSha} has conflicts. ` +
-      `Merge origin/${base} again as in step 0, resolve the conflicts, re-grill the merge commits, then call close_review at the new head.`
+      `Merge origin/${base} again as in step 0, resolve the conflicts, push_branch(), re-grill the merge commits, then call close_review at the new head.`
     );
   }
 

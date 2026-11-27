@@ -679,7 +679,7 @@ describe("hand_back of a handoff run (WT-193)", () => {
       expect(t.github.head).toHaveBeenCalledWith({ cwd: worktree, ref: "origin/main" });
       const error = t.text(res);
       expect(error).toContain(`a merge of origin/main at ${"d".repeat(40)} into ${sha} has conflicts`);
-      expect(error).toContain("Merge origin/main again as in step 0, resolve the conflicts, re-grill the merge commits, then call close_review at the new head.");
+      expect(error).toContain("Merge origin/main again as in step 0, resolve the conflicts, push_branch(), re-grill the merge commits, then call close_review at the new head.");
     });
 
     it("gives the stop of the run, closes nothing and logs nothing when the turn aborts during the fetch", async () => {
