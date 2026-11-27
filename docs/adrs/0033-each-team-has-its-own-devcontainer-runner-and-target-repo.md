@@ -47,7 +47,7 @@ exposes to the tailnet points to the web app of the watchtower devcontainer.
 | Primary checkout | One for each runner, so ADRs 0011, 0013 and [0019](0019-chats-are-read-only.md) stay. In them, "the runner" is the runner of the team of the watch. In ADRs [0022](0022-the-runner-stops-the-stack-and-removes-the-worktree-of-a-done-watch.md) and [0032](0032-the-runner-reports-each-worktree-stack-of-the-host-in-a-read-only-snapshot.md) (worktree stacks), `<repo>` is the repo of each runner. The sweep, the snapshot, the disk hold and its prune act only in their own dockerd. |
 | Target repo | It has `make worktree` (with `NAME`, `BRANCH`, `BASE`), and `make up` and `make down` both or neither. A repo with no `up` and no `down` has no stack and no stack report. A partial set of targets fails each run in a worktree before `make worktree`. [docs/target-repo.md](../target-repo.md) gives the full contract. |
 | Process profile | The process profile of a team is its bundle in the store ([ADR 0034](0034-the-store-holds-the-instructions-of-the-runs.md), Process profile row). A `light` team gets a bundle with fewer steps. The shape of a handoff run is a pick of the runner for each run ([ADR 0031](0031-the-runner-picks-the-shape-of-a-handoff-run.md), handoff shapes). WT-430 picks the steps of the `light` bundle. |
-| Tokens | The `.env` of each devcontainer has a `GH_TOKEN` for its one repo and a `LINEAR_TOKEN` for its one team. A Linear API key can be limited to some teams ([Linear docs](https://linear.app/docs/api-and-webhooks)). The api issues a team token for each team: the token carries the team, and acts only for its team on the routes that take a team. The runner reads the GitHub repo from the `origin` of the checkout of the project ([docs/team-tokens.md](../team-tokens.md)). The api stores only the sha256 of a team token. The web proxy and the `WT` runner use the global `WATCHTOWER_TOKEN` of the api. Only the global token makes and revokes team tokens. A run cannot make or revoke a team token: the make and the revoke are in `createTokenWriter`, and only the web app uses it. The api gives 403 to a make or a revoke with the headers of the overseer. |
+| Tokens | The `.env` of each devcontainer has a `GH_TOKEN` for its one repo and a `LINEAR_TOKEN` for its one team. A Linear API key can be limited to some teams ([Linear docs](https://linear.app/docs/api-and-webhooks)). The api issues a team token for each team: the token carries the team, and acts only for its team on the routes that take a team, on the routes by ID and on a row ID in the body. The runner reads the GitHub repo from the `origin` of the checkout of the project ([docs/team-tokens.md](../team-tokens.md)). The api stores only the sha256 of a team token. The web proxy and the `WT` runner use the global `WATCHTOWER_TOKEN` of the api. Only the global token makes and revokes team tokens. A run cannot make or revoke a team token: the make and the revoke are in `createTokenWriter`, and only the web app uses it. The api gives 403 to a make or a revoke with the headers of the overseer. |
 | New team with no runner | Nothing syncs its issues, so it has no sightings and no watches. The start of a watch of the team gives 400, also for a watch with an issue, while the team has no runner report. The chat picker does not list it. To add the team, make a devcontainer for it. |
 
 Rejected:
@@ -112,8 +112,8 @@ Out: a watch, a run or a PR over two or more repos.
 - A runner of an older contract claims nothing until it starts again on the contract of the api: in `WT` through the
   `runner` action, in a project devcontainer through the `runner` action, or through the install of the supervisor
   when no run of the team runs.
-- A request with a team token acts only for the team of its token on the routes that take a team: another team gets
-  403. The api does not check the team of a run, a watch or a question that a route reads by its ID.
+- A request with a team token acts only for the team of its token: another team gets 403. The api checks the team on
+  the routes that take a team, on the routes by ID, and on a row ID in the body ([team-tokens.md](../team-tokens.md)).
 - A watch stays with its team. When its issue moves to another team or Linear deletes it, the
   watch ends, because the runner of the old team cannot read or write the issue in Linear. The user can start a new watch
   of the issue in its new team.
@@ -137,4 +137,4 @@ Out: a watch, a run or a PR over two or more repos.
   [0034](0034-the-store-holds-the-instructions-of-the-runs.md) (process profile),
   [0036](0036-the-store-holds-the-runner-settings-of-each-team.md) (runner settings).
 - Issues: WT-424 (epic), WT-425 (ADR), WT-426, WT-427, WT-428, WT-429, WT-430, WT-431, WT-432,
-  WT-436, WT-990 (the team and the repo of a team token).
+  WT-436, WT-990 (the team and the repo of a team token), WT-1017 (the team check on the routes by ID).

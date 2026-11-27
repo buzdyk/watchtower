@@ -5,6 +5,7 @@ import { CreateFindingAnswer, CreateFindingVerdict, type Finding, type FindingAn
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { extractions, fields, findingAnswers, findings, findingVerdicts, reviews, type Row as StoredRow, wakeups } from "../db/schema.ts";
 import { conflict, forbidden, HttpError, notFound, now, readBody } from "../http.ts";
+import { requireRunTeam } from "../row-team.ts";
 import { requireWatchRun } from "./owner.ts";
 import { requireRun } from "./runs.ts";
 import { addWakeup } from "./wakeups.ts";
@@ -73,6 +74,8 @@ export function findingRoutes(db: Api) {
     .post("/:id/answers", async (c) => {
       const input = await readBody(c, CreateFindingAnswer);
       const finding = await db.write(async (tx) => {
+        // A team token answers only with a run of its team: a disputed verdict wakes the author run.
+        await requireRunTeam(c, tx, input.authorRunId);
         const before = await requireFinding(tx, c.req.param("id"));
         const author = requireWatchRun(await requireRun(tx, input.authorRunId), "review");
         // The read gives the Linear issue of the extraction as the issue of the answer: only an extraction of the

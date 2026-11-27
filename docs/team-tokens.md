@@ -48,7 +48,35 @@ The routes that take a team are the routes of `TeamCalls` in `packages/runner/sr
 
 The routes with the team in their path (`/teams/:team/...`) check it with `pathTeamOf` of `packages/api/src/http.ts`. `PUT /issues` checks the team and the key of each issue, `POST /issues/remove` checks each key, and `PUT /issues/blockers` checks the blocked issue of each relation, before any write.
 
-The api does not check the team of a run, a watch, a chat or a question that a route reads by its ID, for example `POST /runs/:id/...`. The api also does not check the team on `GET /metrics/*`. On the lists that the web app reads (`GET /sightings`, `/questions`, `/extractions`, `/asks`, `/in-progress`, `/watches`, `/done`, `/chats`, `/feed` and `/issues`), the `team` query is only a filter: a team token reads each team there.
+The api does not check the team on `GET /metrics/*`. On the lists that the web app reads (`GET /sightings`, `/questions`, `/extractions`, `/asks`, `/in-progress`, `/watches`, `/done`, `/chats`, `/feed` and `/issues`), the `team` query is only a filter: a team token reads each team there.
+
+## The team of a row
+
+A route that reads or changes a row by its ID checks the team of the row against a team token (WT-1017), for example `PATCH /runs/:id`, `POST /wakeups/:id/ack`, `POST /questions/:id/answer` and `/drafts/:root/...`. The routes by ID are the routes of `/runs`, `/watches`, `/chats`, `/questions`, `/wakeups`, `/reviews`, `/findings`, `/reply-rounds`, `/replies`, `/asks`, `/checks`, `/extractions`, `/sightings`, `/releases` and `/drafts`. The check reads the path that the router matches (`c.req.path`), and decodes the ID as the route does. A write with a run ID in its body checks the team of the run: `POST /questions`, `/questions/decisions`, `/asks`, `/checks`, `/extractions`, `/searches` and `/reviews`, the `authorRunId` of `POST /findings/:id/answers`, and each write of `/drafts/:root` with a `runId` (`POST /drafts/:root`, `PUT` and `DELETE /drafts/:root/docs/:ref`, `POST /drafts/:root/docs/:ref/publish` and `POST /drafts/:root/publish/fail`, `/read` and `/done`). `POST /runs` checks the team of the watch of its `watchId`. `rowTeams` of `packages/api/src/row-team.ts` gives the team of a row:
+
+| Row | Team |
+| -- | -- |
+| run | the team of its watch or its chat |
+| watch, chat | its `team` |
+| question, ask, check, search, suggestion, release, reply round | the team of its run |
+| wakeup | the team of its run. A file-extraction wakeup: the teams of its extraction |
+| reply | the team of its reply round |
+| review | the team of its reviewer run |
+| finding | the team of its review |
+| draft (`/drafts/:root`) | the team of the root key, also when the draft does not exist |
+| sighting | the team of its issue key |
+| extraction | the team of its run (the owner), or its `team` (the target): each of the two passes |
+
+| Request with a team token | Result |
+| -- | -- |
+| A route by ID, and the row is of the token team | as before |
+| A route by ID, and the row is of another team | 403 `the token is for team <T>`, no change |
+| A route by ID with an unknown ID | 404, as before |
+| A run ID or a watch ID in the body of a row of another team | 403, no row written |
+| A repeat of a tool call (`toolCallId`) of a row of another team | 403 |
+| The global token | as before |
+
+The create of an extraction checks only the team of the run: the run makes the extraction, not the target team.
 
 ## Make a token
 
