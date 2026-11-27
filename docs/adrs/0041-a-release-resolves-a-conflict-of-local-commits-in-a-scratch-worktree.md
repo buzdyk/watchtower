@@ -81,7 +81,7 @@ op_resolve: {} => {
 | The user answers stop | `asked-stop`. The checkout does not move, and the release fails with the reason. |
 | The session ends with no commit | `failed`. The checkout does not move, and the release fails with the reason. |
 | The commit does not have the parents HEAD and `origin/main` of the check, or the tests fail | `failed`. The checkout does not move. |
-| HEAD, `MERGE_HEAD` or a tracked file of the checkout changed during the session | `failed`, and the checkout does not move to `sha`. The supervisor aborts nothing: the merge is not a merge that the run started. The summary names the changes for a person. |
+| HEAD, `MERGE_HEAD` or a tracked file of the checkout changed during the session | `failed`, and the checkout does not move to `sha`. The supervisor aborts nothing: it cannot tell whether a person or the session made the change. The summary names the changes for a person. |
 | `origin/main` moved during the session | The push fails. The merge commit stays unpushed, as in ADR 0035, and the next release goes on from it. |
 | Each end | The supervisor removes the scratch worktree and its branch. |
 
