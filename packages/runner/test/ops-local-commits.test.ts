@@ -703,12 +703,12 @@ describe("a failed merge with a stale stat entry in the index, in a git repo", (
       const line = [file, ...args].join(" ");
       lines.push(line);
       if (line === MERGE_TREE) return { exitCode: 0, output: `${"f".repeat(40)}\0` };
-      // The read of the files with a conflict, git diff, refreshes the index too: the mtime changes after it.
-      if (line === REFRESH) {
-        await utimes(join(o.checkout, "m.txt"), new Date("2020-01-01"), new Date("2020-01-01"));
-        if (refresh) return refresh(file, args, options);
-      }
-      return spawnExec(file, args, options);
+      if (line === REFRESH && refresh) return refresh(file, args, options);
+      const result = await spawnExec(file, args, options);
+      // The read of the files with a conflict, git diff, refreshes the index too: the mtime changes after it, before
+      // the refresh of abortMerge.
+      if (line === CONFLICTS) await utimes(join(o.checkout, "m.txt"), new Date("2020-01-01"), new Date("2020-01-01"));
+      return result;
     };
     const { exec } = stubDocker(inner);
     const ops = createOps({ exec, cwd: o.checkout, env: o.env, origin: fakeOrigin(exec) });
