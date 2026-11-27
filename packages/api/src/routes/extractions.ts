@@ -585,7 +585,7 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
     .post("/", async (c) => {
       const { runId, ...input } = await readBody(c, RecordExtraction);
       const { row, repeat } = await db.write(async (tx) => {
-        // The run makes the extraction, so the team of the run makes it: the target team does not.
+        // Only the team of the run makes an extraction, not the target team.
         await requireRunTeam(c, tx, runId);
         // The agent sends a tool call again when the response was lost. That call gets the stored
         // row, also when the watch is done now.

@@ -22,7 +22,7 @@ export async function listSuggestions(store: Reader, owner: Owner): Promise<Sugg
 }
 
 // Stores the list of the run in its watch or its chat. repeat is true when the store already has the tool call ID; row is then the stored row.
-// checkRepeat runs on the stored row before it goes back, for example the team check of a team token.
+// checkRepeat runs on the stored row of a repeat, before the return.
 export async function addSuggestion(
   store: Store,
   owner: Owner,

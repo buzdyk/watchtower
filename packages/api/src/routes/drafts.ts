@@ -20,6 +20,7 @@ import {
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { draftDocs, drafts, fields, issues, questions, type Row, runs, wakeups } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
+import { requireRunTeam } from "../row-team.ts";
 import { active, requireNotStopped, requireRun } from "./runs.ts";
 import { addWakeup } from "./wakeups.ts";
 import { closePublishedParent } from "./watches.ts";
@@ -228,6 +229,8 @@ export function draftRoutes(db: Api) {
       const { runId, members } = await readBody(c, OpenDraft);
       if (members[0]!.key !== root) throw invalid("members", "the first member must be the root");
       const draft = await db.write(async (tx) => {
+        // A team token opens a draft only for a run of its team (docs/team-tokens.md).
+        await requireRunTeam(c, tx, runId);
         await requireRun(tx, runId);
         const at = now();
         // A new run reads the epic at its start, so its open clears the failure. The run of the draft opens
@@ -258,6 +261,7 @@ export function draftRoutes(db: Api) {
       const { runId, turn, ...input } = await readBody(c, SaveDraftDocRequest);
       if (input.ref !== c.req.param("ref")) throw invalid("ref", "the ref of the body must be the ref of the path");
       const draft = await db.write(async (tx) => {
+        await requireRunTeam(c, tx, runId);
         const draft = await requireOpenDraft(tx, root, runId);
         const docs = await docRows(tx, root);
         const existing = docs.find((d) => d.ref === input.ref);
@@ -334,6 +338,7 @@ export function draftRoutes(db: Api) {
       const ref = c.req.param("ref");
       const { runId } = await readBody(c, DraftRun);
       const draft = await db.write(async (tx) => {
+        await requireRunTeam(c, tx, runId);
         await requireOpenDraft(tx, root, runId);
         if (!NewRef.safeParse(ref).success) throw invalid("ref", 'only a "new-" ref can be dropped; cancel an issue');
         const docs = await docRows(tx, root);
@@ -397,6 +402,7 @@ export function draftRoutes(db: Api) {
         // An open that writes first makes the select wait, and the mark then reads the members of the open.
         // The write lock already runs the writes one at a time (ADR 0014). The row lock keeps the mark safe
         // also for a write that does not take the write lock.
+        await requireRunTeam(c, tx, runId);
         const row = await requireOwnDraft(tx, root, runId, { lock: true });
         // A step after the end of the publish gets 409: the user stopped the run, the issue left its team
         // (failPublishesOf), or the runner reported the end. The runner then stops its steps.
@@ -426,6 +432,7 @@ export function draftRoutes(db: Api) {
       const root = rootParam(c.req.param("root"));
       const { runId, wakeupId, failure } = await readBody(c, FailPublish);
       const draft = await db.write(async (tx) => {
+        await requireRunTeam(c, tx, runId);
         await requireOwnDraft(tx, root, runId);
         await endPublish(tx, root, wakeupId);
         const [row] = await tx.update(drafts).set({ publishFailure: failure }).where(eq(drafts.root, root)).returning();
@@ -439,6 +446,7 @@ export function draftRoutes(db: Api) {
       const root = rootParam(c.req.param("root"));
       const { runId } = await readBody(c, DraftRun);
       const draft = await db.write(async (tx) => {
+        await requireRunTeam(c, tx, runId);
         await requireOwnDraft(tx, root, runId);
         const [row] = await tx.update(drafts).set({ publishFailure: null }).where(eq(drafts.root, root)).returning();
         return toDraft(tx, row!);
@@ -450,6 +458,7 @@ export function draftRoutes(db: Api) {
       const root = rootParam(c.req.param("root"));
       const { runId, wakeupId } = await readBody(c, FinishPublish);
       const draft = await db.write(async (tx) => {
+        await requireRunTeam(c, tx, runId);
         await requireOwnDraft(tx, root, runId);
         await endPublish(tx, root, wakeupId);
         const at = now();

@@ -81,8 +81,8 @@ export function createApp({ db: store, changes, token, activityRetentionDays, ev
   });
   // The writer of the request, from the headers of the overseer (ADR 0040). 400 for a header with another value.
   app.use("*", writerHeaders);
-  // A team token acts only on a row of its team on a route by ID (docs/team-tokens.md). After the check of U+0000: the
-  // check reads the ID in the store.
+  // A team token acts only on a row of its team on a route by ID (docs/team-tokens.md). It runs after the U+0000 check
+  // because it reads the ID in the store.
   app.use("*", rowTeamCheck(db));
 
   app.route("/events", eventRoutes(changes, { pingMs: eventPingMs }));

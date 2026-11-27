@@ -2,6 +2,7 @@ import type { Team } from "@watchtower/contract";
 import { eq } from "drizzle-orm";
 import type { AnyPgColumn, PgTable } from "drizzle-orm/pg-core";
 import type { Context, MiddlewareHandler } from "hono";
+import { tryDecodeURIComponent } from "hono/utils/url";
 import { first, type Reader } from "./db/index.ts";
 import {
   asks,
@@ -23,7 +24,7 @@ import {
 } from "./db/schema.ts";
 import { forbidden, teamOfKey } from "./http.ts";
 
-// The kinds of row that a route reads or changes by its ID (docs/team-tokens.md, the row table).
+// The kinds of row that the team check reads (docs/team-tokens.md, the row table).
 export type RowKind =
   | "run"
   | "watch"
@@ -65,7 +66,6 @@ const routeKinds: Record<string, RowKind> = {
 // The rows that have the run in runId.
 const runRows = {
   question: questions,
-  wakeup: wakeups,
   ask: asks,
   check: checks,
   search: searches,
@@ -131,6 +131,15 @@ export async function rowTeams(store: Reader, kind: RowKind, id: string): Promis
     }
     case "draft":
       return id.includes("-") ? [teamOfKey(id)] : undefined;
+    case "wakeup": {
+      // A file-extraction wakeup goes to the runner of the team of its extraction (GET /wakeups), so the teams of
+      // its extraction act on it.
+      const row = await first(
+        store.select({ runId: wakeups.runId, reason: wakeups.reason, refId: wakeups.refId }).from(wakeups).where(eq(wakeups.id, id)).limit(1),
+      );
+      if (!row) return undefined;
+      return row.reason === "file-extraction" ? rowTeams(store, "extraction", row.refId) : teamsOfRun(store, row.runId);
+    }
     default: {
       const table = runRows[kind];
       return teamsOfRun(store, await columnOf(store, table, table.runId, id));
@@ -154,23 +163,16 @@ export async function requireRowTeam(c: Context, store: Reader, kind: RowKind, i
 export const requireRunTeam = (c: Context, store: Reader, runId: string) => requireRowTeam(c, store, "run", runId);
 
 // The check of the routes by ID: /<kind>/<id>/... with a team token acts only on a row of its team. A second part of
-// the path that is not an ID (for example /runs/claim) finds no row and passes.
+// the path that is not an ID (for example /runs/claim) finds no row and passes. The check reads c.req.path, the path
+// that the router matches, and decodes the ID as c.req.param does: the ID of the check is the ID of the route.
 export function rowTeamCheck(store: Reader): MiddlewareHandler {
   return async (c, next) => {
     if (c.get("tokenTeam")) {
-      const [, base, raw] = new URL(c.req.url).pathname.split("/");
+      const [, base, raw] = c.req.path.split("/");
       const kind = base !== undefined && Object.hasOwn(routeKinds, base) ? routeKinds[base] : undefined;
-      const id = raw ? decodePart(raw) : undefined;
+      const id = raw ? tryDecodeURIComponent(raw) : undefined;
       if (kind && id) await requireRowTeam(c, store, kind, id);
     }
     await next();
   };
-}
-
-function decodePart(part: string): string | undefined {
-  try {
-    return decodeURIComponent(part);
-  } catch {
-    return undefined;
-  }
 }
