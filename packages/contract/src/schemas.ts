@@ -2467,8 +2467,9 @@ export const PutRelease = z
     path: ["prsError"],
   });
 
-// GET /releases?unpublished=1: only the done releases with no publishedAt, oldest first.
-export const ReleaseListQuery = z.object({ unpublished: z.literal("1").optional() });
+// GET /releases?unpublished=1: only the done releases with no publishedAt, oldest first. team: only the releases of
+// the runs of the team.
+export const ReleaseListQuery = z.object({ unpublished: z.literal("1").optional() }).extend(TeamFilter.shape);
 
 // The body of PUT /releases/:id/publish: the publish check of the runner reports each step (ADR 0026). A null tag or
 // githubUrl keeps the stored value. The API adds commentedIssues to the stored list. done: each step succeeded, and

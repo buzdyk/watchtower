@@ -755,8 +755,9 @@ export function createClient(options: ClientOptions) {
         call("PUT", `/supervisor${query({ team })}`, s.SupervisorReport, input),
     },
     usage: {
-      // The watches with a merged PR, each with the usage of all its runs. Newest merge first.
-      prs: () => call("GET", "/usage/prs", z.array(s.UsagePr)),
+      // The watches with a merged PR, each with the usage of all its runs. Newest merge first. team: only the watches
+      // of the team.
+      prs: (params: { team?: s.Team } = {}) => call("GET", `/usage/prs${query(params)}`, z.array(s.UsagePr)),
     },
     metrics: {
       // The watches of the team with a merged PR in the range, newest merge first, each with all its runs other than

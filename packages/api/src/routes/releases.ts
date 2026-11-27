@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, inArray, isNotNull, isNull, max } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, max, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import {
   PutPublish,
@@ -9,11 +9,13 @@ import {
   ReleaseListQuery,
   type ReleasePr,
   releaseIs,
+  type Team,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { fields, releases, runs, watches } from "../db/schema.ts";
-import { conflict, notFound, now, readBody, validate } from "../http.ts";
+import { conflict, notFound, now, readBody, teamQuery, validate } from "../http.ts";
 import { startChecks } from "./checks.ts";
+import { ownedByTeam } from "./owner.ts";
 import { isEnded, requireRun } from "./runs.ts";
 
 // The API leaves seq out of its responses.
@@ -25,6 +27,9 @@ const selectWithSummary = (store: Reader) =>
     .select({ ...fields(releases), summary: runs.summary })
     .from(releases)
     .innerJoin(runs, eq(runs.id, releases.runId));
+
+// The releases of the runs of the team: a release is of the team of its run (docs/team-tokens.md).
+const ofTeam = (team: Team) => sql`exists (select 1 from ${runs} where ${runs.id} = ${releases.runId} and ${ownedByTeam(runs, team)})`;
 
 async function requireRelease(store: Reader, id: string): Promise<Release> {
   const row = await first(select(store).where(eq(releases.id, id)).limit(1));
@@ -76,14 +81,16 @@ async function withIssues(store: Reader, prs: Omit<ReleasePr, "issue">[]): Promi
 
 export function releaseRoutes(db: Api) {
   return new Hono()
-    // Newest first. With unpublished=1: the done releases with no publishedAt, oldest first (ADR 0026).
+    // Newest first. With unpublished=1: the done releases with no publishedAt, oldest first (ADR 0026). With team: only
+    // the releases of the runs of the team.
     .get("/", async (c) => {
-      const { unpublished } = validate(ReleaseListQuery, c.req.query());
+      const { unpublished, team } = validate(ReleaseListQuery, teamQuery(c));
+      const byTeam = team ? ofTeam(team) : undefined;
       const rows = unpublished
         ? await select(db)
-            .where(and(eq(releases.status, "done"), isNotNull(releases.number), isNull(releases.publishedAt)))
+            .where(and(eq(releases.status, "done"), isNotNull(releases.number), isNull(releases.publishedAt), byTeam))
             .orderBy(asc(releases.number))
-        : await selectWithSummary(db).orderBy(desc(releases.startedAt), desc(releases.seq));
+        : await selectWithSummary(db).where(byTeam).orderBy(desc(releases.startedAt), desc(releases.seq));
       return c.json(rows satisfies Release[] | ReleaseListItem[]);
     })
     .get("/:id", async (c) => c.json((await requireRelease(db, c.req.param("id"))) satisfies Release))
