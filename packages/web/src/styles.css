@@ -1013,8 +1013,7 @@ a {
   margin: 0;
 }
 
-/* A box for a form, a notice or a group. An item of a list is a .row. The boxes in it that scroll, for example
-   .markdown-table, cover their shade in the color of the card. */
+/* A box for a form, a notice or a group. An item of a list is a .row. */
 .card {
   --scroll-cover: var(--gray-2);
   padding: var(--space-4) var(--space-5);
