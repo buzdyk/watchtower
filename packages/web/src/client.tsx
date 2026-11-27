@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode } from "react";
-import type { BundleWriter, Client, SettingsWriter } from "@watchtower/contract";
+import type { BundleWriter, Client, RunnerState, SettingsWriter } from "@watchtower/contract";
 
 // The part of the contract client the web app uses. Tests pass a fake with the same shape.
 export type WebClient = {
@@ -19,8 +19,9 @@ export type WebClient = {
   drafts: Pick<Client["drafts"], "get" | "complete">;
   checkout: Pick<Client["checkout"], "get">;
   disk: Pick<Client["disk"], "get">;
-  // GET /runners, DELETE /runner/drain and POST /runner/drain/stop. The contract client has them in runner.
-  runners: Pick<Client["runner"], "list" | "endDrain" | "stopDrain">;
+  // GET /runners, DELETE /runner/drain and POST /runner/drain/stop. The contract client has them in runner. The web app
+  // has the global token, so each row of GET /runners is a whole RunnerState.
+  runners: Pick<Client["runner"], "endDrain" | "stopDrain"> & { list: () => Promise<RunnerState[]> };
   ops: Pick<Client["ops"], "start" | "get">;
   releases: Pick<Client["releases"], "list">;
   stacks: Pick<Client["stacks"], "get">;

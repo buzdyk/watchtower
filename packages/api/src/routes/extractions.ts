@@ -507,7 +507,7 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
     // The extractions of all the watches, in pages: see ExtractionListQuery. The page reads one row more than
     // the limit, to know if a next page comes.
     .get("/", async (c) => {
-      const { status, limit, cursor, team } = validate(ExtractionListQuery, c.req.query());
+      const { status, limit, cursor, team } = validate(ExtractionListQuery, teamQuery(c));
       const from = cursor === undefined ? undefined : decodeCursor(cursor);
       const query = db
         .select({ ...fields(extractions), seq: extractions.seq })

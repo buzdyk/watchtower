@@ -4,7 +4,7 @@ import { CLOSED_STATUSES, type DoneHow, DoneQuery, type DoneRow } from "@watchto
 import type { Api } from "../db/index.ts";
 import { fields, issues, releases, runs, watchFields, watches } from "../db/schema.ts";
 import { doneHowSql } from "../done-how.ts";
-import { validate } from "../http.ts";
+import { teamQuery, validate } from "../http.ts";
 import { keyOfTeam } from "./owner.ts";
 
 // An issue in a closed status can have no closedAt. It then sorts by its updatedAt.
@@ -17,7 +17,7 @@ export function doneRoutes(db: Api) {
   // an issue by its closedAt. Each read takes limit rows at most, so the merge of the two is right
   // for the first limit rows. team: the watches of the team, and the issues with the key prefix of the team.
   return new Hono().get("/", async (c) => {
-    const { limit, team } = validate(DoneQuery, c.req.query());
+    const { limit, team } = validate(DoneQuery, teamQuery(c));
     // The limit newest done watches. The joins and the counts below read the facts of only these watches.
     const picked = db
       .select({ id: watches.id })

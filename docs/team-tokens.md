@@ -40,7 +40,13 @@ A bearer value that starts with `wtp.` is a team token: the api looks up its has
 
 The routes that take a team are the routes of `TeamCalls` in `packages/runner/src/team.ts` (runner, supervisor, checkout, disk, stacks, the claim and the lists of the runs, wakeups, the issue sync, and the pending lists of the extractions and the chats), and `POST /watches` (the team of the issue), `POST /chats`, `POST /ops` and `GET /ops`. `tokenTeamOf` and `teamQuery` of `packages/api/src/http.ts` do the check.
 
-The api does not check the team of a run, a watch, a chat or a question that a route reads by its ID, for example `POST /runs/:id/...`, or of a route with the team in its path (`/teams/:team/...`). The api also does not check the team on `GET /metrics/*` or on `PUT /issues`. On the lists that the web app reads (`GET /sightings`, `/questions`, `/extractions`, `/asks`, `/in-progress`, `/watches`, `/done`, `/chats`, `/feed` and `/issues`), the `team` query is only a filter: a team token reads each team there.
+The lists also take the team of the token (WT-1018): `GET /watches`, `/chats`, `/questions`, `/extractions`, `/sightings`, `/sightings/hints/pending`, `/in-progress`, `/done`, `/feed`, `/asks`, `/issues`, `/issues/titles`, `/reviews`, `/metrics/prs` and `/metrics/jev`. With a team token, a list with no `team` query gives only the rows of the team of the token, and `?team=` of another team gives 403. `GET /metrics/*` with no team gives the metrics of the team of the token. The global token still needs a team there (400). `GET /sightings/hints/pending` gives only the sightings of the issues of the team. `GET /reviews` gives only the review rounds whose reviewer run is of a watch or a chat of the team. `GET /issues/:key` gives 403 for a key of another team.
+
+`GET /runners` gives a team token the whole `RunnerState` only of its team, and only `{ team }` (`RunnerTeam`) of each other team with a runner report. The runner reads only the team keys from it, for `record_extraction`. `isRunnerState` of the contract tells the two apart.
+
+`GET /events` stays open to a team token: the stream has only the names of the tables that changed, and no rows. The runner reads it.
+
+The api does not check the team of a run, a watch, a chat or a question that a route reads by its ID, for example `POST /runs/:id/...`, or of a route with the team in its path (`/teams/:team/...`). The api also does not check the team on `PUT /issues`, `GET /releases`, `GET /usage/prs` and `GET /checks/waiting`.
 
 ## Make a token
 

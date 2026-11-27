@@ -53,7 +53,7 @@ import {
   watchFields,
   watches,
 } from "../db/schema.ts";
-import { conflict, notFound, now, readBody, teamOfKey, tokenTeamOf, validate } from "../http.ts";
+import { conflict, notFound, now, readBody, teamOfKey, teamQuery, tokenTeamOf, validate } from "../http.ts";
 import { startedBy, writerOf } from "../writer.ts";
 import { ACTIVITY_RETENTION_DAYS, listWatchActivity } from "./activity.ts";
 import { listAsks } from "./asks.ts";
@@ -572,7 +572,7 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
       return c.json(started satisfies StartedWatch, 201);
     })
     .get("/", async (c) => {
-      const { issue, issues, team } = validate(WatchListQuery, c.req.query());
+      const { issue, issues, team } = validate(WatchListQuery, teamQuery(c));
       const rows = await db
         .select(watchFields)
         .from(watches)

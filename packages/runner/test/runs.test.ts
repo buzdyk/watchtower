@@ -11238,9 +11238,11 @@ describe("check runs", () => {
         yield result();
       };
       const listed = setup({ env, team: "NS", script });
+      // A team token gets only the team key of the other teams (WT-1018).
       listed.fake.runner.list.mockResolvedValue([
-        { team: "AB", report: null, lease: null, drain: null, heartbeatAt: null },
-        { team: "WT", report: null, lease: null, drain: null, heartbeatAt: null },
+        { team: "AB" },
+        { team: "NS", report: null, lease: null, drain: null, heartbeatAt: null },
+        { team: "WT" },
       ]);
       await listed.runner.claim();
       await listed.runner.idle();

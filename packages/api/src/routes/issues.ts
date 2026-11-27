@@ -13,12 +13,13 @@ import {
   RemoveIssues,
   SetIssueBlockers,
   type Team,
+  TeamFilter,
   UpsertIssues,
   UpsertIssuesQuery,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { fields, issueBlockers, issues, issueSync, issueSyncStatus, questions, runs, sightings, suggestions, watches } from "../db/schema.ts";
-import { notFound, now, readBody, teamOf, teamOfKey, validate } from "../http.ts";
+import { notFound, now, readBody, teamOf, teamOfKey, teamQuery, tokenTeamOf, validate } from "../http.ts";
 import { blockersOf, byKey } from "./blockers.ts";
 import { failPublishesOf } from "./drafts.ts";
 import { keyOfTeam } from "./owner.ts";
@@ -312,21 +313,24 @@ export function issueRoutes(db: Api) {
     // Only the key and the title of each synced issue, in the order of GET /issues. Before "/:key", so that
     // "titles" is not read as a key.
     .get("/titles", async (c) => {
+      const { team } = validate(TeamFilter, teamQuery(c));
       const rows = await db
         .select({ key: issues.key, title: issues.title })
         .from(issues)
+        .where(team ? keyOfTeam(issues.key, team) : undefined)
         .orderBy(...listOrder);
       return c.json(rows satisfies IssueTitle[]);
     })
-    // One synced issue. 404 when the store has no row for the key.
+    // One synced issue. 404 when the store has no row for the key. A team token gets 403 for a key of another team.
     .get("/:key", async (c) => {
       const key = validate(IssueKey, c.req.param("key"));
+      tokenTeamOf(c, teamOfKey(key));
       const row = await first(db.select(issueColumns).from(issues).where(eq(issues.key, key)).limit(1));
       if (!row) throw notFound("issue");
       return c.json(row satisfies Issue);
     })
     .get("/", async (c) => {
-      const { status, keys, team } = validate(IssueListQuery, c.req.query());
+      const { status, keys, team } = validate(IssueListQuery, teamQuery(c));
       const rows = await db
         .select(issueColumns)
         .from(issues)

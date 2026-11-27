@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import { Ask, AskListQuery, type ChatOfItem, RecordAsk } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { asks, chats, fields, issues, runs, watches } from "../db/schema.ts";
-import { conflict, notFound, now, readBody, validate } from "../http.ts";
+import { conflict, notFound, now, readBody, teamQuery, validate } from "../http.ts";
 import { writerOf } from "../writer.ts";
 import { chatAbout, ownerTeam } from "./chats.ts";
 import { ownedByTeam, requireWatchRun } from "./owner.ts";
@@ -49,7 +49,7 @@ export function askRoutes(db: Api) {
   return new Hono()
     // The asks of all the teams, or of the team of the query (AskListQuery). Newest first.
     .get("/", async (c) => {
-      const { status, team } = validate(AskListQuery, c.req.query());
+      const { status, team } = validate(AskListQuery, teamQuery(c));
       const rows = await selectAsks(db)
         .where(and(status ? eq(asks.status, status) : undefined, team ? ownedByTeam(runs, team) : undefined))
         .orderBy(desc(asks.createdAt), desc(asks.seq));

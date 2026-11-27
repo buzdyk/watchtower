@@ -436,7 +436,7 @@ export function chatRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION
     })
     // The open chats, or the closed ones. team: only the chats of the team. Newest first.
     .get("/", async (c) => {
-      const { closed, team } = validate(ChatListQuery, c.req.query());
+      const { closed, team } = validate(ChatListQuery, teamQuery(c));
       const rows = await db
         .select(chatFields)
         .from(chats)

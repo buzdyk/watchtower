@@ -9,6 +9,7 @@ import {
   type RunnerDrain,
   type RunnerLease,
   type RunnerReport,
+  type RunnerList,
   type RunnerState,
   ReportRunner,
   StartDrain,
@@ -116,11 +117,13 @@ export const clearDrain = (tx: Store, where: SQL | undefined) =>
   tx.update(runnerReport).set(noDrain).where(and(where, isNotNull(runnerReport.drainRunner)));
 
 // GET /runners: the runner of each team that has a runner report, in the order of team. The teams of the api are
-// these teams (ADR 0033). A team with only a lease or a drain record is not in the list.
+// these teams (ADR 0033). A team with only a lease or a drain record is not in the list. A team token gets the whole
+// state only of its team, and only the team key of the others: the runner offers them to record_extraction.
 export function runnersRoutes(db: Api) {
   return new Hono().get("/", async (c) => {
+    const token = c.get("tokenTeam");
     const rows = await db.select().from(runnerReport).where(isNotNull(runnerReport.reportedAt)).orderBy(asc(runnerReport.team));
-    return c.json(rows.map((row) => stateOf(row.team, row)) satisfies RunnerState[]);
+    return c.json(rows.map((row) => (!token || row.team === token.team ? stateOf(row.team, row) : { team: row.team })) satisfies RunnerList);
   });
 }
 
