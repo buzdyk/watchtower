@@ -5,6 +5,7 @@ import {
   type IssueBlocking,
   IssueCursor,
   IssueKey,
+  ISSUE_NO_SPANS_MAX,
   IssueListQuery,
   IssueSyncStatus,
   ISSUE_LEFT_TEAM,
@@ -18,7 +19,7 @@ import {
   UpsertIssuesQuery,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
-import { fields, issueBlockers, issues, issueSync, issueSyncStatus, questions, runs, sightings, suggestions, watches } from "../db/schema.ts";
+import { fields, issueBlockers, issues, issueStatusSpans, issueSync, issueSyncStatus, questions, runs, sightings, suggestions, watches } from "../db/schema.ts";
 import { notFound, now, readBody, teamOf, teamOfKey, teamQuery, tokenTeamOf, validate } from "../http.ts";
 import { blockersOf, byKey } from "./blockers.ts";
 import { failPublishesOf } from "./drafts.ts";
@@ -31,8 +32,8 @@ import { closeWaits } from "./watches.ts";
 // The millisecond precision of toISOString(), so a time that a route reads back is equal to the stored time.
 const iso = (at: string) => new Date(at).toISOString();
 
-// The most rows in one statement on issue_blockers. A row has a maximum of 4 parameters, and Postgres accepts a
-// maximum of 65535 parameters in one statement.
+// The most rows in one statement on issue_blockers and issue_status_spans. A row has a maximum of 5 parameters, and
+// Postgres accepts a maximum of 65535 parameters in one statement.
 const BLOCKERS_PER_STATEMENT = 1000;
 
 // The rows in slices of a maximum of BLOCKERS_PER_STATEMENT rows.
@@ -45,7 +46,7 @@ const chunks = <T>(rows: T[]) =>
 const relation = (issue: string, blocker: string) => `${issue} ${blocker}`;
 
 // The columns of the contract Issue.
-const { sightable: _sightable, previousKeys: _previousKeys, ...stored } = fields(issues);
+const { sightable: _sightable, previousKeys: _previousKeys, spansReadAt: _spansReadAt, ...stored } = fields(issues);
 const issueColumns = { ...stored, blockers: blockersOf(issues.key) };
 
 // The order of GET /issues and GET /issues/titles: the newest update first, and the key breaks a tie.
@@ -107,6 +108,8 @@ export function issueRoutes(db: Api) {
     // (endWatchesOf), and its watched sighting goes. The watches, runs and questions keep the previous key.
     // A team token writes only the issues of its team: 403 for an issue whose team or key is of another team, before
     // any write. A previous key can be of another team: the issue moved in.
+    // statusSpans replace the stored spans of the issue, also when the row does not change, and set spansReadAt. No
+    // statusSpans: the spans and spansReadAt stay.
     .put("/", async (c) => {
       const { fetchStartedAt } = validate(UpsertIssuesQuery, c.req.query());
       const input = await readBody(c, UpsertIssues);
@@ -119,7 +122,7 @@ export function issueRoutes(db: Api) {
         // The first sync of each team of the input. The sightable rule of an issue reads the first sync of its team.
         const firstSyncs = new Map<Team, string>();
         const written: Issue[] = [];
-        for (const { previousKeys, createdAt, movedIn, ...issue } of input) {
+        for (const { previousKeys, createdAt, movedIn, statusSpans, ...issue } of input) {
           let firstSyncAt = firstSyncs.get(issue.team);
           if (firstSyncAt === undefined) {
             firstSyncAt = await firstSync(tx, issue.team, at, fetchStartedAt);
@@ -195,8 +198,21 @@ export function issueRoutes(db: Api) {
               setWhere: sql`excluded.updated_at > ${issues.updatedAt}`,
             })
             .returning();
-          // The response leaves out previousKeys, as GET /issues does.
-          for (const { sightable, previousKeys: _previousKeys, ...rest } of rows) {
+          if (statusSpans) {
+            await tx.delete(issueStatusSpans).where(eq(issueStatusSpans.issue, issue.key));
+            const spans = statusSpans.map((span, n) => ({
+              issue: issue.key,
+              n,
+              status: span.status,
+              startedAt: iso(span.startedAt),
+              endedAt: span.endedAt && iso(span.endedAt),
+            }));
+            for (const chunk of chunks(spans)) await tx.insert(issueStatusSpans).values(chunk);
+            // A statement of its own: the setWhere of the upsert keeps a row that is not newer, and its spans are read.
+            await tx.update(issues).set({ spansReadAt: at }).where(eq(issues.key, issue.key));
+          }
+          // The response leaves out previousKeys and spansReadAt, as GET /issues does.
+          for (const { sightable, previousKeys: _previousKeys, spansReadAt: _spansReadAt, ...rest } of rows) {
             await sight(tx, { ...rest, sightable });
             const { blockers } = (await first(
               tx.select({ blockers: blockersOf(issues.key) }).from(issues).where(eq(issues.key, rest.key)).limit(1),
@@ -286,7 +302,8 @@ export function issueRoutes(db: Api) {
       });
       return c.json(removed.sort() satisfies string[]);
     })
-    // The cursor of the issues of the team. The runner sends its team (ADR 0033).
+    // The cursor of the issues of the team. The runner sends its team (ADR 0033). noSpans: the newest updates first.
+    // No index: the store has some thousand issues of a team, and the cursor is one request of each sync.
     .get("/cursor", async (c) => {
       const ofTeam = eq(issues.team, teamOf(c));
       const at = (await first(db.select({ at: max(issues.updatedAt) }).from(issues).where(ofTeam)))?.at ?? null;
@@ -299,7 +316,15 @@ export function issueRoutes(db: Api) {
               .orderBy(asc(issues.key))
           ).map((r) => r.key)
         : [];
-      return c.json({ at, keys } satisfies IssueCursor);
+      const noSpans = (
+        await db
+          .select({ key: issues.key })
+          .from(issues)
+          .where(and(ofTeam, isNull(issues.spansReadAt)))
+          .orderBy(...listOrder)
+          .limit(ISSUE_NO_SPANS_MAX)
+      ).map((r) => r.key);
+      return c.json({ at, keys, noSpans } satisfies IssueCursor);
     })
     // The API stamps the time with its own clock, as it does for syncedAt.
     // One sync status for each team.

@@ -19,6 +19,7 @@ export const CHANGE_TOPICS = [
   "finding_verdicts",
   "findings",
   "issue_blockers",
+  "issue_status_spans",
   "issue_sync",
   "issue_sync_status",
   "issues",

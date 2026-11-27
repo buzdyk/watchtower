@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, type RunnerTask, type RunnerTestCase, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { ISSUE_LEFT_TEAM } from "@watchtower/contract";
-import { sightingHints, sightings } from "../src/db/schema.ts";
+import { asc } from "drizzle-orm";
+import type { Store } from "../src/db/index.ts";
+import { issueStatusSpans, sightingHints, sightings } from "../src/db/schema.ts";
 import { issueInput, questionInput, setup, startRun } from "./helpers.ts";
 
 afterEach(() => {
@@ -31,6 +33,7 @@ describe("issues", () => {
     expect(put.status).toBe(200);
     expect(Object.keys(put.body[0]).sort()).toEqual(Object.keys(get.body[0]).sort());
     expect(put.body[0]).not.toHaveProperty("previousKeys");
+    expect(put.body[0]).not.toHaveProperty("spansReadAt");
   });
 
   it("stores every issue, open or closed, and lists them by status", async () => {
@@ -326,7 +329,7 @@ describe("issues", () => {
 
   it("gives no cursor when no issue is stored", async () => {
     const { client } = await setup();
-    expect(await client.issues.cursor({ team: "WT" })).toEqual({ at: null, keys: [] });
+    expect(await client.issues.cursor({ team: "WT" })).toEqual({ at: null, keys: [], noSpans: [] });
   });
 
   it("gives the highest stored updatedAt as the cursor, with the keys of the issues at it", async () => {
@@ -337,7 +340,11 @@ describe("issues", () => {
       issueInput({ key: "NS-2", team: "NS", updatedAt: "2026-10-05T00:00:00.000Z" }),
       issueInput({ key: "WT-3", updatedAt: "2026-10-04T23:59:59.999Z" }),
     ]);
-    expect(await client.issues.cursor({ team: "WT" })).toEqual({ at: "2026-10-05T00:00:00.000Z", keys: ["WT-9"] });
+    expect(await client.issues.cursor({ team: "WT" })).toEqual({
+      at: "2026-10-05T00:00:00.000Z",
+      keys: ["WT-9"],
+      noSpans: ["WT-9", "WT-3", "WT-1"],
+    });
   });
 
   it("gives no time of the last successful sync before the first one", async () => {
@@ -570,7 +577,7 @@ describe("issues", () => {
     const { client } = await setup();
     await client.issues.upsert([issueInput({ key: "AB2-3", team: "AB2", updatedAt: "2026-10-05T00:00:00.000Z" })]);
     expect(await client.issues.get("AB2-3")).toMatchObject({ key: "AB2-3", team: "AB2" });
-    expect(await client.issues.cursor({ team: "AB2" })).toEqual({ at: "2026-10-05T00:00:00.000Z", keys: ["AB2-3"] });
+    expect(await client.issues.cursor({ team: "AB2" })).toEqual({ at: "2026-10-05T00:00:00.000Z", keys: ["AB2-3"], noSpans: ["AB2-3"] });
   });
 
   it("rejects an issue whose team is not a team key", async () => {
@@ -591,9 +598,13 @@ describe("the issues of a team", () => {
       issueInput({ key: "NS-3", team: "NS", updatedAt: "2026-10-03T00:00:00.000Z" }),
     ]);
 
-    expect(await client.issues.cursor({ team: "NS" })).toEqual({ at: "2026-10-03T00:00:00.000Z", keys: ["NS-2", "NS-3"] });
-    expect(await client.issues.cursor({ team: "WT" })).toEqual({ at: "2026-10-05T00:00:00.000Z", keys: ["WT-1"] });
-    expect(await client.issues.cursor({ team: "OPS" })).toEqual({ at: null, keys: [] });
+    expect(await client.issues.cursor({ team: "NS" })).toEqual({
+      at: "2026-10-03T00:00:00.000Z",
+      keys: ["NS-2", "NS-3"],
+      noSpans: ["NS-3", "NS-2"],
+    });
+    expect(await client.issues.cursor({ team: "WT" })).toEqual({ at: "2026-10-05T00:00:00.000Z", keys: ["WT-1"], noSpans: ["WT-1"] });
+    expect(await client.issues.cursor({ team: "OPS" })).toEqual({ at: null, keys: [], noSpans: [] });
   });
 
   // A runner of a second team must not act as WT, so each route of one team gives 400 with no team.
@@ -730,5 +741,121 @@ describe("POST /issues/remove", () => {
     const { call } = await setup();
     expect(await call("POST", "/issues/remove", [])).toEqual({ status: 200, body: [] });
     expect((await call("POST", "/issues/remove", ["nope"])).status).toBe(400);
+  });
+});
+
+describe("the status spans of an issue", () => {
+  const todo = { status: "Todo", startedAt: "2026-10-01T00:00:00.000Z", endedAt: "2026-10-02T00:00:00.000Z" };
+  const doing = { status: "In Progress", startedAt: "2026-10-02T00:00:00.000Z", endedAt: null };
+
+  // The stored spans of each key, oldest first.
+  async function spansOf(db: Store) {
+    const rows = await db.select().from(issueStatusSpans).orderBy(asc(issueStatusSpans.issue), asc(issueStatusSpans.n));
+    const byIssue: Record<string, { status: string | null; startedAt: string; endedAt: string | null }[]> = {};
+    for (const { issue, status, startedAt, endedAt } of rows) (byIssue[issue] ??= []).push({ status, startedAt, endedAt });
+    return byIssue;
+  }
+
+  it("stores one span with a null endedAt for an issue with one status since its creation", async () => {
+    const { client, db } = await setup();
+    const span = { status: "Todo", startedAt: "2026-10-01T00:00:00Z", endedAt: null };
+    await client.issues.upsert([issueInput({ key: "WT-1", statusSpans: [span] })]);
+    expect(await spansOf(db)).toEqual({ "WT-1": [{ ...span, startedAt: "2026-10-01T00:00:00.000Z" }] });
+  });
+
+  it("replaces the stored spans of a changed issue, and leaves the spans of the other issues", async () => {
+    const { client, db } = await setup();
+    await client.issues.upsert([
+      issueInput({ key: "WT-1", statusSpans: [{ ...todo, endedAt: null }] }),
+      issueInput({ key: "WT-2", statusSpans: [{ ...todo, endedAt: null }] }),
+    ]);
+    await client.issues.upsert([
+      issueInput({ key: "WT-1", status: "In Progress", updatedAt: "2026-10-02T00:00:00.000Z", statusSpans: [todo, doing] }),
+    ]);
+    expect(await spansOf(db)).toEqual({ "WT-1": [todo, doing], "WT-2": [{ ...todo, endedAt: null }] });
+  });
+
+  it("replaces the spans also when the stored row is as new, and the row stays as it is", async () => {
+    const { client, db } = await setup();
+    await client.issues.upsert([issueInput({ key: "WT-1", title: "Stored" })]);
+    expect(await spansOf(db)).toEqual({});
+    const written = await client.issues.upsert([issueInput({ key: "WT-1", title: "Not written", statusSpans: [todo, doing] })]);
+    expect(written).toEqual([]);
+    expect((await client.issues.get("WT-1")).title).toBe("Stored");
+    expect(await spansOf(db)).toEqual({ "WT-1": [todo, doing] });
+  });
+
+  it("keeps the stored spans on an upsert with no statusSpans", async () => {
+    const { client, db } = await setup();
+    await client.issues.upsert([issueInput({ key: "WT-1", statusSpans: [todo, doing] })]);
+    await client.issues.upsert([issueInput({ key: "WT-1", updatedAt: "2026-10-03T00:00:00.000Z" })]);
+    expect(await spansOf(db)).toEqual({ "WT-1": [todo, doing] });
+  });
+
+  it("drops the spans with the row of a removed issue, and with the row of the previous key of a moved issue", async () => {
+    const { client, db } = await setup();
+    await client.issues.upsert([
+      issueInput({ key: "WT-1", statusSpans: [todo] }),
+      issueInput({ key: "WT-2", statusSpans: [todo] }),
+    ]);
+    await client.issues.remove(["WT-1"]);
+    await client.issues.upsert([
+      issueInput({ key: "NS-5", team: "NS", previousKeys: ["WT-2"], updatedAt: "2026-10-03T00:00:00.000Z", statusSpans: [todo, doing] }),
+    ]);
+    expect(await spansOf(db)).toEqual({ "NS-5": [todo, doing] });
+  });
+
+  it("gives in noSpans the stored keys of the team with no spans, the newest update first, at most 50", async () => {
+    const { client } = await setup();
+    const at = (i: number) => new Date(Date.UTC(2026, 9, 1, 0, i)).toISOString();
+    await client.issues.upsert([
+      ...Array.from({ length: 55 }, (_, i) => issueInput({ key: `WT-${i + 1}`, updatedAt: at(i) })),
+      issueInput({ key: "WT-100", updatedAt: at(100), statusSpans: [todo] }),
+      issueInput({ key: "NS-1", team: "NS" }),
+    ]);
+    const { noSpans } = await client.issues.cursor({ team: "WT" });
+    expect(noSpans).toEqual(Array.from({ length: 50 }, (_, i) => `WT-${55 - i}`));
+    await client.issues.upsert(noSpans.map((key, i) => issueInput({ key, updatedAt: at(54 - i), statusSpans: [todo] })));
+    expect((await client.issues.cursor({ team: "WT" })).noSpans).toEqual(["WT-5", "WT-4", "WT-3", "WT-2", "WT-1"]);
+  });
+
+  it("takes a key out of noSpans on an upsert with no spans, and the row and the cursor stay", async () => {
+    const { client, call } = await setup();
+    await client.issues.upsert([issueInput({ key: "WT-1", title: "Stored", updatedAt: "2026-10-05T00:00:00.000Z" })]);
+    const before = await client.issues.get("WT-1");
+    const cursor = await client.issues.cursor({ team: "WT" });
+    expect(cursor.noSpans).toEqual(["WT-1"]);
+    const put = await call("PUT", "/issues", [
+      issueInput({ key: "WT-1", title: "Not written", updatedAt: "2026-10-05T00:00:00.000Z", statusSpans: [] }),
+    ]);
+    expect(put).toEqual({ status: 200, body: [] });
+    expect(await client.issues.get("WT-1")).toEqual(before);
+    expect(await client.issues.cursor({ team: "WT" })).toEqual({ ...cursor, noSpans: [] });
+  });
+
+  it("leaves a key in noSpans on an upsert with no statusSpans, and out of it after its spans were read", async () => {
+    const { client } = await setup();
+    await client.issues.upsert([issueInput({ key: "WT-1" }), issueInput({ key: "WT-2", statusSpans: [] })]);
+    await client.issues.upsert([
+      issueInput({ key: "WT-1", updatedAt: "2026-10-03T00:00:00.000Z" }),
+      issueInput({ key: "WT-2", updatedAt: "2026-10-03T00:00:00.000Z" }),
+    ]);
+    expect((await client.issues.cursor({ team: "WT" })).noSpans).toEqual(["WT-1"]);
+  });
+
+  it("stores a span with a null status, and keeps it on an upsert with no statusSpans", async () => {
+    const { client, db } = await setup();
+    const span = { status: null, startedAt: "2026-10-01T00:00:00.000Z", endedAt: null };
+    await client.issues.upsert([issueInput({ key: "WT-1", statusSpans: [span] })]);
+    expect(await spansOf(db)).toEqual({ "WT-1": [span] });
+    await client.issues.upsert([issueInput({ key: "WT-1", title: "Changed", updatedAt: "2026-10-03T00:00:00.000Z" })]);
+    expect(await spansOf(db)).toEqual({ "WT-1": [span] });
+  });
+
+  it("rejects a span with no startedAt, before any write", async () => {
+    const { call, client } = await setup();
+    const res = await call("PUT", "/issues", [issueInput({ key: "WT-1" }), { ...issueInput({ key: "WT-2" }), statusSpans: [{ status: "Todo", endedAt: null }] }]);
+    expect(res.status).toBe(400);
+    expect(await client.issues.list()).toEqual([]);
   });
 });

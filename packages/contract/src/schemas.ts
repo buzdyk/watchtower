@@ -1887,6 +1887,15 @@ export const CLOSED_STATUSES = ["Done", "Canceled", "Duplicate"];
 export const isClosed = (issue: Pick<Issue, "status" | "closedAt">) =>
   issue.closedAt !== null || CLOSED_STATUSES.includes(issue.status);
 
+// A time that the issue spent in one Linear status: the stateHistory of the issue in Linear. endedAt: null for the
+// current status.
+export const IssueStatusSpan = z.object({
+  // The name of the Linear state, for example "In Progress". Null when Linear gives no state.
+  status: z.string().min(1).nullable(),
+  startedAt: Timestamp,
+  endedAt: Timestamp.nullable(),
+});
+
 // The API sets syncedAt. The blockers come with SetIssueBlockers.
 export const UpsertIssue = Issue.omit({ syncedAt: true, blockers: true }).extend({
   // The createdAt of the issue in Linear. The API does not store it.
@@ -1898,6 +1907,9 @@ export const UpsertIssue = Issue.omit({ syncedAt: true, blockers: true }).extend
   // issue after the move, so the API decides sightable by the updatedAt, also when it stores a row of the previous
   // key (ADR 0033). The API does not store it.
   movedIn: z.boolean().default(false),
+  // The status spans of the issue, oldest first. They replace the stored spans of the issue, also when the stored row
+  // is newer. Absent: the stored spans stay.
+  statusSpans: z.array(IssueStatusSpan).optional(),
 });
 
 export const UpsertIssues = z.array(UpsertIssue);
@@ -1920,8 +1932,12 @@ export const IssueBlocking = z.object({ issue: IssueKey, blocker: IssueBlocker.o
 export const SetIssueBlockers = z.array(IssueBlocking);
 
 // Where the sync continues: the highest stored updatedAt of the issues of the team, and the keys of those issues
-// with that updatedAt. With no team, of all the issues. Null and no keys when no such issue is stored.
-export const IssueCursor = z.object({ at: Timestamp.nullable(), keys: z.array(IssueKey) });
+// with that updatedAt. With no team, of all the issues. Null and no keys when no such issue is stored. noSpans: up to
+// ISSUE_NO_SPANS_MAX keys of the stored issues of the team whose spans were never read, the newest update first.
+export const IssueCursor = z.object({ at: Timestamp.nullable(), keys: z.array(IssueKey), noSpans: z.array(IssueKey) });
+
+// The most keys in IssueCursor.noSpans.
+export const ISSUE_NO_SPANS_MAX = 50;
 
 // When the last issue sync ended with no error. Null before the first such sync. When every sync
 // fails, the time stays old, so a reader can see that the copy is stale.
@@ -3545,6 +3561,7 @@ export type IssueBlocker = z.infer<typeof IssueBlocker>;
 export type IssueBlocking = z.infer<typeof IssueBlocking>;
 export type Issue = z.infer<typeof Issue>;
 export type IssueTitle = z.infer<typeof IssueTitle>;
+export type IssueStatusSpan = z.infer<typeof IssueStatusSpan>;
 export type UpsertIssue = z.input<typeof UpsertIssue>;
 export type IssueCursor = z.infer<typeof IssueCursor>;
 export type IssueSyncStatus = z.infer<typeof IssueSyncStatus>;

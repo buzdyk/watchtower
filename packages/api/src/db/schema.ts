@@ -800,6 +800,9 @@ export const issues = pgTable(
     // The keys that the issue had before it moved to another team (UpsertIssue.previousKeys). A done watch on one of
     // these keys stays done (ADR 0033). Empty for an issue that did not move, and for a row from before the column.
     previousKeys: jsonb("previous_keys").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    // When an upsert with statusSpans last replaced the spans of the issue (issue_status_spans), also with no spans.
+    // Null: the spans were never read, and the key is in IssueCursor.noSpans.
+    spansReadAt: timestamptz("spans_read_at"),
   },
   (t) => [index("issues_status_idx").on(t.status), index("issues_updated_at_idx").on(t.updatedAt)],
 );
@@ -815,6 +818,23 @@ export const issueBlockers = pgTable(
     closedAt: timestamptz("closed_at"),
   },
   (t) => [primaryKey({ columns: [t.issue, t.blocker] })],
+);
+
+// The status spans of a synced issue (UpsertIssue.statusSpans): the time the issue spent in each Linear status. n: the
+// order of the span, oldest first, from 0. An upsert with spans replaces all the spans of the issue, and the spans
+// go with the row of the issue.
+export const issueStatusSpans = pgTable(
+  "issue_status_spans",
+  {
+    issue: text("issue")
+      .notNull()
+      .references(() => issues.key, { onDelete: "cascade" }),
+    n: integer("n").notNull(),
+    status: text("status"),
+    startedAt: timestamptz("started_at").notNull(),
+    endedAt: timestamptz("ended_at"),
+  },
+  (t) => [primaryKey({ columns: [t.issue, t.n] })],
 );
 
 // Work without a ticket that an agent recorded in a run.

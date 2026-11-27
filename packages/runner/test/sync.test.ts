@@ -1,6 +1,6 @@
-import { UpsertIssue, type Client, type Issue, type IssueBlocking, type IssueCursor } from "@watchtower/contract";
+import { UpsertIssue, type Client, type Issue, type IssueBlocking, type IssueCursor, type IssueStatusSpan } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
-import { toIssue, type ListBlockingsInput, type ListIssuesInput } from "../src/linear.ts";
+import { toIssue, type ListBlockingsInput, type ListIssuesInput, type ListStatusSpansInput } from "../src/linear.ts";
 import { createRunner } from "../src/runner.ts";
 import { createSync } from "../src/sync.ts";
 import { deferred, fakeClient, fakeGitHub, fakeLinear, fakeWorktrees, TEST_LEASE, memoryBundleFs, fakeProcesses } from "./fakes.ts";
@@ -28,9 +28,10 @@ type Gone = { key: string; updatedAt: string };
 
 // A stand-in for Linear: the issues of the teams, two on each page, with the updatedAt filter, and the
 // "blocks" relations, two on each page. With updatedSince, the gone keys since then come two on each page
-// too, and the last page gives the rest.
+// too, and the last page gives the rest. spans: the status spans of each key, no spans for an issue with no entry.
+// hidden: the keys whose spans Linear does not give, as an issue that Linear deleted after the pages.
 function fakeLinearIssues(issues: UpsertIssue[], blockings: IssueBlocking[] = []) {
-  const state = { issues, blockings, gone: [] as Gone[] };
+  const state = { issues, blockings, gone: [] as Gone[], spans: new Map<string, IssueStatusSpan[]>(), hidden: new Set<string>() };
   const listIssues = vi.fn(async ({ teams, updatedSince, after }: ListIssuesInput) => {
     const since = (at: string) => !updatedSince || Date.parse(at) >= Date.parse(updatedSince);
     const matching = state.issues.filter((i) => teams.includes(i.team) && since(i.updatedAt));
@@ -46,31 +47,46 @@ function fakeLinearIssues(issues: UpsertIssue[], blockings: IssueBlocking[] = []
     const next = start + 2 < state.blockings.length ? String(start + 2) : null;
     return { blockings: state.blockings.slice(start, start + 2), next };
   });
-  return { state, linear: { listIssues, listBlockings } };
+  const listStatusSpans = vi.fn(async ({ team, keys }: ListStatusSpansInput) =>
+    state.issues
+      .filter((i) => i.team === team && keys.includes(i.key) && !state.hidden.has(i.key))
+      .map((i) => ({ key: i.key, createdAt: i.createdAt, statusSpans: state.spans.get(i.key) ?? [] })),
+  );
+  return { state, linear: { listIssues, listBlockings, listStatusSpans } };
 }
 
-// A stand-in for the API store. It writes every issue it gets, so a test sees each write.
+// A stand-in for the API store. It writes every issue it gets, so a test sees each write. spans: the stored spans of
+// each key whose spans were read, also with no spans, as spansReadAt of the API.
 function fakeStore(stored: Issue[] = []) {
   const rows = new Map(stored.map((i) => [i.key, i]));
+  const spans = new Map<string, IssueStatusSpan[]>();
   let tick = 0;
   const upsert = vi.fn(async (issues: UpsertIssue[], _opts?: { fetchStartedAt?: string }) => {
     tick++;
-    const written = issues.map((i) => ({ ...i, syncedAt: `2026-10-24T00:00:0${tick}.000Z`, blockers: [] }) as Issue);
+    const written = issues.map(({ statusSpans, ...i }) => {
+      if (statusSpans) spans.set(i.key, statusSpans);
+      return { ...i, syncedAt: `2026-10-24T00:00:0${tick}.000Z`, blockers: [] } as Issue;
+    });
     for (const i of written) rows.set(i.key, i);
     return written;
   });
   // A test checks that the sync does not call list. cursor gives the highest updatedAt in the API format.
-  const list = vi.fn(async () => [...rows.values()]);
+  const list = vi.fn(async ({ keys }: { keys?: string[] } = {}) => [...rows.values()].filter((i) => !keys?.length || keys.includes(i.key)));
   // The cursor of the issues of the team, as the API gives it.
   const cursor = vi.fn(async ({ team }: { team?: string } = {}): Promise<IssueCursor> => {
     const ofTeam = [...rows.values()].filter((i) => !team || i.team === team);
     const times = ofTeam.map((i) => Date.parse(i.updatedAt));
-    if (!times.length) return { at: null, keys: [] };
+    const noSpans = ofTeam
+      .filter((i) => !spans.has(i.key))
+      .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || (a.key < b.key ? 1 : a.key > b.key ? -1 : 0))
+      .map((i) => i.key)
+      .slice(0, 50);
+    if (!times.length) return { at: null, keys: [], noSpans };
     const top = Math.max(...times);
     const keys = ofTeam.filter((i) => Date.parse(i.updatedAt) === top).map((i) => i.key);
-    return { at: new Date(top).toISOString(), keys: keys.sort() };
+    return { at: new Date(top).toISOString(), keys: keys.sort(), noSpans };
   });
-  const remove = vi.fn(async (keys: string[]) => keys.filter((k) => rows.delete(k)));
+  const remove = vi.fn(async (keys: string[]) => keys.filter((k) => (spans.delete(k), rows.delete(k))));
   const synced = vi.fn(async (_options?: { team?: string }) => ({ lastSyncAt: "2026-10-24T00:00:00.000Z" }));
   const blockings: IssueBlocking[] = [];
   const setBlockers = vi.fn(async (input: IssueBlocking[], _options?: { team?: string }) => {
@@ -78,7 +94,7 @@ function fakeStore(stored: Issue[] = []) {
     return input;
   });
   const client = { issues: { upsert, list, cursor, synced, setBlockers, remove } } as unknown as Client;
-  return { rows, upsert, list, cursor, synced, setBlockers, remove, blockings, client };
+  return { rows, spans, upsert, list, cursor, synced, setBlockers, remove, blockings, client };
 }
 
 const closedIssue = (key: string, status: string, day: string) =>
@@ -139,7 +155,7 @@ describe("sync", () => {
     expect(linear.listIssues).toHaveBeenLastCalledWith(
       expect.objectContaining({ updatedSince: "2026-10-04T00:00:00.000Z" }),
     );
-    expect(store.upsert).toHaveBeenLastCalledWith([changed], {});
+    expect(store.upsert).toHaveBeenLastCalledWith([{ ...changed, statusSpans: [] }], {});
     expect(store.rows.get("WT-1")).toMatchObject({ description: "New text.", updatedAt: "2026-10-10T00:00:00.000Z" });
   });
 
@@ -162,6 +178,7 @@ describe("sync", () => {
     const newer = linearIssue({ key: "WT-7", updatedAt: "2026-10-11T00:00:00.000Z" });
     const { linear } = fakeLinearIssues([linearIssue(), ...closed, newer]);
     const store = fakeStore(stored);
+    for (const i of stored) store.spans.set(i.key, []);
 
     await createSync({ team: "WT", client: store.client, linear }).sync();
 
@@ -172,7 +189,7 @@ describe("sync", () => {
       expect.objectContaining({ updatedSince: "2026-10-04T00:00:00.000Z", after: null }),
     );
     // The issue WT-4 is at the cursor and is stored already.
-    expect(store.upsert).toHaveBeenCalledWith([newer], {});
+    expect(store.upsert).toHaveBeenCalledWith([{ ...newer, statusSpans: [] }], {});
   });
 
   it("fills the store again after the API loses its rows", async () => {
@@ -237,7 +254,7 @@ describe("sync", () => {
       gone: [],
       next: updatedSince && after === null ? "moved:" : null,
     }));
-    const linear = { listIssues, listBlockings: vi.fn(async () => ({ blockings: [], next: null })) };
+    const linear = { listIssues, listBlockings: vi.fn(async () => ({ blockings: [], next: null })), listStatusSpans: vi.fn(async () => []) };
     const since = () => listIssues.mock.calls.map(([input]) => [input.after, input.updatedSince]);
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
@@ -355,7 +372,7 @@ describe("sync", () => {
     state.issues = [linearIssue(), closed[0]!, closed[1]!, changed];
     await sync();
 
-    expect(store.upsert).toHaveBeenLastCalledWith([changed], {});
+    expect(store.upsert).toHaveBeenLastCalledWith([{ ...changed, statusSpans: [] }], {});
     expect(store.rows.get("WT-4")).toMatchObject({ title: "New title" });
   });
 
@@ -514,6 +531,169 @@ describe("the time of the last successful sync", () => {
 
     await expect(createSync({ team: "WT", client: store.client, linear }).sync(stop.signal)).rejects.toThrow();
     expect(store.synced).not.toHaveBeenCalled();
+  });
+});
+
+describe("the status spans of the sync", () => {
+  const todo = { status: "Todo", startedAt: "2026-10-01T00:00:00.000Z", endedAt: "2026-10-02T00:00:00.000Z" };
+  const doing = { status: "In Progress", startedAt: "2026-10-02T00:00:00.000Z", endedAt: null };
+  const storedRow = (i: UpsertIssue): Issue => {
+    const { createdAt: _createdAt, previousKeys: _previousKeys, movedIn: _movedIn, statusSpans: _spans, ...rest } = i;
+    return { ...rest, syncedAt: "2026-10-20T00:00:00.000Z", blockers: [] };
+  };
+
+  it("reads the spans of each changed issue and sends them with its upsert", async () => {
+    const one = linearIssue({ key: "WT-1", status: "In Progress", updatedAt: "2026-10-02T00:00:00.000Z" });
+    const two = linearIssue({ key: "WT-2", updatedAt: "2026-10-03T00:00:00.000Z" });
+    const { state, linear } = fakeLinearIssues([one, two]);
+    state.spans.set("WT-1", [todo, doing]).set("WT-2", [{ ...todo, endedAt: null }]);
+    const store = fakeStore();
+    await createSync({ team: "WT", client: store.client, linear }).sync();
+
+    expect(linear.listStatusSpans).toHaveBeenCalledTimes(1);
+    expect(linear.listStatusSpans).toHaveBeenCalledWith({ team: "WT", keys: ["WT-1", "WT-2"], signal: undefined });
+    expect(store.upsert).toHaveBeenCalledTimes(1);
+    expect(store.upsert.mock.calls[0]![0]).toEqual([
+      { ...one, statusSpans: [todo, doing] },
+      { ...two, statusSpans: [{ ...todo, endedAt: null }] },
+    ]);
+  });
+
+  it("sends one span with a null endedAt for an issue with one status since its creation", async () => {
+    const { state, linear } = fakeLinearIssues([linearIssue()]);
+    state.spans.set("WT-1", [{ status: "Todo", startedAt: "2026-10-01T00:00:00.000Z", endedAt: null }]);
+    const store = fakeStore();
+    await createSync({ team: "WT", client: store.client, linear }).sync();
+    expect(store.spans.get("WT-1")).toEqual([{ status: "Todo", startedAt: "2026-10-01T00:00:00.000Z", endedAt: null }]);
+  });
+
+  it("reads the spans of the noSpans keys and upserts them with the stored fields, after the changed issues", async () => {
+    const old = linearIssue({ key: "WT-3", title: "Stored title" });
+    const top = linearIssue({ key: "WT-4", updatedAt: "2026-10-05T00:00:00.000Z" });
+    const store = fakeStore([storedRow(old), storedRow(top)]);
+    store.spans.set("WT-4", [todo]);
+    const changed = linearIssue({ key: "WT-5", updatedAt: "2026-10-06T00:00:00.000Z" });
+    // Linear has a newer title of WT-3: the backfill keeps the stored row, and the next change of WT-3 writes it.
+    const { state, linear } = fakeLinearIssues([{ ...old, title: "Newer title" }, top, changed]);
+    state.spans.set("WT-3", [todo, doing]).set("WT-5", [doing]);
+
+    await createSync({ team: "WT", client: store.client, linear }).sync();
+
+    expect(linear.listStatusSpans.mock.calls.map(([input]) => input.keys)).toEqual([["WT-5"], ["WT-3"]]);
+    expect(store.list).toHaveBeenCalledWith({ keys: ["WT-3"] });
+    const { syncedAt: _s, blockers: _b, ...fields } = storedRow(old);
+    expect(store.upsert.mock.calls.map(([issues]) => issues)).toEqual([
+      [{ ...changed, statusSpans: [doing] }],
+      [{ ...fields, previousKeys: [], movedIn: false, createdAt: old.createdAt, statusSpans: [todo, doing] }],
+    ]);
+    expect(store.rows.get("WT-3")?.title).toBe("Stored title");
+    expect((await store.cursor({ team: "WT" })).noSpans).toEqual([]);
+  });
+
+  it("sends no statusSpans, so the stored spans stay, for an issue whose spans Linear does not give", async () => {
+    const changed = linearIssue({ key: "WT-1" });
+    const { state, linear } = fakeLinearIssues([changed]);
+    state.hidden.add("WT-1");
+    const store = fakeStore();
+    await createSync({ team: "WT", client: store.client, linear }).sync();
+    expect(store.upsert.mock.calls[0]![0]).toEqual([changed]);
+    expect(store.upsert.mock.calls[0]![0][0]).not.toHaveProperty("statusSpans");
+    expect(store.list).not.toHaveBeenCalled();
+  });
+
+  it("does not read the spans of a removed key", async () => {
+    const gone = linearIssue({ key: "WT-2", updatedAt: "2026-10-02T00:00:00.000Z" });
+    const store = fakeStore([storedRow(linearIssue()), storedRow(gone)]);
+    store.spans.set("WT-1", [todo]);
+    const { state, linear } = fakeLinearIssues([linearIssue()]);
+    state.gone = [{ key: "WT-2", updatedAt: "2026-10-03T00:00:00.000Z" }];
+
+    await createSync({ team: "WT", client: store.client, linear }).sync();
+
+    expect(store.remove).toHaveBeenCalledWith(["WT-2"]);
+    expect(linear.listStatusSpans).not.toHaveBeenCalled();
+  });
+
+  it("sends an empty statusSpans for a noSpans key whose spans Linear does not give, so the next sync does not read it", async () => {
+    const hidden = linearIssue({ key: "WT-2", title: "Stored title", updatedAt: "2026-10-02T00:00:00.000Z" });
+    const store = fakeStore([storedRow(linearIssue()), storedRow(hidden)]);
+    store.spans.set("WT-1", [todo]);
+    // Linear does not show WT-2 to the user: no page and no spans of it.
+    const { linear } = fakeLinearIssues([linearIssue()]);
+    const { sync } = createSync({ team: "WT", client: store.client, linear });
+
+    await sync();
+    expect(linear.listStatusSpans.mock.calls.map(([input]) => input.keys)).toEqual([["WT-2"]]);
+    const { syncedAt: _s, blockers: _b, ...fields } = storedRow(hidden);
+    expect(store.upsert).toHaveBeenCalledWith(
+      [{ ...fields, previousKeys: [], movedIn: false, createdAt: "1970-01-01T00:00:00.000Z", statusSpans: [] }],
+      {},
+    );
+    expect(store.rows.get("WT-2")?.updatedAt).toBe(hidden.updatedAt);
+
+    await sync();
+    expect(linear.listStatusSpans).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads the spans of an older key after 50 newer noSpans keys whose spans Linear does not give", async () => {
+    const at = (n: number) => new Date(Date.UTC(2026, 9, 1, 0, n)).toISOString();
+    const older = linearIssue({ key: "WT-1", updatedAt: at(0) });
+    const hidden = Array.from({ length: 50 }, (_, n) => linearIssue({ key: `WT-${n + 2}`, updatedAt: at(n + 1) }));
+    // The older key is the first row of the store, so an order other than the newest update first reads it first.
+    const store = fakeStore([older, ...hidden].map(storedRow));
+    const { state, linear } = fakeLinearIssues([older]);
+    state.spans.set("WT-1", [todo]);
+    const { sync } = createSync({ team: "WT", client: store.client, linear });
+
+    await sync();
+    expect(linear.listStatusSpans.mock.calls.map(([input]) => input.keys)).toEqual([hidden.map((i) => i.key).reverse()]);
+    expect(store.spans.has("WT-1")).toBe(false);
+
+    await sync();
+    expect(linear.listStatusSpans).toHaveBeenLastCalledWith({ team: "WT", keys: ["WT-1"], signal: undefined });
+    expect(store.spans.get("WT-1")).toEqual([todo]);
+    expect((await store.cursor({ team: "WT" })).noSpans).toEqual([]);
+  });
+
+  it("stores the chunks before a chunk whose spans Linear fails to give, and keeps the cursor after them", async () => {
+    const at = (n: number) => new Date(Date.UTC(2026, 9, 1, 0, n)).toISOString();
+    const all = Array.from({ length: 150 }, (_, n) => linearIssue({ key: `WT-${n + 1}`, updatedAt: at(n) }));
+    const { state, linear } = fakeLinearIssues(all);
+    for (const i of all) state.spans.set(i.key, [todo]);
+    const store = fakeStore();
+    const { sync } = createSync({ team: "WT", client: store.client, linear });
+    const read = linear.listStatusSpans.getMockImplementation()!;
+    linear.listStatusSpans
+      .mockImplementationOnce(read)
+      .mockImplementationOnce(read)
+      .mockRejectedValueOnce(new Error("Linear could not list the status spans: Rate limited"));
+
+    await expect(sync()).rejects.toThrow("Rate limited");
+    expect(store.rows.size).toBe(100);
+    expect(store.spans.size).toBe(100);
+    expect(await store.cursor({ team: "WT" })).toEqual({ at: at(99), keys: ["WT-100"], noSpans: [] });
+
+    await sync();
+    expect(linear.listIssues).toHaveBeenLastCalledWith(expect.objectContaining({ updatedSince: at(99) }));
+    expect(store.rows.size).toBe(150);
+    expect(store.spans.size).toBe(150);
+  });
+
+  it("stores nothing and leaves the cursor when Linear fails on the spans, and stores the issues on the next sync", async () => {
+    const { state, linear } = fakeLinearIssues([linearIssue(), ...closed]);
+    for (const i of state.issues) state.spans.set(i.key, [todo]);
+    const store = fakeStore();
+    const { sync } = createSync({ team: "WT", client: store.client, linear });
+    linear.listStatusSpans.mockRejectedValueOnce(new Error("Linear could not list the status spans: Rate limited"));
+
+    await expect(sync()).rejects.toThrow("Rate limited");
+    expect(store.upsert).not.toHaveBeenCalled();
+    expect(store.synced).not.toHaveBeenCalled();
+    expect(await store.cursor({ team: "WT" })).toEqual({ at: null, keys: [], noSpans: [] });
+
+    await sync();
+    expect(store.rows.size).toBe(4);
+    expect([...store.spans.keys()].sort()).toEqual(["WT-1", "WT-2", "WT-3", "WT-4"]);
   });
 });
 
