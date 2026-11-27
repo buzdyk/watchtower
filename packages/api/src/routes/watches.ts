@@ -548,19 +548,20 @@ async function setPr(store: Store, id: string, prUrl: string, openedAt?: string,
     .where(and(eq(watches.id, watch.id), expectedPrUrl !== undefined ? eq(watches.prUrl, expectedPrUrl) : undefined))
     .returning(watchFields);
   if (!row) return requireWatch(store, id);
-  await logPr(store, row.id, prUrl, row.prOpenedAt!);
+  await logPr(store, row.id, watch.prUrl, prUrl, row.prOpenedAt!);
   return row;
 }
 
-// The PR log of the watch (watchPrs) after setPr wrote prUrl: a PR with no row gets a new row with openedAt. The row
-// of the same PR (samePr) at another URL gets the new URL. A PR with a row keeps its times.
-async function logPr(store: Store, watchId: string, url: string, openedAt: string): Promise<void> {
-  const rows = await store.select({ url: watchPrs.url }).from(watchPrs).where(eq(watchPrs.watchId, watchId));
-  if (rows.some((r) => r.url === url)) return;
-  const same = rows.find((r) => samePr(r.url, url));
-  if (same) {
-    await store.update(watchPrs).set({ url }).where(and(eq(watchPrs.watchId, watchId), eq(watchPrs.url, same.url)));
-    return;
+// The PR log of the watch (watchPrs) after setPr wrote url in place of previous. A URL with a row keeps its row and
+// its times. When url is a new URL of the same PR as previous (samePr, the rule of setPr), the row of previous gets
+// url and keeps its times. Else url gets a new row with openedAt. Only the row of previous moves: a row of another
+// PR with the same number stays.
+async function logPr(store: Store, watchId: string, previous: string | null, url: string, openedAt: string): Promise<void> {
+  const at = (u: string) => and(eq(watchPrs.watchId, watchId), eq(watchPrs.url, u));
+  if (await first(store.select({ url: watchPrs.url }).from(watchPrs).where(at(url)).limit(1))) return;
+  if (previous && samePr(previous, url)) {
+    const moved = await store.update(watchPrs).set({ url }).where(at(previous)).returning({ url: watchPrs.url });
+    if (moved.length) return;
   }
   await store.insert(watchPrs).values({ watchId, url, openedAt });
 }

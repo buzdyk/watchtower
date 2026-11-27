@@ -41,6 +41,28 @@ describe("the PR log of a watch", () => {
     expect((await log()).map((r) => r.url)).toEqual([renamed, other]);
   });
 
+  it("moves only the row of the previous URL: a PR of another repo with the same number gets its own row", async () => {
+    const { client, watch, run, log } = await withPr();
+    await client.watches.merged(watch.id, { prUrl: pr, mergedAt });
+    await client.watches.setPr(watch.id, { prUrl: other });
+    const elsewhere = "https://github.com/buzdyk/tower/pull/9";
+    const next = await client.watches.setPr(watch.id, { prUrl: elsewhere });
+    expect(await log()).toEqual([
+      { url: pr, openedAt, mergedAt, closedAt: null },
+      { url: other, openedAt: expect.any(String), mergedAt: null, closedAt: null },
+      { url: elsewhere, openedAt: next.prOpenedAt, mergedAt: null, closedAt: null },
+    ]);
+    expect(next.prOpenedAt).not.toBe(openedAt);
+    const later = "2026-10-28T11:00:00.000Z";
+    await client.runs.update(run.id, { status: "done" });
+    await client.watches.merged(watch.id, { prUrl: elsewhere, mergedAt: later });
+    expect((await log()).map((r) => [r.url, r.mergedAt])).toEqual([
+      [pr, mergedAt],
+      [other, null],
+      [elsewhere, later],
+    ]);
+  });
+
   it("writes no row when expectedPrUrl does not hold", async () => {
     const { client, watch, log } = await withPr();
     await client.watches.setPr(watch.id, { prUrl: other, expectedPrUrl: "https://github.com/buzdyk/watchtower/pull/11" });
