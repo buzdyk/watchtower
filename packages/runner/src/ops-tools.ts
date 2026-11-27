@@ -759,6 +759,8 @@ export function createOpsTools({
     const deadline = now() + TEST_PHASE_TIMEOUT_MS;
     for (const command of await ops.testPhase(state.path!, files)) {
       const line = command.join(" ");
+      // No command starts after a stop of the supervisor.
+      if (signal.aborted) return stopped("failed", `The supervisor stopped before \`${line}\` of the test phase, so it did not run. The checkout did not move.`);
       // A timeout of 0 is no timeout: a command after the deadline gets 1 ms.
       const timeout = Math.max(1, deadline - now());
       const run = await ops.runTest(state.path!, command, { timeout, signal });

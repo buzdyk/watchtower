@@ -526,6 +526,23 @@ describe("the test phase of op_resolve (WT-1045)", () => {
     unmoved();
   });
 
+  it("the supervisor stops before the phase: no command starts, failed with the stop line, and the checkout does not move", async () => {
+    const o = await gitRepo();
+    await repeatedChange(o);
+    const controller = new AbortController();
+    // The stop comes after the check of the commit, before the first command of the phase.
+    const testPhase = async (path: string, files: string[]) => {
+      const commands = await o.ops.testPhase(path, files);
+      controller.abort();
+      return commands;
+    };
+    const { res, unmoved } = await phase(o, { signal: controller.signal, ops: { ...o.ops, services: async () => HEALTHY, testPhase } });
+    expect(o.testCalls).toEqual([]);
+    expect(res.json).toMatchObject({ status: "failed", reason: "The supervisor stopped before `pnpm install --frozen-lockfile` of the test phase, so it did not run. The checkout did not move." });
+    expect(res.json.tests).toBeUndefined();
+    unmoved();
+  });
+
   it("the session ran no tests, or ran them in a pipe or a chain: no effect, only the runs of the supervisor count", async () => {
     const o = await gitRepo();
     await repeatedChange(o);
@@ -590,13 +607,29 @@ describe("runTest of the ops port", () => {
     expect(() => process.kill(pid, 0)).toThrow();
   });
 
+  // The result settles only after the kill: op_resolve then removes the scratch worktree of a command that stopped.
   it("kills the command on an abort of the signal", async () => {
     const root = await scratch();
     const ops = createOps({ exec: spawnExec, cwd: root, env: process.env });
     const controller = new AbortController();
-    setTimeout(() => controller.abort(), 200);
-    const run = await ops.runTest(root, ["sh", "-c", "sleep 30"], { timeout: 60_000, signal: controller.signal });
+    // The command does not exit on SIGTERM: only the SIGKILL after KILL_GRACE_MS stops it.
+    const run = ops.runTest(root, ["sh", "-c", 'trap "" TERM; echo $$ > pid; exec sleep 30'], { timeout: 60_000, signal: controller.signal });
+    await vi.waitFor(() => expect(existsSync(join(root, "pid"))).toBe(true));
+    const pid = Number((await readFile(join(root, "pid"), "utf8")).trim());
+    controller.abort();
+    expect(await run).toMatchObject({ exitCode: 127, timedOut: false });
+    expect(() => process.kill(pid, 0)).toThrow();
+  });
+
+  it("starts no command when the signal aborted before the call", async () => {
+    const root = await scratch();
+    const ops = createOps({ exec: spawnExec, cwd: root, env: process.env });
+    const controller = new AbortController();
+    controller.abort();
+    const run = await ops.runTest(root, ["sh", "-c", "echo started > started"], { timeout: 60_000, signal: controller.signal });
     expect(run).toMatchObject({ exitCode: 127, timedOut: false });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(existsSync(join(root, "started"))).toBe(false);
   });
 
   it("runs in the scratch worktree with the env of the resolver session: no token", async () => {

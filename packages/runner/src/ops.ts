@@ -13,12 +13,14 @@ import { MAKE_STATE, sessionEnv } from "./run-env.ts";
 // timeout, the pid of the command. None with no timeout.
 export type ExecResult = { exitCode: number; output: string; stdout?: string; stderr?: string; killed?: boolean; pid?: number };
 // timeout: the most milliseconds that the command runs. After it, the command is killed and the result is not 0.
-// An abort of the signal kills the process group of the command, and the result settles at once. whole: the result
-// keeps all of the output, for a caller that parses it. Without it, the result can keep only the end of the output.
+// An abort of the signal kills the process group of the command, and the result settles at once. With inSession, the
+// command stays in the session of the caller, and an abort kills it as the timeout does: see StreamsOptions. whole: the
+// result keeps all of the output, for a caller that parses it. Without it, the result can keep only the end of the
+// output.
 export type Exec = (
   file: string,
   args: string[],
-  options: { cwd: string; env: NodeJS.ProcessEnv; timeout?: number; signal?: AbortSignal; whole?: boolean },
+  options: { cwd: string; env: NodeJS.ProcessEnv; timeout?: number; signal?: AbortSignal; whole?: boolean; inSession?: boolean },
 ) => Promise<ExecResult>;
 
 type Step = readonly [string, ...string[]];
@@ -767,8 +769,8 @@ export function createOps({
       if ("error" in lockBefore) return keep("existed", lock, `the supervisor cannot read whether it existed before the merge step: ${lockBefore.error}`);
       if (lockBefore.exists) return keep("existed", lock, "it existed before the merge step");
       if (!killed) return keep("not-killed", lock, "the merge step exited on the SIGTERM of its timeout, and git then removes its own lock, so the lock is of another git");
-      // The result of the timeout comes at the SIGKILL, and the git of the merge step can still run, for example in
-      // state D on a slow disk. While it is the only git in the checkout, the scan runs again, for up to KILL_GRACE_MS.
+      // The git of the merge step can still run after the result of the timeout: in state D on a slow disk, it does
+      // not exit on the SIGKILL, and the result comes KILL_GRACE_MS after the SIGKILL. While it is the only git in the checkout, the scan runs again, for up to KILL_GRACE_MS.
       // Only its pid counts: another git, also a child process of it, can hold the lock, and the lock then stays.
       const mergeGit = (l: IndexLock) => pid !== undefined && l.state === "held" && l.pids.every((p) => p === pid);
       for (let waited = 0; mergeGit(lock) && waited < KILL_GRACE_MS; waited += LOCK_SCAN_MS) {
@@ -1257,9 +1259,12 @@ export function createOps({
 
   // Runs one command of the test phase of op_resolve in the scratch worktree at path, with the env of the resolver
   // session: no token (sessionEnv "merge"). After timeout, the command and its child processes are killed, and
-  // timedOut is true. An abort of the signal kills the process group of the command, and the result settles at once.
+  // timedOut is true. The command stays in the session of the supervisor (inSession), so the SIGKILL of make
+  // supervisor-stop reaches it. An abort of the signal kills it as the timeout does: SIGTERM to the command and to its
+  // child processes, SIGKILL KILL_GRACE_MS later. The result settles after the kill, so op_resolve removes the scratch
+  // worktree only after the command stopped. A signal that aborted before the call starts no command.
   async function runTest(path: string, [file, ...args]: TestCommand, { timeout, signal }: { timeout: number; signal: AbortSignal }): Promise<TestPhaseRun> {
-    const result = await exec(file, args, { cwd: path, env: sessionEnv(env, "merge"), timeout, signal });
+    const result = await exec(file, args, { cwd: path, env: sessionEnv(env, "merge"), timeout, signal, inSession: true });
     // spawnExec gives killed only after a timeout.
     return { exitCode: result.exitCode, output: result.output, timedOut: result.killed !== undefined };
   }
@@ -1574,7 +1579,8 @@ function signalTree(tree: Tree, sig: NodeJS.Signals): void {
 // the result settles at once with exit code 127 and the abort error. A child that keeps the pipes open does not keep
 // this process alive. spawnStreams with inSession keeps the command in the session of the caller: see there.
 // After a timeout, killed is true when the command still ran KILL_GRACE_MS after the SIGTERM, and got SIGKILL, and pid
-// is the pid of the command. The result comes at the SIGKILL: the command can still run after it.
+// is the pid of the command. The result comes when the command exits after the SIGKILL, or KILL_GRACE_MS after the
+// SIGKILL when it does not exit: only then can the command still run after the result.
 export const spawnExec: Exec = (file, args, options) =>
   spawnStreams(file, args, options).then(({ exitCode, output, stdout, stderr, timedOut, killed, pid }) => ({
     exitCode,
@@ -1592,8 +1598,9 @@ export type StreamsResult = ExecResult & { stdout: string; stderr: string; timed
 // The options of spawnStreams. killGrace: the milliseconds from the SIGTERM to the SIGKILL, KILL_GRACE_MS by default.
 // inSession: with a signal, the command stays in the session and the process group of the caller, so that a SIGKILL of
 // that session reaches it. An abort then kills the command as the timeout does: SIGTERM to the command and to its child
-// processes, SIGKILL killGrace later. The result settles when the command exits, or at the SIGKILL, with exit code 127
-// and the abort line. A signal that aborted before the call starts no command.
+// processes, SIGKILL killGrace later. The result settles when the command exits, with exit code 127 and the abort
+// line: a command that does not exit on the SIGKILL gives it killGrace after the SIGKILL. A signal that aborted before
+// the call starts no command.
 export type StreamsOptions = Parameters<Exec>[2] & { killGrace?: number; inSession?: boolean };
 
 // spawnExec, with timedOut. Its timeout kills the command as the timeout of spawnExec does.
@@ -1657,7 +1664,10 @@ export const spawnStreams = (
         // command did not exit on the SIGTERM. A child process that did not exit does not count.
         killed = running();
         signalAll("SIGKILL");
-        killResult();
+        // The exit of the command gives the result: then the command is gone, not only signaled. A command that
+        // did not exit on the SIGKILL killGrace later, as in an uninterruptible wait of the kernel, gives it then.
+        if (killed) setTimeout(killResult, killGrace).unref();
+        else killResult();
       }, killGrace);
     };
     const timer = timeout
