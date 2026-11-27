@@ -561,6 +561,8 @@ export function createClient(options: ClientOptions) {
       // Newest first, at most limit rows.
       activity: (runId: string, params: { limit?: number } = {}) =>
         call("GET", `/runs/${id(runId)}/activity${query(params)}`, z.array(s.Activity)),
+      // The closed exchanges of the run, by seq. 404 when the run does not exist.
+      exchanges: (runId: string) => call("GET", `/runs/${id(runId)}/exchanges`, z.array(s.Exchange)),
       // The runner reports the stack of the worktree of the run. The report replaces the last one. 409 when
       // the run has no worktree.
       putStack: (runId: string, report: s.PutRunStack) => call("PUT", `/runs/${id(runId)}/stack`, s.Run, report),

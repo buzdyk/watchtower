@@ -80,10 +80,12 @@ export function createTurns({
   ): Promise<Outcome> {
     return exclusive(claimed.id, async () => {
       const set = { ...(baseSha ? { baseSha } : {}), ...(base ? { base } : {}) };
+      // head: the HEAD of the worktree at the start of the exchange that the claim opened (Run.exchangeHead).
+      const head = worktree ? await github.exchangeHead({ cwd: worktree }) : null;
       // cwd: the directory of the session, for the command on the run card that resumes it in a terminal.
-      await client.runs.update(claimed.id, { worktree, branch, cwd, ...set });
+      await client.runs.update(claimed.id, { worktree, branch, cwd, ...set, ...(head ? { head } : {}) });
       await client.runs.heartbeat(claimed.id);
-      const r: Working = { ...claimed, kind, worktree, branch, ...set, ...(prUrl ? { checkedPr: prUrl } : {}) };
+      const r: Working = { ...claimed, kind, worktree, branch, ...set, exchangeHead: head, ...(prUrl ? { checkedPr: prUrl } : {}) };
       if (r.issue && epic) await client.drafts.open(r.issue, { runId: r.id, members: epic });
       return run(r, prompt, cwd, { stopBeats });
     });
@@ -143,9 +145,10 @@ export function createTurns({
     // runner interrupts it.
     const back = options.before;
     if (stoppedBeforeStart && back && (back.status === "waiting" || back.status === "failed" || back.status === "done")) {
-      // The put back carries this runner: 409 when another runner resumed the run.
+      // The put back carries this runner: 409 when another runner resumed the run. putBack: the API drops the exchange
+      // that the change to running opened, so the next turn of the input opens it again.
       let stoppedNow = false;
-      await client.runs.update(r.id, { status: back.status, error: back.error, runner: runner }).catch((err) => {
+      await client.runs.update(r.id, { status: back.status, error: back.error, runner: runner, putBack: true }).catch((err) => {
         if (byUser(err)) stoppedNow = true;
         else log(`put back run ${r.id} after a stop before its turn: ${err}`);
       });
@@ -158,14 +161,18 @@ export function createTurns({
       // error of the run keeps the note, and the run does not fail.
       // The drained interrupt is tried again when the api does not answer: the heartbeat check loses the note.
       if (usageLimit) holdUsage(usageLimit.resumeAt, usageLimit.limit);
+      // An interrupt that the limit counts can fail the run: it carries the commits of the exchange that the fail closes.
+      const commits = !usageLimit && drained === undefined ? await exchangeCommits(r) : [];
       // The interrupt carries this runner: 409 when another runner resumed the run.
       const more = {
         ...(usageLimit ? { resumeAt: new Date(usageLimit.resumeAt).toISOString() } : {}),
         ...(drained !== undefined ? { drained: true as const } : {}),
+        ...(commits.length > 0 ? { commits } : {}),
+        ...(stoppedBeforeStart && back !== undefined && !usageLimit && drained === undefined ? { putBack: true as const } : {}),
         runner: runner,
       };
       // A stop before the turn started interrupts an interrupted run again with its error, as the put back of the
-      // poll does: the error of a drained run keeps the note for its pending drained wakeup.
+      // poll does: the error of a drained run keeps the note for its pending drained wakeup. It is a put back too.
       const reason =
         drained !== undefined
           ? drainedError(drained)
@@ -187,11 +194,14 @@ export function createTurns({
     // The end carries this runner: 409 when another runner resumed the run. A handoff run that handed back says so, so
     // the queue of a later handoff does not count it (ADR 0039).
     const handBack = r.kind === "handoff" && handedBack ? { handedBack: true as const } : {};
+    // The commits of the exchange that the end closes. None is the same as no key.
+    const commits = await exchangeCommits(r);
+    const made = commits.length > 0 ? { commits } : {};
     // A failed end with closeQuestions answers the open questions of the run in the same write.
     const update =
       outcome === "failed"
-        ? { status: outcome, error, runner: runner, ...(closeQuestions !== undefined ? { closeQuestions } : {}) }
-        : { status: outcome, runner: runner, ...handBack };
+        ? { status: outcome, error, runner: runner, ...(closeQuestions !== undefined ? { closeQuestions } : {}), ...made }
+        : { status: outcome, runner: runner, ...handBack, ...made };
     let stoppedNow = false;
     // The client throws UnreadableRunError and UnreadableBodyError only on a 2xx: the api stored the end, and only its
     // reply is not readable, for example a run with a field value that a newer release of the api added.
@@ -216,6 +226,18 @@ export function createTurns({
       await queueHandoff(r, prUrl);
     }
     return outcome;
+  }
+
+  // The first-parent commits of the worktree of the run since the start of its open exchange (Run.exchangeHead). Empty
+  // for a run with no worktree or no HEAD of the exchange. When git fails, the end logs one line and sends no commits.
+  async function exchangeCommits(r: Working) {
+    if (!r.worktree || !r.exchangeHead) return [];
+    try {
+      return await github.exchangeCommits({ cwd: r.worktree, from: r.exchangeHead });
+    } catch (err) {
+      log(`run ${r.id}: the commits of the exchange: ${message(err)}`);
+      return [];
+    }
   }
 
   // Kills the processes of the run that the turn left, for example a dev server that the agent started with nohup or

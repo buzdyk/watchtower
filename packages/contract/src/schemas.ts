@@ -66,9 +66,11 @@ export const CreateMessage = z.object({
   text: z.string().trim().min(1),
 });
 
-// The text of the agent in a run. A subagent message has its subagent.
+// The text of the agent in a run. A subagent message has its subagent. note: a line of the runner, not a reply of the
+// agent. The reply of an exchange leaves it out.
 export const CreateAgentMessage = CreateMessage.extend({
   subagent: MessageSubagent.nullable().default(null),
+  note: z.boolean().default(false),
 });
 
 // --- Activity ----------------------------------------------------------------
@@ -790,6 +792,72 @@ export const UsagePr = z.object({
   usage: UsageTotals,
 });
 
+// --- Exchanges ---------------------------------------------------------------
+
+// An exchange is one user input to a run and the turn of the agent that answers it. The API records it when
+// the turn ends, with the facts of the turn. An exchange stays after the retention of the activity.
+
+// start: the first turn of the run, on Run.prompt. message: a chat-reply turn. answer: a question-answered turn.
+export const ExchangeInput = z.enum(["start", "message", "answer"]);
+// question: a question of the turn is open at the end. done, failed: the turn ended the run. reply: each other end.
+export const ExchangeEnd = z.enum(["reply", "question", "done", "failed"]);
+
+// A commit of an exchange: a first-parent commit of the worktree of the run. A merge of the base is one commit.
+export const ExchangeCommit = z.object({
+  sha: Sha,
+  subject: z.string(),
+  // The paths that the commit changes, against its first parent.
+  files: z.array(z.string()),
+  added: z.number().int(),
+  removed: z.number().int(),
+});
+
+// The most lines of ExchangeFacts.trail: the first TRAIL_HEAD and the last TRAIL_TAIL lines, with one line
+// "… N more …" between them.
+export const TRAIL_HEAD = 20;
+export const TRAIL_TAIL = 80;
+// The most characters of a line of ExchangeFacts.trail. A longer line ends in "…" at this length.
+export const TRAIL_LINE = 200;
+
+export const ExchangeFacts = z.object({
+  // The tool activity of the turn, of the main agent and of its subagents.
+  toolCalls: z.number().int(),
+  toolErrors: z.number().int(),
+  denied: z.number().int(),
+  // The paths of the Edit, MultiEdit, Write and NotebookEdit calls that ran with no error, each once, in order.
+  filesEdited: z.array(z.string()),
+  // The subagent-start activity of the turn.
+  subagents: z.number().int(),
+  // The running time of the parts of the turn: a cut turn has a part before each cut and a part after it.
+  durationMs: z.number().int(),
+  // One line for each tool activity of the turn, in order, to the trail limit: "[<subagent type>] " for a subagent,
+  // the tool, " ✗" for an error or a denied call, then the summary, to TRAIL_LINE characters. For example
+  // "Bash ✗ git push" or "[Explore] Read src/a.ts".
+  trail: z.array(z.string()),
+  // Oldest first.
+  commits: z.array(ExchangeCommit),
+});
+
+export const Exchange = z.object({
+  id: Id,
+  runId: Id,
+  // Exactly one of the two is set, as on Run (ADR 0038).
+  watchId: Id.nullable(),
+  chatId: Id.nullable(),
+  // 1 for the first exchange of the run.
+  seq: z.number().int(),
+  input: ExchangeInput,
+  // The user text of the input: Run.prompt for start, the user message for message, and each question of the turn
+  // with its answer, in order, for answer.
+  inputText: z.string(),
+  // The messages of the main agent in the turn, in order.
+  replyText: z.string(),
+  facts: ExchangeFacts,
+  end: ExchangeEnd,
+  startedAt: Timestamp,
+  endedAt: Timestamp,
+});
+
 // --- Runs --------------------------------------------------------------------
 
 // The fixed ops actions (ADR 0017, ADR 0023). Each has one fixed command.
@@ -1203,6 +1271,9 @@ export const Run = z.object({
   // max_runs, else the one forced slot of the runner. The force holds for each turn of the run, and the end of the run
   // (done or failed) clears it. Null: the run is not forced.
   forcedAt: Timestamp.nullable(),
+  // The HEAD of the worktree at the start of the open exchange (Exchange). Null with no open exchange, or with no
+  // worktree. A runner that resumes a cut turn reads it, so the commits of the exchange start at its start.
+  exchangeHead: Sha.nullable(),
 });
 
 // The query of GET /runs. team: only the runs of the watches of the team. Without it: the runs of all the teams.
@@ -1534,11 +1605,34 @@ export const UpdateRun = z
     // write that fails the run: no run reads the answer, and the open question does not block Mark done (WT-704).
     // The API trims the text and refuses a blank text.
     closeQuestions: z.string().trim().min(1),
+    // The HEAD of the worktree of the run, for the start of a new exchange (Run.exchangeHead). With the change to
+    // running, or with no status on a running run after a claim. The API keeps the HEAD of an exchange that the turn
+    // continues, for example a cut turn.
+    head: Sha.nullable(),
+    // The first-parent commits of the worktree from Run.exchangeHead to HEAD, oldest first, for the exchange that the
+    // turn closes (ExchangeCommit). Only with the change to waiting, done or failed. Without it: no commits.
+    commits: z.array(ExchangeCommit),
+    // The runner puts back a run that it set running for a turn whose agent did not start. Only with the change to
+    // waiting, done or failed. The API drops the exchange that the change to running opened: the input waits for a
+    // later turn, and that turn opens it again.
+    putBack: z.literal(true),
   })
   .partial()
   .refine((input) => input.closeQuestions === undefined || input.status === "failed", {
     message: "closeQuestions needs status failed",
     path: ["closeQuestions"],
+  })
+  .refine((input) => input.head === undefined || input.status === undefined || input.status === "running", {
+    message: "head needs status running, or no status",
+    path: ["head"],
+  })
+  .refine((input) => input.commits === undefined || input.status === "waiting" || input.status === "done" || input.status === "failed", {
+    message: "commits needs status waiting, done or failed",
+    path: ["commits"],
+  })
+  .refine((input) => input.putBack === undefined || input.status === "waiting" || input.status === "done" || input.status === "failed", {
+    message: "putBack needs status waiting, done or failed",
+    path: ["putBack"],
   })
   .refine((input) => input.wakeupId === undefined || input.status === "running", {
     message: "wakeupId needs status running",
@@ -1562,14 +1656,22 @@ export const UpdateRun = z
 // The heartbeat check sends none: it interrupts a turn of another process.
 // drained: the agent stopped the turn at a safe point with drain_stop. The wakeup is drained, and reason is
 // the drainedError of the note. It is not counted in the INTERRUPT_LIMIT count, and it does not reset that count.
+// commits: the commits of the open exchange, as in UpdateRun. The API reads them only when the interrupt fails the run.
+// putBack: as in UpdateRun. Not with resumeAt or drained.
 export const InterruptRun = z
   .object({
     reason: z.string().trim().min(1),
     resumeAt: Timestamp.optional(),
     runner: z.uuid().optional(),
     drained: z.literal(true).optional(),
+    commits: z.array(ExchangeCommit).optional(),
+    putBack: z.literal(true).optional(),
   })
-  .refine((input) => !(input.drained && input.resumeAt), { message: "a drained interrupt has no resumeAt", path: ["drained"] });
+  .refine((input) => !(input.drained && input.resumeAt), { message: "a drained interrupt has no resumeAt", path: ["drained"] })
+  .refine((input) => !(input.putBack && (input.drained || input.resumeAt)), {
+    message: "a put back has no resumeAt and is not drained",
+    path: ["putBack"],
+  });
 
 // The input of the watchtower tool drain_stop. note: where the work stopped and the next step.
 export const DrainStop = z.object({ note: z.string().trim().min(1) });
@@ -3318,6 +3420,11 @@ export type MergedWatch = z.input<typeof MergedWatch>;
 export type MergedWatchResult = z.infer<typeof MergedWatchResult>;
 export type ChatBefore = z.infer<typeof ChatBefore>;
 export type Run = z.infer<typeof Run>;
+export type ExchangeInput = z.infer<typeof ExchangeInput>;
+export type ExchangeEnd = z.infer<typeof ExchangeEnd>;
+export type ExchangeCommit = z.infer<typeof ExchangeCommit>;
+export type ExchangeFacts = z.infer<typeof ExchangeFacts>;
+export type Exchange = z.infer<typeof Exchange>;
 export type UsageSource = z.infer<typeof UsageSource>;
 export type CostBasis = z.infer<typeof CostBasis>;
 export type ModelUsage = z.infer<typeof ModelUsage>;

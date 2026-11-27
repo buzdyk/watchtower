@@ -189,12 +189,13 @@ export function createPoll({
 
   // Gives a run that this runner set running, with no turn, the status and the error of read. PATCH cannot set
   // interrupted, so an interrupted run is interrupted again, as at a stop before the turn. Both calls carry this
-  // runner: 409 when another runner resumed the run.
+  // runner: 409 when another runner resumed the run. putBack: the API drops the exchange that the change to running
+  // opened, so the next turn of the input opens it again.
   async function putBack(read: Run): Promise<void> {
     if (read.status === "waiting" || read.status === "failed" || read.status === "done") {
-      await client.runs.update(read.id, { status: read.status, error: read.error, runner: runner });
+      await client.runs.update(read.id, { status: read.status, error: read.error, runner: runner, putBack: true });
     } else {
-      await client.runs.interrupt(read.id, read.error ?? STOPPED, { runner: runner });
+      await client.runs.interrupt(read.id, read.error ?? STOPPED, { runner: runner, putBack: true });
     }
   }
 
@@ -446,14 +447,20 @@ export function createPoll({
     // of the turn (a change without it clears it). 409: the run is running, the wakeup is not pending, the
     // watch is done or another run is active. A retry of this runner after a lost response gets the run as it is.
     readBefore.set(wakeups[0]!.id, r);
+    // The HEAD of the worktree, for an exchange that the turn opens. The API keeps the HEAD of an exchange that the turn
+    // continues, and gives it in exchangeHead. A worktree that the sweep removed has none.
+    const head = r.worktree ? await github.exchangeHead({ cwd: r.worktree }) : null;
+    let exchangeHead: string | null = null;
     try {
-      await client.runs.update(r.id, {
+      const started = await client.runs.update(r.id, {
         status: "running",
         error: null,
         wakeupId: wakeups[0]!.id,
         runner: runner,
         ...(before ? { chatBefore: before } : {}),
+        ...(head ? { head } : {}),
       });
+      exchangeHead = started?.exchangeHead ?? null;
       readBefore.delete(wakeups[0]!.id);
       if (wakeup.reason === "chat-reply" && !chatRunning.has(wakeup.id)) chatRunning.set(wakeup.id, r);
     } catch (err) {
@@ -551,8 +558,15 @@ export function createPoll({
       // The directory of the turn, for the command on the run card that resumes the session in a terminal. Only
       // the run card reads it, so a failed write does not stop the turn. The sweep can clear the cwd after the read of
       // r (WT-700), so a worktree that liveWorktree made again gets the write also when r.cwd is the same path.
-      if (r.cwd !== cwd || live?.made) {
-        await client.runs.update(r.id, { cwd }).catch((err: unknown) => log(`run ${r.id}: set cwd: ${message(err)}`));
+      // An open exchange with no HEAD gets the HEAD of the live worktree: the read before the change to running found
+      // no worktree when the sweep removed it.
+      const lateHead = exchangeHead === null && worktree ? await github.exchangeHead({ cwd: worktree }) : null;
+      const setCwd = r.cwd !== cwd || live?.made;
+      if (setCwd || lateHead) {
+        const updated = await client.runs
+          .update(r.id, { ...(setCwd ? { cwd } : {}), ...(lateHead ? { head: lateHead } : {}) })
+          .catch((err: unknown) => log(`run ${r.id}: set ${setCwd ? "cwd" : "head"}: ${message(err)}`));
+        if (lateHead) exchangeHead = updated?.exchangeHead ?? null;
       }
       // The agent of a dev run or a merge run has no GitHub token (ADR 0012, ADR 0013), so the runner
       // fetches origin before each resume of these runs. The first turn gets fresh refs from the fetch of
@@ -574,7 +588,7 @@ export function createPoll({
         });
         for (const w of wakeups) if (w.reason === "question-answered") await logAnswer(w.refId);
       };
-      return await turns.run({ ...r, worktree }, prompt, cwd, {
+      return await turns.run({ ...r, worktree, exchangeHead }, prompt, cwd, {
         resumeId: r.sdkSessionId,
         onStart,
         keepWaiting,

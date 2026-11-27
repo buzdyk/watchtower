@@ -383,7 +383,7 @@ export function createOpsTools({
     let said: Promise<void> = Promise.resolve();
     const say = (text: string) => {
       said = said
-        .then(() => client.runs.addMessage(r.id, { text: mask(text) }))
+        .then(() => client.runs.addMessage(r.id, { text: mask(text), note: true }))
         .then(
           () => undefined,
           (err: Error) => log(`ops run ${r.id}: the message of the drain was not posted: ${err.message}`),
@@ -583,7 +583,7 @@ export function createOpsTools({
           }
           releaseRow = { prevSha: row.prevSha };
         }
-        await client.runs.addMessage(r.id, { text: executeNote(action, ahead, team) });
+        await client.runs.addMessage(r.id, { text: executeNote(action, ahead, team), note: true });
         installedContract = contract;
         const beforeRestart = drains ? drain : undefined;
         executed = contract !== null ? await ops.executeProjectRunner(contract, beforeRestart) : await ops.execute(action, releaseRow?.prevSha ?? null, ahead, beforeRestart);

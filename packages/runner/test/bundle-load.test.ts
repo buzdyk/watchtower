@@ -365,7 +365,7 @@ describe("a turn with no bundle", () => {
     expect(calls).toHaveLength(0);
     expect(fake.runs.addMessage).toHaveBeenCalledWith(
       "run1",
-      { text: "The agent could not reply: No instruction bundle for team WT: team WT has no bundle. It still waits for your answer." },
+      { text: "The agent could not reply: No instruction bundle for team WT: team WT has no bundle. It still waits for your answer.", note: true },
       expect.anything(),
     );
     expect(statusWrites().at(-1)).toEqual(["run1", { status: "waiting", runner: RUNNER_ID }]);

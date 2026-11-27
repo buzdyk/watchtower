@@ -1320,6 +1320,16 @@ describe("drain stop", () => {
     expect(InterruptRun.safeParse({ reason: "r", drained: true, resumeAt: "2026-10-28T15:00:00.000Z" }).success).toBe(false);
   });
 
+  it("putBack goes with a change to waiting, done or failed, and with an interrupt that has no resumeAt and is not drained", () => {
+    for (const status of ["waiting", "done", "failed"] as const) expect(UpdateRun.safeParse({ status, putBack: true }).success, status).toBe(true);
+    for (const input of [{ putBack: true }, { status: "running", putBack: true }, { status: "queued", putBack: true }]) {
+      expect(UpdateRun.safeParse(input).success, JSON.stringify(input)).toBe(false);
+    }
+    expect(InterruptRun.parse({ reason: "r", putBack: true })).toEqual({ reason: "r", putBack: true });
+    expect(InterruptRun.safeParse({ reason: "r", putBack: true, drained: true }).success).toBe(false);
+    expect(InterruptRun.safeParse({ reason: "r", putBack: true, resumeAt: "2026-10-28T15:00:00.000Z" }).success).toBe(false);
+  });
+
   it("drainedNote gives back the note of drainedError, and null for an error with no prefix", () => {
     expect(drainedNote(drainedError(" Next: re-grill. "))).toBe("Next: re-grill.");
     expect(drainedNote("Other error.")).toBeNull();

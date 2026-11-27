@@ -752,9 +752,11 @@ describe("a usage limit", () => {
       expect(second.calls[0]!.prompt).toMatch(RESTART);
       expect(second.fake.runs.addMessage).toHaveBeenCalledWith("run1", {
         text: "The agent could not reply: Error: overloaded. Your answer resumes it.",
+        note: true,
       }, { timeoutMs: POST_TIMEOUT_MS });
       expect(second.fake.runs.addMessage).not.toHaveBeenCalledWith("run1", {
         text: expect.stringContaining("still waits for your answer"),
+        note: true,
       }, { timeoutMs: POST_TIMEOUT_MS });
       expect(second.fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", runner: RUNNER_ID });
       expect(first.store.current.status).toBe("waiting");
@@ -774,6 +776,7 @@ describe("a usage limit", () => {
       expect(second.calls).toHaveLength(0);
       expect(second.fake.runs.addMessage).toHaveBeenCalledWith("run1", {
         text: "The agent could not reply: greg/wt-12 has no open PR.",
+        note: true,
       }, { timeoutMs: POST_TIMEOUT_MS });
       expect(second.fake.runs.update.mock.calls.at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
       expect(first.store.current).toMatchObject({ status: "done", error: null });

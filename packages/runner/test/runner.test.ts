@@ -1456,6 +1456,7 @@ describe("wakeups", () => {
     expect(fake.runs.addMessage).toHaveBeenCalledTimes(1);
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", {
       text: "The agent could not reply: Error: overloaded [redacted]. It still waits for your answer.",
+      note: true,
     }, { timeoutMs: POST_TIMEOUT_MS });
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", runner: RUNNER_ID });
   });
@@ -1472,7 +1473,7 @@ describe("wakeups", () => {
     await runner.idle();
     expect(fake.runs.addMessage.mock.calls).toEqual([
       ["run1", { text: "Because X.", subagent: null }, { timeoutMs: POST_TIMEOUT_MS }],
-      ["run1", { text: "The turn of the agent failed: Error: overloaded. It still waits for your answer." }, { timeoutMs: POST_TIMEOUT_MS }],
+      ["run1", { text: "The turn of the agent failed: Error: overloaded. It still waits for your answer.", note: true }, { timeoutMs: POST_TIMEOUT_MS }],
     ]);
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", runner: RUNNER_ID });
   });
@@ -1490,6 +1491,7 @@ describe("wakeups", () => {
     await runner.idle();
     expect(fake.runs.addMessage).toHaveBeenLastCalledWith("run1", {
       text: "The agent could not reply: Error: overloaded. It still waits for your answer.",
+      note: true,
     }, { timeoutMs: POST_TIMEOUT_MS });
   });
 
@@ -1507,7 +1509,7 @@ describe("wakeups", () => {
     await runner.idle();
     expect(fake.runs.addMessage.mock.calls).toEqual([
       ["run1", { text: "Because X.", subagent: null }, { timeoutMs: POST_TIMEOUT_MS }],
-      ["run1", { text: "The agent could not reply: Error: overloaded. It still waits for your answer." }, { timeoutMs: POST_TIMEOUT_MS }],
+      ["run1", { text: "The agent could not reply: Error: overloaded. It still waits for your answer.", note: true }, { timeoutMs: POST_TIMEOUT_MS }],
     ]);
   });
 
@@ -1525,6 +1527,7 @@ describe("wakeups", () => {
     await runner.idle();
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", {
       text: "The agent could not reply: Error: overloaded. Your answer resumes it.",
+      note: true,
     }, { timeoutMs: POST_TIMEOUT_MS });
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", runner: RUNNER_ID });
   });
@@ -1538,7 +1541,7 @@ describe("wakeups", () => {
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
     await runner.idle();
-    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: Error: overloaded." }, { timeoutMs: POST_TIMEOUT_MS });
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: Error: overloaded.", note: true }, { timeoutMs: POST_TIMEOUT_MS });
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", runner: RUNNER_ID });
   });
 
@@ -1572,7 +1575,7 @@ describe("wakeups", () => {
     expect(logs).toEqual([`chat-reply m1: ${RUN_IS_RUNNING}. Run run1 resumes when it stops running.`]);
     // One note for the wakeup, not one for each poll.
     expect(fake.runs.addMessage.mock.calls).toEqual([
-      ["run1", { text: `Your message waits: ${RUN_IS_RUNNING}. The agent gets it when it stops running.` }, { timeoutMs: POST_TIMEOUT_MS }],
+      ["run1", { text: `Your message waits: ${RUN_IS_RUNNING}. The agent gets it when it stops running.`, note: true }, { timeoutMs: POST_TIMEOUT_MS }],
     ]);
   });
 
@@ -1586,7 +1589,7 @@ describe("wakeups", () => {
     fake.runs.addMessage.mockRejectedValueOnce(new Error("api down"));
     fake.watches.messages.mockResolvedValue([message({ id: "m1" })]);
     fake.wakeups.pending.mockResolvedValue([wakeup({ reason: "chat-reply", refId: "m1" })]);
-    const note = ["run1", { text: `Your message waits: ${RUN_IS_RUNNING}. The agent gets it when it stops running.` }, { timeoutMs: POST_TIMEOUT_MS }];
+    const note = ["run1", { text: `Your message waits: ${RUN_IS_RUNNING}. The agent gets it when it stops running.`, note: true }, { timeoutMs: POST_TIMEOUT_MS }];
     for (let i = 0; i < 3; i++) {
       await runner.poll();
       await runner.idle();
@@ -1615,7 +1618,7 @@ describe("wakeups", () => {
     expect(calls).toHaveLength(0);
     expect(logs).toEqual([`question-answered q1: ${RUN_IS_RUNNING}. Run run1 resumes when it stops running.`]);
     expect(fake.runs.addMessage.mock.calls).toEqual([
-      ["run1", { text: `Your answer waits: ${RUN_IS_RUNNING}. The agent gets it when it stops running.` }, { timeoutMs: POST_TIMEOUT_MS }],
+      ["run1", { text: `Your answer waits: ${RUN_IS_RUNNING}. The agent gets it when it stops running.`, note: true }, { timeoutMs: POST_TIMEOUT_MS }],
     ]);
   });
 
@@ -1698,7 +1701,7 @@ describe("wakeups", () => {
     expect(fake.wakeups.ack).not.toHaveBeenCalled();
     expect(logs.filter((l) => l.includes("resumes when the other run ends"))).toHaveLength(1);
     expect(fake.runs.addMessage.mock.calls).toEqual([
-      ["run1", { text: `Your message waits: ${conflict.message}. The agent gets it when the other run ends.` }, { timeoutMs: POST_TIMEOUT_MS }],
+      ["run1", { text: `Your message waits: ${conflict.message}. The agent gets it when the other run ends.`, note: true }, { timeoutMs: POST_TIMEOUT_MS }],
     ]);
 
     // The other run ended: the poll after the skip resumes the run with the message.
@@ -1800,7 +1803,7 @@ describe("wakeups", () => {
     expect(fake.wakeups.ack).not.toHaveBeenCalled();
     expect(logs.filter((l) => l.includes("resumes when the other run ends"))).toHaveLength(1);
     expect(fake.runs.addMessage.mock.calls).toEqual([
-      ["run1", { text: `Your answer waits: ${conflict.message}. The agent gets it when the other run ends.` }, { timeoutMs: POST_TIMEOUT_MS }],
+      ["run1", { text: `Your answer waits: ${conflict.message}. The agent gets it when the other run ends.`, note: true }, { timeoutMs: POST_TIMEOUT_MS }],
     ]);
 
     // The other run ended: the poll after the skip resumes the run.
@@ -1824,7 +1827,7 @@ describe("wakeups", () => {
     expect(calls).toHaveLength(0);
     expect(fake.wakeups.ack).not.toHaveBeenCalled();
     expect(fake.runs.addMessage.mock.calls).toEqual([
-      ["run1", { text: `Your answer waits: ${conflict.message}. The agent gets it when the other run ends.` }, { timeoutMs: POST_TIMEOUT_MS }],
+      ["run1", { text: `Your answer waits: ${conflict.message}. The agent gets it when the other run ends.`, note: true }, { timeoutMs: POST_TIMEOUT_MS }],
     ]);
   });
 
@@ -1862,7 +1865,7 @@ describe("wakeups", () => {
     expect(calls).toHaveLength(0);
     expect(logs.filter((l) => l.includes(RUN_IS_RUNNING))).toHaveLength(3);
     expect(fake.runs.addMessage.mock.calls).toEqual([
-      ["run1", { text: `Your answers wait: ${RUN_IS_RUNNING}. The agent gets them when it stops running.` }, { timeoutMs: POST_TIMEOUT_MS }],
+      ["run1", { text: `Your answers wait: ${RUN_IS_RUNNING}. The agent gets them when it stops running.`, note: true }, { timeoutMs: POST_TIMEOUT_MS }],
     ]);
 
     // A later poll gets the 409 again, and posts no note.
@@ -2320,7 +2323,7 @@ describe("a resume on a closed issue", () => {
       expect(fake.watches.get).not.toHaveBeenCalled();
       expect(fake.runs.addMessage).toHaveBeenCalledWith(
         "run1",
-        { text: `Your message did not reach the agent: WT-12 is ${found.status} in Linear.` },
+        { text: `Your message did not reach the agent: WT-12 is ${found.status} in Linear.`, note: true },
         { timeoutMs: POST_TIMEOUT_MS },
       );
       expect(fake.drafts.complete).not.toHaveBeenCalled();
@@ -2511,7 +2514,7 @@ describe("a resume on a closed issue", () => {
       expect(fake.wakeups.ack.mock.calls).toEqual([["w1", { delivered: false, refused: true }]]);
       expect(fake.runs.addMessage).toHaveBeenCalledWith(
         "run1",
-        { text: `Your message did not reach the agent: ${gone}` },
+        { text: `Your message did not reach the agent: ${gone}`, note: true },
         { timeoutMs: POST_TIMEOUT_MS },
       );
       expect(fake.drafts.complete).not.toHaveBeenCalled();
@@ -2655,7 +2658,7 @@ describe("a resume on a closed issue", () => {
       expect(fake.wakeups.ack.mock.calls).toEqual([["w1", { delivered: false, refused: true }]]);
       expect(fake.runs.addMessage).toHaveBeenCalledWith(
         "run1",
-        { text: `Your message did not reach the agent: WT-12 is ${status} in Linear.` },
+        { text: `Your message did not reach the agent: WT-12 is ${status} in Linear.`, note: true },
         { timeoutMs: POST_TIMEOUT_MS },
       );
     },
@@ -3217,6 +3220,7 @@ describe("answers to more than one question", () => {
     expect(calls).toHaveLength(2);
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", {
       text: "The agent could not reply: Error: overloaded. The draft waits for Scoping complete.",
+      note: true,
     }, { timeoutMs: POST_TIMEOUT_MS });
     expect(pending.map((w) => w.id)).toEqual(["w-q2"]);
   });
@@ -4552,10 +4556,38 @@ describe("restarts", () => {
       await a.runner.idle();
       expect(a.calls).toHaveLength(0);
       expect(current()).toMatchObject({ status: "done", error: null });
+      expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done", error: null, runner: a.id, putBack: true });
       // The api decides where the refused message goes (WT-701).
       expect(fake.wakeups.ack.mock.calls).toEqual([["w1", { delivered: false, refused: true }]]);
       expect(pending).toEqual([]);
       expect(fake.runs.addMessage.mock.calls.filter(([, m]) => /did not reach the agent: Linear could not get WT-12/.test(m.text))).toHaveLength(1);
+    });
+
+    // As above, on an interrupted run. PATCH cannot set interrupted, so the put back interrupts the run again, with
+    // putBack: the api drops the exchange that the change to running opened.
+    it("interrupts an interrupted run again when the retry of a chat turn whose response was lost cannot read the issue", async () => {
+      const { fake, client, pending, run: current } = store(stored({ status: "interrupted", error: STOPPED }), [
+        wakeup({ reason: "chat-reply", refId: "m1" }),
+      ]);
+      fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "One more thing." })]);
+      loseFirstResponse(fake);
+      const linear = fakeLinear();
+      linear.getIssue.mockResolvedValueOnce(issue({ status: "In Progress" }));
+      linear.getIssue.mockRejectedValue(new LinearLastingError("Linear could not get WT-12: Entity not found: Issue"));
+      const a = runner(client, oneResult, { linear });
+
+      await a.runner.poll();
+      await a.runner.idle();
+      expect(current().status).toBe("running");
+      await a.nextPoll();
+      await a.runner.poll();
+      await a.runner.idle();
+      expect(a.calls).toHaveLength(0);
+      expect(current()).toMatchObject({ status: "interrupted", error: STOPPED });
+      expect(fake.runs.interrupt).toHaveBeenCalledExactlyOnceWith("run1", STOPPED, { runner: a.id, putBack: true });
+      expect(fake.wakeups.ack.mock.calls).toEqual([["w1", { delivered: false, refused: true }]]);
+      // The interrupt gives the run a runner-restarted wakeup, as at a stop before the turn.
+      expect(pending.map((w) => w.reason)).toEqual(["runner-restarted"]);
     });
 
     // The put back fails once. The poll after the skip still has the read of the first try, and puts the run back.
@@ -4934,8 +4966,9 @@ describe("restarts", () => {
       expect(fake.runs.interrupt).not.toHaveBeenCalled();
       expect(pending.map((w) => w.id)).toEqual(["w1"]);
       expect(current()).toMatchObject({ status: "waiting", error: "Earlier." });
-      // The put back carries the runner: a late put back does not end the turn of another runner.
-      expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", error: "Earlier.", runner: a.id });
+      // The put back carries the runner: a late put back does not end the turn of another runner. putBack: the api drops
+      // the exchange that the change to running opened.
+      expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", error: "Earlier.", runner: a.id, putBack: true });
 
       const b = runner(client, async function* () {
         yield result();
@@ -4982,7 +5015,7 @@ describe("restarts", () => {
       await stopDuring(a.runner, () => expect(fake.drafts.get).toHaveBeenCalled(), gate);
       expect(a.calls).toHaveLength(0);
       expect(fake.wakeups.ack).not.toHaveBeenCalled();
-      expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", STOPPED, { runner: a.id });
+      expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", STOPPED, { runner: a.id, putBack: true });
       expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: "interrupted" }));
       expect(pending.map((w) => w.id)).toEqual(["w1", "wr"]);
       expect(current().status).toBe("interrupted");
@@ -5002,7 +5035,7 @@ describe("restarts", () => {
       await stopDuring(a.runner, () => expect(fake.drafts.get).toHaveBeenCalled(), gate);
       expect(a.calls).toHaveLength(0);
       expect(fake.wakeups.ack).not.toHaveBeenCalled();
-      expect(fake.runs.interrupt).toHaveBeenCalledExactlyOnceWith("run1", drainedError(NOTE), { runner: a.id });
+      expect(fake.runs.interrupt).toHaveBeenCalledExactlyOnceWith("run1", drainedError(NOTE), { runner: a.id, putBack: true });
       expect(current()).toMatchObject({ status: "interrupted", error: drainedError(NOTE) });
       expect(pending.map((w) => w.reason)).toEqual(["drained", "runner-restarted"]);
 

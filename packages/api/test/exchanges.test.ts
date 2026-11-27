@@ -1,0 +1,527 @@
+import { randomUUID } from "node:crypto";
+import { and, asc, eq, isNull } from "drizzle-orm";
+import { describe, expect, it } from "vitest";
+import { ACTIVITY_SUMMARY_MAX, type Client, type CreateActivity, type ExchangeCommit, TRAIL_LINE } from "@watchtower/contract";
+import { activity, exchanges, wakeups } from "../src/db/schema.ts";
+import { pruneActivity } from "../src/routes/activity.ts";
+import { trailOf } from "../src/routes/exchanges.ts";
+import { questionInput, setup } from "./helpers.ts";
+
+const RUNNER = randomUUID();
+const HEAD = "a".repeat(40);
+const LATER = "b".repeat(40);
+
+type Db = Awaited<ReturnType<typeof setup>>["db"];
+
+const tool = (over: Partial<CreateActivity> = {}): CreateActivity => ({
+  kind: "tool",
+  tool: "Bash",
+  summary: "pnpm test",
+  status: "ok",
+  durationMs: 10,
+  inputHash: null,
+  outputHash: null,
+  toolUseId: null,
+  agent: null,
+  at: new Date().toISOString(),
+  ...over,
+});
+
+const commit = (sha: string, subject: string): ExchangeCommit => ({ sha, subject, files: ["src/a.ts"], added: 3, removed: 1 });
+
+// The pending wakeups of the run, the oldest first.
+const pendingOf = (db: Db, runId: string) =>
+  db
+    .select()
+    .from(wakeups)
+    .where(and(eq(wakeups.runId, runId), isNull(wakeups.ackedAt)))
+    .orderBy(asc(wakeups.createdAt), asc(wakeups.seq));
+
+async function wakeupOf(db: Db, runId: string) {
+  const [row] = await pendingOf(db, runId);
+  return row!;
+}
+
+// A wakeup of the run that the test writes, for a reason with no simple route in the test.
+async function addWakeup(db: Db, runId: string, reason: "review-answered" | "review-disputed") {
+  const [row] = await db
+    .insert(wakeups)
+    .values({ id: randomUUID(), runId, reason, refId: randomUUID(), createdAt: new Date().toISOString() })
+    .returning();
+  return row!;
+}
+
+// A claimed run of a new watch on WT-1. Its agent has a session, so a user message gets a chat-reply wakeup.
+async function claimed(client: Client, prompt?: string) {
+  await client.watches.create({ issue: "WT-1", ...(prompt !== undefined && { prompt }) });
+  const run = (await client.runs.claim({ runner: RUNNER, team: "WT" }))!;
+  await client.runs.update(run.id, { sdkSessionId: "sdk-1" });
+  return run;
+}
+
+// The open exchanges of the run.
+const openOf = (db: Db, runId: string) => db.select().from(exchanges).where(and(eq(exchanges.runId, runId), isNull(exchanges.endedAt)));
+
+// A turn of a user message on the run: the message, the change to running with its wakeup, the ack.
+async function messageTurn(client: Client, db: Db, watchId: string, runId: string, text: string, more: { head?: string; chatBefore?: { status: "waiting" | "done" | "failed"; error: null } } = {}) {
+  await client.watches.addMessage(watchId, { text });
+  const wakeup = await wakeupOf(db, runId);
+  const run = await client.runs.update(runId, { status: "running", error: null, wakeupId: wakeup.id, runner: RUNNER, ...more });
+  await client.wakeups.ack(wakeup.id);
+  return run;
+}
+
+describe("the exchanges of a run", () => {
+  it("the first turn is a start exchange on the prompt, with the facts of the turn", async () => {
+    const { client } = await setup();
+    const run = await claimed(client, "Store the runs");
+    await client.runs.addActivity(run.id, tool());
+    await client.runs.addActivity(run.id, tool({ status: "error" }));
+    await client.runs.addActivity(run.id, tool({ status: "denied", summary: "git push" }));
+    await client.runs.addActivity(run.id, tool({ tool: "Edit", summary: "src/a.ts" }));
+    await client.runs.addActivity(run.id, tool({ tool: "Write", summary: "src/b.ts" }));
+    await client.runs.addActivity(run.id, tool({ tool: "Edit", summary: "src/a.ts" }));
+    await client.runs.addActivity(run.id, tool({ tool: "Edit", summary: "src/c.ts", status: "error" }));
+    await client.runs.addActivity(run.id, tool({ tool: "NotebookEdit", summary: "n.ipynb" }));
+    await client.runs.addActivity(run.id, tool({ tool: "MultiEdit", summary: "src/d.ts" }));
+    await client.runs.addActivity(run.id, { kind: "stop", at: new Date().toISOString() });
+    await client.runs.addMessage(run.id, { text: "I read the code." });
+    await client.runs.addMessage(run.id, { text: "Done." });
+    // Before the end, the exchange is open: the list does not have it.
+    expect(await client.runs.exchanges(run.id)).toEqual([]);
+    const done = await client.runs.update(run.id, { status: "done", runner: RUNNER });
+    const [exchange, ...rest] = await client.runs.exchanges(run.id);
+    expect(rest).toEqual([]);
+    expect(exchange).toEqual({
+      id: expect.any(String),
+      runId: run.id,
+      watchId: run.watchId,
+      chatId: null,
+      seq: 1,
+      input: "start",
+      inputText: "Store the runs",
+      replyText: "I read the code.\n\nDone.",
+      facts: {
+        toolCalls: 9,
+        toolErrors: 2,
+        denied: 1,
+        filesEdited: ["src/a.ts", "src/b.ts", "n.ipynb", "src/d.ts"],
+        subagents: 0,
+        durationMs: Date.parse(done.statusAt) - Date.parse(run.claimedAt!),
+        trail: [
+          "Bash pnpm test",
+          "Bash ✗ pnpm test",
+          "Bash ✗ git push",
+          "Edit src/a.ts",
+          "Write src/b.ts",
+          "Edit src/a.ts",
+          "Edit ✗ src/c.ts",
+          "NotebookEdit n.ipynb",
+          "MultiEdit src/d.ts",
+        ],
+        commits: [],
+      },
+      end: "done",
+      startedAt: run.claimedAt,
+      endedAt: done.statusAt,
+    });
+  });
+
+  it("a run that starts from the issue only has an empty inputText", async () => {
+    const { client } = await setup();
+    const run = await claimed(client);
+    await client.runs.update(run.id, { status: "done", runner: RUNNER });
+    expect(await client.runs.exchanges(run.id)).toMatchObject([{ input: "start", inputText: "" }]);
+  });
+
+  it("a chat-reply turn is a message exchange on the user message, and a turn that ends waiting with no question is a reply", async () => {
+    const { client, db } = await setup();
+    const run = await claimed(client);
+    await client.runs.update(run.id, { status: "waiting", runner: RUNNER });
+    await messageTurn(client, db, run.watchId!, run.id, "Use Postgres", { chatBefore: { status: "waiting", error: null } });
+    await client.runs.addMessage(run.id, { text: "OK." });
+    await client.runs.update(run.id, { status: "waiting", runner: RUNNER });
+    expect(await client.runs.exchanges(run.id)).toMatchObject([
+      { seq: 1, input: "start", end: "reply", replyText: "" },
+      { seq: 2, input: "message", inputText: "Use Postgres", replyText: "OK.", end: "reply" },
+    ]);
+  });
+
+  it("a second user message while a turn runs is its own exchange, in the next chat-reply turn", async () => {
+    const { client, db } = await setup();
+    const run = await claimed(client);
+    await client.watches.addMessage(run.watchId!, { text: "First" });
+    await client.watches.addMessage(run.watchId!, { text: "Second" });
+    await client.runs.update(run.id, { status: "waiting", runner: RUNNER });
+    for (const wakeup of await pendingOf(db, run.id)) {
+      await client.runs.update(run.id, { status: "running", error: null, wakeupId: wakeup.id, runner: RUNNER, chatBefore: { status: "waiting", error: null } });
+      await client.wakeups.ack(wakeup.id);
+      await client.runs.update(run.id, { status: "waiting", runner: RUNNER });
+    }
+    expect((await client.runs.exchanges(run.id)).map((e) => [e.seq, e.input, e.inputText])).toEqual([
+      [1, "start", ""],
+      [2, "message", "First"],
+      [3, "message", "Second"],
+    ]);
+  });
+
+  it("a question-answered turn is an answer exchange with each question of the turn and its answer, in order", async () => {
+    const { client, db } = await setup();
+    const run = await claimed(client);
+    const first = await client.questions.create(questionInput(run.id));
+    const second = await client.questions.create({ ...questionInput(run.id), question: "Which port?" });
+    await client.runs.update(run.id, { status: "waiting", runner: RUNNER });
+    await client.questions.answer(first.id, { optionKey: "b" });
+    await client.questions.answer(second.id, { optionKey: null, text: "5432" });
+    const [wakeup, other] = await pendingOf(db, run.id);
+    await client.runs.update(run.id, { status: "running", error: null, wakeupId: wakeup!.id, runner: RUNNER });
+    await client.wakeups.ack(wakeup!.id);
+    await client.wakeups.ack(other!.id);
+    await client.runs.update(run.id, { status: "done", runner: RUNNER });
+    expect(await client.runs.exchanges(run.id)).toMatchObject([
+      { seq: 1, input: "start", end: "question" },
+      { seq: 2, input: "answer", inputText: "Question: Which store?\nAnswer: Postgres\n\nQuestion: Which port?\nAnswer: 5432", end: "done" },
+    ]);
+  });
+
+  it("a cut turn stays the same exchange: interrupted keeps it open, and the end of the resumed turn closes it", async () => {
+    const { client, db } = await setup();
+    const run = await claimed(client);
+    await client.runs.addActivity(run.id, tool({ summary: "before the cut" }));
+    const interrupted = await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER });
+    expect(await openOf(db, run.id)).toHaveLength(1);
+    // A gap while the run waits for a runner: it is not running time of the turn.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const restart = await wakeupOf(db, run.id);
+    const resumed = await client.runs.update(run.id, { status: "running", error: null, wakeupId: restart.id, runner: RUNNER });
+    await client.wakeups.ack(restart.id);
+    await client.runs.addActivity(run.id, tool({ summary: "after the cut" }));
+    const done = await client.runs.update(run.id, { status: "done", runner: RUNNER });
+    const [exchange, ...rest] = await client.runs.exchanges(run.id);
+    expect(rest).toEqual([]);
+    expect(exchange).toMatchObject({ seq: 1, input: "start", end: "done", startedAt: run.claimedAt, endedAt: done.statusAt });
+    expect(exchange!.facts.trail).toEqual(["Bash before the cut", "Bash after the cut"]);
+    expect(exchange!.facts.durationMs).toBe(
+      Date.parse(interrupted.statusAt) - Date.parse(run.claimedAt!) + Date.parse(done.statusAt) - Date.parse(resumed.statusAt),
+    );
+  });
+
+  it("a turn of a cut wakeup with no open exchange is not an exchange, and nor is a review turn", async () => {
+    const { client, db } = await setup();
+    const run = await claimed(client);
+    await client.runs.update(run.id, { status: "waiting", runner: RUNNER });
+    for (const reason of ["review-answered", "review-disputed"] as const) {
+      const review = await addWakeup(db, run.id, reason);
+      await client.runs.update(run.id, { status: "running", error: null, wakeupId: review.id, runner: RUNNER, chatBefore: { status: "waiting", error: null } });
+      await client.wakeups.ack(review.id);
+      expect(await openOf(db, run.id)).toEqual([]);
+      await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER });
+      const restart = await wakeupOf(db, run.id);
+      await client.runs.update(run.id, { status: "running", error: null, wakeupId: restart.id, runner: RUNNER, chatBefore: { status: "waiting", error: null } });
+      await client.wakeups.ack(restart.id);
+      await client.runs.update(run.id, { status: "waiting", runner: RUNNER });
+    }
+    expect((await client.runs.exchanges(run.id)).map((e) => e.input)).toEqual(["start"]);
+  });
+
+  it("a run that goes back to the queue before its agent works drops the open exchange, and the next claim opens it again", async () => {
+    const { client, db } = await setup();
+    const run = await claimed(client, "Go");
+    const queued = await client.runs.update(run.id, { status: "queued", heldBy: ["WT-9"] });
+    expect(await openOf(db, run.id)).toEqual([]);
+    expect(queued.exchangeHead).toBeNull();
+    await client.runs.update(run.id, { heldBy: [] });
+    const again = (await client.runs.claim({ runner: RUNNER, team: "WT" }))!;
+    await client.runs.update(run.id, { status: "done", runner: RUNNER });
+    expect(await client.runs.exchanges(run.id)).toMatchObject([{ seq: 1, input: "start", inputText: "Go", startedAt: again.claimedAt }]);
+  });
+
+  it("a message turn put back before its agent starts leaves no exchange, and the next turn of the message records one", async () => {
+    const { client, db } = await setup();
+    const run = await claimed(client);
+    await client.runs.update(run.id, { status: "waiting", runner: RUNNER });
+    await client.watches.addMessage(run.watchId!, { text: "Use Postgres" });
+    const wakeup = await wakeupOf(db, run.id);
+    const chatBefore = { status: "waiting" as const, error: null };
+    await client.runs.update(run.id, { status: "running", error: null, wakeupId: wakeup.id, runner: RUNNER, chatBefore, head: HEAD });
+    // The stop before the turn: no ack, and the put back to the status before the change to running.
+    const back = await client.runs.update(run.id, { status: "waiting", error: null, runner: RUNNER, putBack: true });
+    expect(back.exchangeHead).toBeNull();
+    expect(await openOf(db, run.id)).toEqual([]);
+    expect((await client.runs.exchanges(run.id)).map((e) => e.input)).toEqual(["start"]);
+    await client.runs.update(run.id, { status: "running", error: null, wakeupId: wakeup.id, runner: RUNNER, chatBefore });
+    await client.wakeups.ack(wakeup.id);
+    await client.runs.addMessage(run.id, { text: "OK." });
+    await client.runs.update(run.id, { status: "waiting", runner: RUNNER });
+    expect(await client.runs.exchanges(run.id)).toMatchObject([
+      { seq: 1, input: "start" },
+      { seq: 2, input: "message", inputText: "Use Postgres", replyText: "OK.", end: "reply" },
+    ]);
+  });
+
+  it("an interrupt that puts back a message turn drops its exchange, and one that puts back a cut turn keeps the exchange open", async () => {
+    const { client, db } = await setup();
+    const run = await claimed(client);
+    await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER });
+    const restart = await wakeupOf(db, run.id);
+    await client.runs.update(run.id, { status: "running", error: null, wakeupId: restart.id, runner: RUNNER });
+    await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER, putBack: true });
+    expect((await openOf(db, run.id)).map((e) => e.input)).toEqual(["start"]);
+    await client.watches.addMessage(run.watchId!, { text: "Use Postgres" });
+    const reply = (await pendingOf(db, run.id)).find((w) => w.reason === "chat-reply")!;
+    await client.runs.update(run.id, { status: "running", error: null, wakeupId: reply.id, runner: RUNNER });
+    expect((await openOf(db, run.id)).map((e) => e.input)).toEqual(["message"]);
+    await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER, putBack: true });
+    expect(await openOf(db, run.id)).toEqual([]);
+  });
+
+  it("refuses putBack with a status other than waiting, done or failed, and on a resumeAt or drained interrupt", async () => {
+    const { call } = await setup();
+    for (const body of [{ putBack: true }, { status: "running", putBack: true }, { status: "queued", putBack: true }]) {
+      expect((await call("PATCH", "/runs/x", body)).status, JSON.stringify(body)).toBe(400);
+    }
+    for (const more of [{ drained: true }, { resumeAt: "2026-11-27T10:00:00.000Z" }]) {
+      expect((await call("POST", "/runs/x/interrupt", { reason: "r", putBack: true, ...more })).status, JSON.stringify(more)).toBe(400);
+    }
+  });
+
+  it("a message of a subagent is not in replyText, and each subagent-start counts", async () => {
+    const { client } = await setup();
+    const run = await claimed(client);
+    const agent = { id: "agent-1", type: "Explore" };
+    await client.runs.addActivity(run.id, { kind: "subagent-start", agent, at: new Date().toISOString() });
+    await client.runs.addActivity(run.id, tool({ tool: "Read", summary: "src/a.ts", agent }));
+    await client.runs.addActivity(run.id, { kind: "subagent-stop", agent, at: new Date().toISOString() });
+    await client.runs.addActivity(run.id, { kind: "subagent-start", agent: { id: "agent-2", type: "Explore" }, at: new Date().toISOString() });
+    await client.runs.addMessage(run.id, { text: "The subagent found it.", subagent: { id: "toolu_9", label: "Find it" } });
+    await client.runs.addMessage(run.id, { text: "Found it." });
+    await client.runs.update(run.id, { status: "done", runner: RUNNER });
+    const [exchange] = await client.runs.exchanges(run.id);
+    expect(exchange!.replyText).toBe("Found it.");
+    expect(exchange!.facts).toMatchObject({ subagents: 2, toolCalls: 1, trail: ["[Explore] Read src/a.ts"] });
+  });
+
+  it("a note of the runner is not in replyText", async () => {
+    const { client } = await setup();
+    const run = await claimed(client);
+    const note = await client.runs.addMessage(run.id, { text: "Your message waits: the run is running.", note: true });
+    // Message does not show the note.
+    expect(note).not.toHaveProperty("note");
+    await client.runs.addMessage(run.id, { text: "Done." });
+    await client.runs.update(run.id, { status: "waiting", runner: RUNNER });
+    const [exchange] = await client.runs.exchanges(run.id);
+    expect(exchange!.replyText).toBe("Done.");
+  });
+
+  it("a question of the turn that is open at the end makes the end question; a question of an earlier turn does not", async () => {
+    const { client, db } = await setup();
+    const run = await claimed(client);
+    const earlier = await client.questions.create(questionInput(run.id));
+    await client.runs.update(run.id, { status: "waiting", runner: RUNNER });
+    await messageTurn(client, db, run.watchId!, run.id, "Hi", { chatBefore: { status: "waiting", error: null } });
+    await client.runs.update(run.id, { status: "waiting", runner: RUNNER });
+    expect((await client.runs.exchanges(run.id)).map((e) => e.end)).toEqual(["question", "reply"]);
+    expect((await client.questions.get(earlier.id)).status).toBe("open");
+  });
+
+  it("a failed end is failed, and a failed end that closes the open questions is failed too", async () => {
+    const { client } = await setup();
+    const run = await claimed(client);
+    await client.questions.create(questionInput(run.id));
+    await client.runs.update(run.id, { status: "failed", error: "Broke.", closeQuestions: "No run reads this.", runner: RUNNER });
+    expect((await client.runs.exchanges(run.id)).map((e) => e.end)).toEqual(["failed"]);
+  });
+
+  it("a stop of the user is failed, also with an open question of the turn", async () => {
+    const { client } = await setup();
+    const run = await claimed(client);
+    await client.questions.create(questionInput(run.id));
+    const stopped = await client.runs.stop(run.id);
+    expect(stopped.exchangeHead).toBeNull();
+    expect(await client.runs.exchanges(run.id)).toMatchObject([{ end: "failed", endedAt: stopped.statusAt }]);
+  });
+
+  it("the interrupt limit is failed, also with an open question of the turn", async () => {
+    const { client, db } = await setup();
+    const run = await claimed(client);
+    await client.questions.create(questionInput(run.id));
+    for (let i = 0; i < 3; i++) {
+      await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER });
+      const restart = await wakeupOf(db, run.id);
+      await client.runs.update(run.id, { status: "running", error: null, wakeupId: restart.id, runner: RUNNER });
+      await client.wakeups.ack(restart.id);
+    }
+    const failed = await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER });
+    expect(failed.status).toBe("failed");
+    expect(await client.runs.exchanges(run.id)).toMatchObject([{ seq: 1, end: "failed" }]);
+  });
+
+  it("the interrupt that fails the run at the limit gives its commits to the exchange; an interrupt that does not fail it does not", async () => {
+    const { client, db } = await setup();
+    const run = await claimed(client);
+    const early = [commit(HEAD, "Early")];
+    for (let i = 0; i < 3; i++) {
+      await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER, commits: early });
+      const restart = await wakeupOf(db, run.id);
+      await client.runs.update(run.id, { status: "running", error: null, wakeupId: restart.id, runner: RUNNER });
+      await client.wakeups.ack(restart.id);
+    }
+    const commits = [commit(LATER, "Store the runs")];
+    const failed = await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER, commits });
+    expect(failed.status).toBe("failed");
+    expect((await client.runs.exchanges(run.id)).map((e) => e.facts.commits)).toEqual([commits]);
+  });
+
+  it("a chat turn that ends in its chatBefore status is a reply", async () => {
+    const { client, db } = await setup();
+    const run = await claimed(client);
+    await client.runs.update(run.id, { status: "done", runner: RUNNER });
+    await messageTurn(client, db, run.watchId!, run.id, "Why?", { chatBefore: { status: "done", error: null } });
+    await client.runs.update(run.id, { status: "done", runner: RUNNER });
+    expect((await client.runs.exchanges(run.id)).map((e) => [e.input, e.end])).toEqual([
+      ["start", "done"],
+      ["message", "reply"],
+    ]);
+  });
+
+  it("an exchange keeps its facts after the activity of the turn is older than the retention", async () => {
+    const { client, db } = await setup();
+    const run = await claimed(client);
+    await client.runs.addActivity(run.id, tool());
+    await client.runs.update(run.id, { status: "done", runner: RUNNER });
+    const before = await client.runs.exchanges(run.id);
+    await pruneActivity(db, 1, Date.now() + 2 * 86_400_000);
+    expect(await client.runs.activity(run.id)).toEqual([]);
+    expect(await client.runs.exchanges(run.id)).toEqual(before);
+    expect(before[0]!.facts.trail).toEqual(["Bash pnpm test"]);
+  });
+
+  it("a cut exchange keeps the facts of its first part after a prune while it is open", async () => {
+    const { client, db } = await setup();
+    const run = await claimed(client);
+    await client.runs.addActivity(run.id, tool({ summary: "before the cut" }));
+    await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER });
+    await pruneActivity(db, 1, Date.now() + 2 * 86_400_000);
+    const restart = await wakeupOf(db, run.id);
+    await client.runs.update(run.id, { status: "running", error: null, wakeupId: restart.id, runner: RUNNER });
+    await client.wakeups.ack(restart.id);
+    await client.runs.addActivity(run.id, tool({ summary: "after the cut" }));
+    await client.runs.update(run.id, { status: "done", runner: RUNNER });
+    const [exchange] = await client.runs.exchanges(run.id);
+    expect(exchange!.facts.toolCalls).toBe(2);
+    expect(exchange!.facts.trail).toEqual(["Bash before the cut", "Bash after the cut"]);
+  });
+
+  it("a prune deletes the old rows outside an open exchange and keeps the rows of the open exchange", async () => {
+    const { client, db } = await setup();
+    const closed = await claimed(client);
+    await client.runs.addActivity(closed.id, tool());
+    await client.runs.update(closed.id, { status: "done", runner: RUNNER });
+    await client.watches.create({ issue: "WT-2" });
+    const cut = (await client.runs.claim({ runner: RUNNER, team: "WT" }))!;
+    await client.runs.addActivity(cut.id, tool({ summary: "before the cut" }));
+    await client.runs.addActivity(cut.id, tool({ summary: "also before the cut" }));
+    await client.runs.interrupt(cut.id, "Restarted.", { runner: RUNNER });
+    await pruneActivity(db, 1, Date.now() + 2 * 86_400_000);
+    const rowsOf = async (runId: string) => (await db.select().from(activity).where(eq(activity.runId, runId))).length;
+    expect(await rowsOf(closed.id)).toBe(0);
+    expect(await rowsOf(cut.id)).toBe(2);
+  });
+
+  it("a turn with more tool activity than the trail limit keeps the first 20 and the last 80 lines", async () => {
+    const { client } = await setup();
+    const run = await claimed(client);
+    for (let i = 1; i <= 105; i++) await client.runs.addActivity(run.id, tool({ summary: `step ${i}` }));
+    await client.runs.update(run.id, { status: "done", runner: RUNNER });
+    const [exchange] = await client.runs.exchanges(run.id);
+    const trail = exchange!.facts.trail;
+    expect(exchange!.facts.toolCalls).toBe(105);
+    expect(trail).toHaveLength(101);
+    expect(trail.slice(19, 22)).toEqual(["Bash step 20", "… 5 more …", "Bash step 26"]);
+    expect(trail.at(-1)).toBe("Bash step 105");
+    expect(trailOf(["a", "b"])).toEqual(["a", "b"]);
+    // The trail limit itself: no line for the lines between.
+    const hundred = Array.from({ length: 100 }, (_, i) => `line ${i + 1}`);
+    expect(trailOf(hundred)).toEqual(hundred);
+  });
+
+  it("a line of the trail longer than the line limit ends in … at 200 characters", async () => {
+    const { client } = await setup();
+    const run = await claimed(client);
+    const summary = "x".repeat(ACTIVITY_SUMMARY_MAX);
+    await client.runs.addActivity(run.id, tool({ summary }));
+    await client.runs.addActivity(run.id, tool({ summary: "y".repeat(TRAIL_LINE - "Bash ".length) }));
+    await client.runs.update(run.id, { status: "done", runner: RUNNER });
+    const [exchange] = await client.runs.exchanges(run.id);
+    const [cut, whole] = exchange!.facts.trail;
+    expect(cut).toBe(`Bash ${summary.slice(0, TRAIL_LINE - "Bash ".length - 1)}…`);
+    expect(cut).toHaveLength(TRAIL_LINE);
+    // A line at the limit stays whole.
+    expect(whole).toBe(`Bash ${"y".repeat(TRAIL_LINE - "Bash ".length)}`);
+  });
+
+  it("the cut of a line of the trail does not keep half of a character", async () => {
+    const { client } = await setup();
+    const run = await claimed(client);
+    // The emoji is code units 198 and 199 of the line: the cut at 199 units comes between its two halves.
+    const before = "x".repeat(TRAIL_LINE - 2 - "Bash ".length);
+    await client.runs.addActivity(run.id, tool({ summary: `${before}😀${"z".repeat(5)}` }));
+    await client.runs.update(run.id, { status: "done", runner: RUNNER });
+    const [exchange] = await client.runs.exchanges(run.id);
+    const [cut] = exchange!.facts.trail;
+    expect(cut).toBe(`Bash ${before}…`);
+    expect(cut).not.toMatch(/[\uD800-\uDFFF]/);
+  });
+
+  it("a run with a worktree keeps the HEAD of the open exchange, and its end gets the commits", async () => {
+    const { client, db } = await setup();
+    const run = await claimed(client);
+    // The runner sends the HEAD of the worktree after the claim.
+    expect((await client.runs.update(run.id, { worktree: "/repo/.worktrees/wt-1", head: HEAD })).exchangeHead).toBe(HEAD);
+    // A second write does not move the HEAD of the open exchange.
+    expect((await client.runs.update(run.id, { head: LATER })).exchangeHead).toBe(HEAD);
+    const commits = [commit(LATER, "Store the runs"), commit("c".repeat(40), "Merge origin/main")];
+    const waiting = await client.runs.update(run.id, { status: "waiting", runner: RUNNER, commits });
+    expect(waiting.exchangeHead).toBeNull();
+    // A turn that opens an exchange takes the HEAD of its change to running.
+    const running = await messageTurn(client, db, run.watchId!, run.id, "Go on", { head: LATER, chatBefore: { status: "waiting", error: null } });
+    expect(running.exchangeHead).toBe(LATER);
+    await client.runs.update(run.id, { status: "done", runner: RUNNER });
+    expect((await client.runs.exchanges(run.id)).map((e) => e.facts.commits)).toEqual([commits, []]);
+    expect((await client.runs.get(run.id)).exchangeHead).toBeNull();
+  });
+
+  it("a new runner that resumes a cut turn reads the HEAD of the start of the exchange", async () => {
+    const { client, db } = await setup();
+    const run = await claimed(client);
+    await client.runs.update(run.id, { head: HEAD });
+    const interrupted = await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER });
+    expect(interrupted.exchangeHead).toBe(HEAD);
+    const restart = await wakeupOf(db, run.id);
+    const resumed = await client.runs.update(run.id, { status: "running", error: null, wakeupId: restart.id, runner: randomUUID(), head: LATER });
+    expect(resumed.exchangeHead).toBe(HEAD);
+  });
+
+  it("a run with no worktree has no HEAD and no commits", async () => {
+    const { client } = await setup();
+    const run = await claimed(client);
+    await client.runs.update(run.id, { status: "done", runner: RUNNER });
+    const [exchange] = await client.runs.exchanges(run.id);
+    expect(exchange!.facts.commits).toEqual([]);
+    expect((await client.runs.get(run.id)).exchangeHead).toBeNull();
+  });
+
+  it("a chat run records its exchanges with its chat", async () => {
+    const { client } = await setup();
+    const { run, chat } = await client.chats.start({ prompt: "Look into the logs" });
+    await client.runs.claim({ runner: RUNNER, team: "WT", chat: true });
+    await client.runs.update(run.id, { status: "done", runner: RUNNER });
+    expect(await client.runs.exchanges(run.id)).toMatchObject([{ watchId: null, chatId: chat.id, input: "start", inputText: "Look into the logs" }]);
+  });
+
+  it("refuses commits without an end status, and head with another status", async () => {
+    const { call } = await setup();
+    expect((await call("PATCH", "/runs/x", { commits: [] })).status).toBe(400);
+    expect((await call("PATCH", "/runs/x", { status: "done", head: HEAD })).status).toBe(400);
+  });
+});

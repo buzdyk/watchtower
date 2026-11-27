@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import type { CheckConclusion, MergeInput } from "@watchtower/contract";
+import type { CheckConclusion, ExchangeCommit, MergeInput } from "@watchtower/contract";
 import { githubRepo } from "./ops.ts";
 import type { ExecFn } from "./worktree.ts";
 import { waited } from "./waited.ts";
@@ -21,6 +21,11 @@ export type GitHubPort = {
   remoteBranches: (input: { cwd: string }) => Promise<string[]>;
   // The commit of the ref, for example origin/main. Null when the ref does not exist.
   head: (input: { cwd: string; ref: string }) => Promise<string | null>;
+  // The HEAD of the worktree at the start of an exchange (Run.exchangeHead). Null when git cannot read it.
+  exchangeHead: (input: { cwd: string }) => Promise<string | null>;
+  // The first-parent commits of the worktree from from to HEAD, oldest first, with the files and the line counts of
+  // each against its first parent. A merge of the base is one commit.
+  exchangeCommits: (input: { cwd: string; from: string }) => Promise<ExchangeCommit[]>;
   // Moves the branch of the worktree, checked out at HEAD, to origin/<branch> when HEAD is behind it. ahead: the commits
   // of HEAD that origin/<branch> does not have. behind: the commits of origin/<branch> that HEAD does not have. When
   // both are more than 0, the two diverged, and git changes nothing.
@@ -414,6 +419,43 @@ export function createGitHub({
   }
 
   return {
+    async exchangeHead({ cwd }) {
+      try {
+        return (await run("git", ["rev-parse", "--verify", "HEAD^{commit}"], cwd)).trim() || null;
+      } catch {
+        return null;
+      }
+    },
+
+    async exchangeCommits({ cwd, from }) {
+      // One record for each commit: RS, the sha, US, the subject, NUL, then a line of --numstat for each file, each
+      // with NUL at its end. -z gives each path as it is, with no quotes. A merge shows its diff against its first
+      // parent. No renames: a renamed file gives its old and its new path.
+      const out = await run(
+        "git",
+        ["log", "-z", "--first-parent", "--diff-merges=first-parent", "--no-renames", "--reverse", "--numstat", "--format=%x1e%H%x1f%s", `${from}..HEAD`],
+        cwd,
+      );
+      return out
+        .split("\x1e")
+        .filter((record) => record.trim() !== "")
+        .map((record): ExchangeCommit => {
+          const [top = "", ...lines] = record.split("\0");
+          const [sha = "", subject = ""] = top.split("\x1f");
+          const commit: ExchangeCommit = { sha, subject, files: [], added: 0, removed: 0 };
+          for (const line of lines) {
+            // The first line of the files comes after a newline.
+            const [added, removed, ...path] = line.replace(/^\n/, "").split("\t");
+            if (path.length === 0) continue;
+            commit.files.push(path.join("\t"));
+            // A binary file gives - for its counts.
+            commit.added += Number(added) || 0;
+            commit.removed += Number(removed) || 0;
+          }
+          return commit;
+        });
+    },
+
     async uncommitted({ cwd }) {
       const out = await run("git", ["status", "--porcelain"], cwd);
       return out.split("\n").filter((line) => line.trim());

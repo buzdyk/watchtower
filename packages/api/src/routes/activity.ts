@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, gte, lt } from "drizzle-orm";
+import { and, desc, eq, gt, gte, isNull, lt, notExists } from "drizzle-orm";
 import type { Activity } from "@watchtower/contract";
 import type { Reader, Store } from "../db/index.ts";
-import { activity, fields, type Row, runs } from "../db/schema.ts";
+import { activity, exchanges, fields, type Row, runs } from "../db/schema.ts";
 import { now } from "../http.ts";
 import { byOwner, type Owner } from "./owner.ts";
 
@@ -50,8 +50,15 @@ export async function insertActivity(store: Store, runId: string, input: Activit
   return toActivity(row!);
 }
 
+// A row of an open exchange stays: the close of the exchange reads it for the facts, also after a long cut. The lists
+// skip it as a row older than the retention limit. The rows of an open exchange stay until it closes: a run that stays
+// interrupted keeps them, and each prune scans them again.
 export async function pruneActivity(store: Store, retentionDays: number, nowMs?: number) {
-  await store.delete(activity).where(lt(activity.createdAt, cutoff(retentionDays, nowMs)));
+  const openExchange = store
+    .select({ id: exchanges.id })
+    .from(exchanges)
+    .where(and(eq(exchanges.runId, activity.runId), isNull(exchanges.endedAt), gt(activity.seq, exchanges.activitySeq)));
+  await store.delete(activity).where(and(lt(activity.createdAt, cutoff(retentionDays, nowMs)), notExists(openExchange)));
 }
 
 // The activity of a run, newest first. The list skips each row that is older than the retention limit:
