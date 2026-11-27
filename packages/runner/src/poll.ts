@@ -446,14 +446,20 @@ export function createPoll({
     // of the turn (a change without it clears it). 409: the run is running, the wakeup is not pending, the
     // watch is done or another run is active. A retry of this runner after a lost response gets the run as it is.
     readBefore.set(wakeups[0]!.id, r);
+    // The HEAD of the worktree, for an exchange that the turn opens. The API keeps the HEAD of an exchange that the turn
+    // continues, and gives it in exchangeHead. A worktree that the sweep removed has none.
+    const head = r.worktree ? await github.exchangeHead({ cwd: r.worktree }) : null;
+    let exchangeHead: string | null = null;
     try {
-      await client.runs.update(r.id, {
+      const started = await client.runs.update(r.id, {
         status: "running",
         error: null,
         wakeupId: wakeups[0]!.id,
         runner: runner,
         ...(before ? { chatBefore: before } : {}),
+        ...(head ? { head } : {}),
       });
+      exchangeHead = started?.exchangeHead ?? null;
       readBefore.delete(wakeups[0]!.id);
       if (wakeup.reason === "chat-reply" && !chatRunning.has(wakeup.id)) chatRunning.set(wakeup.id, r);
     } catch (err) {
@@ -574,7 +580,7 @@ export function createPoll({
         });
         for (const w of wakeups) if (w.reason === "question-answered") await logAnswer(w.refId);
       };
-      return await turns.run({ ...r, worktree }, prompt, cwd, {
+      return await turns.run({ ...r, worktree, exchangeHead }, prompt, cwd, {
         resumeId: r.sdkSessionId,
         onStart,
         keepWaiting,

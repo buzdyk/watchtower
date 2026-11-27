@@ -34,6 +34,7 @@ const run = {
   handedBack: false,
   usage: null,
   forcedAt: null,
+  exchangeHead: null,
   error: null,
   chatBefore: null,
   sdkSessionId: null,

@@ -28,6 +28,9 @@ import type {
   DiskSpace,
   DraftAction,
   EpicMember,
+  ExchangeEnd,
+  ExchangeFacts,
+  ExchangeInput,
   ExtractionAction,
   ExtractionDecider,
   ExtractionStatus,
@@ -530,6 +533,9 @@ export const runs = pgTable(
     handedBack: boolean("handed_back").notNull().default(false),
     // When the user pressed Start now on the queued run (Run.forcedAt). The end of the run (done or failed) clears it.
     forcedAt: timestamptz("forced_at"),
+    // The HEAD of the worktree at the start of the open exchange (Run.exchangeHead). The writes of exchanges.ts set
+    // it. Null with no open exchange, or with no worktree.
+    exchangeHead: text("exchange_head"),
   },
   (t) => [
     index("runs_status_idx").on(t.status),
@@ -621,6 +627,47 @@ export const runTurns = pgTable(
     primaryKey({ columns: [t.runId, t.n] }),
     // At most one open turn for a run.
     uniqueIndex("run_turns_open_unique").on(t.runId).where(sql`${t.endedAt} is null`),
+  ],
+);
+
+// The exchanges of each run (WT-399): one user input and the turn of the agent that answers it. The writes of the
+// turns open, drop and close the row (exchanges.ts). An open row has no endedAt: the close writes replyText, facts,
+// end and endedAt. No retention limit: the row keeps the facts after the API deletes the activity of the turn.
+export const exchanges = pgTable(
+  "exchanges",
+  {
+    seq,
+    id: text("id").primaryKey(),
+    runId: text("run_id")
+      .notNull()
+      .references(() => runs.id),
+    // Exactly one of watchId and chatId is set (ADR 0038).
+    watchId: text("watch_id").references(() => watches.id),
+    chatId: text("chat_id").references(() => chats.id),
+    // Exchange.seq: 1 for the first exchange of the run.
+    n: integer("n").notNull(),
+    input: text("input").$type<ExchangeInput>().notNull(),
+    inputText: text("input_text").notNull(),
+    // The highest seq of the activity, of the messages and of the questions of the run at the open, or 0. The close
+    // reads the rows after them.
+    activitySeq: bigint("activity_seq", { mode: "number" }).notNull(),
+    messageSeq: bigint("message_seq", { mode: "number" }).notNull(),
+    questionSeq: bigint("question_seq", { mode: "number" }).notNull(),
+    // The running time of the parts of the turn that ended. partStartedAt: the start of the part that runs, null
+    // while a cut keeps the exchange open.
+    durationMs: bigint("duration_ms", { mode: "number" }).notNull(),
+    partStartedAt: timestamptz("part_started_at"),
+    replyText: text("reply_text"),
+    facts: jsonb("facts").$type<ExchangeFacts>(),
+    end: text("end").$type<ExchangeEnd>(),
+    startedAt: timestamptz("started_at").notNull(),
+    endedAt: timestamptz("ended_at"),
+  },
+  (t) => [
+    unique("exchanges_run_n_unique").on(t.runId, t.n),
+    // At most one open exchange for a run.
+    uniqueIndex("exchanges_open_unique").on(t.runId).where(sql`${t.endedAt} is null`),
+    oneOwner("exchanges_one_owner", t),
   ],
 );
 

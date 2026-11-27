@@ -80,10 +80,12 @@ export function createTurns({
   ): Promise<Outcome> {
     return exclusive(claimed.id, async () => {
       const set = { ...(baseSha ? { baseSha } : {}), ...(base ? { base } : {}) };
+      // head: the HEAD of the worktree at the start of the exchange that the claim opened (Run.exchangeHead).
+      const head = worktree ? await github.exchangeHead({ cwd: worktree }) : null;
       // cwd: the directory of the session, for the command on the run card that resumes it in a terminal.
-      await client.runs.update(claimed.id, { worktree, branch, cwd, ...set });
+      await client.runs.update(claimed.id, { worktree, branch, cwd, ...set, ...(head ? { head } : {}) });
       await client.runs.heartbeat(claimed.id);
-      const r: Working = { ...claimed, kind, worktree, branch, ...set, ...(prUrl ? { checkedPr: prUrl } : {}) };
+      const r: Working = { ...claimed, kind, worktree, branch, ...set, exchangeHead: head, ...(prUrl ? { checkedPr: prUrl } : {}) };
       if (r.issue && epic) await client.drafts.open(r.issue, { runId: r.id, members: epic });
       return run(r, prompt, cwd, { stopBeats });
     });
@@ -187,11 +189,14 @@ export function createTurns({
     // The end carries this runner: 409 when another runner resumed the run. A handoff run that handed back says so, so
     // the queue of a later handoff does not count it (ADR 0039).
     const handBack = r.kind === "handoff" && handedBack ? { handedBack: true as const } : {};
+    // The commits of the exchange that the end closes. None is the same as no key.
+    const commits = await exchangeCommits(r);
+    const made = commits.length > 0 ? { commits } : {};
     // A failed end with closeQuestions answers the open questions of the run in the same write.
     const update =
       outcome === "failed"
-        ? { status: outcome, error, runner: runner, ...(closeQuestions !== undefined ? { closeQuestions } : {}) }
-        : { status: outcome, runner: runner, ...handBack };
+        ? { status: outcome, error, runner: runner, ...(closeQuestions !== undefined ? { closeQuestions } : {}), ...made }
+        : { status: outcome, runner: runner, ...handBack, ...made };
     let stoppedNow = false;
     // The client throws UnreadableRunError and UnreadableBodyError only on a 2xx: the api stored the end, and only its
     // reply is not readable, for example a run with a field value that a newer release of the api added.
@@ -216,6 +221,18 @@ export function createTurns({
       await queueHandoff(r, prUrl);
     }
     return outcome;
+  }
+
+  // The first-parent commits of the worktree of the run since the start of its open exchange (Run.exchangeHead). Empty
+  // for a run with no worktree or no HEAD of the exchange. When git fails, the end logs one line and sends no commits.
+  async function exchangeCommits(r: Working) {
+    if (!r.worktree || !r.exchangeHead) return [];
+    try {
+      return await github.exchangeCommits({ cwd: r.worktree, from: r.exchangeHead });
+    } catch (err) {
+      log(`run ${r.id}: the commits of the exchange: ${message(err)}`);
+      return [];
+    }
   }
 
   // Kills the processes of the run that the turn left, for example a dev server that the agent started with nohup or

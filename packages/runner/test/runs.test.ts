@@ -306,6 +306,59 @@ describe("claim", () => {
     expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9" });
   });
 
+  // The exchanges of the run (WT-399): the HEAD of the worktree at the start of the turn, and the commits since it at
+  // the end.
+  describe("the exchange of a turn in a worktree with commits", () => {
+    const HEAD = "a".repeat(40);
+    const LATER = "b".repeat(40);
+    const commits = [
+      { sha: "c".repeat(40), subject: "Store the runs", files: ["src/a.ts"], added: 3, removed: 1 },
+      { sha: "d".repeat(40), subject: "Merge origin/main", files: ["src/b.ts"], added: 1, removed: 0 },
+    ];
+
+    it("the first turn sends head after the claim, and commits with its end", async () => {
+      const { runner, github, runUpdates } = setup();
+      github.exchangeHead.mockResolvedValue(HEAD);
+      github.exchangeCommits.mockResolvedValue(commits);
+      await runner.claim();
+      await runner.idle();
+      expect(github.exchangeHead).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12" });
+      expect(github.exchangeCommits).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", from: HEAD });
+      expect(runUpdates()).toContainEqual([
+        "run1",
+        { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs", cwd: "/repo/.worktrees/wt-12", head: HEAD },
+      ]);
+      expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits }]);
+    });
+
+    it("a resumed cut turn sends head with the change to running, and its commits start at the exchangeHead of the run", async () => {
+      const { fake, runner, github, runUpdates, stored } = setup({ queue: [] });
+      const read = stored({ kind: "dev", status: "interrupted", branch: "greg/wt-12", worktree: "/wt", exchangeHead: HEAD });
+      fake.runs.get.mockResolvedValue(read);
+      // The API keeps the HEAD of the exchange that the turn continues.
+      fake.runs.update.mockImplementation(async (id: string) => run({ id, exchangeHead: HEAD }));
+      github.exchangeHead.mockResolvedValue(LATER);
+      github.exchangeCommits.mockResolvedValue(commits);
+      fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "runner-restarted", refId: "run1" })]);
+      await runner.poll();
+      await runner.idle();
+      expect(runUpdates()).toContainEqual(["run1", expect.objectContaining({ status: "running", head: LATER })]);
+      expect(github.exchangeCommits).toHaveBeenCalledWith({ cwd: "/wt", from: HEAD });
+      expect(runUpdates().at(-1)).toEqual(["run1", expect.objectContaining({ commits })]);
+    });
+
+    it("a run with no commits, or a failed read of them, sends no commits", async () => {
+      const logs: string[] = [];
+      const { runner, github, runUpdates } = setup({ log: (line) => logs.push(line) });
+      github.exchangeHead.mockResolvedValue(HEAD);
+      github.exchangeCommits.mockRejectedValue(new Error("git log failed: bad revision"));
+      await runner.claim();
+      await runner.idle();
+      expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
+      expect(logs).toContain("run run1: the commits of the exchange: git log failed: bad revision");
+    });
+  });
+
   it("works a Scoping issue as a scoping run and keeps its status", async () => {
     const { runner, linear, calls } = setup({ found: issue({ status: "Scoping" }) });
     await runner.claim();

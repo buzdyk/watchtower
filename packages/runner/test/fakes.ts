@@ -62,7 +62,7 @@ import type {
   WatchWithRuns,
   ChatWithRuns,
 } from "@watchtower/contract";
-import { ApiRequestError, DRAIN_MS, CreateActivity, CreateUsage, type UsageTotals, DEFAULT_TEAM_SETTINGS, type SettingsVersion, type TeamSettings, CreateReplyRound, FinishReplyRound, PostedReply, PutPublish, PutRelease, PutRunDocument as PutRunDocumentBody, type Release, type ReleaseListItem, SetWatchPr, createClient, extractionHintAnswer, hintAnswer, type RunStatus, type UnreadableRunError } from "@watchtower/contract";
+import { ApiRequestError, type ExchangeCommit, DRAIN_MS, CreateActivity, CreateUsage, type UsageTotals, DEFAULT_TEAM_SETTINGS, type SettingsVersion, type TeamSettings, CreateReplyRound, FinishReplyRound, PostedReply, PutPublish, PutRelease, PutRunDocument as PutRunDocumentBody, type Release, type ReleaseListItem, SetWatchPr, createClient, extractionHintAnswer, hintAnswer, type RunStatus, type UnreadableRunError } from "@watchtower/contract";
 import { expect, vi } from "vitest";
 import { createTeamSettings } from "../src/config.ts";
 import type {
@@ -240,6 +240,7 @@ export function run(over: Partial<Run> = {}): Run {
     handedBack: false,
     usage: null,
     forcedAt: null,
+    exchangeHead: null,
     ...over,
   };
 }
@@ -367,6 +368,9 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
     fetch: vi.fn(async (_input: { cwd: string; signal?: AbortSignal }) => {}),
     remoteBranches: vi.fn(async (_input: { cwd: string }): Promise<string[]> => []),
     head: vi.fn(async (_input: { cwd: string; ref: string }): Promise<string | null> => MAIN_SHA),
+    // No HEAD and no commits: the writes of the turns carry no head and no commits.
+    exchangeHead: vi.fn(async (_input: { cwd: string }): Promise<string | null> => null),
+    exchangeCommits: vi.fn(async (_input: { cwd: string; from: string }): Promise<ExchangeCommit[]> => []),
     // HEAD is at origin/<branch>.
     fastForward: vi.fn(async (_input: { cwd: string; branch: string }) => ({ ahead: 0, behind: 0 })),
     resetToOrigin: vi.fn(async (_input: { cwd: string; branch: string }) => {}),

@@ -116,6 +116,7 @@ export function run(overrides: Partial<Run> = {}): Run {
     handedBack: false,
     usage: null,
     forcedAt: null,
+    exchangeHead: null,
     ...overrides,
   });
 }

@@ -209,6 +209,48 @@ describe("createGitHub", () => {
     await expect(github.conflicts(input)).rejects.toThrow("git merge-tree failed: merge-tree: origin/gone - not something we can merge");
   });
 
+  it("reads the HEAD of a worktree and its first-parent commits since a HEAD in a real repo: a merge of the base is one commit", async () => {
+    const repo = mkdtempSync(join(tmpdir(), "runner-exchange-"));
+    const gitEnv = {
+      ...process.env,
+      GIT_AUTHOR_NAME: "Test",
+      GIT_AUTHOR_EMAIL: "test@example.com",
+      GIT_COMMITTER_NAME: "Test",
+      GIT_COMMITTER_EMAIL: "test@example.com",
+    };
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, env: gitEnv, stdio: "pipe" }).toString().trim();
+    const commit = (file: string, text: string, message: string) => {
+      writeFileSync(join(repo, file), text);
+      git("add", file);
+      git("commit", "--quiet", "-m", message);
+      return git("rev-parse", "HEAD");
+    };
+    const github = createGitHub({ env: gitEnv });
+    git("init", "--quiet", "--initial-branch=main");
+    expect(await github.exchangeHead({ cwd: repo })).toBeNull();
+    commit("a.ts", "a\n", "first");
+    git("checkout", "--quiet", "-b", "wt-12");
+    const start = await github.exchangeHead({ cwd: repo });
+    expect(start).toBe(git("rev-parse", "HEAD"));
+    expect(await github.exchangeCommits({ cwd: repo, from: start! })).toEqual([]);
+    const change = commit("b.ts", "b\nb2\n", "the change");
+    git("checkout", "--quiet", "main");
+    commit("c.ts", "c\n", "a change on main");
+    commit("d.ts", "d\n", "another change on main");
+    git("checkout", "--quiet", "wt-12");
+    git("merge", "--quiet", "--no-edit", "main");
+    const merge = git("rev-parse", "HEAD");
+    writeFileSync(join(repo, "a.ts"), "a fixed\n");
+    git("add", "a.ts");
+    git("commit", "--quiet", "-m", "a fix");
+    const fix = git("rev-parse", "HEAD");
+    expect(await github.exchangeCommits({ cwd: repo, from: start! })).toEqual([
+      { sha: change, subject: "the change", files: ["b.ts"], added: 2, removed: 0 },
+      { sha: merge, subject: "Merge branch 'main' into wt-12", files: ["c.ts", "d.ts"], added: 2, removed: 0 },
+      { sha: fix, subject: "a fix", files: ["a.ts"], added: 1, removed: 1 },
+    ]);
+  });
+
   it("finds the commits after the round with changes of their own in a real repo: a clean merge of the base has none", async () => {
     const repo = mkdtempSync(join(tmpdir(), "runner-own-commits-"));
     const gitEnv = {
