@@ -30,7 +30,9 @@ import {
   RecordAsk,
   ReportRunner,
   RunnerReport,
+  RunnerList,
   RunnerState,
+  isRunnerState,
   RecordCheckResult,
   Release,
   RELEASE_IS,
@@ -1290,6 +1292,14 @@ describe("runner report", () => {
     expect(RunnerState.parse(state).heartbeatAt).toBeNull();
     expect(RunnerState.parse({ ...state, heartbeatAt: null }).heartbeatAt).toBeNull();
     expect(RunnerState.parse({ ...state, heartbeatAt: "2026-11-14T10:00:00.000Z" }).heartbeatAt).toBe("2026-11-14T10:00:00.000Z");
+  });
+
+  it("parses a list of GET /runners with a team key and a whole state, and refuses a state that is not valid", () => {
+    const ns = { team: "NS", report: null, lease: null, drain: null, heartbeatAt: null };
+    expect(RunnerList.safeParse([{ ...ns, report: { bogus: 1 } }]).success).toBe(false);
+    const list = RunnerList.parse([{ team: "AB" }, ns]);
+    expect(list).toEqual([{ team: "AB" }, ns]);
+    expect(list.map(isRunnerState)).toEqual([false, true]);
   });
 });
 

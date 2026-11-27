@@ -2042,11 +2042,13 @@ export const RunnerState = z.object({
   heartbeatAt: Timestamp.nullable().default(null),
 });
 
-// A runner of another team on GET /runners with a team token: only its team key (WT-1018).
-export const RunnerTeam = z.object({ team: Team });
+// A runner of another team on GET /runners with a team token: only its team key. Strict: a row with other keys is
+// not a RunnerTeam.
+export const RunnerTeam = z.object({ team: Team }).strict();
 
 // GET /runners, in the order of team. The global token: RunnerState for each team. A team token: RunnerState for its
-// team, RunnerTeam for each other team. RunnerState comes first in the union: a RunnerTeam parse drops the other keys.
+// team, RunnerTeam for each other team. RunnerTeam is strict, so a row with more keys than the team that is not a
+// valid RunnerState fails the parse: the parse does not change it into a RunnerTeam.
 export const RunnerList = z.array(z.union([RunnerState, RunnerTeam]));
 
 // True for a whole RunnerState, false for a RunnerTeam of GET /runners.
