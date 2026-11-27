@@ -248,7 +248,7 @@ describe("start popup", () => {
   it("shows no checkouts and no line about the teams on /chats", async () => {
     const v = view(fakeClient({ runners: async () => { throw new Error("down"); } }), "/chats");
     await findNoOpenChats(v);
-    expect(v.queryByRole("list", { name: "Checkout" })).not.toBeInTheDocument();
+    expect(v.queryByRole("list", { name: /^Checkouts?$/ })).not.toBeInTheDocument();
     expect(v.queryByText(/^Could not load the teams/)).not.toBeInTheDocument();
   });
 
