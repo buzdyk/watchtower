@@ -816,6 +816,8 @@ export const ExchangeCommit = z.object({
 // "… N more …" between them.
 export const TRAIL_HEAD = 20;
 export const TRAIL_TAIL = 80;
+// The most characters of a line of ExchangeFacts.trail. A longer line ends in "…" at this length.
+export const TRAIL_LINE = 200;
 
 export const ExchangeFacts = z.object({
   // The tool activity of the turn, of the main agent and of its subagents.
@@ -829,8 +831,8 @@ export const ExchangeFacts = z.object({
   // The running time of the parts of the turn: a cut turn has a part before each cut and a part after it.
   durationMs: z.number().int(),
   // One line for each tool activity of the turn, in order, to the trail limit: "[<subagent type>] " for a subagent,
-  // the tool, " ✗" for an error or " denied" for a denied call, then the summary. For example "Bash ✗ pnpm test" or
-  // "[Explore] Read src/a.ts".
+  // the tool, " ✗" for an error or a denied call, then the summary, to TRAIL_LINE characters. For example
+  // "Bash ✗ git push" or "[Explore] Read src/a.ts".
   trail: z.array(z.string()),
   // Oldest first.
   commits: z.array(ExchangeCommit),

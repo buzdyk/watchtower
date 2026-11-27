@@ -8,6 +8,7 @@ import {
   type ExchangeInput,
   type RunStatus,
   TRAIL_HEAD,
+  TRAIL_LINE,
   TRAIL_TAIL,
 } from "@watchtower/contract";
 import { first, type Reader, type Store } from "../db/index.ts";
@@ -167,11 +168,13 @@ export async function endExchange(tx: Store, runId: string, status: RunStatus, a
   return undefined;
 }
 
-// The line of a tool activity in the trail.
+// The line of a tool activity in the trail. A failed call, an error or a denied call, gets " ✗". A line longer than
+// TRAIL_LINE ends in "…" at TRAIL_LINE characters.
 function trailLine(a: { tool: string | null; status: string | null; summary: string; agentId: string | null; agentType: string | null }) {
   const agent = a.agentId === null ? "" : `[${a.agentType || "subagent"}] `;
-  const mark = a.status === "error" ? " ✗" : a.status === "denied" ? " denied" : "";
-  return `${agent}${a.tool}${mark}${a.summary ? ` ${a.summary}` : ""}`;
+  const mark = a.status === "error" || a.status === "denied" ? " ✗" : "";
+  const line = `${agent}${a.tool}${mark}${a.summary ? ` ${a.summary}` : ""}`;
+  return line.length > TRAIL_LINE ? `${line.slice(0, TRAIL_LINE - 1)}…` : line;
 }
 
 // The first TRAIL_HEAD and the last TRAIL_TAIL lines, with one line for the lines between them.

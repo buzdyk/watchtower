@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import type { Client, CreateActivity, ExchangeCommit } from "@watchtower/contract";
+import { ACTIVITY_SUMMARY_MAX, type Client, type CreateActivity, type ExchangeCommit, TRAIL_LINE } from "@watchtower/contract";
 import { exchanges, wakeups } from "../src/db/schema.ts";
 import { pruneActivity } from "../src/routes/activity.ts";
 import { trailOf } from "../src/routes/exchanges.ts";
@@ -111,7 +111,7 @@ describe("the exchanges of a run", () => {
         trail: [
           "Bash pnpm test",
           "Bash ✗ pnpm test",
-          "Bash denied git push",
+          "Bash ✗ git push",
           "Edit src/a.ts",
           "Write src/b.ts",
           "Edit src/a.ts",
@@ -427,6 +427,21 @@ describe("the exchanges of a run", () => {
     // The trail limit itself: no line for the lines between.
     const hundred = Array.from({ length: 100 }, (_, i) => `line ${i + 1}`);
     expect(trailOf(hundred)).toEqual(hundred);
+  });
+
+  it("a line of the trail longer than the line limit ends in … at 200 characters", async () => {
+    const { client } = await setup();
+    const run = await claimed(client);
+    const summary = "x".repeat(ACTIVITY_SUMMARY_MAX);
+    await client.runs.addActivity(run.id, tool({ summary }));
+    await client.runs.addActivity(run.id, tool({ summary: "y".repeat(TRAIL_LINE - "Bash ".length) }));
+    await client.runs.update(run.id, { status: "done", runner: RUNNER });
+    const [exchange] = await client.runs.exchanges(run.id);
+    const [cut, whole] = exchange!.facts.trail;
+    expect(cut).toBe(`Bash ${summary.slice(0, TRAIL_LINE - "Bash ".length - 1)}…`);
+    expect(cut).toHaveLength(TRAIL_LINE);
+    // A line at the limit stays whole.
+    expect(whole).toBe(`Bash ${"y".repeat(TRAIL_LINE - "Bash ".length)}`);
   });
 
   it("a run with a worktree keeps the HEAD of the open exchange, and its end gets the commits", async () => {
