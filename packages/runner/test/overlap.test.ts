@@ -346,6 +346,34 @@ describe("the overlap hold of a queued dev run (ADR 0042)", () => {
     expect(quiet).toEqual([]);
   });
 
+  it("logs the line of each base once when git cannot read the diffs of stacked open work", async () => {
+    const stacked = {
+      open: [watchOf("WT-8")],
+      remote: ["main", branchOf("WT-7"), branchOf("WT-8")],
+      runsOf: { "WT-8": [run({ issue: "WT-8", kind: "dev", status: "done", branch: branchOf("WT-8"), base: branchOf("WT-7") })] },
+      issues: { "WT-12": { description: spec("docs/") }, "WT-8": { description: spec("docs/b.md") } },
+    };
+    const lineOf = (base: string) =>
+      `open work WT-8: git cannot read the diff of ${branchOf("WT-8")} against ${base}, so its files are the Paths: line of the issue: fatal: unable to read tree 1234abcd`;
+    const polls = async (t: ReturnType<typeof setup>) => {
+      const lines: string[] = [];
+      const order = createOrder({ client: t.client, linear: t.linear, github: t.github, root: "/repo", log: (l) => lines.push(l) });
+      for (let i = 0; i < 3; i++) expect((await order.check()(queuedOf("WT-12"))).heldByPaths).toEqual([{ issue: "WT-8", paths: ["docs/"] }]);
+      return lines;
+    };
+    // Both diffs fail: one line for each base.
+    const both = setup(stacked);
+    both.github.branchFiles.mockRejectedValue(new Error("fatal: unable to read tree 1234abcd"));
+    expect((await polls(both)).sort()).toEqual([lineOf(branchOf("WT-7")), lineOf("main")].sort());
+    // Only the diff against main fails: one line.
+    const main = setup(stacked);
+    main.github.branchFiles.mockImplementation(async ({ base }: { base: string }) => {
+      if (base === "main") throw new Error("fatal: unable to read tree 1234abcd");
+      return ["docs/a.md"];
+    });
+    expect(await polls(main)).toEqual([lineOf("main")]);
+  });
+
   it("holds a run whose issue has an earlier dev run with a branch on origin, and keeps the base of that run", async () => {
     const t = setup({
       ...openPr(),

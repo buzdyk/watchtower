@@ -145,22 +145,24 @@ export function createOrder({
     }
   }
 
-  // The last line of a diff that git could not read, by watch ID. The same line logs once.
+  // The last line of a diff that git could not read, by watch ID and base: stacked open work has two diffs. The same
+  // line logs once.
   const diffLines = new Map<string, string>();
 
   // The files of the diff of the branch against the base. Null when git cannot read the diff. A missing ref, for
   // example before the fetch of the checkout gets the branch, logs no line.
   async function diffOf(w: InProgressWatch, base: string): Promise<string[] | null> {
+    const key = `${w.id} ${base}`;
     try {
       const files = await github.branchFiles({ cwd: root, branch: w.branch!, base });
-      diffLines.delete(w.id);
+      diffLines.delete(key);
       return files;
     } catch (err) {
       const text = err instanceof Error ? err.message : String(err);
       if (/unknown revision|bad revision/.test(text)) return null;
       const line = `open work ${w.issue}: git cannot read the diff of ${w.branch} against ${base}, so its files are the Paths: line of the issue: ${text}`;
-      if (diffLines.get(w.id) !== line) log(line);
-      diffLines.set(w.id, line);
+      if (diffLines.get(key) !== line) log(line);
+      diffLines.set(key, line);
       return null;
     }
   }
