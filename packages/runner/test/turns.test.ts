@@ -17,7 +17,12 @@ function turnsOf({
   processes = fakeProcesses(),
 }: { heartbeat?: () => Promise<void>; processes?: ProcessPort } = {}) {
   const client = {
-    runs: { heartbeat: vi.fn(heartbeat), update: vi.fn(async () => {}), interrupt: vi.fn(async () => null) },
+    runs: {
+      heartbeat: vi.fn(heartbeat),
+      update: vi.fn(async () => {}),
+      interrupt: vi.fn(async () => null),
+      exchangeCommits: vi.fn(async () => null),
+    },
     drafts: { open: vi.fn(async () => {}) },
   };
   const agentTurn = {
@@ -26,10 +31,11 @@ function turnsOf({
   };
   const halt = vi.fn(async () => ({ killed: [1], left: [], children: [] }));
   const lines: string[] = [];
+  const github = fakeGitHub();
   const turns = createTurns({
     client: client as unknown as Client,
     linear: fakeLinear() as unknown as LinearPort,
-    github: fakeGitHub() as unknown as GitHubPort,
+    github: github as unknown as GitHubPort,
     root: "/repo",
     runner: "runner-1",
     handoffAfterDev: () => "manual",
@@ -41,7 +47,7 @@ function turnsOf({
     processes,
     log: (line) => lines.push(line),
   });
-  return { turns, client, agentTurn, halt, processes, lines };
+  return { turns, client, agentTurn, github, halt, processes, lines };
 }
 
 describe("createTurns", () => {
@@ -76,9 +82,86 @@ describe("createTurns", () => {
     await expect(turns.startRun(claimed, input, () => {})).resolves.toBe("done");
     expect(client.runs.update).toHaveBeenCalledWith("run1", { worktree: null, branch: null, cwd: "/repo" });
     expect(agentTurn.turn).toHaveBeenCalledWith(expect.objectContaining({ id: "run1", kind: "chat" }), "hi", "/repo", expect.any(Object));
-    expect(client.runs.update).toHaveBeenLastCalledWith("run1", { status: "done", runner: "runner-1" });
+    expect(client.runs.update).toHaveBeenLastCalledWith("run1", { status: "done", runner: "runner-1", commits: [] });
     expect(agentTurn.dropDocuments).toHaveBeenCalledWith("run1");
     expect(turns.isActive("run1")).toBe(false);
+  });
+
+  // The commits of the exchange that the end of the turn closes (WT-1027): a list, [] for none, or null when they are
+  // not known. The end and the interrupt always send the key.
+  describe("the commits of the exchange", () => {
+    const HEAD = "a".repeat(40);
+    const commit = { sha: "c".repeat(40), subject: "Store the runs", files: ["src/a.ts"], added: 3, removed: 1 };
+    const inWorktree = (exchangeHead: string | null) => run({ id: "run1", kind: "dev", worktree: "/wt", exchangeHead });
+
+    it("sends the commits that git reads, and [] when the worktree has none", async () => {
+      const t = turnsOf();
+      t.github.exchangeCommits.mockResolvedValueOnce([commit]).mockResolvedValueOnce([]);
+      await t.turns.run(inWorktree(HEAD), "go", "/wt");
+      expect(t.client.runs.update).toHaveBeenLastCalledWith("run1", { status: "done", runner: "runner-1", commits: [commit] });
+      await t.turns.run(inWorktree(HEAD), "go", "/wt");
+      expect(t.client.runs.update).toHaveBeenLastCalledWith("run1", { status: "done", runner: "runner-1", commits: [] });
+    });
+
+    it("sends commits [] for a run with no worktree, and null for a worktree with no HEAD of the exchange", async () => {
+      const t = turnsOf();
+      await t.turns.run(run({ id: "run1", kind: "chat", issue: null, worktree: null }), "go", "/repo");
+      expect(t.client.runs.update).toHaveBeenLastCalledWith("run1", { status: "done", runner: "runner-1", commits: [] });
+      await t.turns.run(inWorktree(null), "go", "/wt");
+      expect(t.client.runs.update).toHaveBeenLastCalledWith("run1", { status: "done", runner: "runner-1", commits: null });
+      expect(t.github.exchangeCommits).not.toHaveBeenCalled();
+    });
+
+    it("logs one line and sends commits null when git fails at the end of the turn", async () => {
+      const t = turnsOf();
+      t.github.exchangeCommits.mockRejectedValue(new Error("git log failed: bad revision"));
+      await t.turns.run(inWorktree(HEAD), "go", "/wt");
+      expect(t.client.runs.update).toHaveBeenLastCalledWith("run1", { status: "done", runner: "runner-1", commits: null });
+      expect(t.lines).toEqual(["run run1: the commits of the exchange: git log failed: bad revision"]);
+    });
+
+    it("an interrupt that the limit counts sends the commits, and a usage-limit interrupt sends null", async () => {
+      const t = turnsOf();
+      t.github.exchangeCommits.mockResolvedValue([commit]);
+      t.agentTurn.turn.mockResolvedValueOnce({ outcome: "interrupted", error: "boom" } as never);
+      await t.turns.run(inWorktree(HEAD), "go", "/wt");
+      expect(t.client.runs.interrupt).toHaveBeenLastCalledWith("run1", "boom", { runner: "runner-1", commits: [commit] });
+      const usageLimit = { resumeAt: Date.parse("2026-11-27T12:00:00Z"), limit: null };
+      t.agentTurn.turn.mockResolvedValueOnce({ outcome: "interrupted", error: "limit", usageLimit } as never);
+      await t.turns.run(inWorktree(HEAD), "go", "/wt");
+      expect(t.client.runs.interrupt).toHaveBeenLastCalledWith("run1", "limit", {
+        resumeAt: "2026-11-27T12:00:00.000Z",
+        runner: "runner-1",
+        commits: null,
+      });
+    });
+
+    it("sends the commits with PUT after a stop that the turn finds: stoppedByUser, or 409 RUN_IS_STOPPED on its end or interrupt", async () => {
+      const stopped = () => Promise.reject(new ApiRequestError(409, { error: RUN_IS_STOPPED }));
+      const ends = [
+        (t: ReturnType<typeof turnsOf>) => t.agentTurn.turn.mockResolvedValueOnce({ outcome: "failed", error: STOPPED_BY_USER, stoppedByUser: true } as never),
+        (t: ReturnType<typeof turnsOf>) => t.client.runs.update.mockImplementationOnce(stopped),
+        (t: ReturnType<typeof turnsOf>) => {
+          t.agentTurn.turn.mockResolvedValueOnce({ outcome: "interrupted", error: "boom" } as never);
+          t.client.runs.interrupt.mockImplementationOnce(stopped);
+        },
+      ];
+      for (const end of ends) {
+        const t = turnsOf();
+        t.github.exchangeCommits.mockResolvedValue([commit]);
+        end(t);
+        await expect(t.turns.run(inWorktree(HEAD), "go", "/wt")).resolves.toBe("failed");
+        expect(t.client.runs.exchangeCommits).toHaveBeenCalledExactlyOnceWith("run1", { runner: "runner-1", commits: [commit] });
+        expect(t.lines).toEqual([]);
+      }
+    });
+
+    it("a stop with commits that are not known sends no PUT", async () => {
+      const t = turnsOf();
+      t.agentTurn.turn.mockResolvedValueOnce({ outcome: "failed", error: STOPPED_BY_USER, stoppedByUser: true } as never);
+      await t.turns.run(inWorktree(null), "go", "/wt");
+      expect(t.client.runs.exchangeCommits).not.toHaveBeenCalled();
+    });
   });
 
   it("halts the run when a heartbeat gets RUN_IS_STOPPED", async () => {
@@ -196,7 +279,7 @@ describe("createTurns", () => {
       expect(lines).toEqual([
         "run run1: processes of the run are left after the end of the turn: 12. The next end of a turn or a stop tries again.",
       ]);
-      expect(client.runs.update).toHaveBeenCalledWith("run1", { status: "waiting", runner: "runner-1" });
+      expect(client.runs.update).toHaveBeenCalledWith("run1", { status: "waiting", runner: "runner-1", commits: [] });
     });
 
     it("logs the error of a sweep that throws, and the run gets its status", async () => {
@@ -204,7 +287,7 @@ describe("createTurns", () => {
       processes.killRun.mockRejectedValue(new Error("EACCES /proc"));
       await expect(turns.run(working(), "go", "/repo")).resolves.toBe("done");
       expect(lines).toEqual(["run run1: the sweep of the processes of the run at the end of the turn: EACCES /proc"]);
-      expect(client.runs.update).toHaveBeenCalledWith("run1", { status: "done", runner: "runner-1" });
+      expect(client.runs.update).toHaveBeenCalledWith("run1", { status: "done", runner: "runner-1", commits: [] });
     });
 
     it("kills only the processes of its own run", async () => {

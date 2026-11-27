@@ -348,7 +348,7 @@ describe("a turn with no bundle", () => {
       await runner.idle();
       expect(calls).toHaveLength(0);
       expect(fake.runs.setBundle).not.toHaveBeenCalled();
-      expect(statusWrites().at(-1)).toEqual(["run1", { status: "failed", error: text, runner: RUNNER_ID }]);
+      expect(statusWrites().at(-1)).toEqual(["run1", { status: "failed", error: text, runner: RUNNER_ID, commits: null }]);
       expect(fs.dirs(ROOT)).toEqual([]);
     });
   }
@@ -368,7 +368,7 @@ describe("a turn with no bundle", () => {
       { text: "The agent could not reply: No instruction bundle for team WT: team WT has no bundle. It still waits for your answer.", note: true },
       expect.anything(),
     );
-    expect(statusWrites().at(-1)).toEqual(["run1", { status: "waiting", runner: RUNNER_ID }]);
+    expect(statusWrites().at(-1)).toEqual(["run1", { status: "waiting", runner: RUNNER_ID, commits: null }]);
     expect(fake.wakeups.ack).toHaveBeenCalled();
   });
 
@@ -407,7 +407,7 @@ describe("a turn with no bundle", () => {
     await runner.idle();
     expect(calls).toHaveLength(0);
     expect(fake.runs.setBundle).not.toHaveBeenCalled();
-    expect(statusWrites().at(-1)).toEqual(["run1", { status: "failed", error: "No instruction bundle for team WT: version 3 has no skill answer-pr.", runner: RUNNER_ID }]);
+    expect(statusWrites().at(-1)).toEqual(["run1", { status: "failed", error: "No instruction bundle for team WT: version 3 has no skill answer-pr.", runner: RUNNER_ID, commits: null }]);
     expect(fs.dirs(ROOT)).toEqual([]);
   });
 
@@ -446,7 +446,7 @@ describe("a turn with no bundle", () => {
     expect(fake.runs.setBundle).not.toHaveBeenCalled();
     expect(statusWrites().at(-1)).toEqual([
       "run1",
-      { status: "failed", error: "The runner could not write the instruction bundle of team WT: ENOSPC: no space left on device.", runner: RUNNER_ID },
+      { status: "failed", error: "The runner could not write the instruction bundle of team WT: ENOSPC: no space left on device.", runner: RUNNER_ID, commits: null },
     ]);
     expect(fs.dirs(ROOT)).toEqual([]);
   });
@@ -459,7 +459,7 @@ describe("a turn with no bundle", () => {
     expect(calls).toHaveLength(0);
     expect(statusWrites().at(-1)).toEqual([
       "run1",
-      { status: "failed", error: "The runner could not record the bundle version and the settings version of the turn: the turn of the run is of another runner", runner: RUNNER_ID },
+      { status: "failed", error: "The runner could not record the bundle version and the settings version of the turn: the turn of the run is of another runner", runner: RUNNER_ID, commits: null },
     ]);
     expect(fs.dirs(ROOT)).toEqual([]);
   });

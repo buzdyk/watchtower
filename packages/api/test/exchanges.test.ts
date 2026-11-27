@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { ACTIVITY_SUMMARY_MAX, type Client, type CreateActivity, type ExchangeCommit, TRAIL_LINE } from "@watchtower/contract";
+import { ACTIVITY_SUMMARY_MAX, ApiRequestError, type Client, type CreateActivity, type ExchangeCommit, RUN_TURN_OF_OTHER_RUNNER, TRAIL_LINE } from "@watchtower/contract";
 import { activity, exchanges, wakeups } from "../src/db/schema.ts";
 import { pruneActivity } from "../src/routes/activity.ts";
 import { trailOf } from "../src/routes/exchanges.ts";
@@ -119,7 +119,7 @@ describe("the exchanges of a run", () => {
           "NotebookEdit n.ipynb",
           "MultiEdit src/d.ts",
         ],
-        commits: [],
+        commits: null,
       },
       end: "done",
       startedAt: run.claimedAt,
@@ -486,7 +486,7 @@ describe("the exchanges of a run", () => {
     // A turn that opens an exchange takes the HEAD of its change to running.
     const running = await messageTurn(client, db, run.watchId!, run.id, "Go on", { head: LATER, chatBefore: { status: "waiting", error: null } });
     expect(running.exchangeHead).toBe(LATER);
-    await client.runs.update(run.id, { status: "done", runner: RUNNER });
+    await client.runs.update(run.id, { status: "done", runner: RUNNER, commits: [] });
     expect((await client.runs.exchanges(run.id)).map((e) => e.facts.commits)).toEqual([commits, []]);
     expect((await client.runs.get(run.id)).exchangeHead).toBeNull();
   });
@@ -505,7 +505,7 @@ describe("the exchanges of a run", () => {
   it("a run with no worktree has no HEAD and no commits", async () => {
     const { client } = await setup();
     const run = await claimed(client);
-    await client.runs.update(run.id, { status: "done", runner: RUNNER });
+    await client.runs.update(run.id, { status: "done", runner: RUNNER, commits: [] });
     const [exchange] = await client.runs.exchanges(run.id);
     expect(exchange!.facts.commits).toEqual([]);
     expect((await client.runs.get(run.id)).exchangeHead).toBeNull();
@@ -517,6 +517,102 @@ describe("the exchanges of a run", () => {
     await client.runs.claim({ runner: RUNNER, team: "WT", chat: true });
     await client.runs.update(run.id, { status: "done", runner: RUNNER });
     expect(await client.runs.exchanges(run.id)).toMatchObject([{ watchId: null, chatId: chat.id, input: "start", inputText: "Look into the logs" }]);
+  });
+
+  // The commits have a not-known state, null (WT-1027): [] is no commits.
+  describe("commits that are not known", () => {
+    const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
+    async function expect409(promise: Promise<unknown>, message: string) {
+      const err = await errorOf(promise);
+      expect(err).toBeInstanceOf(ApiRequestError);
+      expect(err).toMatchObject({ status: 409, message });
+    }
+    const commitsOf = async (client: Client, runId: string) => (await client.runs.exchanges(runId)).map((e) => e.facts.commits);
+
+    it("an end with commits null stores null, and an end with no commits key stores null too", async () => {
+      const { client, db } = await setup();
+      const run = await claimed(client);
+      await client.runs.update(run.id, { worktree: "/repo/.worktrees/wt-1" });
+      await client.runs.update(run.id, { status: "waiting", runner: RUNNER, commits: null });
+      await messageTurn(client, db, run.watchId!, run.id, "Go on", { chatBefore: { status: "waiting", error: null } });
+      // An older runner sends no key.
+      await client.runs.update(run.id, { status: "done", runner: RUNNER });
+      expect(await commitsOf(client, run.id)).toEqual([null, null]);
+    });
+
+    it("an interrupt that fails the run with commits null, or with no commits key, stores null", async () => {
+      for (const commits of [null, undefined]) {
+        const { client, db } = await setup();
+        const run = await claimed(client);
+        for (let i = 0; i < 3; i++) {
+          await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER });
+          const restart = await wakeupOf(db, run.id);
+          await client.runs.update(run.id, { status: "running", error: null, wakeupId: restart.id, runner: RUNNER });
+          await client.wakeups.ack(restart.id);
+        }
+        // The heartbeat check sends no runner and no commits.
+        const failed = await client.runs.interrupt(run.id, "Restarted.", commits === null ? { runner: RUNNER, commits } : {});
+        expect(failed.status).toBe("failed");
+        expect(await commitsOf(client, run.id)).toEqual([null]);
+      }
+    });
+
+    it("a stop closes the open exchange with commits null, and the runner of the turn sets them with PUT", async () => {
+      const { client } = await setup();
+      const run = await claimed(client);
+      const stopped = await client.runs.stop(run.id);
+      expect(await commitsOf(client, run.id)).toEqual([null]);
+      const commits = [commit(LATER, "Store the runs")];
+      const exchange = await client.runs.exchangeCommits(run.id, { runner: RUNNER, commits });
+      expect(exchange).toMatchObject({ runId: run.id, seq: 1, end: "failed", endedAt: stopped.statusAt, facts: { commits } });
+      expect(await commitsOf(client, run.id)).toEqual([commits]);
+      // A second PUT gets 409: the exchange has commits.
+      await expect409(client.runs.exchangeCommits(run.id, { runner: RUNNER, commits: [] }), "the exchange has commits");
+      expect(await commitsOf(client, run.id)).toEqual([commits]);
+    });
+
+    it("a PUT of [] sets no commits on the stopped exchange", async () => {
+      const { client } = await setup();
+      const run = await claimed(client);
+      await client.runs.stop(run.id);
+      await client.runs.exchangeCommits(run.id, { runner: RUNNER, commits: [] });
+      expect(await commitsOf(client, run.id)).toEqual([[]]);
+    });
+
+    it("refuses a PUT from a runner that is not the runner of the stopped turn", async () => {
+      const { client } = await setup();
+      const run = await claimed(client);
+      await client.runs.stop(run.id);
+      await expect409(client.runs.exchangeCommits(run.id, { runner: randomUUID(), commits: [] }), RUN_TURN_OF_OTHER_RUNNER);
+      expect(await commitsOf(client, run.id)).toEqual([null]);
+    });
+
+    it("refuses a PUT on a run that is not stopped, and on a run whose stop closed no exchange", async () => {
+      const { client } = await setup();
+      const run = await claimed(client);
+      await expect409(client.runs.exchangeCommits(run.id, { runner: RUNNER, commits: [] }), "the run is not stopped");
+      // A waiting run has no open exchange: the stop closes none.
+      await client.runs.update(run.id, { status: "waiting", runner: RUNNER, commits: null });
+      await client.runs.stop(run.id);
+      await expect409(client.runs.exchangeCommits(run.id, { runner: RUNNER, commits: [] }), "the stop of the run closed no exchange");
+      expect(await commitsOf(client, run.id)).toEqual([null]);
+    });
+
+    it("a stop of an interrupted run keeps the commits null: the run has no turn of a runner", async () => {
+      const { client } = await setup();
+      const run = await claimed(client);
+      await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER });
+      await client.runs.stop(run.id);
+      expect(await commitsOf(client, run.id)).toEqual([null]);
+      await expect409(client.runs.exchangeCommits(run.id, { runner: RUNNER, commits: [] }), RUN_TURN_OF_OTHER_RUNNER);
+      expect(await commitsOf(client, run.id)).toEqual([null]);
+    });
+
+    it("a PUT on a run that does not exist gets 404, and a body with no runner gets 400", async () => {
+      const { call } = await setup();
+      expect((await call("PUT", "/runs/x/exchange-commits", { runner: RUNNER, commits: [] })).status).toBe(404);
+      expect((await call("PUT", "/runs/x/exchange-commits", { commits: [] })).status).toBe(400);
+    });
   });
 
   it("refuses commits without an end status, and head with another status", async () => {

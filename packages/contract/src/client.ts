@@ -563,6 +563,11 @@ export function createClient(options: ClientOptions) {
         call("GET", `/runs/${id(runId)}/activity${query(params)}`, z.array(s.Activity)),
       // The closed exchanges of the run, by seq. 404 when the run does not exist.
       exchanges: (runId: string) => call("GET", `/runs/${id(runId)}/exchanges`, z.array(s.Exchange)),
+      // The runner of a stopped turn sends the commits of the exchange that the stop closed. 200 with the exchange. 409
+      // when the run is not stopped, the stop closed no exchange, or the exchange has commits; 409
+      // RUN_TURN_OF_OTHER_RUNNER when the turn is of another runner. 404 when the run does not exist.
+      exchangeCommits: (runId: string, input: s.PutExchangeCommits) =>
+        call("PUT", `/runs/${id(runId)}/exchange-commits`, s.Exchange, input),
       // The runner reports the stack of the worktree of the run. The report replaces the last one. 409 when
       // the run has no worktree.
       putStack: (runId: string, report: s.PutRunStack) => call("PUT", `/runs/${id(runId)}/stack`, s.Run, report),

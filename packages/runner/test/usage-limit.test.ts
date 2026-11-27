@@ -144,7 +144,7 @@ describe("a usage limit", () => {
     });
     expect(await runner.startRun(claimed, start)).toBe("interrupted");
     const reason = `The turn stopped at a Claude usage limit: Claude AI usage limit reached. The run resumes at ${iso(RESET)}.`;
-    expect(fake.runs.interrupt).toHaveBeenCalledExactlyOnceWith("run1", reason, { resumeAt: iso(RESET), runner: RUNNER_ID });
+    expect(fake.runs.interrupt).toHaveBeenCalledExactlyOnceWith("run1", reason, { resumeAt: iso(RESET), runner: RUNNER_ID, commits: null });
     expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: expect.anything() }));
     await runner.claim();
     expect(fake.runs.claim).not.toHaveBeenCalled();
@@ -162,7 +162,7 @@ describe("a usage limit", () => {
       yield failed();
     });
     expect(await runner.startRun(claimed, start)).toBe("interrupted");
-    expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", expect.any(String), { resumeAt: iso(T0 + USAGE_LIMIT_DELAY_MS), runner: RUNNER_ID });
+    expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", expect.any(String), { resumeAt: iso(T0 + USAGE_LIMIT_DELAY_MS), runner: RUNNER_ID, commits: null });
   });
 
   it.each([
@@ -177,7 +177,7 @@ describe("a usage limit", () => {
     });
     expect(await runner.startRun(claimed, start)).toBe("interrupted");
     expect(USAGE_LIMIT_DELAY_MS).toBe(15 * 60_000);
-    expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", expect.any(String), { resumeAt: iso(T0 + 15 * 60_000), runner: RUNNER_ID });
+    expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", expect.any(String), { resumeAt: iso(T0 + 15 * 60_000), runner: RUNNER_ID, commits: null });
   });
 
   it("keeps a rejected event on overage when the overage is also rejected", async () => {
@@ -188,7 +188,7 @@ describe("a usage limit", () => {
       yield failed();
     });
     expect(await runner.startRun(claimed, start)).toBe("interrupted");
-    expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", expect.any(String), { resumeAt: iso(resetsAt), runner: RUNNER_ID });
+    expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", expect.any(String), { resumeAt: iso(resetsAt), runner: RUNNER_ID, commits: null });
     await runner.claim();
     expect(fake.runner.report).toHaveBeenLastCalledWith(claimReport({
       claimStop: null,
@@ -203,7 +203,7 @@ describe("a usage limit", () => {
       yield failed();
     });
     await runner.startRun(claimed, start);
-    expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", expect.any(String), { resumeAt: iso(T0 + 60_000), runner: RUNNER_ID });
+    expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", expect.any(String), { resumeAt: iso(T0 + 60_000), runner: RUNNER_ID, commits: null });
   });
 
   it.each([
@@ -243,7 +243,7 @@ describe("a usage limit", () => {
     const { fake, runner } = setup(endsWithError(...messages()));
     expect(await runner.startRun(claimed, start)).toBe("failed");
     expect(fake.runs.interrupt).not.toHaveBeenCalled();
-    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "failed", error: "error_max_turns", runner: RUNNER_ID });
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "failed", error: "error_max_turns", runner: RUNNER_ID, commits: [] });
     await runner.claim();
     expect(fake.runs.claim).toHaveBeenCalled();
     expect(fake.runner.report).toHaveBeenLastCalledWith(claimReport({ claimStop: null, usageLimit: null }), WT);
@@ -257,7 +257,7 @@ describe("a usage limit", () => {
     });
     expect(await runner.startRun(claimed, start)).toBe("failed");
     expect(fake.runs.interrupt).not.toHaveBeenCalled();
-    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "failed", error: "overloaded", runner: RUNNER_ID });
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "failed", error: "overloaded", runner: RUNNER_ID, commits: [] });
   });
 
   it("holds the claims, the resumes, the answers and the chat messages while a wakeup is not due; publishes and filings go on", async () => {
@@ -453,7 +453,7 @@ describe("a usage limit", () => {
     await runner.idle();
     expect(calls).toHaveLength(2);
     expect(calls[1]!.prompt).toBe([PROMPT, QUESTION_OPEN].join("\n"));
-    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", runner: RUNNER_ID });
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", runner: RUNNER_ID, commits: null });
     expect(store.current.status).toBe("waiting");
   });
 
@@ -481,7 +481,7 @@ describe("a usage limit", () => {
     await runner.idle();
     expect(calls).toHaveLength(2);
     expect(calls[1]!.prompt).toBe(PROMPT);
-    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", runner: RUNNER_ID });
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", runner: RUNNER_ID, commits: null });
     expect(store.current.status).toBe("waiting");
   });
 
@@ -530,7 +530,7 @@ describe("a usage limit", () => {
       await runner.idle();
       expect(calls).toHaveLength(2);
       expect(calls[1]!.prompt).toBe(PROMPT);
-      expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "failed", error: EARLIER, runner: RUNNER_ID });
+      expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "failed", error: EARLIER, runner: RUNNER_ID, commits: null });
       expect(store.current).toMatchObject({ status: "failed", error: EARLIER });
     });
 
@@ -554,7 +554,7 @@ describe("a usage limit", () => {
       await first.runner.poll();
       await vi.waitFor(() => expect(first.calls).toHaveLength(1));
       await first.runner.stop();
-      expect(first.fake.runs.interrupt).toHaveBeenCalledWith("run1", "The runner stopped before the turn ended.", { runner: RUNNER_ID });
+      expect(first.fake.runs.interrupt).toHaveBeenCalledWith("run1", "The runner stopped before the turn ended.", { runner: RUNNER_ID, commits: null });
       expect(first.store.pending).toEqual([expect.objectContaining({ reason: "runner-restarted" })]);
 
       const second = setup(async function* () {
@@ -669,7 +669,7 @@ describe("a usage limit", () => {
       expect(second.calls[0]!.prompt).toMatch(RESTART);
       expect(second.fake.runs.update.mock.calls).toEqual([
         ["run1", { status: "running", error: null, wakeupId: "wk1", runner: expect.any(String), chatBefore: { status: "done", error: null } }],
-        ["run1", { status: "done", runner: RUNNER_ID }],
+        ["run1", { status: "done", runner: RUNNER_ID, commits: null }],
       ]);
       expect(first.store.current).toMatchObject({ status: "done", error: null });
     });
@@ -726,7 +726,7 @@ describe("a usage limit", () => {
       expect(second.calls[0]!.prompt).toMatch(RESTART);
       expect(second.fake.runs.update.mock.calls).toEqual([
         ["run1", { status: "running", error: null, wakeupId: "wk1", runner: expect.any(String), chatBefore: { status: "waiting", error: null } }],
-        ["run1", { status: "waiting", runner: RUNNER_ID }],
+        ["run1", { status: "waiting", runner: RUNNER_ID, commits: null }],
       ]);
       expect(first.store.current.status).toBe("waiting");
 
@@ -758,7 +758,7 @@ describe("a usage limit", () => {
         text: expect.stringContaining("still waits for your answer"),
         note: true,
       }, { timeoutMs: POST_TIMEOUT_MS });
-      expect(second.fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", runner: RUNNER_ID });
+      expect(second.fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", runner: RUNNER_ID, commits: null });
       expect(first.store.current.status).toBe("waiting");
     });
 
@@ -778,7 +778,7 @@ describe("a usage limit", () => {
         text: "The agent could not reply: greg/wt-12 has no open PR.",
         note: true,
       }, { timeoutMs: POST_TIMEOUT_MS });
-      expect(second.fake.runs.update.mock.calls.at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
+      expect(second.fake.runs.update.mock.calls.at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null }]);
       expect(first.store.current).toMatchObject({ status: "done", error: null });
     });
 
@@ -794,7 +794,7 @@ describe("a usage limit", () => {
       await second.runner.idle();
       expect(second.fake.runs.update.mock.calls).toEqual([
         ["run1", { status: "running", error: null, wakeupId: "wk1", runner: expect.any(String) }],
-        ["run1", { status: "failed", error: "The agent ended without a PR.", runner: RUNNER_ID }],
+        ["run1", { status: "failed", error: "The agent ended without a PR.", runner: RUNNER_ID, commits: null }],
       ]);
     });
 
@@ -815,7 +815,7 @@ describe("a usage limit", () => {
       );
       expect(second.fake.runs.update.mock.calls).toEqual([
         ["run1", { status: "running", error: null, wakeupId: "wk1", runner: expect.any(String) }],
-        ["run1", { status: "waiting", runner: RUNNER_ID }],
+        ["run1", { status: "waiting", runner: RUNNER_ID, commits: null }],
       ]);
     });
   });
@@ -833,7 +833,7 @@ describe("a usage limit", () => {
     expect(calls).toHaveLength(2);
     expect(calls[1]!.prompt).toBe(PROMPT);
     const next = RESET + 5 * 60 * 60_000;
-    expect(fake.runs.interrupt).toHaveBeenLastCalledWith("run1", expect.any(String), { resumeAt: iso(next), runner: RUNNER_ID });
+    expect(fake.runs.interrupt).toHaveBeenLastCalledWith("run1", expect.any(String), { resumeAt: iso(next), runner: RUNNER_ID, commits: null });
     expect(store.current.status).toBe("interrupted");
     await runner.claim();
     expect(fake.runs.claim).not.toHaveBeenCalled();

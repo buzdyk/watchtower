@@ -834,8 +834,9 @@ export const ExchangeFacts = z.object({
   // the tool, " ✗" for an error or a denied call, then the summary, to TRAIL_LINE characters. For example
   // "Bash ✗ git push" or "[Explore] Read src/a.ts".
   trail: z.array(z.string()),
-  // Oldest first.
-  commits: z.array(ExchangeCommit),
+  // Oldest first. null: not known, for example git failed at the end of the turn, or a stop closed the exchange and
+  // the runner of the turn did not send them (PutExchangeCommits). [] is no commits.
+  commits: z.array(ExchangeCommit).nullable(),
 });
 
 export const Exchange = z.object({
@@ -1610,8 +1611,8 @@ export const UpdateRun = z
     // continues, for example a cut turn.
     head: Sha.nullable(),
     // The first-parent commits of the worktree from Run.exchangeHead to HEAD, oldest first, for the exchange that the
-    // turn closes (ExchangeCommit). Only with the change to waiting, done or failed. Without it: no commits.
-    commits: z.array(ExchangeCommit),
+    // turn closes (ExchangeCommit). Only with the change to waiting, done or failed. null or no key: not known.
+    commits: z.array(ExchangeCommit).nullable(),
     // The runner puts back a run that it set running for a turn whose agent did not start. Only with the change to
     // waiting, done or failed. The API drops the exchange that the change to running opened: the input waits for a
     // later turn, and that turn opens it again.
@@ -1656,7 +1657,8 @@ export const UpdateRun = z
 // The heartbeat check sends none: it interrupts a turn of another process.
 // drained: the agent stopped the turn at a safe point with drain_stop. The wakeup is drained, and reason is
 // the drainedError of the note. It is not counted in the INTERRUPT_LIMIT count, and it does not reset that count.
-// commits: the commits of the open exchange, as in UpdateRun. The API reads them only when the interrupt fails the run.
+// commits: the commits of the open exchange, as in UpdateRun: null or no key is not known. The API reads them only
+// when the interrupt fails the run.
 // putBack: as in UpdateRun. Not with resumeAt or drained.
 export const InterruptRun = z
   .object({
@@ -1664,7 +1666,7 @@ export const InterruptRun = z
     resumeAt: Timestamp.optional(),
     runner: z.uuid().optional(),
     drained: z.literal(true).optional(),
-    commits: z.array(ExchangeCommit).optional(),
+    commits: z.array(ExchangeCommit).nullable().optional(),
     putBack: z.literal(true).optional(),
   })
   .refine((input) => !(input.drained && input.resumeAt), { message: "a drained interrupt has no resumeAt", path: ["drained"] })
@@ -1672,6 +1674,11 @@ export const InterruptRun = z
     message: "a put back has no resumeAt and is not drained",
     path: ["putBack"],
   });
+
+// The commits of the exchange that the stop of the run closed (stopRun), from the runner of the stopped turn: it reads
+// them after the stop. Only on that exchange while its commits are null. runner: the process of the stopped turn, as in
+// UpdateRun.
+export const PutExchangeCommits = z.object({ runner: z.uuid(), commits: z.array(ExchangeCommit) });
 
 // The input of the watchtower tool drain_stop. note: where the work stopped and the next step.
 export const DrainStop = z.object({ note: z.string().trim().min(1) });
@@ -3469,6 +3476,7 @@ export type CreateRun = z.input<typeof CreateRun>;
 export type StartWatchRun = z.input<typeof StartWatchRun>;
 export type UpdateRun = z.input<typeof UpdateRun>;
 export type InterruptRun = z.input<typeof InterruptRun>;
+export type PutExchangeCommits = z.infer<typeof PutExchangeCommits>;
 export type Team = z.infer<typeof Team>;
 export type TeamFilter = z.input<typeof TeamFilter>;
 export type InProgressQuery = z.input<typeof InProgressQuery>;

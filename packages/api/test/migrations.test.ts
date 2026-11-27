@@ -1557,4 +1557,34 @@ describe("migrations", { timeout: 60_000 }, () => {
       { id: "x-rtest", status: "unfiled", withdrawn: true },
     ]);
   });
+
+  it("give the commits null to each closed exchange with commits [], and keep a list with commits", async () => {
+    const db = emptyDb();
+    await migrate(db, migrationsUpTo("20261127150238_message_notes"), silent);
+    const at = "2026-01-01T00:00:00.000Z";
+    await db.execute(sql`INSERT INTO watches (id, issue, team, created_at) VALUES ('w1', 'WT-1', 'WT', ${at})`);
+    await db.execute(
+      sql`INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at, status_at) VALUES ('run1', 'w1', 'WT-1', 'dev', '', 'done', ${at}, ${at}, ${at})`,
+    );
+    const facts = (commits: unknown[]) =>
+      JSON.stringify({ toolCalls: 0, toolErrors: 0, denied: 0, filesEdited: [], subagents: 0, durationMs: 0, trail: [], commits });
+    const commit = { sha: "c".repeat(40), subject: "Store the runs", files: ["src/a.ts"], added: 3, removed: 1 };
+    const addExchange = (id: string, n: number, value: string | null) =>
+      db.execute(
+        sql`INSERT INTO exchanges (id, run_id, watch_id, n, input, input_text, activity_seq, message_seq, question_seq, duration_ms, facts, "end", started_at, ended_at)
+            VALUES (${id}, 'run1', 'w1', ${n}, 'start', '', 0, 0, 0, 0, ${value}::jsonb, ${value === null ? null : "done"}, ${at}, ${value === null ? null : at})`,
+      );
+    await addExchange("none", 1, facts([]));
+    await addExchange("some", 2, facts([commit]));
+    await addExchange("open", 3, null);
+    await migrate(db, migrationsFolder, silent);
+    const stored = await rows<{ id: string; commits: unknown }>(db, sql`SELECT id, facts -> 'commits' AS commits FROM exchanges ORDER BY n`);
+    expect(stored).toEqual([
+      { id: "none", commits: null },
+      { id: "some", commits: [commit] },
+      { id: "open", commits: null },
+    ]);
+    const facts1 = await rows<{ facts: { commits: unknown } }>(db, sql`SELECT facts FROM exchanges WHERE id = 'none'`);
+    expect(facts1[0]!.facts).toHaveProperty("commits", null);
+  });
 });

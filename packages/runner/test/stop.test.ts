@@ -112,6 +112,59 @@ describe("stop of a run", () => {
     expect(lines).toContain("stop run run1: the user stopped the run. The runner killed 4 processes of the run.");
   });
 
+  // The stop closed the exchange of the turn with commits null (WT-1027): the runner of the turn reads them, and sends them.
+  describe("the commits of the stopped exchange", () => {
+    const HEAD = "a".repeat(40);
+    const commit = { sha: "c".repeat(40), subject: "Store the runs", files: ["src/a.ts"], added: 3, removed: 1 };
+
+    async function stopTurn(read: (s: ReturnType<typeof setup>) => void) {
+      const started = deferred();
+      const s = setup({ queue: [run({ kind: "dev" })], script: untilAborted([], started) });
+      read(s);
+      await s.runner.claim();
+      await started.promise;
+      s.fake.wakeups.pending.mockResolvedValueOnce([stoppedWakeup()]);
+      await s.runner.poll();
+      await s.runner.idle();
+      return s;
+    }
+
+    it("a stop of a turn in a worktree with a commit sends the commits of the exchange after the stop", async () => {
+      const { fake, github, statusWrites } = await stopTurn(({ github }) => {
+        github.exchangeHead.mockResolvedValue(HEAD);
+        github.exchangeCommits.mockResolvedValue([commit]);
+      });
+      expect(github.exchangeCommits).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", from: HEAD });
+      expect(fake.runs.exchangeCommits).toHaveBeenCalledExactlyOnceWith("run1", { runner: TEST_LEASE.runner, commits: [commit] });
+      expect(statusWrites()).toEqual([]);
+    });
+
+    it("a stop of a turn with no HEAD of the exchange sends nothing: the commits are not known", async () => {
+      const { fake, github } = await stopTurn(() => {});
+      expect(github.exchangeCommits).not.toHaveBeenCalled();
+      expect(fake.runs.exchangeCommits).not.toHaveBeenCalled();
+    });
+
+    it("a failed read of git after the stop logs one line and sends nothing", async () => {
+      const { fake, lines } = await stopTurn(({ github }) => {
+        github.exchangeHead.mockResolvedValue(HEAD);
+        github.exchangeCommits.mockRejectedValue(new Error("git log failed: bad revision"));
+      });
+      expect(fake.runs.exchangeCommits).not.toHaveBeenCalled();
+      expect(lines).toContain("run run1: the commits of the exchange: git log failed: bad revision");
+    });
+
+    it("a failed send of the commits logs one line", async () => {
+      const { fake, lines } = await stopTurn(({ fake, github }) => {
+        github.exchangeHead.mockResolvedValue(HEAD);
+        github.exchangeCommits.mockResolvedValue([commit]);
+        fake.runs.exchangeCommits.mockRejectedValue(new ApiRequestError(409, { error: "the exchange has commits" }));
+      });
+      expect(fake.runs.exchangeCommits).toHaveBeenCalledOnce();
+      expect(lines.filter((line) => line.startsWith("run run1: the commits of the stopped exchange: "))).toHaveLength(1);
+    });
+  });
+
   it("a stop after the query ends, before the end of the turn, moves no Linear status and writes no status", async () => {
     const { fake, runner, linear, github, processes, lines, statusWrites } = setup({ queue: [run({ kind: "dev" })] });
     // The dev run opened no PR, and its branch has no work: one document of the run would end it done and move its
@@ -144,7 +197,7 @@ describe("stop of a run", () => {
     });
     await runner.claim();
     await runner.idle();
-    expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done", runner: TEST_LEASE.runner });
+    expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done", runner: TEST_LEASE.runner, commits: [] });
     expect(lines.filter((line) => line.startsWith("end run"))).toEqual([]);
   });
 
@@ -625,7 +678,7 @@ describe("stop of a run", () => {
     expect(statusWrites()).toEqual([]);
     gate.resolve();
     await runner.idle();
-    expect(statusWrites()).toEqual([["run2", { status: "done", runner: TEST_LEASE.runner }]]);
+    expect(statusWrites()).toEqual([["run2", { status: "done", runner: TEST_LEASE.runner, commits: [] }]]);
   });
 });
 
