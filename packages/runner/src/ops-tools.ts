@@ -296,6 +296,9 @@ export function createOpsTools({
   // The result of op_execute in this process. A restart of the supervisor loses it: the command then has no
   // result that the agent can report as done.
   let executed: ExecuteResult | null = null;
+  // The reason when the steps of op_execute rejected in this turn, after its note. Null when they did not reject.
+  // executed then stays null.
+  let executeError: string | null = null;
   // The op_execute in progress, null when none runs.
   let executing: Promise<void> | null = null;
   let leaseBefore: RunnerLease | null = null;
@@ -586,7 +589,13 @@ export function createOpsTools({
         await client.runs.addMessage(r.id, { text: executeNote(action, ahead, team), note: true });
         installedContract = contract;
         const beforeRestart = drains ? drain : undefined;
-        executed = contract !== null ? await ops.executeProjectRunner(contract, beforeRestart) : await ops.execute(action, releaseRow?.prevSha ?? null, ahead, beforeRestart);
+        try {
+          executed = contract !== null ? await ops.executeProjectRunner(contract, beforeRestart) : await ops.execute(action, releaseRow?.prevSha ?? null, ahead, beforeRestart);
+        } catch (err) {
+          // The rejection goes to the agent as before. The line of a failed release names it.
+          executeError = (err as Error).message;
+          throw err;
+        }
       } finally {
         executing = null;
         done();
@@ -797,8 +806,8 @@ export function createOpsTools({
 
   // The failed step of a failed release (ADR 0023): the step that did not exit 0. op_health: each step exited 0, and
   // the health was not healthy. op_finish: each step exited 0, the health was healthy or not read, and the turn
-  // ended with no op_finish. op_execute: this turn has no result of the steps, and an earlier turn of the run or a
-  // supervisor before a restart ran them. Null when op_execute did not run. ran: with no result of the steps, whether
+  // ended with no op_finish. op_execute: this turn has no result of the steps, and op_execute failed in this turn, or
+  // an earlier turn of the run or a supervisor before a restart ran them. Null when op_execute did not run. ran: with no result of the steps, whether
   // a turn of this run ran op_execute. When the messages of the watch cannot be read, the step and ran are null, and
   // error has the reason.
   async function failedStepOf(): Promise<{ step: string | null; ran: boolean | null; error?: string }> {
@@ -808,6 +817,7 @@ export function createOpsTools({
       if (executed.stopped) return { step: executed.stoppedStep ?? null, ran: true };
       return { step: lastHealth && lastHealth.healthy !== true ? "op_health" : "op_finish", ran: true };
     }
+    if (executeError !== null) return { step: "op_execute", ran: true };
     try {
       const ran = await ranBefore();
       return { step: ran ? "op_execute" : null, ran };
@@ -827,6 +837,9 @@ export function createOpsTools({
   // The cause and the next step of a failed release, from the result of the steps and the health. A null next step
   // is NEW_RELEASE. ran: as in ReleaseEnd.
   function failedCause(failedStep: string | null, ran: boolean | null, noFinish: boolean): { cause: string; next: string | null } {
+    if (!executed && failedStep === "op_execute" && executeError !== null) {
+      return { cause: `op_execute failed in this turn: ${executeError}`, next: "fix the cause, then start a new release" };
+    }
     if (!executed && failedStep === "op_execute") {
       return { cause: "this turn has no result of the steps: an earlier turn of the run or a supervisor before a restart ran them", next: "read the output of op_execute on the watch, then start a new release" };
     }

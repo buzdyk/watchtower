@@ -2108,6 +2108,26 @@ describe("the first line of the summary of a failed release", () => {
     );
   });
 
+  it("op_execute that rejects after its note in this turn: says that op_execute failed in this turn, with the reason", async () => {
+    const { call, exec, fake, tools } = await opsSetup("release");
+    // The read of HEAD fails once, after the note of op_execute: the first read of the steps. op_finish reads HEAD again.
+    let noted = false;
+    const addMessage = fake.runs.addMessage.getMockImplementation()!;
+    fake.runs.addMessage.mockImplementation(async (...args) => ((noted = true), addMessage(...args)));
+    const run = exec.exec.getMockImplementation()!;
+    let failed = false;
+    exec.exec.mockImplementation(async (file, args, options) =>
+      noted && !failed && [file, ...args].join(" ") === "git rev-parse HEAD" ? ((failed = true), { exitCode: 128, output: "fatal: bad HEAD\n" }) : run(file, args, options),
+    );
+    await expect(call(OP_EXECUTE)).rejects.toThrow("fatal: bad HEAD");
+    const line = "Failed at op_execute: op_execute failed in this turn: git rev-parse HEAD exited with 128: fatal: bad HEAD. Next: fix the cause, then start a new release.";
+    // The turn ends with no op_finish: the supervisor gives the same line.
+    expect((await tools.failedRelease()).first).toBe(line);
+    await call(OP_FINISH, { status: "failed", summary: "The release failed." });
+    expect(tools.finished()!.release).toMatchObject({ failedStep: "op_execute" });
+    expect(paragraphs(tools.finished()!.summary)[0]).toBe(line);
+  });
+
   it("messages of the watch that cannot be read: says that the supervisor cannot tell whether op_execute ran", async () => {
     const { call, fake, tools } = await opsSetup("release");
     fake.watches.messages.mockRejectedValue(new Error("the api is down"));
