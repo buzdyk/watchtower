@@ -83,6 +83,7 @@ describe("the exchanges of a run", () => {
     await client.runs.addActivity(run.id, tool({ tool: "Edit", summary: "src/a.ts" }));
     await client.runs.addActivity(run.id, tool({ tool: "Edit", summary: "src/c.ts", status: "error" }));
     await client.runs.addActivity(run.id, tool({ tool: "NotebookEdit", summary: "n.ipynb" }));
+    await client.runs.addActivity(run.id, tool({ tool: "MultiEdit", summary: "src/d.ts" }));
     await client.runs.addActivity(run.id, { kind: "stop", at: new Date().toISOString() });
     await client.runs.addMessage(run.id, { text: "I read the code." });
     await client.runs.addMessage(run.id, { text: "Done." });
@@ -101,10 +102,10 @@ describe("the exchanges of a run", () => {
       inputText: "Store the runs",
       replyText: "I read the code.\n\nDone.",
       facts: {
-        toolCalls: 8,
+        toolCalls: 9,
         toolErrors: 2,
         denied: 1,
-        filesEdited: ["src/a.ts", "src/b.ts", "n.ipynb"],
+        filesEdited: ["src/a.ts", "src/b.ts", "n.ipynb", "src/d.ts"],
         subagents: 0,
         durationMs: Date.parse(done.statusAt) - Date.parse(run.claimedAt!),
         trail: [
@@ -116,6 +117,7 @@ describe("the exchanges of a run", () => {
           "Edit src/a.ts",
           "Edit ✗ src/c.ts",
           "NotebookEdit n.ipynb",
+          "MultiEdit src/d.ts",
         ],
         commits: [],
       },
@@ -290,9 +292,10 @@ describe("the exchanges of a run", () => {
     expect(await client.runs.exchanges(run.id)).toMatchObject([{ end: "failed", endedAt: stopped.statusAt }]);
   });
 
-  it("the interrupt limit is failed", async () => {
+  it("the interrupt limit is failed, also with an open question of the turn", async () => {
     const { client, db } = await setup();
     const run = await claimed(client);
+    await client.questions.create(questionInput(run.id));
     for (let i = 0; i < 3; i++) {
       await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER });
       const restart = await wakeupOf(db, run.id);
@@ -372,6 +375,9 @@ describe("the exchanges of a run", () => {
     expect(trail.slice(19, 22)).toEqual(["Bash step 20", "… 5 more …", "Bash step 26"]);
     expect(trail.at(-1)).toBe("Bash step 105");
     expect(trailOf(["a", "b"])).toEqual(["a", "b"]);
+    // The trail limit itself: no line for the lines between.
+    const hundred = Array.from({ length: 100 }, (_, i) => `line ${i + 1}`);
+    expect(trailOf(hundred)).toEqual(hundred);
   });
 
   it("a run with a worktree keeps the HEAD of the open exchange, and its end gets the commits", async () => {
