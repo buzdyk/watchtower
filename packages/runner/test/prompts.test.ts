@@ -808,6 +808,22 @@ describe("ops prompts", () => {
     }
   });
 
+  // The check of git merge-tree stops the merge before it runs, and git reset --merge follows a failed abort (ADR 0041).
+  it("pull and release: the conflict lines read conflictCheck and resetMerge", () => {
+    for (const action of ["pull", "release"] as const) {
+      const prompt = opsPrompt(action);
+      expect(prompt).toContain(
+        "When op_execute gives resetMerge true, `git merge --abort` failed, and `git reset --merge` put the checkout back at HEAD: say so.",
+      );
+      expect(prompt).toContain(
+        "When conflictCheck has conflicts that are not empty, list the files: the check found a conflict, so the merge did not run and HEAD did not move.",
+      );
+      expect(prompt).toContain(
+        "When conflictCheck has error, say that the check failed and that the conflict is not known. Do not say that the merge has a conflict.",
+      );
+    }
+  });
+
   // runner, up and release drain with no question (WT-997): op_execute drains just before the restart.
   it("runner, up and release: the steps have no ask_question for running runs, and op_execute drains", () => {
     for (const prompt of [opsPrompt("runner"), opsPrompt("up"), opsPrompt("release"), opsPrompt("runner", "NS")]) {
