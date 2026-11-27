@@ -300,6 +300,34 @@ describe("the supervisor and op_resolve (ADR 0041)", () => {
   });
 });
 
+describe("the supervisor and a scratch worktree with no state of op_resolve (ADR 0041)", () => {
+  // A supervisor that stopped during a resolver session leaves the scratch worktree. The turn after the restart has no
+  // state, and ends the run with no op_resolve.
+  it("removes the scratch worktree of a release run at its end, and of no other run", async () => {
+    const removed: string[] = [];
+    const finishTurn = async function* ({ call }: { call: (name: string, args?: Record<string, unknown>) => Promise<unknown> }) {
+      yield init("sdk-ops");
+      await call(OP_FINISH, { status: "failed", summary: "The supervisor restarted during the resolver session." });
+      yield result();
+    };
+    const s = await setup([finishTurn, finishTurn], {
+      ops: {
+        removeScratch: async (runId) => {
+          removed.push(runId);
+          return [];
+        },
+      },
+    });
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
+    await tickAndWait(s.supervisor);
+    await vi.waitFor(() => expect(removed).toEqual(["ops1"]));
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun({ id: "ops2", opsAction: "pull" }));
+    await tickAndWait(s.supervisor);
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops2", expect.objectContaining({ status: "failed" }));
+    expect(removed).toEqual(["ops1"]);
+  });
+});
+
 describe("the supervisor", () => {
   it("claims only ops runs, and starts the agent with only the ops tools", async () => {
     const s = await setup([

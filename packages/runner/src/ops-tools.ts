@@ -32,6 +32,7 @@ import {
 import { DRAIN_POLL_MS, type DrainEnd, drainRunner, RESUME_AFTER_CUT } from "./drain.ts";
 import { unreadableLine } from "./errors.ts";
 import type { ResolvePrompt, ResolveSession, TestRun } from "./resolver.ts";
+import { testKey } from "./test-command.ts";
 import { maskStrings } from "./run-env.ts";
 import { teamClient } from "./team.ts";
 import { ASK_QUESTION, askQuestionTool } from "./tools.ts";
@@ -48,7 +49,7 @@ export const RESOLVE_STOP = "stop";
 export const OPS_TOOLS = [OP_CHECK, OP_EXECUTE, OP_RESOLVE, OP_HEALTH, ASK_QUESTION, OP_FINISH] as const;
 
 // The result of op_resolve (ADR 0041). sha: the merge commit, when resolved. files: the files with a conflict. tests:
-// the test commands of the session, each with its exit code. reason: when failed or asked-stop.
+// the test commands of the session, each with its exit code, "unknown" when the supervisor does not know it. reason: when failed or asked-stop.
 export type ResolveResult = {
   status: "resolved" | "asked-stop" | "failed";
   sha?: string;
@@ -677,7 +678,7 @@ export function createOpsTools({
       if (state?.ended) return refuse(`${OP_RESOLVE} already ran in this run. It runs once. Nothing ran.`);
       if (!state) {
         // A scratch worktree of a supervisor before a restart goes.
-        await ops.removeScratch(r.id).catch((err: Error) => log(`ops run ${r.id}: the removal of the scratch worktree: ${err.message}`));
+        await removeScratch();
         return refuse(`${OP_RESOLVE} has no conflict to resolve: ${OP_EXECUTE} of this run found none in this supervisor, or the supervisor restarted after it. Call op_finish with status failed. A new release runs the check again. Nothing ran.`);
       }
       if (!resolveSession) return refuse(`This supervisor has no resolver session, so ${OP_RESOLVE} does not run. Nothing ran.`);
@@ -692,6 +693,13 @@ export function createOpsTools({
     },
   );
 
+  // Removes the scratch worktree of the run and its branch. Each error goes in the log, and the caller gets them.
+  async function removeScratch(): Promise<string[]> {
+    const errors = await ops.removeScratch(r.id).catch((err: Error) => [err.message]);
+    for (const e of errors) log(`ops run ${r.id}: the scratch worktree stays: ${e}`);
+    return errors;
+  }
+
   // The work of op_resolve: the scratch worktree, a turn of the resolver session, the checks of its commit and of the
   // checkout, then the steps from the fast-forward on (ADR 0041).
   async function resolveConflict(state: ResolveState, session: ResolveSession): Promise<CallToolResult> {
@@ -701,7 +709,7 @@ export function createOpsTools({
     // op_resolve.
     const stopped = async (status: "asked-stop" | "failed", reason: string): Promise<CallToolResult> => {
       state.ended = true;
-      const errors = await ops.removeScratch(r.id).catch((err: Error) => [err.message]);
+      const errors = await removeScratch();
       const result: ResolveResult = { status, files, ...(state.tests.length ? { tests: tests().map(testLine) } : {}), reason };
       const output = [reason, ...errors.map((e) => `The scratch worktree stays: ${e}`)].join("\n");
       executed = { exitCode: 1, outputTail: mask(tail(output)), failedStep: OP_RESOLVE, localCommits: state.ahead, conflictCheck: state.conflictCheck, resolve: result };
@@ -736,8 +744,17 @@ export function createOpsTools({
     if ("reason" in commit) return stopped("failed", `${commit.reason}${end.error ? ` The session ended with: ${sentence(end.error)}` : ""} The checkout did not move.`);
     const ran = tests();
     if (!ran.length) return stopped("failed", `The resolver session committed ${commit.sha} and ran no tests, so the supervisor does not take the commit. The checkout did not move.`);
-    const failing = ran.filter((t) => t.exitCode !== 0);
-    if (failing.length) return stopped("failed", `The tests fail: ${failing.map(testLine).join(", ")}. The checkout did not move.`);
+    // A test passes only with a known exit code 0. With a pipe, a chain or a background part, the exit of the Bash
+    // call is not the exit of the test, so the supervisor does not know it.
+    const failing = ran.filter((t) => t.exitCode !== null && t.exitCode !== 0);
+    const unknown = ran.filter((t) => t.exitCode === null);
+    if (failing.length || unknown.length) {
+      const fail = failing.length ? `The tests fail: ${failing.map(testLine).join(", ")}.` : null;
+      const notKnown = unknown.length
+        ? `The exit code of ${unknown.map(testLine).join(", ")} is not known: a test counts only when it runs alone in the foreground, with no pipe, chain or background part.`
+        : null;
+      return stopped("failed", `${[fail, notKnown].filter((l) => l !== null).join(" ")} The checkout did not move.`);
+    }
     // The Bash of the session can write outside the scratch worktree: the supervisor aborts nothing, as it cannot tell
     // who made the change.
     const changes = await ops.checkoutChanges(refs.head);
@@ -755,18 +772,20 @@ export function createOpsTools({
     if (typeof row === "string") return stopped("failed", `${row} The checkout did not move.`);
     releaseRow = { prevSha: row.prevSha };
     const result: ResolveResult = { status: "resolved", sha: commit.sha, files, tests: ran.map(testLine) };
+    // A stop of the supervisor during the reads above: no step runs. No await comes between this check and executing.
+    if (signal.aborted) return stopped("failed", "The supervisor stopped before the fast-forward, so no step ran. The checkout did not move.");
     let done!: () => void;
     executing = new Promise((res) => (done = res));
     try {
       await client.runs.addMessage(r.id, { text: `The supervisor runs \`${resolvedStep(commit.sha)} && ${PUSH_STEP} && make install\`, then the follow-up.`, note: true });
       executed = { ...(await ops.execute("release", row.prevSha, state.ahead, drains ? drain : undefined, commit.sha)), resolve: result };
     } finally {
+      // Also when the message or the steps throw: the scratch worktree and its branch go.
       state.ended = true;
+      await removeScratch();
       executing = null;
       done();
     }
-    const errors = await ops.removeScratch(r.id).catch((err: Error) => [err.message]);
-    for (const e of errors) log(`ops run ${r.id}: the scratch worktree stays: ${e}`);
     return ok({
       ...result,
       ...executed,
@@ -1286,17 +1305,19 @@ function merged(e: ExecuteResult): boolean {
   return e.failedStep !== FETCH_STEP && !isMerge(e.failedStep) && e.failedStep !== OP_RESOLVE;
 }
 
-// The last run of each test command of the resolver session, in the order of the first run.
+// The last run of each test of the resolver session, in the order of the last run. The key is the test call of the
+// line (testKey): a run alone after a run with a pipe is the next run of the same test.
 function lastTests(runs: TestRun[]): TestRun[] {
   const last = new Map<string, TestRun>();
   for (const t of runs) {
-    last.delete(t.command);
-    last.set(t.command, t);
+    const key = testKey(t.command) ?? t.command;
+    last.delete(key);
+    last.set(key, t);
   }
   return [...last.values()];
 }
 
-const testLine = (t: TestRun) => `${t.command} (exit ${t.exitCode})`;
+const testLine = (t: TestRun) => `${t.command} (exit ${t.exitCode ?? "unknown"})`;
 
 // The line of the summary about op_resolve (ADR 0041). moved: the fast-forward to the merge commit exited 0.
 function resolveLine(r: ResolveResult, moved = false): string {

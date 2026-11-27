@@ -1,5 +1,7 @@
 import type { HookCallback, HookInput, Options } from "@anthropic-ai/claude-agent-sdk";
 import type { Client, Question } from "@watchtower/contract";
+import { pushGate } from "./gate.ts";
+import { testCommand } from "./test-command.ts";
 import { runServer, runToolNames, SERVER } from "./mcp-servers.ts";
 import { retryPost } from "./post.ts";
 import { answersPrompt, resolverPrompt } from "./prompts.ts";
@@ -11,19 +13,16 @@ import { ASK_QUESTION, askQuestionTool } from "./tools.ts";
 // It merges origin/main into HEAD of main, resolves the conflict, runs the tests and commits the merge. It has the tools
 // of a merge run (ADR 0013) with no push_branch, and asks the user on the ops run.
 
-// The most time of one turn of the resolver session. op_resolve then still runs the push, make install and the
-// follow-up within the MCP timeout of an ops tool (60 minutes).
-export const RESOLVER_TIMEOUT_MS = 30 * 60_000;
+// The most time of one turn of the resolver session. With the steps after it and the drain, op_resolve stays within
+// the MCP timeout of an ops tool (TOOL_TIMEOUT_MS).
+export const RESOLVER_TIMEOUT_MS = 20 * 60_000;
 
 // The built-in tools of the session, as a merge run has them.
 export const RESOLVER_TOOLS = ["Read", "Glob", "Grep", "Edit", "Write", "Bash"];
 
-// A Bash command of the session that runs tests or the type check: pnpm, npm or npx with test, typecheck, vitest or
-// tsc, a shell test of test/, or make test.
-export const TEST_COMMAND = /\b(?:pnpm|npm|npx|yarn)\b[^;&|\n]*\b(?:test|typecheck|vitest|tsc)\b|\bbash\s+\S*test\/\S+\.sh\b|\bmake\s+test\b/;
-
-// A test command of the session and its exit code.
-export type TestRun = { command: string; exitCode: number };
+// A test command of the session and its exit code. exitCode is null when the exit of the Bash call is not the exit of
+// the test: the line has a pipe, a chain or a background part, or the call runs in the background.
+export type TestRun = { command: string; exitCode: number | null };
 
 export type ResolveSessionInput = {
   // The ops run: the session asks its questions on it, and posts its text to it.
@@ -47,18 +46,24 @@ export type ResolvePrompt = { head: string; origin: string; files: string[]; bra
 
 export type ResolveSession = (input: ResolveSessionInput) => Promise<ResolveSessionEnd>;
 
-// The test run of a Bash call of the session, or null when the call ran no test command, or runs in the background.
-// A Bash call that exits with a code other than 0 is a failed tool call: its error has "Exit code <n>".
+// The test run of a Bash call of the session, or null when the call ran no test command. A Bash call that exits with a
+// code other than 0 is a failed tool call: its error has "Exit code <n>". An interrupted call gives 130. The exit code
+// is null when the line is not one test command alone (testCommand), or when the call runs in the background.
 export function testRun(input: HookInput): TestRun | null {
   if (input.hook_event_name !== "PostToolUse" && input.hook_event_name !== "PostToolUseFailure") return null;
   if (input.tool_name !== "Bash") return null;
-  const command = (input.tool_input as { command?: unknown } | null)?.command;
-  if (typeof command !== "string" || !TEST_COMMAND.test(command)) return null;
+  const toolInput = input.tool_input as { command?: unknown; run_in_background?: unknown } | null;
+  const command = toolInput?.command;
+  if (typeof command !== "string") return null;
+  const test = testCommand(command);
+  if (!test) return null;
   if (input.hook_event_name === "PostToolUse") {
     const response = input.tool_response as { backgroundTaskId?: string; interrupted?: boolean } | null;
-    if (response?.backgroundTaskId) return null;
-    return { command, exitCode: response?.interrupted ? 130 : 0 };
+    if (response?.backgroundTaskId || toolInput?.run_in_background === true) return { command, exitCode: null };
+    if (response?.interrupted) return { command, exitCode: 130 };
+    return { command, exitCode: test.known ? 0 : null };
   }
+  if (!test.known) return { command, exitCode: null };
   const code = /Exit code (\d+)/.exec(input.error)?.[1];
   return { command, exitCode: code ? Number(code) : 1 };
 }
@@ -124,6 +129,8 @@ export function createResolveSession({
       strictMcpConfig: true,
       systemPrompt: { type: "preset", preset: "claude_code", append: SYSTEM_APPEND },
       hooks: {
+        // The gate of an agent run: no push, no write outside the scratch worktree, no change of .git.
+        PreToolUse: [{ hooks: [pushGate(cwd)] }],
         PostToolUse: [
           { matcher: `mcp__${SERVER}__${ASK_QUESTION}`, hooks: [stopAfter] },
           { matcher: "Bash", hooks: [record] },

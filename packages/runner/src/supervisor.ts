@@ -774,7 +774,7 @@ export function createSupervisor({
         runner: id,
       });
       log(`ops run ${r.id}: ${r.opsAction} ${status}${finished.followUp ? `, follow-up ${finished.followUp}` : ""}`);
-      restartAfter(r.id);
+      restartAfter(r.id, r.opsAction);
       return tools;
     }
     // The run waits for the answer only after the turn, so an answer during the turn starts no second turn.
@@ -808,7 +808,7 @@ export function createSupervisor({
     lines.push(...tools.supervisorLines().map(mask));
     const reason = lines.join("\n\n");
     await client.runs.update(r.id, { status: "failed", error: reason, summary: reason, runner: id });
-    restartAfter(r.id);
+    restartAfter(r.id, r.opsAction);
     return tools;
   }
 
@@ -817,23 +817,24 @@ export function createSupervisor({
   // answer does not end, so it does not get here. Out of the loop, the supervisor goes on with its old code. After a
   // make install that did not succeed (restartPending), it goes on with its old code too: a new start can fail on the
   // dependencies of that install.
-  function restartAfter(runId: string): void {
+  function restartAfter(runId: string, action: OpsAction): void {
     // The run ends, so no later turn reads its ID.
     notInstalled.delete(runId);
-    endResolve(runId);
+    endResolve(runId, action);
     if (!changedSupervisor.delete(runId) || restartPending || stopped || !inLoop) return;
     log(`ops run ${runId}: the run changed the supervisor. The supervisor stops and starts again on the new code.`);
     stopped = true;
     restart.abort();
   }
 
-  // The end of a run whose op_resolve did not end, for example a run that ended with op_finish after a question of the
-  // resolver session: its scratch worktree and its branch go (ADR 0041).
-  function endResolve(runId: string): void {
+  // The end of a release run whose op_resolve did not end, for example a run that ended with op_finish after a question
+  // of the resolver session: its scratch worktree and its branch go (ADR 0041). A release run with no state goes the
+  // same way: a supervisor that stopped during a resolver session can leave them, and the turn after the restart ends
+  // the run with no op_resolve. With no scratch worktree and no branch, the removal changes nothing.
+  function endResolve(runId: string, action: OpsAction): void {
     const state = resolves.get(runId);
-    if (!state) return;
     resolves.delete(runId);
-    if (state.ended) return;
+    if (state?.ended || (!state && action !== "release")) return;
     void ops
       .removeScratch(runId)
       .then((errors) => errors.forEach((e) => log(`ops run ${runId}: the scratch worktree stays: ${e}`)))
