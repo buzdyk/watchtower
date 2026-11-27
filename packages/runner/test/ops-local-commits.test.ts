@@ -1,12 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { executeNote, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, SUPERVISOR_RESTART } from "../src/ops-tools.ts";
 import { actionSteps, commandsText, commandText, createOps, pullFollowUp, type Exec, FETCH_STEP, FF_MERGE_STEP, MERGE_STEP, MERGE_TIMEOUT_MS, PUSH_STEP, PUSH_TIMEOUT_MS, spawnExec, STEP_TIMEOUTS } from "../src/ops.ts";
 import { message, releaseItem } from "./fakes.ts";
-import { callTool, CONFLICTS, type ExecState, fakeExec, fakeOrigin, isRead, opsSetup, RESTORE, stubDocker } from "./ops-fakes.ts";
+import { callTool, CONFLICTS, type ExecState, fakeExec, fakeOrigin, isPause, isRead, MERGE_TREE, opsSetup, REFRESH, RESET_MERGE, RESTORE, stubDocker } from "./ops-fakes.ts";
 
 // A pull and a release on main with commits that origin/main does not have (ADR 0035): the merge of origin/main into
 // these commits, then the push of main. Each row of the contract, for pull and for release.
@@ -138,6 +138,76 @@ for (const action of ACTIONS) {
       }
     });
 
+    it("the check of git merge-tree exits 0: runs before the pause, then the merge, the push and make install run as before", async () => {
+      const { call, exec } = await setup(action, { ahead: 2, behind: 3 });
+      const res = await call(OP_EXECUTE);
+      expect(res.json).toMatchObject({ exitCode: 0, failedStep: null, headMoved: true, conflictCheck: { conflicts: [] } });
+      expect(actions(exec)).toEqual([FETCH, FETCH, MERGE_STEP, PUSH_STEP, "make install", ...followUpLines(action)]);
+      const lines = exec.lines();
+      const firstPause = lines.findIndex((l) => isPause(l));
+      expect(firstPause).toBeGreaterThan(-1);
+      expect(lines.indexOf(MERGE_TREE)).toBeGreaterThan(-1);
+      expect(lines.indexOf(MERGE_TREE)).toBeLessThan(firstPause);
+      const check = exec.exec.mock.calls.find(([file, args]) => [file, ...args].join(" ") === MERGE_TREE)!;
+      expect(check[2].timeout).toBe(MERGE_TIMEOUT_MS);
+    });
+
+    it("the check of git merge-tree finds a conflict: no pause and no merge step, the merge step fails with the files, and HEAD and the work tree do not move", async () => {
+      const conflicts = ["packages/api/src/app.ts", "ü d.md"];
+      const { call, exec, tools } = await setup(action, { ahead: 1, behind: 2, conflicts, failChanges: ["a.ts"] });
+      const res = await call(OP_EXECUTE);
+      expect(res.json).toMatchObject({ exitCode: 1, failedStep: MERGE_STEP, conflictCheck: { conflicts }, headMoved: false, localCommits: 1 });
+      expect(res.json).not.toHaveProperty("conflicts");
+      expect(res.json).not.toHaveProperty("aborted");
+      expect(res.json).not.toHaveProperty("mergeNotRun");
+      expect(res.json.outputTail).toContain(`$ ${MERGE_TREE}\n${MERGE_TREE} exited with 1: a conflict in packages/api/src/app.ts, ü d.md, so ${MERGE_STEP} did not run.`);
+      expect(actions(exec)).toEqual([FETCH, FETCH]);
+      expect(exec.lines()).not.toContain(MERGE_STEP);
+      expect(exec.lines().some(isPause)).toBe(false);
+      expect(exec.state).toMatchObject({ head: HEAD, mergeInProgress: false, changed: [], ahead: 1 });
+      await finish(call, action, "failed", "The merge has a conflict.");
+      const finished = tools.finished()!;
+      expect(finished.summary).toContain(
+        "`git merge-tree --write-tree origin/main HEAD` found a conflict of origin/main and the local commits in: packages/api/src/app.ts, ü d.md. So the merge did not run, and HEAD and the work tree did not move. Nothing was pushed. A person merges origin/main into main, resolves the conflict and pushes main.",
+      );
+      expect(finished.summary).not.toContain(`\`${MERGE_STEP}\` exited with`);
+      expect(finished.summary).not.toContain("git merge --abort");
+      if (action === "release") expect(finished.release).toMatchObject({ status: "failed", sha: HEAD, failedStep: MERGE_STEP });
+    });
+
+    for (const [why, failed, exitCode] of [
+      ["exits 128", { exitCode: 128, output: "fatal: unable to read tree\n" }, 128],
+      ["times out", { exitCode: 124, output: `git ${"merge-tree"} timed out after 60 s\n` }, 124],
+      ["exits 1 with no tree", { exitCode: 1, output: "merge-tree: origin/main - not something we can merge\n" }, 1],
+      ["exits 0 with no tree", { exitCode: 0, output: "garbage" }, 1],
+      ["exits 1 with a tree and no file", { exitCode: 1, output: `${"f".repeat(40)}\0` }, 1],
+    ] as const) {
+      it(`the check of git merge-tree ${why}: no merge step, conflictCheck has the output, and nothing in the checkout changes`, async () => {
+        const { call, exec, tools } = await setup(action, { ahead: 1, behind: 2, fail: { [MERGE_TREE]: failed } });
+        const res = await call(OP_EXECUTE);
+        expect(res.json).toMatchObject({ exitCode, failedStep: MERGE_STEP, conflictCheck: { error: failed.output.trim() }, headMoved: false });
+        const shown = failed.output.endsWith("\n") ? failed.output : `${failed.output}\n`;
+        expect(res.json.outputTail).toContain(`$ ${MERGE_TREE}\n${shown}${MERGE_TREE} exited with ${failed.exitCode}, so ${MERGE_STEP} did not run.`);
+        expect(actions(exec)).toEqual([FETCH, FETCH]);
+        expect(exec.lines().some(isPause)).toBe(false);
+        expect(exec.state).toMatchObject({ head: HEAD, mergeInProgress: false, changed: [] });
+        await finish(call, action, "failed", "The check failed.");
+        const { summary } = tools.finished()!;
+        expect(summary).toContain(
+          "`git merge-tree --write-tree origin/main HEAD` failed before the merge of origin/main into the local commits, so the supervisor cannot tell whether the merge has a conflict. The merge did not run, and nothing in the checkout changed. Nothing was pushed. A new pull or release runs the check again.",
+        );
+        expect(summary).not.toContain(`\`${MERGE_STEP}\` exited with`);
+      });
+    }
+
+    it("ahead 0: runs no check, as a fast-forward has no conflict", async () => {
+      const { call, exec } = await setup(action, { ahead: 0, behind: 2, conflicts: ["docs/x.md"] });
+      const res = await call(OP_EXECUTE);
+      expect(res.json).toMatchObject({ exitCode: 0, failedStep: null });
+      expect(res.json).not.toHaveProperty("conflictCheck");
+      expect(exec.lines()).not.toContain(MERGE_TREE);
+    });
+
     it("pushes with GIT_TERMINAL_PROMPT=0 and the timeout of the push, and no other step gets the variable", async () => {
       const { call, exec } = await setup(action, { ahead: 1, behind: 2 });
       await call(OP_EXECUTE);
@@ -153,18 +223,23 @@ for (const action of ACTIONS) {
       for (const [, , options] of others) expect(options.env).not.toHaveProperty("GIT_TERMINAL_PROMPT");
     });
 
-    it("a conflict: reads the conflicting files, aborts the merge, pushes nothing, and fails at the merge step", async () => {
+    it("a conflict all the same after a check with no conflict: reads the conflicting files, refreshes the index, aborts the merge, pushes nothing, and fails at the merge step", async () => {
       const conflicts = ["packages/api/src/app.ts", "docs/x.md"];
-      const { call, exec, tools } = await setup(action, { ahead: 1, behind: 2, conflicts });
+      const { call, exec, tools } = await setup(action, { ahead: 1, behind: 2, conflicts, checkConflicts: [] });
       const res = await call(OP_EXECUTE);
       expect(res.json).toMatchObject({ exitCode: 1, failedStep: MERGE_STEP, conflicts, aborted: true, headMoved: false, localCommits: 1 });
       expect(res.json.outputTail).toContain("CONFLICT (content): Merge conflict in docs/x.md");
+      expect(res.json).toMatchObject({ conflictCheck: { conflicts: [] } });
+      expect(res.json).not.toHaveProperty("resetMerge");
       expect(res.json.outputTail).toContain(`$ ${ABORT}`);
-      expect(actions(exec)).toEqual([FETCH, FETCH, MERGE_STEP, ABORT]);
+      // The refresh exits 1 on a file with a conflict, and the abort runs all the same.
+      expect(res.json.outputTail).toContain(`$ ${REFRESH}\npackages/api/src/app.ts: needs merge\ndocs/x.md: needs merge\n${REFRESH} exited with 1.`);
+      expect(actions(exec)).toEqual([FETCH, FETCH, MERGE_STEP, REFRESH, ABORT]);
       // The files come before the abort: after it, git has no conflicts to give.
       expect(exec.lines().indexOf(CONFLICTS)).toBeLessThan(exec.lines().indexOf(ABORT));
       expect(exec.state).toMatchObject({ head: HEAD, mergeInProgress: false, ahead: 1 });
       expect(exec.lines().some((l) => /reset|stash|--force|checkout|rebase/.test(l))).toBe(false);
+      expect(exec.lines().indexOf(MERGE_TREE)).toBeLessThan(exec.lines().indexOf(MERGE_STEP));
       expect((await call(OP_FINISH, { status: "done", summary: "Done." })).error).toBe(true);
       await finish(call, action, "failed", "The merge has a conflict.");
       const finished = tools.finished()!;
@@ -183,7 +258,7 @@ for (const action of ACTIONS) {
       const res = await call(OP_EXECUTE);
       expect(res.json).toMatchObject({ exitCode: 124, failedStep: MERGE_STEP, conflicts: [], aborted: true, headMoved: false });
       expect(res.json.outputTail).toContain(`${MERGE_STEP} timed out after 60 s`);
-      expect(actions(exec)).toEqual([FETCH, FETCH, MERGE_STEP, ABORT]);
+      expect(actions(exec)).toEqual([FETCH, FETCH, MERGE_STEP, REFRESH, ABORT]);
       expect(exec.state.mergeInProgress).toBe(false);
       await finish(call, action, "failed", "The merge timed out.");
       const { summary } = tools.finished()!;
@@ -193,19 +268,56 @@ for (const action of ACTIONS) {
       if (action === "release") expect(tools.finished()!.release).toMatchObject({ failedStep: MERGE_STEP });
     });
 
-    it("a merge in progress that git merge --abort cannot end: says that the merge stays in progress", async () => {
-      const { call, exec, tools } = await setup(action, { ahead: 1, behind: 2, conflicts: ["docs/x.md"] });
-      exec.state.fail[ABORT] = { exitCode: 128, output: "error: cannot abort\n" };
+    // git merge --abort runs git reset --merge itself. So a later git reset --merge can pass only when the cause of the
+    // failed abort went, as an index lock of another git that exits between the two.
+    it("a merge in progress that git merge --abort cannot end: runs git reset --merge, and says that the checkout went back to HEAD", async () => {
+      const { call, exec, tools, cwd } = await setup(action, { ahead: 1, behind: 2, conflicts: ["docs/x.md"], checkConflicts: [] });
+      const locked = `fatal: Unable to create '${cwd}/.git/index.lock': File exists.\n`;
+      exec.state.fail[ABORT] = { exitCode: 128, output: locked };
       const res = await call(OP_EXECUTE);
-      expect(res.json).toMatchObject({ failedStep: MERGE_STEP, conflicts: ["docs/x.md"], aborted: false });
-      expect(res.json.outputTail).toContain("git merge --abort exited with 128.");
+      expect(res.json).toMatchObject({ failedStep: MERGE_STEP, conflicts: ["docs/x.md"], aborted: true, resetMerge: true, headMoved: false });
+      expect(res.json.outputTail).toContain(`$ ${ABORT}\n${locked}${ABORT} exited with 128.\n$ ${RESET_MERGE}\n`);
+      expect(actions(exec)).toEqual([FETCH, FETCH, MERGE_STEP, REFRESH, ABORT, RESET_MERGE]);
+      expect(exec.state.mergeInProgress).toBe(false);
       await finish(call, action, "failed", "The merge has a conflict.");
-      expect(tools.finished()!.summary).toContain("`git merge --abort` failed, so the merge stays in progress. Nothing was pushed. A person ends the merge before the next pull or release.");
+      expect(tools.finished()!.summary).toContain(
+        "The merge of origin/main into the local commits stopped with a merge in progress. The merge has a conflict in: docs/x.md. `git merge --abort` failed, so the supervisor ran `git reset --merge`. HEAD and the work tree went back to HEAD. Nothing was pushed. A person merges origin/main into main, resolves the conflict and pushes main.",
+      );
     });
 
-    it("a merge in progress that git merge --abort cannot end: restores no tracked file, and its changes stay", async () => {
-      const { call, exec } = await setup(action, { ahead: 1, behind: 2, conflicts: ["docs/x.md"], failChanges: ["a.ts"] });
+    it("a merge in progress that git merge --abort cannot end on an entry that is not up to date: git reset --merge fails on it too, and the merge stays in progress", async () => {
+      const { call, exec, tools } = await setup(action, { ahead: 1, behind: 2, conflicts: ["docs/x.md"], checkConflicts: [] });
+      const stale = "error: Entry 'a.ts' not uptodate. Cannot merge.\nfatal: Could not reset index file to revision 'HEAD'.\n";
+      exec.state.fail[ABORT] = { exitCode: 128, output: stale };
+      const res = await call(OP_EXECUTE);
+      expect(res.json).toMatchObject({ failedStep: MERGE_STEP, conflicts: ["docs/x.md"], aborted: false, resetMerge: false, headMoved: false });
+      expect(res.json.outputTail).toContain(`$ ${ABORT}\n${stale}${ABORT} exited with 128.\n$ ${RESET_MERGE}\n${stale}${RESET_MERGE} exited with 128.`);
+      expect(actions(exec)).toEqual([FETCH, FETCH, MERGE_STEP, REFRESH, ABORT, RESET_MERGE]);
+      expect(exec.state.mergeInProgress).toBe(true);
+      await finish(call, action, "failed", "The merge has a conflict.");
+      expect(tools.finished()!.summary).toContain(
+        "The merge of origin/main into the local commits stopped with a merge in progress. The merge has a conflict in: docs/x.md. `git merge --abort` and `git reset --merge` failed, so the merge stays in progress. Nothing was pushed. A person ends the merge before the next pull or release: `git update-index --refresh`, then `git merge --abort` or `git reset --merge` in the checkout.",
+      );
+    });
+
+    it("a merge in progress that git merge --abort and git reset --merge cannot end: says that the merge stays in progress, with the commands for a person", async () => {
+      const { call, exec, tools } = await setup(action, { ahead: 1, behind: 2, conflicts: ["docs/x.md"], checkConflicts: [] });
       exec.state.fail[ABORT] = { exitCode: 128, output: "error: cannot abort\n" };
+      exec.state.fail[RESET_MERGE] = { exitCode: 128, output: "error: cannot reset\n" };
+      const res = await call(OP_EXECUTE);
+      expect(res.json).toMatchObject({ failedStep: MERGE_STEP, conflicts: ["docs/x.md"], aborted: false, resetMerge: false });
+      expect(res.json.outputTail).toContain(`${ABORT} exited with 128.\n$ ${RESET_MERGE}\nerror: cannot reset\n${RESET_MERGE} exited with 128.`);
+      expect(exec.state.mergeInProgress).toBe(true);
+      await finish(call, action, "failed", "The merge has a conflict.");
+      expect(tools.finished()!.summary).toContain(
+        "`git merge --abort` and `git reset --merge` failed, so the merge stays in progress. Nothing was pushed. A person ends the merge before the next pull or release: `git update-index --refresh`, then `git merge --abort` or `git reset --merge` in the checkout.",
+      );
+    });
+
+    it("a merge in progress that git merge --abort and git reset --merge cannot end: restores no tracked file, and its changes stay", async () => {
+      const { call, exec } = await setup(action, { ahead: 1, behind: 2, conflicts: ["docs/x.md"], checkConflicts: [], failChanges: ["a.ts"] });
+      exec.state.fail[ABORT] = { exitCode: 128, output: "error: cannot abort\n" };
+      exec.state.fail[RESET_MERGE] = { exitCode: 128, output: "error: cannot reset\n" };
       const res = await call(OP_EXECUTE);
       expect(res.json).toMatchObject({ failedStep: MERGE_STEP, aborted: false, headMoved: false });
       expect(res.json.restoredFiles).toBeUndefined();
@@ -215,7 +327,7 @@ for (const action of ACTIONS) {
     });
 
     it("a merge in progress whose files with a conflict git cannot read: gives no conflicts, aborts, and says that the files are not known", async () => {
-      const { call, exec, tools } = await setup(action, { ahead: 1, behind: 2, conflicts: ["docs/x.md"] });
+      const { call, exec, tools } = await setup(action, { ahead: 1, behind: 2, conflicts: ["docs/x.md"], checkConflicts: [] });
       exec.state.fail[CONFLICTS] = { exitCode: 128, output: "fatal: index file corrupt\n" };
       const res = await call(OP_EXECUTE);
       expect(res.json).toMatchObject({ failedStep: MERGE_STEP, aborted: true });
@@ -519,7 +631,7 @@ describe("a pull with local commits in a git repo", () => {
     expect(docker).toEqual([expect.stringMatching(/^docker compose ps --all /)]);
   });
 
-  it("stops at a conflict and leaves HEAD and the work tree as before, with no push", async () => {
+  it("the check finds a conflict: no merge step, and HEAD and the work tree stay as before, with no push and no MERGE_HEAD", async () => {
     const { git, commit, ops, checkout, other, origin } = await gitOrigin();
     await commit(other, "a.txt", "theirs\n");
     git(other, "push", "-q", "origin", "main");
@@ -528,8 +640,10 @@ describe("a pull with local commits in a git repo", () => {
     await ops.fetch();
     const facts = await ops.checkout();
     const res = await ops.execute("pull", null, facts.ahead);
-    expect(res).toMatchObject({ exitCode: 1, failedStep: MERGE_STEP, conflicts: ["a.txt"], aborted: true, headMoved: false });
-    expect(res.outputTail).toContain("CONFLICT");
+    expect(res).toMatchObject({ exitCode: 1, failedStep: MERGE_STEP, conflictCheck: { conflicts: ["a.txt"] }, headMoved: false });
+    expect(res.aborted).toBeUndefined();
+    expect(res.outputTail).toContain("CONFLICT (content): Merge conflict in a.txt");
+    expect(res.outputTail).not.toContain(`$ ${MERGE_STEP}`);
     expect(git(checkout, "rev-parse", "HEAD")).toBe(local);
     expect(git(checkout, "status", "--porcelain")).toBe("");
     expect(execFileSync("cat", [join(checkout, "a.txt")], { encoding: "utf8" })).toBe("ours\n");
@@ -544,7 +658,7 @@ describe("a pull with local commits in a git repo", () => {
     await commit(checkout, "ü.txt", "ours\n");
     await ops.fetch();
     const res = await ops.execute("pull", null, (await ops.checkout()).ahead);
-    expect(res).toMatchObject({ failedStep: MERGE_STEP, conflicts: ["ü.txt"], aborted: true });
+    expect(res).toMatchObject({ failedStep: MERGE_STEP, conflictCheck: { conflicts: ["ü.txt"] } });
     expect(git(checkout, "status", "--porcelain")).toBe("");
   });
 
@@ -567,6 +681,71 @@ describe("a pull with local commits in a git repo", () => {
     expect(exec.mock.calls.map(([file, args]) => [file, ...args].join(" "))).not.toContain(ABORT);
     expect(git(checkout, "rev-parse", "-q", "--verify", "MERGE_HEAD")).toBe(mergeHead);
     expect(docker.every((line) => line.startsWith("docker compose ps "))).toBe(true);
+  });
+});
+
+// A merge that fails all the same after a check with no conflict, as when origin/main moves between the check and the
+// merge. Before the abort, a process changes the mtime of a file of HEAD that the merge changed with no conflict, as
+// the watchers of the stack can: its stat entry in the index is stale, and git merge --abort fails with "not
+// uptodate" (ADR 0041).
+describe("a failed merge with a stale stat entry in the index, in a git repo", () => {
+  // The checkout with a local commit of a.txt, and origin/main with a commit of a.txt, a conflict, and a commit of
+  // m.txt, which the merge changes with no conflict. refresh: the exec of git update-index --refresh, null for git.
+  async function staleMerge(refresh: Exec | null) {
+    const o = await gitOrigin();
+    // m.txt is in HEAD: the stale entry of a file that the merge adds makes no abort fail.
+    await o.commit(o.other, "m.txt", "base\n");
+    o.git(o.other, "push", "-q", "origin", "main");
+    o.git(o.checkout, "pull", "-q", "--ff-only", "origin", "main");
+    await o.commit(o.other, "m.txt", "from origin\n");
+    await o.commit(o.other, "a.txt", "theirs\n");
+    o.git(o.other, "push", "-q", "origin", "main");
+    const local = await o.commit(o.checkout, "a.txt", "ours\n");
+    const lines: string[] = [];
+    const inner: Exec = async (file, args, options) => {
+      const line = [file, ...args].join(" ");
+      lines.push(line);
+      if (line === MERGE_TREE) return { exitCode: 0, output: `${"f".repeat(40)}\0` };
+      if (line === REFRESH && refresh) return refresh(file, args, options);
+      const result = await spawnExec(file, args, options);
+      // The read of the files with a conflict, git diff, refreshes the index too: the mtime changes after it, before
+      // the refresh of abortMerge.
+      if (line === CONFLICTS) await utimes(join(o.checkout, "m.txt"), new Date("2020-01-01"), new Date("2020-01-01"));
+      return result;
+    };
+    const { exec } = stubDocker(inner);
+    const ops = createOps({ exec, cwd: o.checkout, env: o.env, origin: fakeOrigin(exec) });
+    await ops.fetch();
+    const res = await ops.execute("pull", null, (await ops.checkout()).ahead);
+    const mergeHead = () => {
+      try {
+        return o.git(o.checkout, "rev-parse", "-q", "--verify", "MERGE_HEAD");
+      } catch {
+        return null;
+      }
+    };
+    return { ...o, res, local, lines, mergeHead };
+  }
+
+  it("with no refresh, git merge --abort and git reset --merge fail on it, and the merge stays in progress", async () => {
+    const { res, lines, mergeHead } = await staleMerge(async () => ({ exitCode: 0, output: "" }));
+    expect(res).toMatchObject({ exitCode: 1, failedStep: MERGE_STEP, conflicts: ["a.txt"], aborted: false, resetMerge: false });
+    expect(res.outputTail).toContain("error: Entry 'm.txt' not uptodate. Cannot merge.");
+    expect(lines).toEqual(expect.arrayContaining([MERGE_STEP, REFRESH, "git merge --abort", RESET_MERGE]));
+    expect(mergeHead()).not.toBeNull();
+  });
+
+  it("git update-index --refresh before git merge --abort: the checkout goes back to HEAD, with no MERGE_HEAD", async () => {
+    const { res, git, checkout, local, lines, mergeHead } = await staleMerge(null);
+    expect(res).toMatchObject({ exitCode: 1, failedStep: MERGE_STEP, conflicts: ["a.txt"], aborted: true, headMoved: false });
+    expect(res.resetMerge).toBeUndefined();
+    // The refresh exits 1 on the file with a conflict, and the abort runs all the same.
+    expect(res.outputTail).toContain(`$ ${REFRESH}\na.txt: needs merge\n`);
+    expect(res.outputTail).toContain(`${REFRESH} exited with 1.\n$ git merge --abort\n`);
+    expect(lines).not.toContain(RESET_MERGE);
+    expect(mergeHead()).toBeNull();
+    expect(git(checkout, "rev-parse", "HEAD")).toBe(local);
+    expect(git(checkout, "status", "--porcelain")).toBe("");
   });
 });
 
@@ -669,7 +848,7 @@ describe("the record of a failed release with local commits in a git repo", () =
     expect(onOrigin.has(head)).toBe(false);
   });
 
-  it("a merge with a conflict that the supervisor aborts: the commits have neither the local commit nor the commit of origin/main that HEAD does not have", async () => {
+  it("a merge with a conflict that the check stops: the commits have neither the local commit nor the commit of origin/main that HEAD does not have", async () => {
     let remote = "";
     let local = "";
     const { res, put, commits, head } = await failedRelease("runs", async ({ git, commit, checkout, other }) => {
@@ -677,7 +856,7 @@ describe("the record of a failed release with local commits in a git repo", () =
       git(other, "push", "-q", "origin", "main");
       local = await commit(checkout, "a.txt", "ours\n");
     });
-    expect(res.json).toMatchObject({ failedStep: MERGE_STEP, aborted: true, localCommits: 1 });
+    expect(res.json).toMatchObject({ failedStep: MERGE_STEP, conflictCheck: { conflicts: ["a.txt"] }, localCommits: 1 });
     expect(head).toBe(local);
     expect(put).toMatchObject({ status: "failed", sha: local, failedStep: MERGE_STEP, prsError: null });
     // The merge did not run: the commit of origin/main was not deployed.

@@ -175,6 +175,15 @@ export const MERGE_REFUSED = /would be overwritten by merge/;
 export const UNTRACKED_READ = ["--literal-pathspecs", ...NO_QUOTES, "ls-files", "-z", "--others", "--"];
 // The read of the changed tracked files of the checkout.
 export const STATUS_READ = [...NO_QUOTES, "status", "--porcelain", "-z", "--untracked-files=no"];
+// The check of the merge of origin/main into the local commits, before the merge step (ADR 0041). It does not touch
+// the index or the work tree. It exits 0 with no conflict, and 1 with a conflict or on some errors: parseMergeTree
+// tells them apart.
+export const MERGE_TREE_READ = ["merge-tree", "--write-tree", "--name-only", "-z", "origin/main", "HEAD"];
+// The refresh of the stat data of the index before git merge --abort: a stale entry of a file that the merge changed
+// makes the abort fail with "not uptodate" (ADR 0041). With a file with a conflict, it exits 1.
+export const REFRESH = ["update-index", "--refresh"];
+// The fallback when git merge --abort fails.
+export const RESET_MERGE = ["reset", "--merge"];
 // The read of MERGE_HEAD: exit 0 when a merge is in progress, 1 when it is not.
 const MERGE_HEAD_READ = ["rev-parse", "-q", "--verify", "MERGE_HEAD"];
 // The read of the full sha of HEAD.
@@ -222,6 +231,10 @@ export type LockCleanup =
   | { removed: true }
   | { removed: false; reason: "existed" | "not-killed" | "held" | "unknown" | "rm-failed"; lock: IndexLock; error?: string };
 
+// The read of git merge-tree before the merge step: the files with a conflict, empty for none, or the error when git
+// cannot do the check.
+export type ConflictCheck = { conflicts: string[] } | { error: string };
+
 export type ExecuteResult = {
   exitCode: number;
   outputTail: string;
@@ -243,10 +256,18 @@ export type ExecuteResult = {
   // gave them before git merge --abort. None when git cannot read them: then aborted is set, and the files are not
   // known. None also when the supervisor ran no git merge --abort, as for aborted.
   conflicts?: string[];
-  // pull and release: true when git merge --abort of a merge in progress exited 0, false when it failed. None when the
-  // supervisor ran no git merge --abort: no merge was in progress after the merge, MERGE_HEAD existed before the
-  // merge step, or the merge did not run. The supervisor aborts only the merge of the run.
+  // pull and release: true when git merge --abort of a merge in progress exited 0, or git reset --merge after it did,
+  // false when both failed. None when the supervisor ran no git merge --abort: no merge was in progress after the
+  // merge, MERGE_HEAD existed before the merge step, or the merge did not run. The supervisor aborts only the merge of
+  // the run.
   aborted?: boolean;
+  // pull and release: true when git merge --abort failed and git reset --merge after it exited 0, false when it failed
+  // too. None when the supervisor ran no git reset --merge.
+  resetMerge?: boolean;
+  // pull and release with local commits: the read of git merge-tree before the merge step (ADR 0041). With a
+  // conflict or an error, no pause and no merge step ran, the merge step failed, and nothing in the checkout changed.
+  // None when the check did not run: no local commits, or a step before it failed.
+  conflictCheck?: ConflictCheck;
   // pull and release: true when git cannot read MERGE_HEAD before the merge step. Then the merge did not run, the
   // merge step failed with the exit code of the read, and the output has the read.
   mergeNotRun?: true;
@@ -536,7 +557,9 @@ export function createOps({
     let followUp: OpsFollowUp | null = null;
     // The restart step that did not run: a person stopped the drain before it. Null when no stop.
     let stoppedStep: string | null = null;
-    let stopped: Pick<ExecuteResult, "conflicts" | "aborted"> = {};
+    let stopped: Pick<ExecuteResult, "conflicts" | "aborted" | "resetMerge"> = {};
+    // The read of git merge-tree before the merge step. Null when it did not run.
+    let conflictCheck: ConflictCheck | null = null;
     // True when MERGE_HEAD did not exist before the merge step. Only then is a merge in progress after a failed merge
     // the merge of this run, which the supervisor aborts. A merge of a person stays.
     let mergeOfRun = false;
@@ -581,6 +604,11 @@ export function createOps({
             return { exitCode: read.exitCode, output: read.output, step };
           }
           mergeOfRun = read.exitCode === 1;
+          // The check runs before the pause, while the api and the web app still run. With a conflict or an error,
+          // the merge step fails and does not run, so nothing touches the work tree (ADR 0041).
+          const check = await checkMerge();
+          conflictCheck = check.result;
+          if (check.exitCode !== 0) return { exitCode: check.exitCode, output: "", step };
         }
         const merging = pulls && (step === FF_MERGE_STEP || step === MERGE_STEP);
         // The watchers pause for the merge step and its cleanup. The reads of the paths come after the pause, just
@@ -636,6 +664,7 @@ export function createOps({
       ...(stillPaused.length ? { stillPaused, unpauseCommand: `docker ${(await compose("unpause", ...stillPaused)).join(" ")}` } : {}),
       ...(unpausedEarly ? { unpausedEarly: true as const } : {}),
       ...(mergeNotRun ? { mergeNotRun } : {}),
+      ...(conflictCheck ? { conflictCheck } : {}),
       ...(mergeRefused ? { mergeRefused: true as const } : {}),
     };
     const release = action === "release" ? await sinceRelease() : {};
@@ -700,19 +729,53 @@ export function createOps({
       }
     }
 
-    // With a merge in progress (MERGE_HEAD), reads the files with a conflict, then runs git merge --abort. Each
-    // command goes in the output. No merge in progress: nothing to abort. When git cannot read the files, conflicts is
-    // none, and the abort runs all the same.
-    async function abortMerge(): Promise<Pick<ExecuteResult, "conflicts" | "aborted">> {
+    // Runs git merge-tree for the merge of origin/main into HEAD. exitCode: 0 with no conflict. With a conflict, 1,
+    // and result has the files. With an error, the exit code of git, or 1 when git exits 0 or 1 with no tree, or 1
+    // with a tree and no file, and result has the output. The command and its warnings go in the output, with the
+    // files and the messages of a conflict.
+    async function checkMerge(): Promise<{ exitCode: number; result: ConflictCheck }> {
+      const line = `git ${MERGE_TREE_READ.join(" ")}`;
+      // A merge driver of .gitattributes runs in the check too, so the check has the timeout of the merge step.
+      const read = await exec("git", MERGE_TREE_READ, { ...options, whole: true, timeout: MERGE_TIMEOUT_MS });
+      const parsed = read.exitCode === 0 || read.exitCode === 1 ? parseMergeTree(stdoutOf(read)) : null;
+      // A warning of git on stderr goes in the output, as in warned.
+      const stderr = read.stderr ? `${read.stderr}${read.stderr.endsWith("\n") ? "" : "\n"}` : "";
+      if (parsed && read.exitCode === 0) {
+        output += `$ ${line}\n${stderr}`;
+        return { exitCode: 0, result: { conflicts: [] } };
+      }
+      if (parsed && parsed.conflicts.length) {
+        output += `$ ${line}\n${stderr}${parsed.messages}${line} exited with 1: a conflict in ${parsed.conflicts.join(", ")}, so ${MERGE_STEP} did not run.\n`;
+        return { exitCode: 1, result: { conflicts: parsed.conflicts } };
+      }
+      const exitCode = read.exitCode === 0 ? 1 : read.exitCode;
+      const error = read.output.trim() || `${line} exited with ${read.exitCode} and gave no output.`;
+      const shown = read.output && !read.output.endsWith("\n") ? `${read.output}\n` : read.output;
+      output += `$ ${line}\n${shown}${line} exited with ${read.exitCode}, so ${MERGE_STEP} did not run.\n`;
+      return { exitCode, result: { error } };
+    }
+
+    // With a merge in progress (MERGE_HEAD), reads the files with a conflict, then runs git update-index --refresh and
+    // git merge --abort. When the abort fails, runs git reset --merge (ADR 0041). The exit code of the refresh does not
+    // stop the abort. Each command goes in the output. No merge in progress: nothing to abort. When git cannot read the
+    // files, conflicts is none, and the abort runs all the same.
+    async function abortMerge(): Promise<Pick<ExecuteResult, "conflicts" | "aborted" | "resetMerge">> {
       const inProgress = await run("git", ...MERGE_HEAD_READ);
       if (inProgress.exitCode !== 0) return {};
       const unmerged = await exec("git", CONFLICTS_READ, { ...options, whole: true });
       if (unmerged.exitCode !== 0) output += `$ git ${CONFLICTS_READ.join(" ")}\n${unmerged.output}`;
       warned(CONFLICTS_READ.join(" "))(unmerged);
       const conflicts = unmerged.exitCode === 0 ? { conflicts: nulList(stdoutOf(unmerged)) } : {};
-      const abort = await run("git", "merge", "--abort");
-      output += `$ git merge --abort\n${abort.output}${abort.exitCode !== 0 ? `git merge --abort exited with ${abort.exitCode}.\n` : ""}`;
-      return { ...conflicts, aborted: abort.exitCode === 0 };
+      const logged = async (args: string[]) => {
+        const result = await run("git", ...args);
+        const line = `git ${args.join(" ")}`;
+        output += `$ ${line}\n${result.output}${result.exitCode !== 0 ? `${line} exited with ${result.exitCode}.\n` : ""}`;
+        return result.exitCode === 0;
+      };
+      await logged(REFRESH);
+      if (await logged(["merge", "--abort"])) return { ...conflicts, aborted: true };
+      const reset = await logged(RESET_MERGE);
+      return { ...conflicts, aborted: reset, resetMerge: reset };
     }
 
     // The paths that origin/main adds to HEAD, and the ones of them and of their directories that exist in the work
@@ -1222,6 +1285,26 @@ export function tail(text: string, max = OUTPUT_TAIL): string {
 // The text that a parsed read parses: stdout, without a warning of stderr. A fake exec with no stdout gives output.
 function stdoutOf(read: ExecResult): string {
   return read.stdout ?? read.output;
+}
+
+// The stdout of git merge-tree --write-tree --name-only -z: the tree, NUL, each path with a conflict and a NUL, then one
+// more NUL and the messages. Each message is the count of its paths, the paths, the type and the text, each with a
+// NUL. Null when stdout does not start with a tree, as for git that exits 1 on a ref that it cannot read.
+export function parseMergeTree(text: string): { conflicts: string[]; messages: string } | null {
+  const fields = text.split("\0");
+  if (!/^[0-9a-f]{40,64}$/.test(fields[0] ?? "")) return null;
+  const end = fields.indexOf("", 1);
+  const conflicts = fields.slice(1, end === -1 ? fields.length : end);
+  let messages = "";
+  for (let i = end + 1; end !== -1 && i < fields.length; ) {
+    const count = Number(fields[i]);
+    if (!Number.isInteger(count) || fields[i] === "") break;
+    const text = fields[i + count + 2];
+    if (text === undefined) break;
+    messages += text.endsWith("\n") ? text : `${text}\n`;
+    i += count + 3;
+  }
+  return { conflicts, messages };
 }
 
 // The paths of a list of git with -z: each path ends with NUL.
