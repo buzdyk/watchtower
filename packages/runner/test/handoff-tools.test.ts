@@ -28,6 +28,7 @@ function setup({
   secrets = { GH_TOKEN: "gh-secret-123" },
   kind,
   linear = fakeLinear(),
+  log = () => {},
 }: {
   handoff?: boolean;
   merge?: boolean;
@@ -35,6 +36,7 @@ function setup({
   secrets?: Record<string, string>;
   kind?: RunKind;
   linear?: ReturnType<typeof fakeLinear>;
+  log?: (message: string) => void;
 } = {}) {
   const { fake, client } = fakeClient();
   const github = fakeGitHub();
@@ -47,6 +49,7 @@ function setup({
     ...(handoff || merge || answer ? { handoff: { prUrl, merge, answer } } : {}),
     secrets,
     kind: kind ?? (merge ? "merge" : answer ? "answer" : handoff ? "handoff" : "dev"),
+    log,
   });
   const call = (name: string, args: Record<string, unknown>) =>
     toolset.tools.find((t) => t.name === name)!.handler(args, {});
@@ -646,5 +649,60 @@ describe("hand_back of a handoff run (WT-193)", () => {
     expect(schema.reason!.safeParse("underscoped").success).toBe(true);
     expect(schema.reason!.safeParse("too-big").success).toBe(true);
     expect(schema.reason!.safeParse("blocked").success).toBe(false);
+  });
+
+  // WT-1043: close_review of a handoff run checks the head of the close against origin/<base> before the api call.
+  describe("the conflict check of close_review", () => {
+    const sha = "b".repeat(40);
+
+    it("fetches origin in the worktree, checks the head against the base, and closes the round with no conflict", async () => {
+      const t = setup();
+      const res = await t.call("close_review", { reviewId: "r1", coversSha: sha });
+      expect(res.isError).toBeUndefined();
+      expect(t.github.fetch).toHaveBeenCalledWith(expect.objectContaining({ cwd: worktree }));
+      expect(t.github.conflicts).toHaveBeenCalledWith({ cwd: worktree, branch: "greg/wt-12", base: "main", head: sha });
+      expect(t.github.fetch.mock.invocationCallOrder[0]).toBeLessThan(t.github.conflicts.mock.invocationCallOrder[0]!);
+      expect(t.client.reviews.close).toHaveBeenCalledWith("r1", { coversSha: sha, authorRunId: "run1" });
+      expect(JSON.parse(t.text(res))).toEqual({ reviewId: "r1", coversSha: sha });
+    });
+
+    it("does not close on a conflict, and the error names the base and its sha and says to merge it again", async () => {
+      const t = setup();
+      t.github.conflicts.mockResolvedValueOnce(true);
+      t.github.head.mockResolvedValueOnce("d".repeat(40));
+      const res = await t.call("close_review", { reviewId: "r1", coversSha: sha });
+      expect(res.isError).toBe(true);
+      expect(t.client.reviews.close).not.toHaveBeenCalled();
+      expect(t.github.head).toHaveBeenCalledWith({ cwd: worktree, ref: "origin/main" });
+      const error = t.text(res);
+      expect(error).toContain(`a merge of origin/main at ${"d".repeat(40)} into ${sha} has conflicts`);
+      expect(error).toContain("Merge origin/main again as in step 0, resolve the conflicts, re-grill the merge commits, then call close_review at the new head.");
+    });
+
+    for (const [name, fail] of [
+      ["fetch", (g: ReturnType<typeof fakeGitHub>) => g.fetch.mockRejectedValueOnce(new Error("could not read from remote"))],
+      ["git check", (g: ReturnType<typeof fakeGitHub>) => g.conflicts.mockRejectedValueOnce(new Error("git merge-tree failed: bad ref"))],
+    ] as const) {
+      it(`closes the round and logs one line when the ${name} fails`, async () => {
+        const lines: string[] = [];
+        const t = setup({ log: (line) => lines.push(line) });
+        fail(t.github);
+        const res = await t.call("close_review", { reviewId: "r1", coversSha: sha });
+        expect(res.isError).toBeUndefined();
+        expect(t.client.reviews.close).toHaveBeenCalledWith("r1", { coversSha: sha, authorRunId: "run1" });
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toContain(`run run1: close_review closes the round with no conflict check of ${sha}`);
+      });
+    }
+
+    // A conflict after the close, before the run ends, goes to the merge check after the run as before: the close
+    // checks only once, at its own call.
+    it("checks only at the close: a conflict after the close does not open the round again", async () => {
+      const t = setup();
+      expect((await t.call("close_review", { reviewId: "r1", coversSha: sha })).isError).toBeUndefined();
+      t.github.conflicts.mockResolvedValue(true);
+      expect(t.client.reviews.close).toHaveBeenCalledTimes(1);
+      expect(t.github.conflicts).toHaveBeenCalledTimes(1);
+    });
   });
 });

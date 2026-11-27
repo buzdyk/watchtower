@@ -395,4 +395,16 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
       expect(light).toContain(heading(lightCell));
     }
   });
+
+  // WT-1043: close_review fails on a conflict with the base, and step 6 says how to go on.
+  for (const { shape } of SHAPES) {
+    it(`tell the ${shape.proof} ${shape.review} shape to merge the base again when the close fails on a conflict`, () => {
+      const prompt = handoffPrompt(42, shape);
+      const close = prompt.slice(prompt.indexOf("## 6. ")).replace(/\s+/g, " ");
+      expect(close).toContain(
+        "**Conflict with the base.** The close also fails when a merge of `origin/<base>` into the head has conflicts: a PR merged into the base during this run. The error names the base and its sha. Merge `origin/<base>` again as in step 0, resolve the conflicts, `push_branch()`, re-grill the merge commits, then call `close_review` at the new head. The fixes of the merge are one more round, as other fixes are, and the round cap of step 3 applies to them.",
+      );
+    });
+  }
 });
+

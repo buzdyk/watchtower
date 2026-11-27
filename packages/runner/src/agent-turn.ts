@@ -374,6 +374,7 @@ export function createAgentTurn({
       // A tool makes no call after the abort of the turn: a stop by the user, a lapsed lease or a stop of the runner.
       signal: abortController.signal,
       draining,
+      log,
       chatId: r.chatId,
       issue: r.issue,
       readsLinear: withLinear || chatRun,

@@ -72,6 +72,9 @@ No runner tool merges a PR. A handoff run gets `GH_TOKEN`
   read of git, the next check reads git again. A closed PR gets a hold. It merges a PR when the
   rule gives `merge`, only at the head that it read. It uses its own GitHub token. A failed
   merge stores a hold with the error.
+- A handoff run closes its round only at a head with no conflict against `origin/<base>`, the
+  base of its PR: `close_review` fetches origin and checks the head first. A failed fetch or
+  check logs one line, and the round closes.
 - Agents never merge. No runner tool merges, and no run gets a merge tool.
 - The runner settings of the team in the store set the rule
   ([ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md)). The runner reads them
