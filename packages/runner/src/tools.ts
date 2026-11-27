@@ -21,6 +21,7 @@ import {
   Team,
   UpdateQuestion,
   type Client,
+  type Review,
   type RunKind,
 } from "@watchtower/contract";
 import { z } from "zod";
@@ -127,6 +128,8 @@ type CallToolResult = Awaited<ReturnType<SdkMcpToolDefinition["handler"]>>;
 
 // The most rounds and paths of a list_reviews call.
 export const LIST_REVIEWS_MAX = 20;
+// The most characters of the list_reviews output. The agent SDK puts a bigger output in a file.
+export const LIST_REVIEWS_CHARS = 80_000;
 // The input of list_reviews: the repo, and pr, paths or both (ListReviews).
 const listReviewsShape = {
   repo: ListReviews.shape.repo.unwrap(),
@@ -402,7 +405,7 @@ export function createToolset(context: ToolContext): Toolset {
     ),
     tool(
       "list_reviews",
-      `List review rounds of a repo, newest first, at most ${LIST_REVIEWS_MAX}: each with its findings, answers and verdicts. Give pr for the rounds of that PR, paths for the rounds with a finding on one of the paths (an exact match), or both. A path is relative to the root of the repo, as in git diff --name-only: an absolute path or a path that starts with ./ matches nothing.`,
+      `List review rounds of a repo, newest first, at most ${LIST_REVIEWS_MAX}: each with its findings, answers and verdicts. Give pr for the rounds of that PR, paths for the rounds with a finding on one of the paths (an exact match), or both. A path is relative to the root of the repo, as in git diff --name-only: an absolute path or a path that starts with ./ matches nothing. The output is { rounds, more, note }. more is true when older rounds exist that rounds leaves out: more than ${LIST_REVIEWS_MAX} match, or the output is at its limit of ${LIST_REVIEWS_CHARS} characters. Then note says why: give fewer paths or a pr to get them.`,
       listReviewsShape,
       (args) =>
         call(ListReviewsInput, args, async ({ repo, pr, paths }) => {
@@ -410,9 +413,9 @@ export function createToolset(context: ToolContext): Toolset {
             repo,
             ...(pr !== undefined ? { pr } : {}),
             ...(paths ? { path: paths } : {}),
-            limit: LIST_REVIEWS_MAX,
+            limit: LIST_REVIEWS_MAX + 1,
           });
-          return rounds.slice(0, LIST_REVIEWS_MAX);
+          return fitReviews(rounds);
         }),
     ),
     tool(
@@ -587,6 +590,27 @@ function searchWebTool(search: NonNullable<ToolContext["search"]>, turn: AbortSi
 // The text that an agent writes through a tool goes to the store, Linear or GitHub. It goes out masked.
 function masking(t: SdkMcpToolDefinition<any>, mask: (text: string) => string): SdkMcpToolDefinition<any> {
   return { ...t, handler: (args, extra) => t.handler(maskStrings(args, mask), extra) };
+}
+
+// The list_reviews output: the newest rounds that fit LIST_REVIEWS_MAX and LIST_REVIEWS_CHARS.
+// It drops the oldest rounds first, and keeps the newest round even when it alone is bigger.
+export function fitReviews(rounds: Review[]): { rounds: Review[]; more: boolean; note?: string } {
+  const over = rounds.length > LIST_REVIEWS_MAX;
+  const kept = rounds.slice(0, LIST_REVIEWS_MAX);
+  let sized = 0;
+  for (;;) {
+    const more = over || sized > 0;
+    const reasons = [
+      ...(over ? [`more than ${LIST_REVIEWS_MAX} rounds match`] : []),
+      ...(sized > 0 ? [`${sized} rounds are cut to keep the output under ${LIST_REVIEWS_CHARS} characters`] : []),
+    ];
+    const out = more
+      ? { rounds: kept, more, note: `Older rounds exist: ${reasons.join(", and ")}. Give fewer paths or a pr to get them.` }
+      : { rounds: kept, more };
+    if (kept.length <= 1 || JSON.stringify(out).length <= LIST_REVIEWS_CHARS) return out;
+    kept.pop();
+    sized += 1;
+  }
 }
 
 async function call<S extends z.ZodType>(
