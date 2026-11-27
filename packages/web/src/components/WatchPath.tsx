@@ -55,14 +55,17 @@ export function pathLanes(path: WatchPath): Lane[] {
 }
 
 // The Path of a watch (WT-1051): a lane for each issue, PR and run, with a bar for each state. The scale goes from the
-// start of the watch to its doneAt, or to now while the watch is open. A bar outside the scale stops at its edge. A
-// short bar keeps a floor of width (CSS). On a done watch a span with no end goes to the doneAt. On a narrow screen the
-// lanes scroll sideways. now: the clock of the page, for an open watch.
+// start of the watch to now while it is open, else to the latest of its doneAt and each PR and run time. A span with no
+// end goes to the end of the scale. When it starts at that end, it has no time: its title gives only its start, and a
+// floor of width (CSS) shows it. A bar outside the scale stops at its edge. now: the clock of the page.
 export function WatchPathView({ path, now }: { path: WatchPath; now: number }) {
   const lanes = pathLanes(path);
   const start = Date.parse(path.from);
-  const times = lanes.flatMap((l) => (l.spans ?? []).flatMap((s) => [Date.parse(s.startedAt), ...(s.endedAt ? [Date.parse(s.endedAt)] : [])]));
-  const end = path.to ? Math.max(Date.parse(path.to), start + 1) : Math.max(now, ...times, start + 1);
+  const times = (ls: Lane[]) => ls.flatMap((l) => (l.spans ?? []).flatMap((s) => [Date.parse(s.startedAt), ...(s.endedAt ? [Date.parse(s.endedAt)] : [])]));
+  const end = path.to
+    ? Math.max(Date.parse(path.to), ...times(lanes.filter((l) => l.key !== "issue")), start + 1)
+    : Math.max(now, ...times(lanes), start + 1);
+  const endAt = new Date(end).toISOString();
   const pct = (ms: number) => ((Math.min(Math.max(ms, start), end) - start) / (end - start)) * 100;
   if (lanes.length === 0) return <p className="state">The watch has no issue, PR or run yet.</p>;
   return (
@@ -94,16 +97,25 @@ export function WatchPathView({ path, now }: { path: WatchPath; now: number }) {
                   {lane.spans.map((span, i) => {
                     const from = Date.parse(span.startedAt);
                     const to = span.endedAt ? Date.parse(span.endedAt) : end;
-                    const time = formatDuration(span.startedAt, span.endedAt ?? end);
-                    const range = `${formatDate(span.startedAt)} to ${span.endedAt ? formatDate(span.endedAt) : path.to ? formatDate(path.to) : "now"}`;
+                    // A span with no end that starts at the end of the scale has no time and no "to".
+                    const timeless = !span.endedAt && from >= end;
+                    const time = timeless ? null : formatDuration(span.startedAt, span.endedAt ?? end);
+                    const range = `${formatDate(span.startedAt)} to ${span.endedAt ? formatDate(span.endedAt) : path.to ? formatDate(endAt) : "now"}`;
+                    const title = timeless ? `${span.state} · from ${formatDate(span.startedAt)}` : `${span.state} · ${time} · ${range}`;
                     return (
                       <li
                         key={`${span.state}-${span.startedAt}-${i}`}
                         className={`path-bar path-${ROLES[span.state] ?? "neutral"}`}
                         style={{ left: `${pct(from)}%`, width: `${pct(to) - pct(from)}%` }}
-                        title={`${span.state} · ${time} · ${range}`}
+                        title={title}
                       >
-                        <span className="path-state">{span.state}</span> <span className="path-time">{time}</span>
+                        <span className="path-state">{span.state}</span>
+                        {time && (
+                          <>
+                            {" "}
+                            <span className="path-time">{time}</span>
+                          </>
+                        )}
                       </li>
                     );
                   })}

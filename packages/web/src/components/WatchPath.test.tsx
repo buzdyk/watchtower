@@ -107,14 +107,29 @@ describe("the Path of a watch", () => {
   });
 
   it("ends the scale and each span with no end at the doneAt of a done watch, not at now", () => {
-    // A span that ends after the doneAt does not stretch the scale.
-    const late = { ...path, runs: [...path.runs, { id: "r2", kind: "review" as const, partial: false, spans: [{ state: "Done", startedAt: t(9), endedAt: t(30) }] }] };
+    // An issue span that ends after the doneAt does not stretch the scale.
+    const late = {
+      ...path,
+      issue: { key: "WT-12", spans: [...path.issue!.spans!.slice(0, 2), { state: "Done", startedAt: t(6), endedAt: null }, { state: "Todo", startedAt: t(9), endedAt: t(30) }] },
+      runs: [...path.runs, { id: "r2", kind: "review" as const, partial: false, spans: [{ state: "Done", startedAt: t(9), endedAt: t(10) }] }],
+    };
     const v = within(render(<WatchPathView path={late} now={Date.parse(t(48))} />).container);
     const [, doing, done] = bars(v, "Issue WT-12");
     expect(doing).toHaveStyle({ left: "10%", width: "50%" });
     expect(done).toHaveStyle({ left: "60%", width: "40%" });
     expect(done).toHaveAttribute("title", `Done · 4h 0m · ${formatDate(t(6))} to ${formatDate(t(10))}`);
     expect(bars(v, "review run")[0]).toHaveStyle({ left: "90%", width: "10%" });
+  });
+
+  it("ends the scale of a done watch at a merge after its doneAt, and gives a span with no end from that merge no time", () => {
+    const later = { ...path, prs: [{ url: merged, spans: [{ state: "PrOpen", startedAt: t(4), endedAt: t(12) }, { state: "PrMerged", startedAt: t(12), endedAt: null }] }] };
+    const v = within(render(<WatchPathView path={later} now={Date.parse(t(20))} />).container);
+    const [, merge] = bars(v, "PR #12");
+    expect(merge).toHaveAttribute("title", `PrMerged · from ${formatDate(t(12))}`);
+    expect(merge!.title).not.toMatch(/0s|to |now/);
+    expect(merge).toHaveTextContent(/^PrMerged$/);
+    // A span with no end measures to the merge, not to the doneAt or now.
+    expect(bars(v, "Issue WT-12")[2]).toHaveAttribute("title", `Done · 6h 0m · ${formatDate(t(6))} to ${formatDate(t(12))}`);
   });
 
   it("numbers the lanes of two runs of the same kind", () => {
