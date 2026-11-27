@@ -182,10 +182,9 @@ export const MERGE_REFUSED = /would be overwritten by merge/;
 export const UNTRACKED_READ = ["--literal-pathspecs", ...NO_QUOTES, "ls-files", "-z", "--others", "--"];
 // The read of the changed tracked files of the checkout.
 export const STATUS_READ = [...NO_QUOTES, "status", "--porcelain", "-z", "--untracked-files=no"];
-// The check of the merge of origin/main into the local commits, before the merge step (ADR 0041). It writes the tree
-// of the merge to the object store, and does not touch the index or the work tree. It exits 0 with no conflict, 1 with
-// a conflict, and git also exits 1 on some errors. With -z, stdout is the tree, NUL, each path with a conflict and a
-// NUL, then one more NUL and the messages.
+// The check of the merge of origin/main into the local commits, before the merge step (ADR 0041). It does not touch
+// the index or the work tree. It exits 0 with no conflict, and 1 with a conflict or on some errors: parseMergeTree
+// tells them apart.
 export const MERGE_TREE_READ = ["merge-tree", "--write-tree", "--name-only", "-z", "origin/main", "HEAD"];
 // The refresh of the stat data of the index before git merge --abort: a stale entry of a file that the merge changed
 // makes the abort fail with "not uptodate" (ADR 0041). With a file with a conflict, it exits 1.
@@ -778,24 +777,28 @@ export function createOps({
     }
 
     // Runs git merge-tree for the merge of origin/main into HEAD. exitCode: 0 with no conflict. With a conflict, 1,
-    // and result has the files. With an error, the exit code of git, or 1 when git exits 1 with no tree, and result has
-    // the output. The command goes in the output, with the files and the messages of a conflict.
+    // and result has the files. With an error, the exit code of git, or 1 when git exits 0 or 1 with no tree, or 1
+    // with a tree and no file, and result has the output. The command and its warnings go in the output, with the
+    // files and the messages of a conflict.
     async function checkMerge(): Promise<{ exitCode: number; result: ConflictCheck }> {
       const line = `git ${MERGE_TREE_READ.join(" ")}`;
       // A merge driver of .gitattributes runs in the check too, so the check has the timeout of the merge step.
       const read = await exec("git", MERGE_TREE_READ, { ...options, whole: true, timeout: MERGE_TIMEOUT_MS });
       const parsed = read.exitCode === 0 || read.exitCode === 1 ? parseMergeTree(stdoutOf(read)) : null;
+      // A warning of git on stderr goes in the output, as in warned.
+      const stderr = read.stderr ? `${read.stderr}${read.stderr.endsWith("\n") ? "" : "\n"}` : "";
       if (parsed && read.exitCode === 0) {
-        output += `$ ${line}\n`;
+        output += `$ ${line}\n${stderr}`;
         return { exitCode: 0, result: { conflicts: [] } };
       }
       if (parsed && parsed.conflicts.length) {
-        output += `$ ${line}\n${parsed.messages}${line} exited with 1: a conflict in ${parsed.conflicts.join(", ")}, so ${MERGE_STEP} did not run.\n`;
+        output += `$ ${line}\n${stderr}${parsed.messages}${line} exited with 1: a conflict in ${parsed.conflicts.join(", ")}, so ${MERGE_STEP} did not run.\n`;
         return { exitCode: 1, result: { conflicts: parsed.conflicts } };
       }
       const exitCode = read.exitCode === 0 ? 1 : read.exitCode;
       const error = read.output.trim() || `${line} exited with ${read.exitCode} and gave no output.`;
-      output += `$ ${line}\n${read.output}${line} exited with ${read.exitCode}, so ${MERGE_STEP} did not run.\n`;
+      const shown = read.output && !read.output.endsWith("\n") ? `${read.output}\n` : read.output;
+      output += `$ ${line}\n${shown}${line} exited with ${read.exitCode}, so ${MERGE_STEP} did not run.\n`;
       return { exitCode, result: { error } };
     }
 

@@ -508,6 +508,9 @@ export function createClient(options: ClientOptions) {
       // that is not running, and, with a runner, on a run whose turn is of another runner.
       // A change to done of a dev run with no runner gets 409 DEV_RUN_DONE_NEEDS_PR when the run has no PR after the
       // write: a prUrl in the same body counts. A clear of the PR of a done dev run with no runner gets the same 409.
+      // A change to running with wakeupIds gives the wakeups that the turn delivers, wakeupId first: the input of the
+      // exchange and the queue time of the turn come from them only. 400 without wakeupId, or when the first ID is not
+      // wakeupId. The api ignores an ID that is not a pending wakeup of the run.
       // A body with closeQuestions and status failed answers each open question of the run with that text, from
       // watchtower, with no wakeup. 400 with another status or with no status.
       // UnreadableRunError when the run of a 2xx does not parse: the api did the write.
@@ -528,7 +531,8 @@ export function createClient(options: ClientOptions) {
       // question of the run, from watchtower, with no wakeup. With resumeAt, the turn ended at a Claude usage limit:
       // the wakeup is usage-limit, due at resumeAt, and the run does not fail. With drained, the agent stopped at a
       // safe point for a drain: the wakeup is drained, and the run does not fail.
-      // 409 when the run is not running, or, with a runner, when the turn of the run is of another runner.
+      // 409 RUN_IS_STOPPED when the user stopped the run. 409 when the run is not running, or, with a runner, when
+      // the turn of the run is of another runner.
       // UnreadableRunError when the run of a 2xx does not parse: the api did the interrupt.
       interrupt: async (runId: string, reason: string, more: Omit<s.InterruptRun, "reason"> = {}, options?: RequestOptions): Promise<s.Run> =>
         readRunOrThrow(await request("POST", `/runs/${id(runId)}/interrupt`, { reason, ...more } satisfies s.InterruptRun, options)),
@@ -563,6 +567,11 @@ export function createClient(options: ClientOptions) {
         call("GET", `/runs/${id(runId)}/activity${query(params)}`, z.array(s.Activity)),
       // The closed exchanges of the run, by seq. 404 when the run does not exist.
       exchanges: (runId: string) => call("GET", `/runs/${id(runId)}/exchanges`, z.array(s.Exchange)),
+      // The runner of a stopped turn sends the commits of the exchange that the stop closed. 200 with the exchange. 409
+      // when the run is not stopped, the stop closed no exchange, or the exchange has commits; 409
+      // RUN_TURN_OF_OTHER_RUNNER when the turn is of another runner. 404 when the run does not exist.
+      exchangeCommits: (runId: string, input: s.PutExchangeCommits) =>
+        call("PUT", `/runs/${id(runId)}/exchange-commits`, s.Exchange, input),
       // The runner reports the stack of the worktree of the run. The report replaces the last one. 409 when
       // the run has no worktree.
       putStack: (runId: string, report: s.PutRunStack) => call("PUT", `/runs/${id(runId)}/stack`, s.Run, report),

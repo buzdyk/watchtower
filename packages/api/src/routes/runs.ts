@@ -19,6 +19,7 @@ import {
   InterruptRun,
   NOT_A_HANDOFF_RUN,
   PutRunDocument,
+  PutExchangeCommits,
   PutRunStack,
   Run,
   RunListQuery,
@@ -82,7 +83,7 @@ import { addReplyRound } from "./reply-rounds.ts";
 import { clearDrain } from "./runner.ts";
 import { listRunDocuments, putRunDocument } from "./run-documents.ts";
 import { insertUsage, runUsageSums, runUsageTotals, toUsage } from "./usage.ts";
-import { dropPutBackExchange, fillExchangeHead, listExchanges } from "./exchanges.ts";
+import { dropPutBackExchange, fillExchangeHead, listExchanges, putStoppedCommits } from "./exchanges.ts";
 import { endTurn, startClaimTurn, startTurn } from "./turns.ts";
 import { addWakeup } from "./wakeups.ts";
 import {
@@ -482,12 +483,15 @@ export async function insertRun(
 // (withdrawWaitingFixes). The wakeup of a turn that the agent started has an ack from the runner already, so the stop
 // does not change it. The runner gets a run-stopped wakeup. The stop clears heldBy: only a queued run is held.
 // by: who stopped it: the user or the overseer (POST /runs/:id/stop, POST /runs/:id/cancel), or watchtower
-// (endWatchesOf). Each stop has one.
+// (endWatchesOf). Each stop has one. The stop closes the open exchange with commits null: the runner of a running
+// turn sends them later (PUT /runs/:id/exchange-commits). An interrupted run has no turn of a runner: the stop clears
+// turnRunner, so that no runner sends the commits.
 export async function stopRun(tx: Store, run: RunRow, error: string, by: { actor: Actor; via: Via }): Promise<RunRow> {
   const at = now();
+  const turn = run.status === "interrupted" ? { turnRunner: null } : {};
   const [row] = await tx
     .update(runs)
-    .set({ status: "failed", error, stoppedAt: at, stoppedBy: by.actor, stoppedVia: by.via, turnWakeupId: null, forcedAt: null, heldBy: [], updatedAt: at, statusAt: at })
+    .set({ status: "failed", error, stoppedAt: at, stoppedBy: by.actor, stoppedVia: by.via, turnWakeupId: null, forcedAt: null, heldBy: [], updatedAt: at, statusAt: at, ...turn })
     .where(eq(runs.id, run.id))
     .returning(fields(runs));
   const exchangeHead = await endTurn(tx, run.id, "failed", at, { stopped: true });
@@ -731,6 +735,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
           summary,
           opsFollowUp,
           wakeupId: _wakeup,
+          wakeupIds,
           runner: _runner,
           closeQuestions,
           head,
@@ -799,12 +804,13 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         // closes no exchange.
         const dropped = putBack ? await dropPutBackExchange(tx, run) : undefined;
         // The retry of a change to running returned above, so it starts no second turn. back: a chat turn ended in the
-        // status of its chatBefore, so its exchange ends as a reply.
+        // status of its chatBefore, so its exchange ends as a reply. The batch of the turn: the wakeups that it delivers,
+        // wakeupId first.
         const ended =
           input.status === "running"
-            ? await startTurn(tx, run, at, wakeupId, chatBefore !== null, head)
+            ? await startTurn(tx, run, at, wakeupIds ?? (wakeupId !== undefined ? [wakeupId] : []), chatBefore !== null, head)
             : input.status
-              ? await endTurn(tx, run.id, input.status, at, { ...(commits !== undefined && { commits }), kept: back !== undefined })
+              ? await endTurn(tx, run.id, input.status, at, { commits, kept: back !== undefined })
               : head !== undefined
                 ? await fillExchangeHead(tx, row, head)
                 : undefined;
@@ -828,11 +834,13 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
     // With resumeAt, the turn ended at a Claude usage limit: the wakeup is usage-limit, due at resumeAt, and the
     // limit does not count it. With drained, the agent stopped the turn at a safe point for a drain (drain_stop): the
     // wakeup is drained, and the limit does not count it. With a runner, 409 RUN_TURN_OF_OTHER_RUNNER when the turn is
-    // of another runner.
+    // of another runner. A stopped run gets 409 RUN_IS_STOPPED before the other checks, as in PATCH: the runner of the
+    // turn then knows the stop, and sends the commits of the exchange with PUT.
     .post("/:id/interrupt", async (c) => {
       const { reason, resumeAt, runner, drained, commits, putBack } = await readBody(c, InterruptRun);
       const row = await db.write(async (tx) => {
         const run = await requireRun(tx, c.req.param("id"));
+        requireNotStopped(run);
         if (run.status !== "running") throw conflict(`only a running run can be interrupted; the run is ${run.status}`);
         requireTurnRunner(run, runner);
         // A put back drops the exchange that the change to running opened, as in PATCH. An exchange that the turn
@@ -846,7 +854,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
             .set({ status: "failed", error, forcedAt: null, updatedAt: at, statusAt: at })
             .where(eq(runs.id, run.id))
             .returning(fields(runs));
-          const ended = await endTurn(tx, run.id, "failed", at, { stopped: true, ...(commits !== undefined && { commits }) });
+          const ended = await endTurn(tx, run.id, "failed", at, { stopped: true, commits });
           const exchangeHead = dropped !== undefined ? dropped : ended;
           // The open questions close in the same write, before the checks of Mark done of an ops watch.
           await closeRunQuestions(tx, run.id, `The run failed: ${error} No run reads this answer.`, at);
@@ -1020,5 +1028,17 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
     .get("/:id/exchanges", async (c) => {
       const run = await requireRun(db, c.req.param("id"));
       return c.json((await listExchanges(db, run.id)) satisfies Exchange[]);
+    })
+    // The runner of a stopped turn sends the commits of the exchange that the stop closed (putStoppedCommits). 409
+    // RUN_TURN_OF_OTHER_RUNNER when the turn of the run is not of the runner, also when the stop cleared it.
+    .put("/:id/exchange-commits", async (c) => {
+      const { runner, commits } = await readBody(c, PutExchangeCommits);
+      const exchange = await db.write(async (tx) => {
+        const run = await requireRun(tx, c.req.param("id"));
+        if (run.stoppedAt === null) throw conflict("the run is not stopped");
+        if (run.turnRunner !== runner) throw conflict(RUN_TURN_OF_OTHER_RUNNER);
+        return putStoppedCommits(tx, run, commits);
+      });
+      return c.json(exchange satisfies Exchange);
     });
 }

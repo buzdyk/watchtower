@@ -63,7 +63,7 @@ import type {
   WatchWithRuns,
   ChatWithRuns,
 } from "@watchtower/contract";
-import { ApiRequestError, type ExchangeCommit, DRAIN_MS, CreateActivity, CreateUsage, type UsageTotals, DEFAULT_TEAM_SETTINGS, type SettingsVersion, type TeamSettings, CreateReplyRound, FinishReplyRound, PostedReply, PutPublish, PutRelease, PutRunDocument as PutRunDocumentBody, type Release, type ReleaseListItem, SetWatchPr, createClient, extractionHintAnswer, hintAnswer, type RunStatus, type UnreadableRunError } from "@watchtower/contract";
+import { ApiRequestError, type Exchange, type ExchangeCommit, DRAIN_MS, CreateActivity, CreateUsage, type UsageTotals, DEFAULT_TEAM_SETTINGS, type SettingsVersion, type TeamSettings, CreateReplyRound, FinishReplyRound, PostedReply, PutPublish, PutRelease, PutRunDocument as PutRunDocumentBody, type Release, type ReleaseListItem, SetWatchPr, createClient, extractionHintAnswer, hintAnswer, type RunStatus, type UnreadableRunError } from "@watchtower/contract";
 import { expect, vi } from "vitest";
 import { createTeamSettings } from "../src/config.ts";
 import type {
@@ -704,6 +704,23 @@ export function fakeClient() {
       heartbeat: vi.fn(async (id: string) => run({ id, lastHeartbeatAt: now })),
       interrupt: vi.fn(async (id: string, reason: string, _more?: { resumeAt?: string; drained?: true }) =>
         run({ id, status: "interrupted", error: reason }),
+      ),
+      // The exchange that the stop closed, with the commits of the runner.
+      exchangeCommits: vi.fn(
+        async (runId: string, input: { runner: string; commits: ExchangeCommit[] }): Promise<Exchange> => ({
+          id: "x1",
+          runId,
+          watchId: "w1",
+          chatId: null,
+          seq: 1,
+          input: "start",
+          inputText: "",
+          replyText: "",
+          facts: { toolCalls: 0, toolErrors: 0, denied: 0, filesEdited: [], subagents: 0, durationMs: 0, trail: [], commits: input.commits },
+          end: "failed",
+          startedAt: now,
+          endedAt: now,
+        }),
       ),
       addMessage: vi.fn(async (runId: string, input: { text: string }, _options?: RequestOptions) =>
         message({ author: "agent", runId, text: input.text }),

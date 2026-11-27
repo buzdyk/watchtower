@@ -558,9 +558,15 @@ export function createSupervisor({
     const first = found.sdkSessionId ? (restart ? [OPS_RESTART_PROMPT] : []) : [opsPrompt(action.data, team)];
     const prompt = [...first, ...(answered ? [answered] : [])].join("\n\n");
     // patientClient sends the change again after a lost response: the api gives the run as it is for the same
-    // wakeup and runner.
+    // wakeup and runner. wakeupIds: the batch, for the input of the exchange.
     try {
-      await client.runs.update(found.id, { status: "running", error: null, wakeupId: wakeups[0]!.id, runner: id });
+      await client.runs.update(found.id, {
+        status: "running",
+        error: null,
+        wakeupId: wakeups[0]!.id,
+        wakeupIds: wakeups.map((x) => x.id),
+        runner: id,
+      });
     } catch (err) {
       // Another process acked the wakeup. No turn and no ack: the next tick does not read the wakeup.
       if (err instanceof ApiRequestError && err.status === 409 && err.message === WAKEUP_NOT_PENDING) {

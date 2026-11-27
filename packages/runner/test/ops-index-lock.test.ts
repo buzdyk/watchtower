@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { indexLockBlockers, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH } from "../src/ops-tools.ts";
 import { createOps, type Exec, FETCH_STEP, FF_MERGE_STEP, INDEX_LOCK_READ, type IndexLock, KILL_GRACE_MS, LOCK_SCAN_MS, type LockCleanup, MERGE_STEP, spawnExec } from "../src/ops.ts";
 import { releaseItem } from "./fakes.ts";
-import { ADDED, type ExecState, fakeExec, isRead, LOCK_PATH, MERGE_TREE, opsSetup, stubDocker } from "./ops-fakes.ts";
+import { ADDED, type ExecState, fakeExec, isRead, LOCK_PATH, MERGE_TREE, opsSetup, REFRESH, stubDocker } from "./ops-fakes.ts";
 
 // A git that got SIGKILL leaves the index lock, and the merge of the next pull fails on it with exit 128. A pull and a
 // release refuse on the lock, and the blocker line tells a stale lock from the lock of a git that runs.
@@ -565,6 +565,8 @@ describe("the removal of the index lock after a merge step that timed out", () =
         if (local) {
           // MERGE_HEAD stays after the failed abort and the failed git reset --merge, so the restore does not run.
           expect(json).toMatchObject({ aborted: false, resetMerge: false });
+          // git update-index --refresh takes the lock of the index too, so it fails on it.
+          expect(json.outputTail).toContain(`$ ${REFRESH}\nfatal: Unable to create '${LOCK_FILE(cwd)}': File exists.\n${REFRESH} exited with 128.`);
           expect(json).not.toHaveProperty("restoredFiles");
         } else {
           // No merge is in progress after --ff-only: no abort runs, and each restore fails on the lock.
@@ -604,11 +606,11 @@ describe("the removal of the index lock after a merge step that timed out", () =
   }
 });
 
-// A checkout with a local commit, whose merge of origin/main holds the index lock: a merge driver of the repo that
-// sleeps. The rest of the commands run the real git.
 // The result of the check of git merge-tree with no conflict.
 const CLEAN_CHECK = { exitCode: 0, output: `${"f".repeat(40)}\0` };
 
+// A checkout with a local commit, whose merge of origin/main holds the index lock: a merge driver of the repo that
+// sleeps. The rest of the commands run the real git.
 async function slowMerge() {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "ops-")));
   const origin = join(dir, "origin");

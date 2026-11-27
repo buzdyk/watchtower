@@ -67,6 +67,22 @@ describe("record_extraction in the prompts", () => {
   });
 });
 
+describe("the paths of a spec in the scoping prompt", () => {
+  it("asks for a Paths: line in the Scope section of the template, before the Out: line", () => {
+    const prompt = issuePrompt("scoping", issue());
+    const scope = prompt.slice(prompt.indexOf("## Scope"), prompt.indexOf("## Done when"));
+    expect(scope).toMatch(/^Then a line that starts with "Paths:": the files and the directories \(with a trailing \/\) that the change rewrites in large parts, for example docs, routes and their tests/m);
+    expect(scope).toContain("Do not list a shared file where the change only adds an entry, for example packages/contract/src/schemas.ts.");
+    expect(scope.indexOf('"Paths:"')).toBeLessThan(scope.indexOf('"Out:"'));
+  });
+
+  it("tells step 6 to put blockedBy between children whose paths overlap, in the order of the work", () => {
+    expect(issuePrompt("scoping", issue())).toMatch(
+      /^6\. .*When the Paths: lines of two children overlap, give the later child in the order of the work a blockedBy on the earlier one, so that they run one after another\. Two paths overlap when they are the same file, or when one is a file in the directory of the other\./m,
+    );
+  });
+});
+
 // A run in a watch without an issue has ask_question and record_decision too.
 describe("decisions in the prompts", () => {
   const decide = (append: string) => append.split("\n").filter((line) => /ask_question|record_decision/.test(line));
@@ -788,6 +804,22 @@ describe("ops prompts", () => {
     for (const action of ["pull", "release"] as const) {
       expect(opsPrompt(action)).toContain(
         "When op_execute gives mergeNotRun, git could not read MERGE_HEAD, so the merge did not run and nothing was pushed: say so.",
+      );
+    }
+  });
+
+  // The check of git merge-tree stops the merge before it runs, and git reset --merge follows a failed abort (ADR 0041).
+  it("pull and release: the conflict lines read conflictCheck and resetMerge", () => {
+    for (const action of ["pull", "release"] as const) {
+      const prompt = opsPrompt(action);
+      expect(prompt).toContain(
+        "When op_execute gives resetMerge true, `git merge --abort` failed, and `git reset --merge` put the checkout back at HEAD: say so.",
+      );
+      expect(prompt).toContain(
+        "When conflictCheck has conflicts that are not empty, list the files: the check found a conflict, so the merge did not run and HEAD did not move.",
+      );
+      expect(prompt).toContain(
+        "When conflictCheck has error, say that the check failed and that the conflict is not known. Do not say that the merge has a conflict.",
       );
     }
   });

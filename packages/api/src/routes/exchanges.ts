@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, gt, inArray, isNotNull, isNull, max } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNotNull, isNull, max, or } from "drizzle-orm";
 import {
   type Exchange,
   type ExchangeCommit,
@@ -7,12 +7,14 @@ import {
   type ExchangeFacts,
   type ExchangeInput,
   type RunStatus,
+  type WakeupReason,
   TRAIL_HEAD,
   TRAIL_LINE,
   TRAIL_TAIL,
 } from "@watchtower/contract";
 import { first, type Reader, type Store } from "../db/index.ts";
-import { activity, exchanges, messages, questions, runs, wakeups } from "../db/schema.ts";
+import { activity, exchanges, messages, questions, type Row, runs } from "../db/schema.ts";
+import { conflict } from "../http.ts";
 
 // The exchanges of the runs (WT-399): one user input and the agent turn that answers it. The turn writes of turns.ts
 // open, drop and close it in the transaction of the change of status. The stop activity does not close it: the runner
@@ -73,18 +75,14 @@ export async function openClaimExchange(tx: Store, run: Owner & { prompt: string
   return insert(tx, run, "start", run.prompt, at, null);
 }
 
-// The user text of an answer exchange: each question of the turn and its answer, in the order of the questions. The
-// turn gets the answer of the wakeup and each other pending answer of the run (dueOfTurn of turns.ts).
-async function answersText(tx: Store, runId: string, wakeupRefId: string, at: string) {
-  const pending = await tx
-    .select({ refId: wakeups.refId, createdAt: wakeups.createdAt })
-    .from(wakeups)
-    .where(and(eq(wakeups.runId, runId), eq(wakeups.reason, "question-answered"), isNull(wakeups.ackedAt)));
-  const ids = new Set([wakeupRefId, ...pending.filter((w) => Date.parse(w.createdAt) <= Date.parse(at)).map((w) => w.refId)]);
+// The user text of an answer exchange: each question of the batch of the turn and its answer, in the order of the
+// questions. ids: the questions of the question-answered wakeups of the batch.
+async function answersText(tx: Store, ids: string[]) {
+  if (ids.length === 0) return "";
   const rows = await tx
     .select()
     .from(questions)
-    .where(inArray(questions.id, [...ids]))
+    .where(inArray(questions.id, ids))
     .orderBy(asc(questions.createdAt), asc(questions.seq));
   return rows
     .map((q) => {
@@ -95,28 +93,34 @@ async function answersText(tx: Store, runId: string, wakeupRefId: string, at: st
     .join("\n\n");
 }
 
-// The change to running of a turn. A chat-reply wakeup opens a message exchange on its message, and a
-// question-answered wakeup an answer exchange. A cut wakeup, or a change with no wakeup, continues the open exchange:
-// a new part of the turn starts. A cut turn with no open exchange, and a review turn, are not an exchange. head: the
-// HEAD of the worktree of the turn. A continued exchange keeps its HEAD, and gets this one only when it has none.
+// The wakeups of a cut turn: the runner resumes the session of the turn.
+export const CUTS: readonly WakeupReason[] = ["runner-restarted", "drained", "usage-limit"];
+
+// The change to running of a turn. wakeup: the first wakeup of the batch. answers: the questions of the
+// question-answered wakeups of the batch (UpdateRun.wakeupIds). A chat-reply wakeup opens a message exchange on its
+// message. A question-answered wakeup, and a cut wakeup with answers, open one answer exchange on the answers. A cut
+// wakeup with no answers, or no wakeup, continues the open exchange as a new part of the turn. A cut with no answers
+// and no open exchange, and a review turn, are not an exchange. head: the worktree HEAD, for an exchange with none.
 export async function startExchange(
   tx: Store,
   run: Owner & { exchangeHead: string | null },
-  wakeup: { reason: string; refId: string } | undefined,
+  wakeup: { reason: WakeupReason; refId: string } | undefined,
+  answers: string[],
   at: string,
   head: string | null | undefined,
 ) {
   const reason = wakeup?.reason;
-  if (reason === "chat-reply" || reason === "question-answered") {
-    // An exchange that a cut left open and no turn continued ends before the new one.
-    if (await openRow(tx, run.id)) await closeExchange(tx, run.id, "waiting", at);
+  const cut = reason !== undefined && CUTS.includes(reason);
+  if (reason === "chat-reply" || reason === "question-answered" || (cut && answers.length > 0)) {
+    // An exchange that a cut left open ends before the new one: as question when the batch answers a question of it.
+    if (await openRow(tx, run.id)) await closeExchange(tx, run.id, "waiting", at, {}, answers);
     if (reason === "chat-reply") {
       const message = await first(tx.select({ text: messages.text }).from(messages).where(eq(messages.id, wakeup!.refId)).limit(1));
       return insert(tx, run, "message", message?.text ?? "", at, head ?? null);
     }
-    return insert(tx, run, "answer", await answersText(tx, run.id, wakeup!.refId, at), at, head ?? null);
+    return insert(tx, run, "answer", await answersText(tx, answers), at, head ?? null);
   }
-  if (reason !== undefined && reason !== "runner-restarted" && reason !== "drained" && reason !== "usage-limit") return undefined;
+  if (reason !== undefined && !cut) return undefined;
   const [row] = await tx.update(exchanges).set({ partStartedAt: at }).where(open(run.id)).returning({ id: exchanges.id });
   if (!row || run.exchangeHead !== null || !head) return undefined;
   return setHead(tx, run.id, head);
@@ -154,10 +158,10 @@ export async function dropGivenBackExchange(tx: Store, wakeup: { id: string; run
   return dropPutBackExchange(tx, run);
 }
 
-// The options of the end of an exchange. commits: the commits of the worktree in the exchange, oldest first. stopped:
-// a stop of the user, or the interrupt limit, ended the turn: the end is failed. kept: a chat turn ended in the status
-// of its chatBefore.
-export type ExchangeEndOptions = { commits?: ExchangeCommit[]; stopped?: boolean; kept?: boolean };
+// The options of the end of an exchange. commits: the commits of the worktree in the exchange, oldest first. null or
+// no key: not known. stopped: a stop of the user, or the interrupt limit, ended the turn: the end is failed. kept: a
+// chat turn ended in the status of its chatBefore.
+export type ExchangeEndOptions = { commits?: ExchangeCommit[] | null; stopped?: boolean; kept?: boolean };
 
 // A change of status of the run. queued drops the open exchange: the agent of the run did not work yet. interrupted
 // ends the running part of the open exchange and keeps it open. waiting, done and failed close it.
@@ -197,7 +201,16 @@ export function trailOf(lines: string[]): string[] {
   return [...lines.slice(0, TRAIL_HEAD), `… ${more} more …`, ...lines.slice(-TRAIL_TAIL)];
 }
 
-async function closeExchange(tx: Store, runId: string, status: "waiting" | "done" | "failed", at: string, options: ExchangeEndOptions = {}) {
+// answered: the questions that the batch of the next turn answers. One of them that the exchange asked ends it as
+// question, as an open question does.
+async function closeExchange(
+  tx: Store,
+  runId: string,
+  status: "waiting" | "done" | "failed",
+  at: string,
+  options: ExchangeEndOptions = {},
+  answered: string[] = [],
+) {
   const row = await openRow(tx, runId);
   if (!row) return undefined;
   const acts = await tx
@@ -226,7 +239,13 @@ async function closeExchange(tx: Store, runId: string, status: "waiting" | "done
     tx
       .select({ id: questions.id })
       .from(questions)
-      .where(and(eq(questions.runId, runId), eq(questions.status, "open"), gt(questions.seq, row.questionSeq)))
+      .where(
+        and(
+          eq(questions.runId, runId),
+          answered.length > 0 ? or(eq(questions.status, "open"), inArray(questions.id, answered)) : eq(questions.status, "open"),
+          gt(questions.seq, row.questionSeq),
+        ),
+      )
       .limit(1),
   );
   const facts: ExchangeFacts = {
@@ -237,7 +256,7 @@ async function closeExchange(tx: Store, runId: string, status: "waiting" | "done
     subagents: acts.filter((a) => a.kind === "subagent-start").length,
     durationMs: row.durationMs + (row.partStartedAt ? ms(row.partStartedAt, at) : 0),
     trail: trailOf(tools.map(trailLine)),
-    commits: options.commits ?? [],
+    commits: options.commits ?? null,
   };
   const end: ExchangeEnd = options.stopped
     ? "failed"
@@ -253,6 +272,43 @@ async function closeExchange(tx: Store, runId: string, status: "waiting" | "done
   return setHead(tx, runId, null);
 }
 
+// The commits of the exchange that the stop of the run closed (stopRun): the runner of the stopped turn reads them
+// after the stop. That exchange ended at the stoppedAt of the run. 409 when the run is not stopped, the stop closed no
+// exchange, or the exchange has commits. The caller checks the runner of the turn.
+export async function putStoppedCommits(tx: Store, run: { id: string; stoppedAt: string | null }, commits: ExchangeCommit[]): Promise<Exchange> {
+  if (run.stoppedAt === null) throw conflict("the run is not stopped");
+  const row = await first(
+    tx
+      .select()
+      .from(exchanges)
+      .where(and(eq(exchanges.runId, run.id), eq(exchanges.endedAt, run.stoppedAt)))
+      .limit(1),
+  );
+  if (!row) throw conflict("the stop of the run closed no exchange");
+  if (row.facts!.commits !== null) throw conflict("the exchange has commits");
+  const [updated] = await tx
+    .update(exchanges)
+    .set({ facts: { ...row.facts!, commits } })
+    .where(eq(exchanges.id, row.id))
+    .returning();
+  return toExchange(updated!);
+}
+
+const toExchange = (r: Row<typeof exchanges>): Exchange => ({
+  id: r.id,
+  runId: r.runId,
+  watchId: r.watchId,
+  chatId: r.chatId,
+  seq: r.n,
+  input: r.input,
+  inputText: r.inputText,
+  replyText: r.replyText ?? "",
+  facts: r.facts!,
+  end: r.end!,
+  startedAt: r.startedAt,
+  endedAt: r.endedAt!,
+});
+
 // The closed exchanges of the run, by seq.
 export async function listExchanges(db: Reader, runId: string): Promise<Exchange[]> {
   const rows = await db
@@ -260,18 +316,5 @@ export async function listExchanges(db: Reader, runId: string): Promise<Exchange
     .from(exchanges)
     .where(and(eq(exchanges.runId, runId), isNotNull(exchanges.endedAt)))
     .orderBy(asc(exchanges.n));
-  return rows.map((r) => ({
-    id: r.id,
-    runId: r.runId,
-    watchId: r.watchId,
-    chatId: r.chatId,
-    seq: r.n,
-    input: r.input,
-    inputText: r.inputText,
-    replyText: r.replyText ?? "",
-    facts: r.facts!,
-    end: r.end!,
-    startedAt: r.startedAt,
-    endedAt: r.endedAt!,
-  }));
+  return rows.map(toExchange);
 }

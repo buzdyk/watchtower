@@ -827,7 +827,7 @@ describe("the supervisor", () => {
         yield result();
       });
       expect(s.calls[1]!.options.resume).toBe("sdk-ops");
-      expect(s.fake.runs.update).toHaveBeenCalledWith("ops1", { status: "running", error: null, wakeupId: "wk1", runner: SUPERVISOR_ID });
+      expect(s.fake.runs.update).toHaveBeenCalledWith("ops1", { status: "running", error: null, wakeupId: "wk1", wakeupIds: ["wk1"], runner: SUPERVISOR_ID });
       expect(s.fake.wakeups.ack).toHaveBeenCalledWith("wk1");
       expect(s.exec.lines().filter((l) => !isRead(l))).toEqual([`make ${action}`]);
     });
@@ -1525,7 +1525,7 @@ describe("the supervisor", () => {
     s.fake.runs.get.mockResolvedValue(opsRun({ status: "interrupted", sdkSessionId: null }));
     await tickAndWait(s.supervisor);
     expect(s.calls).toHaveLength(1);
-    expect(s.fake.runs.update).toHaveBeenCalledWith("ops1", { status: "running", error: null, wakeupId: "wk2", runner: SUPERVISOR_ID });
+    expect(s.fake.runs.update).toHaveBeenCalledWith("ops1", { status: "running", error: null, wakeupId: "wk2", wakeupIds: ["wk2"], runner: SUPERVISOR_ID });
     expect(s.fake.runs.update).toHaveBeenCalledWith("ops1", { sdkSessionId: "sdk-new" });
     expect(s.fake.runs.update).not.toHaveBeenCalledWith("ops1", expect.objectContaining({ error: "No Agent SDK session to resume." }));
     expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "done" }));
@@ -1720,6 +1720,8 @@ describe("the supervisor", () => {
     expect(s.calls).toHaveLength(2);
     expect(prompts[0]!.startsWith(OPS_RESTART_PROMPT)).toBe(true);
     expect(prompts[0]).toContain(`Chosen option: ${GO_ON} (Go on)`);
+    // The change to running of the restart turn carries the answer in its batch, after the restart wakeup.
+    expect(s.fake.runs.update).toHaveBeenCalledWith("ops1", { status: "running", error: null, wakeupId: "wr", wakeupIds: ["wr", "wk1"], runner: SUPERVISOR_ID });
     expect(s.log).toHaveBeenCalledWith("ack runner-restarted ops1: Error: the ack is lost. A later tick acks it.");
     expect(pending.map((w) => w.id)).toEqual(["wr"]);
 
@@ -1786,7 +1788,7 @@ describe("the supervisor", () => {
     expect(current.status).toBe("waiting");
     expect(pending.map((w) => w.id)).toEqual(["wk1"]);
     // The change to running of the restart that only waits carries the restart wakeup.
-    expect(s.fake.runs.update).toHaveBeenCalledWith("ops1", { status: "running", error: null, wakeupId: "wr", runner: SUPERVISOR_ID });
+    expect(s.fake.runs.update).toHaveBeenCalledWith("ops1", { status: "running", error: null, wakeupId: "wr", wakeupIds: ["wr"], runner: SUPERVISOR_ID });
 
     // The user answers the open question.
     open.length = 0;
@@ -1796,7 +1798,7 @@ describe("the supervisor", () => {
     expect(s.fake.questions.get).toHaveBeenCalledWith("q1");
     expect(s.fake.questions.get).toHaveBeenCalledWith("q2");
     // The answer turn carries the first wakeup of its batch.
-    expect(s.fake.runs.update).toHaveBeenCalledWith("ops1", { status: "running", error: null, wakeupId: "wk1", runner: SUPERVISOR_ID });
+    expect(s.fake.runs.update).toHaveBeenCalledWith("ops1", { status: "running", error: null, wakeupId: "wk1", wakeupIds: ["wk1", "wk2"], runner: SUPERVISOR_ID });
     expect(pending).toEqual([]);
   });
 
@@ -1842,8 +1844,8 @@ describe("the supervisor", () => {
 
     await tickAndWait(s.supervisor);
     expect(s.fake.runs.update.mock.calls.filter(([, u]) => (u as Partial<Run>).status === "running")).toEqual([
-      ["ops1", { status: "running", error: null, wakeupId: "wk1", runner: SUPERVISOR_ID }],
-      ["ops1", { status: "running", error: null, wakeupId: "wk1", runner: SUPERVISOR_ID }],
+      ["ops1", { status: "running", error: null, wakeupId: "wk1", wakeupIds: ["wk1"], runner: SUPERVISOR_ID }],
+      ["ops1", { status: "running", error: null, wakeupId: "wk1", wakeupIds: ["wk1"], runner: SUPERVISOR_ID }],
     ]);
     expect(s.calls).toHaveLength(1);
     expect(s.fake.runs.interrupt).not.toHaveBeenCalled();
@@ -2522,7 +2524,7 @@ describe("the supervisor of a team", () => {
       await tickAndWait(s.supervisor);
       expect(s.calls).toHaveLength(0);
       expect(s.fake.runs.update.mock.calls).toEqual([
-        ["ops1", { status: "running", error: null, wakeupId: "wr", runner: SUPERVISOR_ID }],
+        ["ops1", { status: "running", error: null, wakeupId: "wr", wakeupIds: ["wr"], runner: SUPERVISOR_ID }],
         ["ops1", { status: "failed", error: NOT_WT_ACTION, summary: NOT_WT_ACTION, runner: SUPERVISOR_ID }],
       ]);
       expect(s.fake.wakeups.ack).toHaveBeenCalledWith("wr");
