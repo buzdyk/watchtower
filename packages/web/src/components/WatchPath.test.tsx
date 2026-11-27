@@ -114,6 +114,8 @@ describe("the Path of a watch", () => {
       runs: [...path.runs, { id: "r2", kind: "review" as const, partial: false, spans: [{ state: "Done", startedAt: t(9), endedAt: t(10) }] }],
     };
     const v = within(render(<WatchPathView path={late} now={Date.parse(t(48))} />).container);
+    // The time of the watch is an element of its own, so that it does not wrap inside.
+    expect(v.getByText("10h 0m")).toBeInTheDocument();
     const [, doing, done] = bars(v, "Issue WT-12");
     expect(doing).toHaveStyle({ left: "10%", width: "50%" });
     expect(done).toHaveStyle({ left: "60%", width: "40%" });

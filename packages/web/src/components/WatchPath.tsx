@@ -71,7 +71,7 @@ export function WatchPathView({ path, now }: { path: WatchPath; now: number }) {
   return (
     <div className="path">
       <p className="card-meta">
-        From {formatDate(path.from)} to {path.to ? formatDate(path.to) : "now"} · {formatDuration(path.from, path.to ?? now)}
+        From {formatDate(path.from)} to {path.to ? formatDate(path.to) : "now"} · <span className="path-total">{formatDuration(path.from, path.to ?? now)}</span>
       </p>
       <div className="path-scroll">
         <ul className="path-lanes">

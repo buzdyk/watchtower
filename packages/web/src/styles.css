@@ -3727,6 +3727,11 @@ html:has(.bundle-save-bar) {
   overflow-x: auto;
 }
 
+/* The time of the watch in the header of the Path stays on one line. */
+.path-total {
+  white-space: nowrap;
+}
+
 .path-lanes {
   display: grid;
   gap: var(--space-2);
