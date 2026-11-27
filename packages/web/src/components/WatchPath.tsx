@@ -57,7 +57,7 @@ export function pathLanes(path: WatchPath): Lane[] {
 // The Path of a watch (WT-1051): a lane for each issue, PR and run, with a bar for each state. The scale goes from the
 // start of the watch to now while it is open, else to the latest of its doneAt and each PR and run time. A span with no
 // end goes to the end of the scale. When it starts at that end, it has no time: its title gives only its start, and a
-// floor of width (CSS) shows it. A bar outside the scale stops at its edge. now: the clock of the page.
+// floor of width (CSS) shows it against the right edge. A bar outside the scale stops at its edge. now: the clock of the page.
 export function WatchPathView({ path, now }: { path: WatchPath; now: number }) {
   const lanes = pathLanes(path);
   const start = Date.parse(path.from);
@@ -106,7 +106,7 @@ export function WatchPathView({ path, now }: { path: WatchPath; now: number }) {
                       <li
                         key={`${span.state}-${span.startedAt}-${i}`}
                         className={`path-bar path-${ROLES[span.state] ?? "neutral"}`}
-                        style={{ left: `${pct(from)}%`, width: `${pct(to) - pct(from)}%` }}
+                        style={timeless ? { right: 0 } : { left: `${pct(from)}%`, width: `${pct(to) - pct(from)}%` }}
                         title={title}
                       >
                         <span className="path-state">{span.state}</span>
