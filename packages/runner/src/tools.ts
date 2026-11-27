@@ -400,10 +400,9 @@ export function createToolset(context: ToolContext): Toolset {
       { reviewId: Id },
       ({ reviewId }) => run(() => client.reviews.get(reviewId)),
     ),
-    // The rounds of a PR, or the earlier findings on the paths that the run changes.
     tool(
       "list_reviews",
-      `List review rounds of a repo, newest first, at most ${LIST_REVIEWS_MAX}: each with its findings, answers and verdicts. Give pr for the rounds of that PR, paths for the rounds with a finding on one of the paths (an exact match), or both.`,
+      `List review rounds of a repo, newest first, at most ${LIST_REVIEWS_MAX}: each with its findings, answers and verdicts. Give pr for the rounds of that PR, paths for the rounds with a finding on one of the paths (an exact match), or both. A path is relative to the root of the repo, as in git diff --name-only: an absolute path or a path that starts with ./ matches nothing.`,
       listReviewsShape,
       (args) =>
         call(ListReviewsInput, args, async ({ repo, pr, paths }) => {
