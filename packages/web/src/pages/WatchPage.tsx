@@ -192,7 +192,7 @@ function WatchChat({ watchId }: { watchId: string }) {
     topicsOf("reviews"),
     pr ? `${pr.repo}#${pr.pr}` : "",
   );
-  // A link to #path, for example from the live work of the Process page, opens the Path tab.
+  // #path in the URL opens the Path tab.
   const { hash } = useLocation();
   const [tab, setTab] = useState<Tab>(hash === "#path" ? "path" : "messages");
   // True when the draft could not load and no earlier load gave a draft.
