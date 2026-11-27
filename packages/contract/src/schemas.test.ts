@@ -23,7 +23,10 @@ import {
   StoredHandoffShape,
   REVIEW_RANGE_COMMITS_MAX,
   REVIEW_RANGE_FILES_MAX,
+  IssueCursor,
   IssueKey,
+  IssueStatusSpan,
+  UpsertIssue,
   OpsState,
   PutPublish,
   PutRelease,
@@ -534,6 +537,46 @@ describe("isClosed", () => {
     expect(isClosed({ status: "Canceled", closedAt: null })).toBe(true);
     expect(isClosed({ status: "Released", closedAt: "2026-10-20T10:00:00.000Z" })).toBe(true);
     expect(isClosed({ status: "In Progress", closedAt: null })).toBe(false);
+  });
+});
+
+describe("the status spans of an issue", () => {
+  const issue = {
+    key: "WT-1",
+    team: "WT",
+    title: "t",
+    status: "In Progress",
+    parent: null,
+    labels: [],
+    description: "",
+    prs: [],
+    closedAt: null,
+    updatedAt: "2026-10-20T10:00:00.000Z",
+    createdAt: "2026-10-19T10:00:00.000Z",
+  };
+
+  it("parses a span, with a null endedAt for the current status", () => {
+    const span = { status: "Todo", startedAt: "2026-10-19T10:00:00.000Z", endedAt: null };
+    expect(IssueStatusSpan.parse(span)).toEqual(span);
+    expect(IssueStatusSpan.safeParse({ ...span, endedAt: "not a time" }).success).toBe(false);
+    expect(IssueStatusSpan.safeParse({ status: "Todo", endedAt: null }).success).toBe(false);
+  });
+
+  it("keeps statusSpans of an upsert absent when it is absent, and parses the spans when they are given", () => {
+    expect(UpsertIssue.parse(issue).statusSpans).toBeUndefined();
+    const statusSpans = [
+      { status: "Todo", startedAt: "2026-10-19T10:00:00.000Z", endedAt: "2026-10-20T10:00:00.000Z" },
+      { status: "In Progress", startedAt: "2026-10-20T10:00:00.000Z", endedAt: null },
+    ];
+    expect(UpsertIssue.parse({ ...issue, statusSpans }).statusSpans).toEqual(statusSpans);
+    expect(UpsertIssue.safeParse({ ...issue, statusSpans: [{ status: "Todo" }] }).success).toBe(false);
+  });
+
+  it("needs noSpans in the cursor, as issue keys", () => {
+    const cursor = { at: null, keys: [], noSpans: ["WT-1", "AB2-3"] };
+    expect(IssueCursor.parse(cursor)).toEqual(cursor);
+    expect(IssueCursor.safeParse({ at: null, keys: [] }).success).toBe(false);
+    expect(IssueCursor.safeParse({ ...cursor, noSpans: ["wt-1"] }).success).toBe(false);
   });
 });
 

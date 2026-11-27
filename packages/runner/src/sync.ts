@@ -1,6 +1,6 @@
 import type { Client, IssueBlocking, Team, UpsertIssue } from "@watchtower/contract";
 import { abortable } from "./abort.ts";
-import { type BlockingPage, type IssuePage, isMovedCursor, type LinearPort } from "./linear.ts";
+import { type BlockingPage, type IssuePage, type IssueSpans, isMovedCursor, type LinearPort, SPANS_BATCH } from "./linear.ts";
 
 // The most issues in one PUT /issues.
 const CHUNK = 100;
@@ -10,7 +10,7 @@ const CHUNK = 100;
 const MOVED_SKEW_MS = 60_000;
 
 // team: the team of the runner (ADR 0033). The sync reads and stores only the issues of the team.
-export type SyncDeps = { client: Client; linear: Pick<LinearPort, "listIssues" | "listBlockings">; team: Team };
+export type SyncDeps = { client: Client; linear: Pick<LinearPort, "listIssues" | "listBlockings" | "listStatusSpans">; team: Team };
 
 // The highest stored updatedAt of the issues of the team, and the keys of those issues with that updatedAt.
 type Cursor = { at: string | null; keys: Set<string> };
@@ -19,6 +19,8 @@ type Cursor = { at: string | null; keys: Set<string> };
 // at or after the highest stored one. It stores them oldest first. Linear sends the issues at the
 // cursor again. The sync skips the stored ones, so it does not write an issue that did not change.
 // Before it stores them, it removes the rows of the issues that Linear deleted or moved out of the team.
+// Each stored issue goes with its status spans. After the changed issues, the sync stores the spans of the stored
+// issues with no spans (IssueCursor.noSpans), a batch on each sync.
 // Then it reads all the "blocks" relations and replaces the stored ones: a change to a relation does not
 // always change the updatedAt of the issue.
 export function createSync({ client, linear, team }: SyncDeps) {
@@ -64,9 +66,33 @@ export function createSync({ client, linear, team }: SyncDeps) {
     const fresh = fetched.filter((i) => !(from.at && time(i.updatedAt) === time(from.at) && from.keys.has(i.key)));
     // Oldest first, so that a failed PUT leaves the cursor before the issues it did not store.
     fresh.sort((a, b) => time(a.updatedAt) - time(b.updatedAt));
-    for (let i = 0; i < fresh.length; i += CHUNK) {
+    // The spans of all the issues come before the first PUT, so that a failed Linear request stores nothing and
+    // leaves the cursor where it is. Linear gives no spans of an issue that it deleted or moved after the pages: the
+    // PUT of that issue has no statusSpans, and the stored spans stay.
+    const goneKeys = new Set(gone);
+    const freshKeys = new Set(fresh.map((i) => i.key));
+    const missing = cursor.noSpans.filter((key) => !freshKeys.has(key) && !goneKeys.has(key));
+    const spans = await readSpans([...freshKeys, ...missing], signal);
+    const withSpans = fresh.map((i) => {
+      const found = spans.get(i.key);
+      return found ? { ...i, statusSpans: found.statusSpans } : i;
+    });
+    // A stored issue with no spans keeps its stored fields and updatedAt, so the API writes only its spans and the
+    // cursor does not move past an issue that changed after the pages. Linear gives the createdAt, which the API
+    // reads only when the row is gone.
+    const found = missing.filter((key) => spans.has(key));
+    const stored = found.length ? await client.issues.list({ keys: found }) : [];
+    const backfill: UpsertIssue[] = stored.map(({ syncedAt: _syncedAt, blockers: _blockers, ...issue }) => ({
+      ...issue,
+      previousKeys: [],
+      movedIn: false,
+      createdAt: spans.get(issue.key)!.createdAt,
+      statusSpans: spans.get(issue.key)!.statusSpans,
+    }));
+    const upserts = [...withSpans, ...backfill];
+    for (let i = 0; i < upserts.length; i += CHUNK) {
       signal?.throwIfAborted();
-      await client.issues.upsert(fresh.slice(i, i + CHUNK), opts);
+      await client.issues.upsert(upserts.slice(i, i + CHUNK), opts);
     }
     const blockings: IssueBlocking[] = [];
     after = null;
@@ -82,6 +108,17 @@ export function createSync({ client, linear, team }: SyncDeps) {
     signal?.throwIfAborted();
     await client.issues.synced({ team });
     lastStart = started;
+  }
+
+  // The spans of the issues of the keys, a batch of SPANS_BATCH keys on each Linear request.
+  async function readSpans(keys: string[], signal?: AbortSignal): Promise<Map<string, IssueSpans>> {
+    const spans = new Map<string, IssueSpans>();
+    for (let i = 0; i < keys.length; i += SPANS_BATCH) {
+      signal?.throwIfAborted();
+      const batch = keys.slice(i, i + SPANS_BATCH);
+      for (const found of await abortable(linear.listStatusSpans({ team, keys: batch, signal }), signal)) spans.set(found.key, found);
+    }
+    return spans;
   }
 
   return { sync };

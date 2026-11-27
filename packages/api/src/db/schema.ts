@@ -793,6 +793,23 @@ export const issueBlockers = pgTable(
   (t) => [primaryKey({ columns: [t.issue, t.blocker] })],
 );
 
+// The status spans of a synced issue (UpsertIssue.statusSpans): the time the issue spent in each Linear status. n: the
+// order of the span, oldest first, from 0. An upsert with spans replaces all the spans of the issue, and the spans
+// go with the row of the issue.
+export const issueStatusSpans = pgTable(
+  "issue_status_spans",
+  {
+    issue: text("issue")
+      .notNull()
+      .references(() => issues.key, { onDelete: "cascade" }),
+    n: integer("n").notNull(),
+    status: text("status").notNull(),
+    startedAt: timestamptz("started_at").notNull(),
+    endedAt: timestamptz("ended_at"),
+  },
+  (t) => [primaryKey({ columns: [t.issue, t.n] })],
+);
+
 // Work without a ticket that an agent recorded in a run.
 export const extractions = pgTable(
   "extractions",

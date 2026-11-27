@@ -67,7 +67,7 @@ describe("the wait of stop() for the background jobs", () => {
   it("waits for jobs that end before STOP_JOBS_TIMEOUT_MS, and logs no line", async () => {
     const { fake, client, lease } = fakeClient();
     const gate = deferred();
-    fake.issues.cursor.mockImplementation(() => gate.promise.then(() => ({ at: null, keys: [] })));
+    fake.issues.cursor.mockImplementation(() => gate.promise.then(() => ({ at: null, keys: [], noSpans: [] })));
     const a = runnerOn(client);
     const stop = new AbortController();
     let code: number | undefined;

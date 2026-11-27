@@ -6,7 +6,15 @@ import {
   LinearGraphQLClient,
   UsageLimitExceededLinearError,
 } from "@linear/sdk";
-import { BlockerKey, type IssueBlocker, type IssueBlocking, IssueKey, type Team, type UpsertIssue } from "@watchtower/contract";
+import {
+  BlockerKey,
+  type IssueBlocker,
+  type IssueBlocking,
+  IssueKey,
+  type IssueStatusSpan,
+  type Team,
+  type UpsertIssue,
+} from "@watchtower/contract";
 
 // An error that a retry does not fix: the token has no access, Linear rejects the input or has no
 // team or status for it, the workspace has no issues left on its plan, or the issue with the id is deleted.
@@ -79,6 +87,20 @@ export type ListBlockingsInput = {
   signal?: AbortSignal;
 };
 
+// The status spans of an issue, oldest first, and its createdAt.
+export type IssueSpans = { key: string; createdAt: string; statusSpans: IssueStatusSpan[] };
+
+// The most keys in one listStatusSpans.
+export const SPANS_BATCH = 50;
+
+export type ListStatusSpansInput = {
+  team: Team;
+  // Up to SPANS_BATCH keys of issues of the team.
+  keys: readonly string[];
+  // When it aborts, the requests stop.
+  signal?: AbortSignal;
+};
+
 export type CreateIssueInput = {
   // The id of the issue, a UUID v4.
   id: string;
@@ -123,6 +145,9 @@ export type LinearPort = {
   // gives only the issues that the user of the API key can read: an issue that moved to a private team of
   // which the user is not a member, or that Linear purged from the trash, does not come, and its row stays.
   listIssues: (input: ListIssuesInput) => Promise<IssuePage>;
+  // The status spans of the issues of the keys, archived ones too: the stateHistory of each issue in Linear. A key
+  // whose issue Linear deleted, moved to another team or does not show to the user is not in the result.
+  listStatusSpans: (input: ListStatusSpansInput) => Promise<IssueSpans[]>;
   // All the "blocks" relations to the issues of the teams. The blocker can be in any team.
   listBlockings: (input: ListBlockingsInput) => Promise<BlockingPage>;
   getIssue: (key: string) => Promise<LinearIssue>;
@@ -184,6 +209,51 @@ const ISSUES_QUERY = `
     }
   }
 `;
+
+// The status spans of the issues of a team with the numbers. A query of its own: in ISSUES_QUERY, the spans would take
+// the complexity of one request over the limit of Linear (10,000 points: 50 issues with 50 labels and 50 attachments,
+// about 6,000, and 50 spans for each of 50 issues, about 5,800 more). This query costs about 5,900.
+const SPANS_QUERY = `
+  query WatchtowerStatusSpans($filter: IssueFilter!) {
+    issues(filter: $filter, first: ${SPANS_BATCH}, includeArchived: true) {
+      nodes {
+        identifier
+        createdAt
+        trashed
+        stateHistory(first: 50) { nodes { startedAt endedAt state { name } } pageInfo { hasNextPage endCursor } }
+      }
+    }
+  }
+`;
+
+// The next page of the spans of an issue that has more than 50.
+const MORE_SPANS_QUERY = `
+  query WatchtowerMoreStatusSpans($key: String!, $after: String) {
+    issue(id: $key) {
+      stateHistory(first: 250, after: $after) { nodes { startedAt endedAt state { name } } pageInfo { hasNextPage endCursor } }
+    }
+  }
+`;
+
+type SpanNode = { startedAt: string; endedAt: string | null; state: { name: string } | null };
+
+type SpanConnection = { nodes: SpanNode[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } };
+
+type SpansData = {
+  issues: { nodes: { identifier: string; createdAt: string; trashed: boolean | null; stateHistory: SpanConnection }[] };
+};
+
+type MoreSpansData = { issue: { stateHistory: SpanConnection } | null };
+
+// The spans oldest first, with ISO times.
+export const toSpans = (nodes: SpanNode[]): IssueStatusSpan[] =>
+  nodes
+    .map((n) => ({
+      status: n.state?.name ?? "",
+      startedAt: new Date(n.startedAt).toISOString(),
+      endedAt: n.endedAt ? new Date(n.endedAt).toISOString() : null,
+    }))
+    .sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
 
 // The issues of the other teams, for an incremental sync. Linear has no filter for the previous keys, so
 // the query gets each issue of the other teams that changed, but only its previous keys.
@@ -625,6 +695,30 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
       // After the last page of the teams, an incremental sync goes on to the pages of the other teams.
       const next = pageInfo.hasNextPage ? pageInfo.endCursor : updatedSince ? MOVED : null;
       return { issues, gone, next };
+    },
+
+    async listStatusSpans({ team, keys, signal }) {
+      if (keys.length > SPANS_BATCH) throw new Error(`listStatusSpans takes at most ${SPANS_BATCH} keys.`);
+      const numbers = keys.filter((k) => k.startsWith(`${team}-`)).map((k) => Number(k.slice(team.length + 1)));
+      if (!numbers.length) return [];
+      const filter = { team: { key: { eq: team } }, number: { in: numbers } };
+      const data = await request<SpansData>(SPANS_QUERY, { filter }, "list the status spans", signal);
+      if (!data) throw new Error("Linear sent no status spans.");
+      const found: IssueSpans[] = [];
+      for (const node of data.issues.nodes) {
+        if (node.trashed || !keys.includes(node.identifier)) continue;
+        const nodes = [...node.stateHistory.nodes];
+        let page = node.stateHistory.pageInfo;
+        while (page.hasNextPage && page.endCursor) {
+          const key = node.identifier;
+          const more = await request<MoreSpansData>(MORE_SPANS_QUERY, { key, after: page.endCursor }, `list the status spans of ${key}`, signal);
+          if (!more?.issue) throw new Error(`Linear sent no issue ${key}.`);
+          nodes.push(...more.issue.stateHistory.nodes);
+          page = more.issue.stateHistory.pageInfo;
+        }
+        found.push({ key: node.identifier, createdAt: node.createdAt, statusSpans: toSpans(nodes) });
+      }
+      return found;
     },
 
     async listBlockings({ teams, after, signal }) {

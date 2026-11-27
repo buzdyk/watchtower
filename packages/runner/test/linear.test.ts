@@ -236,6 +236,94 @@ describe("listIssues", () => {
   });
 });
 
+describe("listStatusSpans", () => {
+  const span = (status: string, startedAt: string, endedAt: string | null) => ({ startedAt, endedAt, state: { name: status } });
+  const history = (nodes: unknown[], pageInfo = { hasNextPage: false, endCursor: null as string | null }) => ({ nodes, pageInfo });
+  const issue = (identifier: string, stateHistory: unknown, trashed: boolean | null = null) => ({
+    identifier,
+    createdAt: "2026-10-01T00:00:00Z",
+    trashed,
+    stateHistory,
+  });
+  // A stand-in for Linear that sends the bodies in order, one for each request.
+  function stubSeq(...bodies: unknown[]) {
+    const requests: { query: string; variables: Record<string, unknown> }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        requests.push(JSON.parse(init.body as string));
+        return new Response(JSON.stringify(bodies[requests.length - 1]), { headers: { "Content-Type": "application/json" } });
+      }),
+    );
+    return requests;
+  }
+
+  it("reads the spans of the keys of the team in one request, oldest first, and leaves out a deleted issue and other keys", async () => {
+    const requests = stubSeq({
+      data: {
+        issues: {
+          nodes: [
+            issue(
+              "WT-5",
+              history([
+                span("In Progress", "2026-10-02T00:00:00Z", null),
+                span("Todo", "2026-10-01T00:00:00Z", "2026-10-02T00:00:00Z"),
+              ]),
+            ),
+            issue("WT-6", history([span("Todo", "2026-10-01T00:00:00Z", null)]), true),
+            issue("WT-8", history([span("Todo", "2026-10-01T00:00:00Z", null)])),
+          ],
+        },
+      },
+    });
+
+    const res = await createLinear("lin_api_test").listStatusSpans({ team: "WT", keys: ["WT-5", "WT-6", "WT-7", "NS-1"] });
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.query).toContain("stateHistory(first: 50)");
+    expect(requests[0]!.variables).toEqual({ filter: { team: { key: { eq: "WT" } }, number: { in: [5, 6, 7] } } });
+    expect(res).toEqual([
+      {
+        key: "WT-5",
+        createdAt: "2026-10-01T00:00:00Z",
+        statusSpans: [
+          { status: "Todo", startedAt: "2026-10-01T00:00:00.000Z", endedAt: "2026-10-02T00:00:00.000Z" },
+          { status: "In Progress", startedAt: "2026-10-02T00:00:00.000Z", endedAt: null },
+        ],
+      },
+    ]);
+  });
+
+  it("gives one span with a null endedAt for an issue with one status since its creation", async () => {
+    stubSeq({ data: { issues: { nodes: [issue("WT-5", history([span("Backlog", "2026-10-01T00:00:00Z", null)]))] } } });
+    const [res] = await createLinear("lin_api_test").listStatusSpans({ team: "WT", keys: ["WT-5"] });
+    expect(res!.statusSpans).toEqual([{ status: "Backlog", startedAt: "2026-10-01T00:00:00.000Z", endedAt: null }]);
+  });
+
+  it("reads the next pages of an issue with more than 50 spans", async () => {
+    const requests = stubSeq(
+      { data: { issues: { nodes: [issue("WT-5", history([span("Todo", "2026-10-01T00:00:00Z", "2026-10-02T00:00:00Z")], { hasNextPage: true, endCursor: "s1" }))] } } },
+      { data: { issue: { stateHistory: history([span("Done", "2026-10-02T00:00:00Z", null)]) } } },
+    );
+    const [res] = await createLinear("lin_api_test").listStatusSpans({ team: "WT", keys: ["WT-5"] });
+    expect(requests[1]!.variables).toEqual({ key: "WT-5", after: "s1" });
+    expect(res!.statusSpans.map((s) => s.status)).toEqual(["Todo", "Done"]);
+  });
+
+  it("sends no request for no key of the team", async () => {
+    const requests = stubSeq();
+    expect(await createLinear("lin_api_test").listStatusSpans({ team: "WT", keys: ["NS-1"] })).toEqual([]);
+    expect(requests).toEqual([]);
+  });
+
+  it("throws when Linear sends an error or a rate limit", async () => {
+    stubSeq({ errors: [{ message: "Rate limited", extensions: { type: "ratelimited" } }] });
+    await expect(createLinear("lin_api_test").listStatusSpans({ team: "WT", keys: ["WT-5"] })).rejects.toThrow(
+      "Linear could not list the status spans",
+    );
+  });
+});
+
 describe("createIssue", () => {
   const input = {
     id: "0b6c2d7e-9a1f-4c3b-8e5d-2f4a6b8c0d1e",

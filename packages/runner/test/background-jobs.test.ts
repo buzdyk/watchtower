@@ -307,31 +307,32 @@ describe("createDiskJob", () => {
 
 describe("createSyncJob", () => {
   // A sync that reads the cursor through cursor(), and finds no issue and no relation in Linear.
-  function syncJobOf(cursor: () => Promise<{ at: string | null; keys: string[] }>) {
+  function syncJobOf(cursor: () => Promise<{ at: string | null; keys: string[]; noSpans: string[] }>) {
     const client = { issues: { cursor: vi.fn(cursor), setBlockers: vi.fn(async () => {}), synced: vi.fn(async () => {}) } } as unknown as TeamClient;
     const linear = {
       listIssues: vi.fn(async () => ({ issues: [], gone: [], next: null })),
       listBlockings: vi.fn(async () => ({ blockings: [], next: null })),
+      listStatusSpans: vi.fn(async () => []),
     } as unknown as LinearPort;
     return { job: createSyncJob({ team: "WT", client, linear, syncMs: 60_000, hints: undefined, hintMs: 30_000, log: () => {} }), client };
   }
 
   it("a forced sync during a sync in flight starts one more sync after it", async () => {
-    const first = deferred<{ at: string | null; keys: string[] }>();
+    const first = deferred<{ at: string | null; keys: string[]; noSpans: string[] }>();
     let syncs = 0;
-    const { job } = syncJobOf(() => (++syncs === 1 ? first.promise : Promise.resolve({ at: null, keys: [] })));
+    const { job } = syncJobOf(() => (++syncs === 1 ? first.promise : Promise.resolve({ at: null, keys: [], noSpans: [] })));
     const a = job.syncIssues();
     const b = job.syncIssues(true);
     expect(job.syncIssues(true)).toBe(b);
     expect(syncs).toBe(1);
-    first.resolve({ at: null, keys: [] });
+    first.resolve({ at: null, keys: [], noSpans: [] });
     await Promise.all([a, b]);
     expect(syncs).toBe(2);
     await job.stop();
   });
 
   it("gives false after stop()", async () => {
-    const { job } = syncJobOf(async () => ({ at: null, keys: [] }));
+    const { job } = syncJobOf(async () => ({ at: null, keys: [], noSpans: [] }));
     await job.stop();
     expect(await job.syncIssues(true)).toBe(false);
   });
