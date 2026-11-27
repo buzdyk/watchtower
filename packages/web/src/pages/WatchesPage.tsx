@@ -289,11 +289,11 @@ export function DonePage() {
 }
 
 // The line of the stacks of the team of the context, from the stacks report of the runner of that team (ADR 0033). No
-// page shows the stacks of another team (WT-874): the switcher crosses the teams. A change of the team loads the
-// stacks of the new team, with no data of the old team.
+// page shows the stacks of another team (WT-874): the switcher crosses the teams. A change of the team mounts the page
+// again (teamRoutes), so the line has no data of the old team.
 function TeamStacksStillUp() {
   const team = useTeam();
-  return <TeamStacks key={team} team={team} />;
+  return <TeamStacks team={team} />;
 }
 
 function TeamStacks({ team }: { team: string }) {
