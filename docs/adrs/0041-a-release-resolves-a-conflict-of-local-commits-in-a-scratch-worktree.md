@@ -98,8 +98,8 @@ HEAD, `MERGE_HEAD` and the tracked files of the checkout did not change since th
 or `Write`. The supervisor moves the checkout only by a fast-forward to a commit that it checked.
 
 For `pull`, only the conflict check and the abort change ADR 0035: a pull with a conflict fails with
-the files, and it gets no `op_resolve`. The update of the primary checkout by the runner (ADR 0013),
-merge runs and handoff runs do not change.
+the files, and it gets no `op_resolve`. The update of the primary checkout by the runner (ADR 0013)
+does not change. Merge runs and handoff runs change only by the rule for a repeated change.
 
 Rejected:
 
