@@ -14,6 +14,7 @@ import {
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { asks, checks, extractions, fields, releases, type Row, runs, watchFields, watches } from "../db/schema.ts";
 import { conflict, notFound, now, readBody, teamOfKey } from "../http.ts";
+import { requireRowTeam, requireRunTeam } from "../row-team.ts";
 import { hasRunnerReport } from "./runner.ts";
 import { requireRun } from "./runs.ts";
 import { requireNotDone, requireWatch } from "./watches.ts";
@@ -256,10 +257,14 @@ export function checkRoutes(db: Api) {
     .post("/", async (c) => {
       const { runId, ...input } = await readBody(c, RecordCheck);
       const { row, repeat } = await db.write(async (tx) => {
+        await requireRunTeam(c, tx, runId);
         // The agent sends a tool call again when the response was lost. That call gets the stored row.
         if (input.toolCallId !== undefined) {
           const before = await first(tx.select(fields(checks)).from(checks).where(eq(checks.toolCallId, input.toolCallId)).limit(1));
-          if (before) return { row: toCheck(before), repeat: true };
+          if (before) {
+            await requireRowTeam(c, tx, "check", before.id);
+            return { row: toCheck(before), repeat: true };
+          }
         }
         // A chat run leads no PR (ADR 0038).
         const run = requireWatchRun(await requireRun(tx, runId), "check");
