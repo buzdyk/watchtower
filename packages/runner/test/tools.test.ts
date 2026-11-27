@@ -807,6 +807,20 @@ describe("issue tools", () => {
       expect(toolset.pr()).toEqual({ url: opened });
     });
 
+    it("fails with the read error, names both PRs, and tells the agent to stop when the check of the PR that the watch gives cannot read the repo", async () => {
+      const { fake, github, call, toolset } = issueSetup();
+      const renamed = "https://github.com/buzdyk/tower/pull/9";
+      github.repoInfo.mockRejectedValue(new Error("gh: connection reset"));
+      fake.watches.setPr.mockImplementationOnce(async (id, input) => ({ ...(await fake.watches.setPr.getMockImplementation()!(id, input)), prUrl: renamed }));
+      const res = await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+      expect(res.isError).toBe(true);
+      expect(text(res)).toBe(
+        `The PR ${opened} is open. The watch holds the PR ${renamed}, and the runner cannot check that it is the PR ${opened} that open_pr opened: gh: connection reset. Do not call open_pr again: tell the user which PR the watch must hold.`,
+      );
+      expect(toolset.pr()).not.toHaveProperty("url");
+      expect(fake.runs.update).not.toHaveBeenCalledWith("run1", { prUrl: opened });
+    });
+
     it("fails, names both PRs, and does not give the run the PR when the watch gives another PR", async () => {
       const { fake, linear, call, toolset } = issueSetup();
       fake.watches.setPr.mockImplementationOnce(async (id, input) => ({ ...(await fake.watches.setPr.getMockImplementation()!(id, input)), prUrl: other }));

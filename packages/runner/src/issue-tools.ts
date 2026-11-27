@@ -162,9 +162,19 @@ export function createIssueTools(
               ...(createdAt && { openedAt: createdAt }),
               ...((current === null || GitHubPrUrl.safeParse(current).success) && { expectedPrUrl: current }),
             });
-            if (!set.prUrl || !(await ctx.samePrOfRepo(prUrl, set.prUrl))) {
+            const stop = "Do not call open_pr again: tell the user which PR the watch must hold.";
+            const watchPr = set.prUrl;
+            // A failed read of the repo of the watch URL gets the same instruction: open_pr again opens no other PR.
+            const same =
+              watchPr !== null &&
+              (await ctx.samePrOfRepo(prUrl, watchPr).catch((err: unknown) => {
+                throw new Error(
+                  `The watch holds the PR ${watchPr}, and the runner cannot check that it is the PR ${prUrl} that open_pr opened: ${describeError(err)}. ${stop}`,
+                );
+              }));
+            if (!same) {
               throw new Error(
-                `The watch holds the PR ${set.prUrl ?? "none"}, not the PR ${prUrl} that open_pr opened: another writer set the PR of the watch. Do not call open_pr again: tell the user which PR the watch must hold.`,
+                `The watch holds the PR ${watchPr ?? "none"}, not the PR ${prUrl} that open_pr opened: another writer set the PR of the watch. ${stop}`,
               );
             }
           }
