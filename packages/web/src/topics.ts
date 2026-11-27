@@ -35,6 +35,8 @@ export const READS = {
   checks: ["checks"],
   documents: ["run_documents"],
   replyRounds: ["reply_rounds", "replies"],
+  // GET /reviews gives the status of the extraction of a filed finding, and its Linear issue once the user files it.
+  reviews: ["reviews", "findings", "finding_answers", "finding_verdicts", "extractions"],
   activity: ["activity", "runs"],
   inProgress: ["watches", "issues", "runs", "run_stacks", "run_usage", "questions", "extractions", "messages", "wakeups"],
   done: ["watches", "issues", "runs", "releases", "messages"],
