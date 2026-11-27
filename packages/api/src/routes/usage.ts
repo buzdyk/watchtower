@@ -1,9 +1,10 @@
 import { and, desc, eq, isNotNull, type SQL, sql } from "drizzle-orm";
 import { Hono } from "hono";
-import { type CreateUsage, MAX_USAGE_TOKENS, type UsagePr, type UsageTotals } from "@watchtower/contract";
+import { type CreateUsage, MAX_USAGE_TOKENS, TeamFilter, type UsagePr, type UsageTotals } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { runs, runUsage, watches } from "../db/schema.ts";
+import { teamQuery, validate } from "../http.ts";
 
 const total = (column: AnyPgColumn, alias: string) => sql<number>`coalesce(sum(${column}), 0)`.mapWith(Number).as(alias);
 
@@ -145,8 +146,9 @@ export async function insertUsage(tx: Store, runId: string, input: CreateUsage):
 
 export function usageRoutes(db: Api) {
   // The watches with a merged PR, newest merge first, each with the totals of all its runs. Zeros for a watch whose
-  // runs have no row.
+  // runs have no row. With team: only the watches of the team.
   return new Hono().get("/prs", async (c) => {
+    const { team } = validate(TeamFilter, teamQuery(c));
     const byWatch = db
       .select({ watchId: sql<string>`${runs.watchId}`.as("watch_id"), ...usageSums })
       .from(runUsage)
@@ -169,7 +171,7 @@ export function usageRoutes(db: Api) {
       })
       .from(watches)
       .leftJoin(byWatch, eq(byWatch.watchId, watches.id))
-      .where(and(isNotNull(watches.prMergedAt), isNotNull(watches.prUrl)))
+      .where(and(isNotNull(watches.prMergedAt), isNotNull(watches.prUrl), team ? eq(watches.team, team) : undefined))
       .orderBy(desc(watches.prMergedAt), desc(watches.seq));
     // The where above keeps only the rows with a PR and a merge.
     const list = rows.map(({ watchId, issue, prUrl, mergedAt, ...usage }) => ({ watchId, issue, prUrl: prUrl!, mergedAt: mergedAt!, usage }));
