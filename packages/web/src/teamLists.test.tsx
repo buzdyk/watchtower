@@ -54,6 +54,12 @@ const watches = [
   inProgressWatch({ id: "w1", team: "WT", issue: "WT-1", issueTitle: "WT watch", latestRun: run({ kind: "scoping" }) }),
   inProgressWatch({ id: "w2", team: "NS", issue: "NS-1", issueTitle: "NS watch", latestRun: run({ kind: "scoping" }) }),
   inProgressWatch({ id: "w3", team: "NS", issue: "NS-2", issueTitle: "NS second watch", latestRun: run({ kind: "scoping" }) }),
+  inProgressWatch({ id: "w4", team: "WT", issue: "WT-2", issueTitle: "WT dev watch", latestRun: run({ kind: "dev" }) }),
+  inProgressWatch({ id: "w5", team: "NS", issue: "NS-3", issueTitle: "NS dev watch", latestRun: run({ kind: "dev" }) }),
+  inProgressWatch({ id: "w6", team: "NS", issue: "NS-4", issueTitle: "NS second dev watch", latestRun: run({ kind: "dev" }) }),
+  inProgressWatch({ id: "w7", team: "WT", issue: "WT-3", issueTitle: "WT handoff watch", latestRun: run({ kind: "handoff" }) }),
+  inProgressWatch({ id: "w8", team: "NS", issue: "NS-6", issueTitle: "NS handoff watch", latestRun: run({ kind: "handoff" }) }),
+  inProgressWatch({ id: "w9", team: "NS", issue: "NS-7", issueTitle: "NS second handoff watch", latestRun: run({ kind: "handoff" }) }),
 ];
 const chats = [
   chatListItem({ id: "c1", team: "WT", title: "WT chat" }),
@@ -85,21 +91,28 @@ const store = () => fakeClient(STORE);
 
 const main = (v: View) => within(v.getByRole("main"));
 
+// Each sidebar count, with the word after its number for a count of 1 and of more.
+const COUNTS: [name: string, one: string, more: string][] = [
+  ["Routing", "open", "open"],
+  ["Questions", "that waits", "that wait"],
+  ["Extractions", "open", "open"],
+  ["Asks", "open", "open"],
+  ["Scoping", "open", "open"],
+  ["Dev", "open", "open"],
+  ["Handoff", "open", "open"],
+  ["Chats", "open", "open"],
+];
+const countName = (name: string, one: string, more: string, count: number) =>
+  new RegExp(`^${name}\\s*${count}\\s*${count === 1 ? one : more}$`);
+
 describe("the nav counts", () => {
   it.for(TEAMS)("count only the items of %s", async (team) => {
     const client = store();
     const v = view(client, `/${lower(team)}`);
     const side = within(v.getByRole("navigation", { name: "Main" }));
     const count = team === "WT" ? 1 : 2;
-    for (const [name, word] of [
-      ["Routing", "open"],
-      ["Questions", count === 1 ? "that waits" : "that wait"],
-      ["Extractions", "open"],
-      ["Asks", "open"],
-      ["Scoping", "open"],
-      ["Chats", "open"],
-    ] as const) {
-      expect(await side.findByRole("link", { name: new RegExp(`^${name}\\s*${count}\\s*${word}$`) })).toBeInTheDocument();
+    for (const [name, one, more] of COUNTS) {
+      expect(await side.findByRole("link", { name: countName(name, one, more, count) })).toBeInTheDocument();
     }
     expect(client.sightings.list).toHaveBeenCalledWith({ status: "open", team });
     expect(client.questions.list).toHaveBeenCalledWith({ waits: true, team });
@@ -127,23 +140,38 @@ describe("the nav counts", () => {
   it("load the counts of the new team after a switch, and do not show the counts of the old team", async ({ signal }) => {
     const user = setupUser(signal);
     const client = store();
-    // The loads of the questions of NS wait for the test, so the nav shows the switch before they end.
+    // Each list load of NS waits for the test, so the nav shows the switch before the loads end.
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
-    const load = client.questions.list.getMockImplementation()!;
-    client.questions.list.mockImplementation(async (params) => {
-      if (params?.team === "NS") await gate;
-      return load(params);
-    });
+    const gated = <P extends { team?: string } | undefined, R>(list: { getMockImplementation(): ((params: P) => Promise<R>) | undefined; mockImplementation(fn: (params: P) => Promise<R>): unknown }) => {
+      const load = list.getMockImplementation()!;
+      list.mockImplementation(async (params) => {
+        if (params?.team === "NS") await gate;
+        return load(params);
+      });
+    };
+    gated(client.sightings.list);
+    gated(client.questions.list);
+    gated(client.extractions.list);
+    gated(client.asks.list);
+    gated(client.inProgress.list);
+    gated(client.chats.list);
     const v = view(client, "/wt/inbox/questions");
     const side = within(v.getByRole("navigation", { name: "Main" }));
-    expect(await side.findByRole("link", { name: /^Questions\s*1\s*that waits$/ })).toBeInTheDocument();
+    for (const [name, one, more] of COUNTS) {
+      expect(await side.findByRole("link", { name: countName(name, one, more, 1) })).toBeInTheDocument();
+    }
     const aside = within(v.getByRole("complementary"));
     await user.click(aside.getByRole("button", { name: /^Team [A-Z]+(\.|$)/ }));
     await user.click(await within(aside.getByRole("list", { name: "Teams" })).findByRole("link", { name: /^NS,/ }));
-    expect(side.getByRole("link", { name: "Questions" })).toBeInTheDocument();
+    await waitFor(() => expect(client.chats.list).toHaveBeenCalledWith({ closed: false, team: "NS" }));
+    // Routing shows only with open sightings or on its page, so before the release it has no link.
+    expect(side.queryByRole("link", { name: /^Routing/ })).not.toBeInTheDocument();
+    for (const [name] of COUNTS.slice(1)) expect(side.getByRole("link", { name })).toBeInTheDocument();
     release();
-    expect(await side.findByRole("link", { name: /^Questions\s*2\s*that wait$/ })).toBeInTheDocument();
+    for (const [name, one, more] of COUNTS) {
+      expect(await side.findByRole("link", { name: countName(name, one, more, 2) })).toBeInTheDocument();
+    }
     expect(await main(v).findByRole("article", { name: "NS question?" })).toBeInTheDocument();
     expect(main(v).queryByRole("article", { name: "WT question?" })).not.toBeInTheDocument();
     expect(client.questions.list).toHaveBeenLastCalledWith({ waits: true, team: "NS" });
