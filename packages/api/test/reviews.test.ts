@@ -131,6 +131,22 @@ describe("reviews", () => {
     expect((await call("GET", `/reviews?${repo}&path=`)).status).toBe(400);
   });
 
+  it("gives the newest rounds to the limit, and 400 for a limit out of range", async () => {
+    const { call, review, reviewer } = await withReview();
+    const second = (await call("POST", "/reviews", { ...reviewInput(reviewer.id), pr: 8 })).body;
+    const third = (await call("POST", "/reviews", { ...reviewInput(reviewer.id), pr: 9 })).body;
+    for (const r of [review, second, third]) await call("POST", `/reviews/${r.id}/findings`, { ...findingInput("B1"), path: "src/a.ts" });
+
+    const ids = async (query: string) => (await call("GET", `/reviews?${query}`)).body.map((r: { id: string }) => r.id);
+    const repo = "repo=buzdyk/rental-ledger";
+    expect(await ids(`${repo}&path=src/a.ts&limit=2`)).toEqual([third.id, second.id]);
+    expect(await ids(`${repo}&path=src/a.ts`)).toEqual([third.id, second.id, review.id]);
+    expect(await ids(`${repo}&limit=100`)).toEqual([third.id, second.id, review.id]);
+    for (const limit of ["0", "101", "1.5", "abc", ""]) {
+      expect((await call("GET", `/reviews?${repo}&path=src/a.ts&limit=${limit}`)).status, limit).toBe(400);
+    }
+  });
+
   // GitHub names a repo with no regard to letter case, so the merge check finds the round of a PR URL in another case.
   it("filters by repo with no regard to letter case", async () => {
     const { call, review } = await withReview();

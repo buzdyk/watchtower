@@ -57,13 +57,14 @@ export function reviewRoutes(db: Api) {
       return c.json({ ...row, findings: [] } satisfies Review, 201);
     })
     .get("/", async (c) => {
-      const { pr, ...query } = teamQuery(c);
-      const { repo, pr: prNumber, path, team } = validate(ListQuery, {
+      const { pr, limit: limitQuery, ...query } = teamQuery(c);
+      const { repo, pr: prNumber, path, limit, team } = validate(ListQuery, {
         ...query,
         pr: pr === undefined ? undefined : Number(pr),
+        limit: limitQuery === undefined ? undefined : Number(limitQuery),
         path: c.req.queries("path"),
       });
-      const rows = await db
+      const list = db
         .select(fields(reviews))
         .from(reviews)
         .where(
@@ -78,7 +79,9 @@ export function reviewRoutes(db: Api) {
             team ? sql`(exists (select 1 from ${runs} where ${runs.id} = ${reviews.reviewerRunId} and ${ownedByTeam(runs, team)}) or ${onPrOfTeam(team)})` : undefined,
           ),
         )
-        .orderBy(desc(reviews.createdAt), desc(reviews.seq));
+        .orderBy(desc(reviews.createdAt), desc(reviews.seq))
+        .$dynamic();
+      const rows = await (limit === undefined ? list : list.limit(limit));
       return c.json(await withFindings(db, rows));
     })
     .get("/:id", async (c) => {

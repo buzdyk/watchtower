@@ -407,7 +407,12 @@ export function createToolset(context: ToolContext): Toolset {
       listReviewsShape,
       (args) =>
         call(ListReviewsInput, args, async ({ repo, pr, paths }) => {
-          const rounds = await client.reviews.list({ repo, ...(pr !== undefined ? { pr } : {}), ...(paths ? { path: paths } : {}) });
+          const rounds = await client.reviews.list({
+            repo,
+            ...(pr !== undefined ? { pr } : {}),
+            ...(paths ? { path: paths } : {}),
+            limit: LIST_REVIEWS_MAX,
+          });
           return rounds.slice(0, LIST_REVIEWS_MAX);
         }),
     ),

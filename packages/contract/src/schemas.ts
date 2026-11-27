@@ -388,11 +388,12 @@ export const CreateReview = z.object({
 });
 
 // The query of GET /reviews. path: the rounds with at least one finding on one of these paths, an exact match. Each
-// round has all its findings.
+// round has all its findings. limit: the newest rounds to that number. No limit: all the rounds.
 export const ListReviews = z.object({
   repo: Review.shape.repo.optional(),
   pr: Review.shape.pr.optional(),
   path: z.array(CreateFinding.shape.path).optional(),
+  limit: z.number().int().min(1).max(100).optional(),
 });
 // The reviewer run closes the round at the PR head that it covers: each blocking finding is accepted, and each
 // non-blocking finding is answered or accepted.

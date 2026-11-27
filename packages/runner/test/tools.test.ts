@@ -472,11 +472,11 @@ describe("watchtower tools", () => {
     const { fake, call } = setup();
     const repo = "buzdyk/rental-ledger";
     expect((await call("list_reviews", { repo, pr: 7 })).isError).toBeUndefined();
-    expect(fake.reviews.list).toHaveBeenLastCalledWith({ repo, pr: 7 });
+    expect(fake.reviews.list).toHaveBeenLastCalledWith({ repo, pr: 7, limit: 20 });
     expect((await call("list_reviews", { repo, paths: ["src/a.ts", "src/b.ts"] })).isError).toBeUndefined();
-    expect(fake.reviews.list).toHaveBeenLastCalledWith({ repo, path: ["src/a.ts", "src/b.ts"] });
+    expect(fake.reviews.list).toHaveBeenLastCalledWith({ repo, path: ["src/a.ts", "src/b.ts"], limit: 20 });
     expect((await call("list_reviews", { repo, pr: 7, paths: ["src/a.ts"] })).isError).toBeUndefined();
-    expect(fake.reviews.list).toHaveBeenLastCalledWith({ repo, pr: 7, path: ["src/a.ts"] });
+    expect(fake.reviews.list).toHaveBeenLastCalledWith({ repo, pr: 7, path: ["src/a.ts"], limit: 20 });
     expect(fake.reviews.list).toHaveBeenCalledTimes(3);
 
     const neither = await call("list_reviews", { repo });
@@ -488,12 +488,13 @@ describe("watchtower tools", () => {
     expect(fake.reviews.list).toHaveBeenCalledTimes(3);
   });
 
-  it("list_reviews gives the newest 20 rounds, with their findings", async () => {
+  it("list_reviews asks the API for the newest 20 rounds and gives at most 20, with their findings", async () => {
     const { fake, call } = setup();
     const round = await fake.reviews.get();
     const rounds = Array.from({ length: 25 }, (_, i) => ({ ...round, id: `r${i}` }));
     fake.reviews.list.mockResolvedValueOnce(rounds);
     const res = await call("list_reviews", { repo: "buzdyk/rental-ledger", pr: 7 });
+    expect(fake.reviews.list).toHaveBeenCalledWith({ repo: "buzdyk/rental-ledger", pr: 7, limit: 20 });
     const listed = JSON.parse(res.content[0]!.type === "text" ? res.content[0]!.text : "");
     expect(listed.map((r: { id: string }) => r.id)).toEqual(rounds.slice(0, 20).map((r) => r.id));
     expect(listed[0].findings).toEqual(JSON.parse(JSON.stringify(round.findings)));
