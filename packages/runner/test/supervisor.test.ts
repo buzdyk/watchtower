@@ -529,9 +529,10 @@ describe("the supervisor", () => {
       expect(end.summary).toContain("The supervisor could not record the release: x.");
     });
 
-    // A run that ends done has a done release. A done report that the api does not record ends the run failed, with
-    // the line of the report and then this line.
+    // A run that ends done has a done release. A done report that the api does not record ends the run failed: the
+    // line of the failed release comes first, and the line of the report and then this line come last.
     const notDone = "The run ends failed, not done: the api did not record the done release.";
+    const notDoneLine = "Failed: the api did not record the done release. Open the watch for the cause.";
     for (const [error, line] of [
       [new ApiRequestError(409, { error: "the run is failed" }), "The supervisor could not record the release: the run is failed."],
       [new ApiRequestError(400, { error: "sha: Required" }), "The supervisor could not record the release: sha: Required."],
@@ -545,7 +546,7 @@ describe("the supervisor", () => {
         await tickAndWait(s.supervisor);
         const end = s.fake.runs.update.mock.calls.at(-1)![1] as { status: string; summary: string; error: string };
         expect(end.status).toBe("failed");
-        expect(end.summary.startsWith("Released.\n\n")).toBe(true);
+        expect(end.summary.startsWith(`${notDoneLine}\n\nReleased.\n\n`)).toBe(true);
         expect(end.summary.endsWith(`\n\n${line}\n\n${notDone}`)).toBe(true);
         expect(end.error).toBe(end.summary);
         expect(s.fake.runs.addMessage).toHaveBeenCalledWith("ops1", { text: end.summary, note: true }, expect.anything());
@@ -565,6 +566,7 @@ describe("the supervisor", () => {
         const end = s.fake.runs.update.mock.calls.at(-1)![1] as { status: string; summary: string };
         expect(end.status).toBe("done");
         expect(end.summary).not.toContain("could not record");
+        expect(end.summary).not.toContain(notDoneLine);
       } finally {
         vi.useRealTimers();
       }
@@ -581,6 +583,7 @@ describe("the supervisor", () => {
         const end = s.fake.runs.update.mock.calls.at(-1)![1] as { status: string; summary: string };
         expect(end.status).toBe("failed");
         expect(end.summary).toContain("The supervisor could not record the release:");
+        expect(end.summary.startsWith(`${notDoneLine}\n\n`)).toBe(true);
         expect(end.summary.endsWith(`\n\n${notDone}`)).toBe(true);
       } finally {
         vi.useRealTimers();
