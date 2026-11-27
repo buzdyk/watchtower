@@ -66,7 +66,8 @@ op_resolve: {} => {
   ([ADR 0013](0013-merge-runs-and-the-update-of-the-primary-checkout.md)) other than `push_branch`:
   the supervisor pushes `main`. The session gets no token.
 - The session merges the commit of `origin/main` that the check of `op_execute` saw, and it does not
-  fetch: the fetch step of the merge-base block does not apply to the session. The session resolves each conflict with the rules of the merge-base block
+  fetch: the fetch step of the merge-base block does not apply to the session. The session
+  resolves each conflict with the rules of the merge-base block
   (`packages/runner/src/handoff/merge-base.md`). Where a local commit only repeats a change of a
   merged PR, the session keeps `origin/main`. The prompt of a merge run has the same rules.
 - The session asks the user with `ask_question` on the ops watch only for a conflict that changes
@@ -80,14 +81,14 @@ op_resolve: {} => {
 | The user answers stop | `asked-stop`. The checkout does not move, and the release fails with the reason. |
 | The session ends with no commit | `failed`. The checkout does not move, and the release fails with the reason. |
 | The commit does not have the parents HEAD and `origin/main` of the check, or the tests fail | `failed`. The checkout does not move. |
-| HEAD, `MERGE_HEAD` or a tracked file of the checkout changed during the session | `failed`. The checkout gets the abort above, and does not move to `sha`. |
+| HEAD, `MERGE_HEAD` or a tracked file of the checkout changed during the session | `failed`, and the checkout does not move to `sha`. The supervisor aborts nothing: the merge is not a merge that the run started. The summary names the changes for a person. |
 | `origin/main` moved during the session | The push fails. The merge commit stays unpushed, as in ADR 0035, and the next release goes on from it. |
 | Each end | The supervisor removes the scratch worktree and its branch. |
 
-The release record (ADR 0023) takes the failed step of `op_resolve`. A `resolved` release replaces
-the `MERGE_STEP` of `op_execute`: its failed step is the step of `op_resolve` that did not exit 0, or
-null for a `done` release. A release that ends `asked-stop` or `failed` has the failed step
-`op_resolve`.
+The release record (ADR 0023) takes the failed step of `op_resolve`. A `resolved` release
+replaces the `MERGE_STEP` of `op_execute`: its failed step is the step of `op_resolve` that did not
+exit 0, or null for a `done` release. A release that ends `asked-stop` or `failed` has the failed
+step `op_resolve`.
 
 The Bash of the session has no fence: the scratch worktree shares `.git` with the checkout, and Bash
 can write outside the worktree (ADR 0007). So before the fast-forward, the supervisor checks that
@@ -112,6 +113,9 @@ Rejected:
   checkout never has `MERGE_HEAD` for the conflict, and the runner claims runs during the release.
 - The pause of ADR 0035 covers only the merge step or the fast-forward and the cleanup after it. The
   resolver session runs with the services unpaused.
+- A write of the session outside the scratch worktree reaches the checkout, and the running api and
+  web app, before the check of the supervisor. The check only stops the fast-forward, and the
+  summary names the changed files.
 - `main` on `origin` gets merge commits with conflict fixes that no PR reviewed. The release record
   lists them as commits with no PR (ADR 0023).
 - A release with a conflict waits for the resolver session and its tests. A question of the session
