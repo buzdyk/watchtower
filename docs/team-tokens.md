@@ -34,6 +34,7 @@ The client calls are `teamTokens.create`, `teamTokens.list`, `teamTokens.revoke`
 | A team token on `/team-tokens` | 403: only the global token makes and revokes tokens |
 | A team token on `/teams/:team/...` (`bundle`, `settings...`, `health`) with another team in the path | 403 `the token is for team <T>` |
 | A team token on `PUT /issues` with an issue (its `team` or its key) of another team, or on `POST /issues/remove` with a key of another team | 403 `the token is for team <T>`, and no row changes. A `previousKeys` of another team passes: the issue moved in |
+| A team token on `PUT /issues/blockers` with a blocked issue of another team | 403 `the token is for team <T>`, and no row changes. A blocker of another team passes |
 | A team token on `POST /bundles` or `POST /bundles/:name/versions` | 403 `only the global token writes bundles`. The reads of `/bundles` pass |
 | `GET /token` with a team token | `{ team, repo }` of the token |
 | `GET /token` with the global token | `{ team: null, repo: null }` |
@@ -43,7 +44,7 @@ A bearer value that starts with `wtp.` is a team token: the api looks up its has
 
 The routes that take a team are the routes of `TeamCalls` in `packages/runner/src/team.ts` (runner, supervisor, checkout, disk, stacks, the claim and the lists of the runs, wakeups, the issue sync, and the pending lists of the extractions and the chats), and `POST /watches` (the team of the issue), `POST /chats`, `POST /ops` and `GET /ops`. `tokenTeamOf` and `teamQuery` of `packages/api/src/http.ts` do the check.
 
-The routes with the team in their path (`/teams/:team/...`) check it with `pathTeamOf` of `packages/api/src/http.ts`. `PUT /issues` checks the team and the key of each issue, and `POST /issues/remove` checks each key, before any write.
+The routes with the team in their path (`/teams/:team/...`) check it with `pathTeamOf` of `packages/api/src/http.ts`. `PUT /issues` checks the team and the key of each issue, `POST /issues/remove` checks each key, and `PUT /issues/blockers` checks the blocked issue of each relation, before any write.
 
 The api does not check the team of a run, a watch, a chat or a question that a route reads by its ID, for example `POST /runs/:id/...`. The api also does not check the team on `GET /metrics/*`. On the lists that the web app reads (`GET /sightings`, `/questions`, `/extractions`, `/asks`, `/in-progress`, `/watches`, `/done`, `/chats`, `/feed` and `/issues`), the `team` query is only a filter: a team token reads each team there.
 
