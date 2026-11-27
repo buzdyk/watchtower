@@ -44,7 +44,7 @@ export function healthRoutes(db: Api) {
     const report = row?.reportedAt ? row : undefined;
 
     const open = await db
-      .select({ kind: runs.kind, status: runs.status, statusAt: runs.statusAt, heldBy: runs.heldBy })
+      .select({ kind: runs.kind, status: runs.status, statusAt: runs.statusAt, heldBy: runs.heldBy, heldByPaths: runs.heldByPaths, forcedAt: runs.forcedAt })
       .from(runs)
       .where(and(inArray(runs.status, ["running", "queued"]), ofTeam(team)));
     const active = noRuns();
@@ -55,7 +55,7 @@ export function healthRoutes(db: Api) {
     // The supervisor claims the ops runs (ofClaimer), so an ops run does not wait for a slot of the runner. A run
     // can go back to queued, so its wait starts at its statusAt.
     const free = open.filter(
-      (r) => r.status === "queued" && r.kind !== "ops" && r.heldBy.length === 0 && !(checkWaits && r.kind === "check"),
+      (r) => r.status === "queued" && r.kind !== "ops" && r.heldBy.length === 0 && (r.heldByPaths.length === 0 || r.forcedAt !== null) && !(checkWaits && r.kind === "check"),
     );
     const oldestQueuedAt = free.reduce<string | null>(
       (oldest, r) => (oldest === null || Date.parse(r.statusAt) < Date.parse(oldest) ? r.statusAt : oldest),

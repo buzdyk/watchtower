@@ -152,6 +152,17 @@ describe("createGitHub", () => {
     expect(exec).toHaveBeenCalledWith("git", ["rev-list", "--count", "origin/greg/wt-12..origin/main"], { cwd: "/repo", env });
   });
 
+  it("reads the files of origin/<branch> since its merge base with origin/<base>, each path as it is", async () => {
+    const { exec, github } = setup(new Error("none"));
+    exec.mockResolvedValueOnce({ stdout: "docs/team-tokens.md\0 a b.ts\0", stderr: "" });
+    expect(await github.branchFiles({ cwd: "/repo", branch: "greg/wt-993", base: "main" })).toEqual(["docs/team-tokens.md", " a b.ts"]);
+    expect(exec).toHaveBeenCalledWith(
+      "git",
+      ["-c", "core.quotePath=false", "diff", "--name-only", "-z", "--no-renames", "origin/main...origin/greg/wt-993"],
+      { cwd: "/repo", env },
+    );
+  });
+
   it("fast-forwards HEAD to origin/<branch> only when HEAD is behind it and has no commit of its own", async () => {
     const input = { cwd: "/wt", branch: "greg/wt-12" };
     const counts = ["HEAD...origin/greg/wt-12"];

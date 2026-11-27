@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { CheckConclusion, ExchangeCommit, MergeInput } from "@watchtower/contract";
-import { githubRepo } from "./ops.ts";
+import { FILES_READ, githubRepo } from "./ops.ts";
 import type { ExecFn } from "./worktree.ts";
 import { waited } from "./waited.ts";
 
@@ -36,6 +36,10 @@ export type GitHubPort = {
   resetToOrigin: (input: { cwd: string; branch: string }) => Promise<void>;
   // The number of commits on origin/<base> that origin/<branch> does not have.
   behind: (input: { cwd: string; branch: string; base: string }) => Promise<number>;
+  // The files that origin/<branch> changes since its merge base with origin/<base>, from the fetched refs of cwd: git diff
+  // --name-only origin/<base>...origin/<branch>. A renamed file gives its old and its new path. Throws when cwd does
+  // not have one of the refs.
+  branchFiles: (input: { cwd: string; branch: string; base: string }) => Promise<string[]>;
   // True when a merge of origin/<base> into head has conflicts. Git makes no commit and changes no file. head is a sha
   // or a ref, origin/<branch> when not given.
   conflicts: (input: { cwd: string; branch: string; base: string; head?: string }) => Promise<boolean>;
@@ -522,6 +526,12 @@ export function createGitHub({
     async behind({ cwd, branch, base }) {
       const out = await run("git", ["rev-list", "--count", `origin/${branch}..origin/${base}`], cwd);
       return Number(out.trim());
+    },
+
+    async branchFiles({ cwd, branch, base }) {
+      // With -z, each path ends with NUL, and a path can start or end with a space: no trim.
+      const out = await run("git", [...FILES_READ, `origin/${base}...origin/${branch}`], cwd);
+      return out.split("\0").filter((f) => f !== "");
     },
 
     async conflicts({ cwd, branch, base, head = `origin/${branch}` }) {

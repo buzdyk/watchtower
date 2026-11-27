@@ -501,6 +501,8 @@ export const runs = pgTable(
     claimedAt: timestamptz("claimed_at"),
     // The open blockers that hold a queued dev run. Empty when the run is not held.
     heldBy: jsonb("held_by").$type<string[]>().notNull().default([]),
+    // The open work that holds a queued dev run for an overlap of paths (Run.heldByPaths). Empty when the run is not held.
+    heldByPaths: jsonb("held_by_paths").$type<{ issue: string; paths: string[] }[]>().notNull().default([]),
     // True only for the dev run that Dev on a sighting starts (Run.fromSighting).
     fromSighting: boolean("from_sighting").notNull().default(false),
     // The wakeup that started the last turn, and the runner that sent its change to running. Each change of status
