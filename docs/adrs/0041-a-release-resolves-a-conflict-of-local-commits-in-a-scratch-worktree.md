@@ -84,8 +84,11 @@ no Bash call of the session: a test of the session counts for nothing.
 
 1. `scripts/install-deps`, or `pnpm install --frozen-lockfile` when the repo has no
    `scripts/install-deps`.
-2. `pnpm --filter @watchtower/<pkg> test`, once for each package of a conflicted file
-   (`packages/<pkg>/...`), in sorted order.
+2. `pnpm --filter @watchtower/<pkg> --fail-if-no-match test`, once for each package of a
+   conflicted file (`packages/<pkg>/...`), in sorted order. A package with no
+   `packages/<pkg>/package.json` in the scratch worktree is not in the phase: the merge deleted it.
+   Without `--fail-if-no-match`, pnpm exits 0 for a filter that matches no package, and a test
+   that did not run counts as a pass.
 3. `pnpm typecheck`.
 
 Each command runs only after the command before it exits 0. The phase has one deadline of 20 minutes

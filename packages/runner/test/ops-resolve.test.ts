@@ -24,6 +24,7 @@ import {
   TEST_PHASE_TIMEOUT_MS,
   type TestCommand,
   type TestPhaseRun,
+  conflictedPackages,
   testPhaseCommands,
 } from "../src/ops.ts";
 import { REPEATED_CHANGE, mergePrompt, resolverPrompt } from "../src/prompts.ts";
@@ -86,6 +87,12 @@ async function gitRepo() {
   await writeFile(join(checkout, "Makefile"), "install:\n\t@echo installed\nrunner:\n\t@echo runner restarted\n");
   await writeFile(join(checkout, ".gitignore"), "/.worktrees\n");
   await writeFile(join(checkout, "ops.ts"), "export const step = 1;\nexport const abort = \"git merge --abort\";\n");
+  // The manifests of the packages of conflictIn: the test phase runs the tests of a package only when the scratch
+  // worktree has its manifest.
+  for (const p of ["api", "runner"]) {
+    await mkdir(join(checkout, "packages", p), { recursive: true });
+    await writeFile(join(checkout, "packages", p, "package.json"), "{}\n");
+  }
   git(checkout, "add", ".");
   git(checkout, "commit", "-q", "-m", "base");
   git(checkout, "push", "-q", "origin", "main");
@@ -449,7 +456,7 @@ describe("the test phase of op_resolve (WT-1045)", () => {
     await conflictIn(o, ["packages/runner/src/a.ts", "packages/api/src/b.ts", "packages/runner/test/c.ts", "Makefile.inc"]);
     const checkoutChanges = vi.fn(o.ops.checkoutChanges);
     const { res } = await phase(o, { ops: { ...o.ops, services: async () => HEALTHY, checkoutChanges } });
-    const lines = [INSTALL, "pnpm --filter @watchtower/api test", "pnpm --filter @watchtower/runner test", TYPECHECK];
+    const lines = [INSTALL, "pnpm --filter @watchtower/api --fail-if-no-match test", "pnpm --filter @watchtower/runner --fail-if-no-match test", TYPECHECK];
     expect(o.testCalls.map((c) => c.line)).toEqual(lines);
     expect(res.json).toMatchObject({ status: "resolved", exitCode: 0, failedStep: null, tests: lines.map((l) => `${l} (exit 0)`) });
     // The checkout check runs after the phase.
@@ -485,12 +492,12 @@ describe("the test phase of op_resolve (WT-1045)", () => {
     const o = await gitRepo();
     await conflictIn(o, ["packages/runner/src/a.ts", "packages/api/src/b.ts"]);
     const output = `${"x".repeat(5000)}\nFAIL test/a.test.ts > a > fails\nTests  1 failed | 99 passed\n`;
-    o.phase.testResult = async (c) => (c.line === "pnpm --filter @watchtower/api test" ? { exitCode: 1, output, timedOut: false } : PASSED);
+    o.phase.testResult = async (c) => (c.line === "pnpm --filter @watchtower/api --fail-if-no-match test" ? { exitCode: 1, output, timedOut: false } : PASSED);
     const { s, res, unmoved } = await phase(o);
-    expect(o.testCalls.map((c) => c.line)).toEqual([INSTALL, "pnpm --filter @watchtower/api test"]);
-    expect(res.json).toMatchObject({ status: "failed", tests: [`${INSTALL} (exit 0)`, "pnpm --filter @watchtower/api test (exit 1)"] });
+    expect(o.testCalls.map((c) => c.line)).toEqual([INSTALL, "pnpm --filter @watchtower/api --fail-if-no-match test"]);
+    expect(res.json).toMatchObject({ status: "failed", tests: [`${INSTALL} (exit 0)`, "pnpm --filter @watchtower/api --fail-if-no-match test (exit 1)"] });
     const reason = res.json.reason as string;
-    expect(reason).toContain("`pnpm --filter @watchtower/api test` exited with 1 in the scratch worktree, so the supervisor does not take the commit");
+    expect(reason).toContain("`pnpm --filter @watchtower/api --fail-if-no-match test` exited with 1 in the scratch worktree, so the supervisor does not take the commit");
     expect(reason).toContain("The checkout did not move.");
     expect(reason).toContain("Tests  1 failed | 99 passed");
     expect(reason).not.toContain("x".repeat(TEST_FAILURE_TAIL));
@@ -624,14 +631,32 @@ describe("the test phase of op_resolve (WT-1045)", () => {
 });
 
 describe("the commands of the test phase", () => {
-  it("are the install, the tests of each package of a conflicted file in sorted order, and the type check", () => {
-    expect(testPhaseCommands(["packages/web/src/a.tsx", "packages/api/x.ts", "packages/web/b.ts", "Makefile", "packages/README.md", "docs/adrs/x.md"], false)).toEqual([
+  it("are the install, the tests of each package of a conflicted file in sorted order, each with --fail-if-no-match, and the type check", () => {
+    const packages = conflictedPackages(["packages/web/src/a.tsx", "packages/api/x.ts", "packages/web/b.ts", "Makefile", "packages/README.md", "docs/adrs/x.md"]);
+    expect(packages).toEqual(["api", "web"]);
+    expect(testPhaseCommands(packages, false)).toEqual([
       ["pnpm", "install", "--frozen-lockfile"],
-      ["pnpm", "--filter", "@watchtower/api", "test"],
-      ["pnpm", "--filter", "@watchtower/web", "test"],
+      ["pnpm", "--filter", "@watchtower/api", "--fail-if-no-match", "test"],
+      ["pnpm", "--filter", "@watchtower/web", "--fail-if-no-match", "test"],
       ["pnpm", "typecheck"],
     ]);
-    expect(testPhaseCommands(["ops.ts"], true)).toEqual([[INSTALL_DEPS], ["pnpm", "typecheck"]]);
+    expect(testPhaseCommands([], true)).toEqual([[INSTALL_DEPS], ["pnpm", "typecheck"]]);
+  });
+
+  // pnpm exits 0 for a filter that matches no package: a deleted package is not in the phase.
+  it("leave out a conflicted package with no package.json in the scratch worktree", async () => {
+    const root = await mkdtemp(join(tmpdir(), "ops-phase-"));
+    onTestFinished(() => rm(root, { recursive: true, force: true }));
+    const ops = createOps({ exec: spawnExec, cwd: root, env: process.env });
+    const files = ["packages/gone/x.ts"];
+    expect(await ops.testPhase(root, files)).toEqual([["pnpm", "install", "--frozen-lockfile"], ["pnpm", "typecheck"]]);
+    await mkdir(join(root, "packages", "gone"), { recursive: true });
+    await writeFile(join(root, "packages", "gone", "package.json"), "{}\n");
+    expect(await ops.testPhase(root, files)).toEqual([
+      ["pnpm", "install", "--frozen-lockfile"],
+      ["pnpm", "--filter", "@watchtower/gone", "--fail-if-no-match", "test"],
+      ["pnpm", "typecheck"],
+    ]);
   });
 
   it("install with scripts/install-deps when the scratch worktree has it", async () => {

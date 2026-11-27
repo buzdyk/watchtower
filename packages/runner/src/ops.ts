@@ -356,14 +356,19 @@ export type TestCommand = readonly [string, ...string[]];
 // The result of one command of the test phase. timedOut: the timeout killed the command.
 export type TestPhaseRun = { exitCode: number; output: string; timedOut: boolean };
 
+// The packages of the conflicted files (packages/<pkg>/...), each once, in sorted order.
+export function conflictedPackages(files: string[]): string[] {
+  return [...new Set(files.flatMap((f) => /^packages\/([^/]+)\/./.exec(f)?.[1] ?? []))].toSorted();
+}
+
 // The commands of the test phase of op_resolve (ADR 0041), in order: the install of the dependencies, the tests of each
-// package of a conflicted file (packages/<pkg>/...) in sorted order, then the type check. installDeps: the repo has
-// scripts/install-deps, else the install is pnpm install --frozen-lockfile.
-export function testPhaseCommands(files: string[], installDeps: boolean): TestCommand[] {
-  const packages = [...new Set(files.flatMap((f) => /^packages\/([^/]+)\/./.exec(f)?.[1] ?? []))].toSorted();
+// package in packages (conflictedPackages) in sorted order, then the type check. installDeps: the repo has
+// scripts/install-deps, else the install is pnpm install --frozen-lockfile. With --fail-if-no-match, a filter that
+// matches no package exits 1: pnpm exits 0 without it, and a test that did not run does not count as a pass.
+export function testPhaseCommands(packages: string[], installDeps: boolean): TestCommand[] {
   return [
     installDeps ? [INSTALL_DEPS] : ["pnpm", "install", "--frozen-lockfile"],
-    ...packages.map((p): TestCommand => ["pnpm", "--filter", `@watchtower/${p}`, "test"]),
+    ...packages.toSorted().map((p): TestCommand => ["pnpm", "--filter", `@watchtower/${p}`, "--fail-if-no-match", "test"]),
     ["pnpm", "typecheck"],
   ];
 }
@@ -1251,10 +1256,14 @@ export function createOps({
   }
 
   // The commands of the test phase of op_resolve in the scratch worktree at path for the conflicted files
-  // (testPhaseCommands).
+  // (testPhaseCommands). A package with no packages/<pkg>/package.json in the scratch worktree is not in the phase:
+  // the merge deleted it, and it has no tests to run.
   async function testPhase(path: string, files: string[]): Promise<TestCommand[]> {
-    const installDeps = await stat(join(path, INSTALL_DEPS)).then((s) => s.isFile(), () => false);
-    return testPhaseCommands(files, installDeps);
+    const isFile = (file: string) => stat(join(path, file)).then((s) => s.isFile(), () => false);
+    const installDeps = await isFile(INSTALL_DEPS);
+    const packages: string[] = [];
+    for (const p of conflictedPackages(files)) if (await isFile(join("packages", p, "package.json"))) packages.push(p);
+    return testPhaseCommands(packages, installDeps);
   }
 
   // Runs one command of the test phase of op_resolve in the scratch worktree at path, with the env of the resolver
