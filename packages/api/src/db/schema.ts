@@ -525,8 +525,8 @@ export const runs = pgTable(
     // The settings version that the turn loaded (ADR 0036), with the same writes as bundleVersionId. Null: the turn
     // used DEFAULT_TEAM_SETTINGS, or the run is from before the column.
     settingsVersionId: text("settings_version_id").references((): AnyPgColumn => teamSettingsVersions.id),
-    // The shape of a handoff run (Run.handoffShape). The runner sets it once. Null for the other kinds, and for a
-    // run from before the column.
+    // The shape of a handoff run (Run.handoffShape). The runner sets it, and replaces it only on a run with no Agent
+    // SDK session (ADR 0031). Null for the other kinds, and for a run from before the column.
     handoffShape: jsonb("handoff_shape").$type<HandoffShape>(),
     // What the review and the proof of a handoff run found (Run.handoffOutcome). The main agent records it in step 6,
     // and a second record replaces it. Null for the other kinds, and for a run from before the column.

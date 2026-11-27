@@ -70,9 +70,9 @@ paths. A stored shape keeps it, and the watch page shows it. A write of a new sh
 ### The pick
 
 The runner picks the shape at the start of a handoff run, and sets `handoffShape` once, apart
-from the new pick below. On
-each claim of a handoff run, also when the run has a stored shape, the runner first
-fast-forwards the branch to `origin/<branch>`, as for an answer run
+from the second pick of a run with no Agent SDK session below. On each claim of a handoff run,
+also when the run has a stored shape, the runner first fast-forwards the branch to
+`origin/<branch>`, as for an answer run
 ([ADR 0025](0025-answer-runs-draft-the-replies-of-a-review-round.md)). When the two diverged,
 the run fails, and the runner picks no shape, apart from the branch of the test PR
 ([ADR 0027](0027-a-check-run-writes-to-one-test-pr-through-the-runner.md)). These rules apply in this order:

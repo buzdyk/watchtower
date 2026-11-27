@@ -324,10 +324,9 @@ export function createClaim({
         // The pick and the turn read the files of HEAD (ADR 0031), so the branch moves to origin/<branch> first, also
         // for a run with a stored shape, as for an answer run (ADR 0025).
         await step("the fast-forward of the branch", fastForward(cwd, branch));
-        // The runner picks the shape once (ADR 0031). A run that has its shape keeps it, and Jev gets no second call.
-        // The exception: a stored range that ends before HEAD, on a run with no Agent SDK session. The agent did not
-        // run on that shape, and the push after it has commits that the range does not have. So the claim picks again,
-        // and the new shape replaces the stored shape. A failed read of HEAD also picks again.
+        // A run that has its shape keeps it, and Jev gets no second call (ADR 0031), apart from a stored range that ends
+        // before HEAD on a run with no Agent SDK session: the range misses the commits of a push after the pick, and the
+        // agent did not run on it. The claim then picks again, also when it cannot read HEAD.
         let shape = r.handoffShape;
         let repick: string | null = null;
         if (shape?.range && !r.sdkSessionId) {
