@@ -137,6 +137,28 @@ describe("GET /watches/:id/path", () => {
     ]);
   });
 
+  it("gives a replaced PR with no seen close and no later PR in the log an Unknown state from its openedAt", async () => {
+    const { client, watchId } = await withWatch();
+    // Back to an earlier PR: its row keeps its openedAt, so the replaced PR is last in the log.
+    await client.watches.setPr(watchId, { prUrl: pr, openedAt: t(1) });
+    await client.watches.setPr(watchId, { prUrl: other, openedAt: t(4) });
+    await client.watches.setPr(watchId, { prUrl: pr, openedAt: t(6) });
+    expect((await client.watches.path(watchId)).prs).toEqual([
+      { url: pr, spans: [{ state: "PrOpen", startedAt: t(1), endedAt: null }] },
+      { url: other, spans: [{ state: "Unknown", startedAt: t(4), endedAt: null }] },
+    ]);
+  });
+
+  it("gives a PR replaced by a PR with an earlier openedAt an Unknown state from its openedAt", async () => {
+    const { client, watchId } = await withWatch();
+    await client.watches.setPr(watchId, { prUrl: other, openedAt: t(4) });
+    await client.watches.setPr(watchId, { prUrl: pr, openedAt: t(1) });
+    expect((await client.watches.path(watchId)).prs).toEqual([
+      { url: pr, spans: [{ state: "PrOpen", startedAt: t(1), endedAt: null }] },
+      { url: other, spans: [{ state: "Unknown", startedAt: t(4), endedAt: null }] },
+    ]);
+  });
+
   it("gives each turn Queued, Running and its end status to the queuedAt of the next turn, open after the last", async () => {
     const { client, db, run, watchId } = await withWatch();
     await db.delete(runTurns).where(eq(runTurns.runId, run.id));
