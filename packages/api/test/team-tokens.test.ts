@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
-import { readTeamToken } from "@watchtower/contract";
+import { eq } from "drizzle-orm";
+import { EXTRACTION_QUESTION, readTeamToken } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
-import { sightings, teamTokens } from "../src/db/schema.ts";
+import { extractions, sightings, teamTokens, watches } from "../src/db/schema.ts";
 import { agentRun, asHandoff, issueInput, questionInput, reviewInput, setup } from "./helpers.ts";
 
 // A store and a token of team NS, made with the global token.
@@ -36,19 +37,37 @@ const LISTS = [
   "/metrics/jev",
 ];
 
-// A token of NS, and the rows of each list in WT and in NS: an issue, a watch with a run, a question, a review round,
-// a chat and an open sighting of each team. NS has a runner report.
+// A token of NS, and the rows of each list in WT and in NS: an issue, a closed issue with no watch, a watch with a run
+// and a merged PR, a question, an ask, a review round, a chat, an open sighting, and an extraction that the user
+// decided after a hint of Jev, of each team. The hint and the decision differ between the teams, so /metrics/jev
+// differs too. NS has a runner report.
 async function twoTeams() {
   const ctx = await withToken();
   const { client, db } = ctx;
   await client.runner.report(report, { team: "NS" });
   await client.issues.upsert([issueInput({ key: "WT-1" }), issueInput({ key: "NS-1", team: "NS" })]);
-  for (const key of ["WT-1", "NS-1"]) {
+  for (const team of ["WT", "NS"]) {
+    const key = `${team}-1`;
+    const at = new Date().toISOString();
+    await client.issues.upsert([issueInput({ key: `${team}-9`, team, status: "Done", closedAt: at })]);
     const run = await agentRun(client, key);
+    await db.update(watches).set({ prUrl: `https://github.com/buzdyk/${team.toLowerCase()}/pull/1`, prOpenedAt: at, prMergedAt: at }).where(eq(watches.id, run.watchId!));
     await client.questions.create(questionInput(run.id));
+    await client.asks.record({ runId: run.id, title: "Merge the PR", body: "Merge it." });
     await client.reviews.create(reviewInput((await asHandoff(db, run)).id));
-    await client.chats.start({ prompt: "Look", team: key.slice(0, 2) });
-    await db.insert(sightings).values({ id: crypto.randomUUID(), issue: key, status: "open", message: null, watchId: null, createdAt: new Date().toISOString(), decidedAt: null });
+    await client.chats.start({ prompt: "Look", team });
+    await db.insert(sightings).values({ id: crypto.randomUUID(), issue: key, status: "open", message: null, watchId: null, createdAt: at, decidedAt: null });
+    const e = await client.extractions.record({ runId: run.id, title: "Retry the sync", team });
+    const [top, status] = team === "WT" ? (["fix", "fixed"] as const) : (["drop", "dropped"] as const);
+    const probabilities = { file: 0.05, drop: 0.05, fix: 0.05, scope: 0.05, dev: 0.05, [top]: 0.8 };
+    await client.extractions.addHint(e.id, { question: EXTRACTION_QUESTION, model: "jev-latest@1.14.0", probabilities });
+    await db.update(extractions).set({ status, decidedAt: at, decidedBy: "user" }).where(eq(extractions.id, e.id));
+  }
+  // Each list has rows of both teams: with the global token, the list of WT and the list of NS differ.
+  for (const path of LISTS) {
+    const [wt, ns] = [await ctx.call("GET", `${path}?team=WT`), await ctx.call("GET", `${path}?team=NS`)];
+    expect([path, wt.status, ns.status]).toEqual([path, 200, 200]);
+    expect([path, wt.body]).not.toEqual([path, ns.body]);
   }
   return ctx;
 }
@@ -156,9 +175,7 @@ describe("team tokens", () => {
   });
 
   it("gives 403 on a list of another team, and the lists of the token team as the global token does", async () => {
-    const { call, client, token } = await withToken();
-    const run = await agentRun(client, "WT-1");
-    await client.questions.create(questionInput(run.id));
+    const { call, token } = await twoTeams();
     expect(await call("GET", "/questions?team=WT", undefined, token)).toEqual(forTeam("NS"));
     for (const path of LISTS) {
       const sep = path.includes("?") ? "&" : "?";
@@ -181,7 +198,7 @@ describe("team tokens", () => {
     expect(keys(await call("GET", "/watches", undefined, token))).toEqual(["NS-1"]);
     expect(keys(await call("GET", "/sightings/hints/pending"))).toEqual(["NS-1", "WT-1"]);
     expect(keys(await call("GET", "/sightings/hints/pending", undefined, token))).toEqual(["NS-1"]);
-    expect((await call("GET", "/issues/titles", undefined, token)).body).toEqual([{ key: "NS-1", title: "Sync the issues" }]);
+    expect((await call("GET", "/issues/titles", undefined, token)).body.map((i: { key: string }) => i.key).sort()).toEqual(["NS-1", "NS-9"]);
     expect((await call("GET", "/reviews")).body).toHaveLength(2);
     expect((await call("GET", "/reviews", undefined, token)).body).toHaveLength(1);
     expect((await call("GET", "/questions", undefined, token)).body).toHaveLength(1);
