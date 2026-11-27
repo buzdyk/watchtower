@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useState, type KeyboardEvent } from "react";
 import { Link } from "react-router";
 import { apiGap, apiNames, type Machine, type MachineId, type ProcessItem } from "../processMap.ts";
-import { BASE_FONT, EDGE_STROKE, LABEL_PAD, layoutDiagram, type Box } from "./processLayout.ts";
+import { BASE_FONT, layoutDiagram, type Box } from "./processLayout.ts";
 
 // The root font size in px. jsdom gives an empty string: then the default of the browser.
 function rootFontSize(): number {
@@ -51,10 +51,6 @@ export function ProcessDiagram({
   // The scale of the lengths of the layout. The viewBox stays in px, so the text in rem does not scale two times.
   const k = useRootFontSize() / BASE_FONT;
   const { view, nodes, unmapped: unmappedBox, arrows, stubs } = layoutDiagram(machine, k);
-  // The stroke of an arrow grows with k, and so does its arrowhead: the marker is in units of the stroke.
-  const edgeStroke = EDGE_STROKE * k;
-  // The halo of a label covers the space that the layout keeps around the label at each k.
-  const labelHalo = 2 * LABEL_PAD * k;
   const unmapped = items.filter((i) => i.state === null);
 
   const isSelected = (state: string | null) => selected?.machine === machine.id && selected.state === state;
@@ -116,16 +112,16 @@ export function ProcessDiagram({
       {stubs.map((s) => (
         <g key={s.key} className="process-edge process-stub">
           <circle cx={s.out ? s.x1 : s.x0} cy={s.y} r={2.5 * k} className="process-arrowhead" />
-          <path d={`M${s.x0},${s.y} L${s.x1},${s.y}`} markerEnd={`url(#${markerId})`} strokeWidth={edgeStroke} />
-          <text x={s.label.x} y={s.label.y} textAnchor="middle" dominantBaseline="central" className="process-edge-label" strokeWidth={labelHalo}>
+          <path d={`M${s.x0},${s.y} L${s.x1},${s.y}`} markerEnd={`url(#${markerId})`} />
+          <text x={s.label.x} y={s.label.y} textAnchor="middle" dominantBaseline="central" className="process-edge-label">
             {s.label.text}
           </text>
         </g>
       ))}
       {arrows.map(({ key, p0, c, p2, label }) => (
         <g key={key} className="process-edge">
-          <path d={`M${p0.x},${p0.y} Q${c.x},${c.y} ${p2.x},${p2.y}`} markerEnd={`url(#${markerId})`} strokeWidth={edgeStroke} />
-          <text x={label.x} y={label.y} textAnchor="middle" dominantBaseline="central" className="process-edge-label" strokeWidth={labelHalo}>
+          <path d={`M${p0.x},${p0.y} Q${c.x},${c.y} ${p2.x},${p2.y}`} markerEnd={`url(#${markerId})`} />
+          <text x={label.x} y={label.y} textAnchor="middle" dominantBaseline="central" className="process-edge-label">
             {label.text}
           </text>
         </g>

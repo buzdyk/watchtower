@@ -54,12 +54,12 @@ const LABEL_FONT = 12;
 const LABEL_EM = 0.6;
 const LABEL_LINE = 1.25;
 // The space between a label and its arrow, and the space that a label keeps clear around it at a root font size of
-// 16px. The halo of the label is a stroke of 2 * LABEL_PAD * k, so it covers LABEL_PAD * k around the text.
+// 16px. The halo of the label is a stroke of 2 * LABEL_PAD in rem in styles.css, so it covers LABEL_PAD * k.
 const LABEL_GAP = 3;
 export const LABEL_PAD = 2;
 // The space that a label keeps from a node, so that it reads as the label of an arrow, not of the node.
 export const NODE_CLEAR = 6;
-// The stroke of an arrow at a root font size of 16px. The diagram multiplies it by k, like each other length.
+// The stroke of an arrow at a root font size of 16px. styles.css sets it in rem, so it grows with k.
 export const EDGE_STROKE = 1.5;
 // The arrowhead as it is drawn: a marker of 7 units of 10 at the stroke of the arrow, so 1.05px a unit at 16px. Its
 // tip is 1 unit past the end of the line, its back is 9 units before the end, and it is 5 units wide on each side of

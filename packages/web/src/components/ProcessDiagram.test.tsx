@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { MACHINES } from "../processMap.ts";
 import { mockOverflow } from "../test/a11y.ts";
 import { ProcessDiagram } from "./ProcessDiagram.tsx";
-import { LABEL_PAD, layoutDiagram } from "./processLayout.ts";
+import { BASE_FONT, EDGE_STROKE, LABEL_PAD, layoutDiagram } from "./processLayout.ts";
 
 afterEach(() => {
   cleanup();
@@ -40,24 +40,23 @@ describe("ProcessDiagram", () => {
     }
   });
 
-  it("draws the halo of an arrow label as wide as the space that the layout keeps around the label, at each root font size", () => {
-    // A rule of the stylesheet comes before the attribute of the element, so no rule sets the stroke of a label.
+  it("draws the stroke of an arrow and the halo of its label at the widths of the layout, at each root font size", () => {
+    // The strokes are in rem in the stylesheet, so they scale with the root font size as k does.
     const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-    expect(css).not.toMatch(/\.process-edge-label \{[^}]*stroke-width/);
-
+    const rem = (selector: string) => {
+      const rule = css.match(new RegExp(`${selector.replace(/\./g, "\\.")} \\{([^}]*)\\}`))?.[1] ?? "";
+      return Number(rule.match(/stroke-width: ([\d.]+)rem;/)?.[1]);
+    };
+    expect(rem(".process-edge path") * BASE_FONT).toBeCloseTo(EDGE_STROKE);
+    // The halo is a stroke on the text: half of it is outside the text, in the space that the layout keeps clear.
+    expect((rem(".process-edge-label") * BASE_FONT) / 2).toBeCloseTo(LABEL_PAD);
+    // No attribute of an element sets a stroke width in place of the rule.
     const run = MACHINES.find((m) => m.id === "run")!;
-    for (const size of [12, 14, 16, 20]) {
-      document.documentElement.style.fontSize = `${size}px`;
-      const { container } = render(
-        <MemoryRouter>
-          <ProcessDiagram machine={run} items={[]} selected={null} onSelect={() => {}} />
-        </MemoryRouter>,
-      );
-      const labels = [...container.querySelectorAll(".process-edge-label")];
-      expect(labels.length).toBeGreaterThan(0);
-      // The halo is a stroke on the text: half of it is outside the text.
-      for (const label of labels) expect(Number(label.getAttribute("stroke-width")) / 2).toBeCloseTo(LABEL_PAD * (size / 16));
-      cleanup();
-    }
+    const { container } = render(
+      <MemoryRouter>
+        <ProcessDiagram machine={run} items={[]} selected={null} onSelect={() => {}} />
+      </MemoryRouter>,
+    );
+    expect(container.querySelectorAll(".process-edge [stroke-width]")).toHaveLength(0);
   });
 });
