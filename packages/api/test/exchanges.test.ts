@@ -236,6 +236,55 @@ describe("the exchanges of a run", () => {
     expect(await client.runs.exchanges(run.id)).toMatchObject([{ seq: 1, input: "start", inputText: "Go", startedAt: again.claimedAt }]);
   });
 
+  it("a message turn put back before its agent starts leaves no exchange, and the next turn of the message records one", async () => {
+    const { client, db } = await setup();
+    const run = await claimed(client);
+    await client.runs.update(run.id, { status: "waiting", runner: RUNNER });
+    await client.watches.addMessage(run.watchId!, { text: "Use Postgres" });
+    const wakeup = await wakeupOf(db, run.id);
+    const chatBefore = { status: "waiting" as const, error: null };
+    await client.runs.update(run.id, { status: "running", error: null, wakeupId: wakeup.id, runner: RUNNER, chatBefore, head: HEAD });
+    // The stop before the turn: no ack, and the put back to the status before the change to running.
+    const back = await client.runs.update(run.id, { status: "waiting", error: null, runner: RUNNER, putBack: true });
+    expect(back.exchangeHead).toBeNull();
+    expect(await openOf(db, run.id)).toEqual([]);
+    expect((await client.runs.exchanges(run.id)).map((e) => e.input)).toEqual(["start"]);
+    await client.runs.update(run.id, { status: "running", error: null, wakeupId: wakeup.id, runner: RUNNER, chatBefore });
+    await client.wakeups.ack(wakeup.id);
+    await client.runs.addMessage(run.id, { text: "OK." });
+    await client.runs.update(run.id, { status: "waiting", runner: RUNNER });
+    expect(await client.runs.exchanges(run.id)).toMatchObject([
+      { seq: 1, input: "start" },
+      { seq: 2, input: "message", inputText: "Use Postgres", replyText: "OK.", end: "reply" },
+    ]);
+  });
+
+  it("an interrupt that puts back a message turn drops its exchange, and one that puts back a cut turn keeps the exchange open", async () => {
+    const { client, db } = await setup();
+    const run = await claimed(client);
+    await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER });
+    const restart = await wakeupOf(db, run.id);
+    await client.runs.update(run.id, { status: "running", error: null, wakeupId: restart.id, runner: RUNNER });
+    await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER, putBack: true });
+    expect((await openOf(db, run.id)).map((e) => e.input)).toEqual(["start"]);
+    await client.watches.addMessage(run.watchId!, { text: "Use Postgres" });
+    const reply = (await pendingOf(db, run.id)).find((w) => w.reason === "chat-reply")!;
+    await client.runs.update(run.id, { status: "running", error: null, wakeupId: reply.id, runner: RUNNER });
+    expect((await openOf(db, run.id)).map((e) => e.input)).toEqual(["message"]);
+    await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER, putBack: true });
+    expect(await openOf(db, run.id)).toEqual([]);
+  });
+
+  it("refuses putBack with a status other than waiting, done or failed, and on a resumeAt or drained interrupt", async () => {
+    const { call } = await setup();
+    for (const body of [{ putBack: true }, { status: "running", putBack: true }, { status: "queued", putBack: true }]) {
+      expect((await call("PATCH", "/runs/x", body)).status, JSON.stringify(body)).toBe(400);
+    }
+    for (const more of [{ drained: true }, { resumeAt: "2026-11-27T10:00:00.000Z" }]) {
+      expect((await call("POST", "/runs/x/interrupt", { reason: "r", putBack: true, ...more })).status, JSON.stringify(more)).toBe(400);
+    }
+  });
+
   it("a message of a subagent is not in replyText, and each subagent-start counts", async () => {
     const { client } = await setup();
     const run = await claimed(client);

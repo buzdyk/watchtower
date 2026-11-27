@@ -189,12 +189,13 @@ export function createPoll({
 
   // Gives a run that this runner set running, with no turn, the status and the error of read. PATCH cannot set
   // interrupted, so an interrupted run is interrupted again, as at a stop before the turn. Both calls carry this
-  // runner: 409 when another runner resumed the run.
+  // runner: 409 when another runner resumed the run. putBack: the API drops the exchange that the change to running
+  // opened, so the next turn of the input opens it again.
   async function putBack(read: Run): Promise<void> {
     if (read.status === "waiting" || read.status === "failed" || read.status === "done") {
-      await client.runs.update(read.id, { status: read.status, error: read.error, runner: runner });
+      await client.runs.update(read.id, { status: read.status, error: read.error, runner: runner, putBack: true });
     } else {
-      await client.runs.interrupt(read.id, read.error ?? STOPPED, { runner: runner });
+      await client.runs.interrupt(read.id, read.error ?? STOPPED, { runner: runner, putBack: true });
     }
   }
 

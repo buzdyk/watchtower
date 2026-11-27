@@ -1610,6 +1610,10 @@ export const UpdateRun = z
     // The first-parent commits of the worktree from Run.exchangeHead to HEAD, oldest first, for the exchange that the
     // turn closes (ExchangeCommit). Only with the change to waiting, done or failed. Without it: no commits.
     commits: z.array(ExchangeCommit),
+    // The runner puts back a run that it set running for a turn whose agent did not start (putBack of poll.ts, a stop
+    // before the turn). Only with the change to waiting, done or failed. The API drops the exchange that the change to
+    // running opened: the input waits for a later turn, and that turn opens it again.
+    putBack: z.literal(true),
   })
   .partial()
   .refine((input) => input.closeQuestions === undefined || input.status === "failed", {
@@ -1623,6 +1627,10 @@ export const UpdateRun = z
   .refine((input) => input.commits === undefined || input.status === "waiting" || input.status === "done" || input.status === "failed", {
     message: "commits needs status waiting, done or failed",
     path: ["commits"],
+  })
+  .refine((input) => input.putBack === undefined || input.status === "waiting" || input.status === "done" || input.status === "failed", {
+    message: "putBack needs status waiting, done or failed",
+    path: ["putBack"],
   })
   .refine((input) => input.wakeupId === undefined || input.status === "running", {
     message: "wakeupId needs status running",
@@ -1647,6 +1655,7 @@ export const UpdateRun = z
 // drained: the agent stopped the turn at a safe point with drain_stop. The wakeup is drained, and reason is
 // the drainedError of the note. It is not counted in the INTERRUPT_LIMIT count, and it does not reset that count.
 // commits: the commits of the open exchange, as in UpdateRun. The API reads them only when the interrupt fails the run.
+// putBack: as in UpdateRun, for a run that was interrupted before the change to running. Not with resumeAt or drained.
 export const InterruptRun = z
   .object({
     reason: z.string().trim().min(1),
@@ -1654,8 +1663,13 @@ export const InterruptRun = z
     runner: z.uuid().optional(),
     drained: z.literal(true).optional(),
     commits: z.array(ExchangeCommit).optional(),
+    putBack: z.literal(true).optional(),
   })
-  .refine((input) => !(input.drained && input.resumeAt), { message: "a drained interrupt has no resumeAt", path: ["drained"] });
+  .refine((input) => !(input.drained && input.resumeAt), { message: "a drained interrupt has no resumeAt", path: ["drained"] })
+  .refine((input) => !(input.putBack && (input.drained || input.resumeAt)), {
+    message: "a put back has no resumeAt and is not drained",
+    path: ["putBack"],
+  });
 
 // The input of the watchtower tool drain_stop. note: where the work stopped and the next step.
 export const DrainStop = z.object({ note: z.string().trim().min(1) });

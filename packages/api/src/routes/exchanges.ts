@@ -129,6 +129,18 @@ export async function fillExchangeHead(tx: Store, run: { id: string; status: Run
   return setHead(tx, run.id, head);
 }
 
+// The put back of a run whose agent did not start (UpdateRun.putBack): drops the open exchange that the change to
+// running of the turn opened (its startedAt is the statusAt of the running run). The input of that exchange waits for
+// a later turn, which opens it again. An exchange that the turn continued, for example a cut turn, stays open.
+export async function dropPutBackExchange(tx: Store, run: { id: string; status: RunStatus; statusAt: string }) {
+  if (run.status !== "running") return undefined;
+  const dropped = await tx
+    .delete(exchanges)
+    .where(and(open(run.id), eq(exchanges.startedAt, run.statusAt)))
+    .returning({ id: exchanges.id });
+  return dropped.length > 0 ? setHead(tx, run.id, null) : undefined;
+}
+
 // The options of the end of an exchange. commits: the commits of the worktree in the exchange, oldest first. stopped:
 // a stop of the user, or the interrupt limit, ended the turn: the end is failed. kept: a chat turn ended in the status
 // of its chatBefore.

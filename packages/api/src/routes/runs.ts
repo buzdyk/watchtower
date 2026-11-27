@@ -82,7 +82,7 @@ import { addReplyRound } from "./reply-rounds.ts";
 import { clearDrain } from "./runner.ts";
 import { listRunDocuments, putRunDocument } from "./run-documents.ts";
 import { insertUsage, runUsageSums, runUsageTotals, toUsage } from "./usage.ts";
-import { fillExchangeHead, listExchanges } from "./exchanges.ts";
+import { dropPutBackExchange, fillExchangeHead, listExchanges } from "./exchanges.ts";
 import { endTurn, startClaimTurn, startTurn } from "./turns.ts";
 import { addWakeup } from "./wakeups.ts";
 import {
@@ -735,6 +735,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
           closeQuestions,
           head,
           commits,
+          putBack,
           ...other
         } = input;
         const set = run.kind === "ops" ? { ...other, summary, opsFollowUp } : other;
@@ -794,9 +795,12 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         if (!row) throw conflict(input.status === "waiting" ? RUN_IS_NOT_RUNNING : RUN_IS_RUNNING);
         // The questions close before the end of the exchange, so that a closed question does not make its end question.
         if (closeQuestions !== undefined) await closeRunQuestions(tx, run.id, closeQuestions, at);
+        // A put back drops the exchange that the change to running opened, before the end of the turn: the end then
+        // closes no exchange.
+        const dropped = putBack ? await dropPutBackExchange(tx, run) : undefined;
         // The retry of a change to running returned above, so it starts no second turn. back: a chat turn ended in the
         // status of its chatBefore, so its exchange ends as a reply.
-        const exchangeHead =
+        const ended =
           input.status === "running"
             ? await startTurn(tx, run, at, wakeupId, chatBefore !== null, head)
             : input.status
@@ -804,6 +808,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
               : head !== undefined
                 ? await fillExchangeHead(tx, row, head)
                 : undefined;
+        const exchangeHead = dropped !== undefined ? dropped : ended;
         // The agent of the run has its first Agent SDK session: it can resume. Each user message of the
         // watch that waits then gets a chat-reply wakeup for the run. The wakeups come before the end of an
         // ops watch, so that its checks of Mark done see them and the watch stays open.
@@ -825,11 +830,14 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
     // wakeup is drained, and the limit does not count it. With a runner, 409 RUN_TURN_OF_OTHER_RUNNER when the turn is
     // of another runner.
     .post("/:id/interrupt", async (c) => {
-      const { reason, resumeAt, runner, drained, commits } = await readBody(c, InterruptRun);
+      const { reason, resumeAt, runner, drained, commits, putBack } = await readBody(c, InterruptRun);
       const row = await db.write(async (tx) => {
         const run = await requireRun(tx, c.req.param("id"));
         if (run.status !== "running") throw conflict(`only a running run can be interrupted; the run is ${run.status}`);
         requireTurnRunner(run, runner);
+        // A put back drops the exchange that the change to running opened, as in PATCH. An exchange that the turn
+        // continued stays open.
+        const dropped = putBack ? await dropPutBackExchange(tx, run) : undefined;
         if (!resumeAt && !drained && (await interruptsInARow(tx, run.id)) >= INTERRUPT_LIMIT) {
           const error = `Interrupted ${INTERRUPT_LIMIT} times in a row.`;
           const at = now();
@@ -838,7 +846,8 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
             .set({ status: "failed", error, forcedAt: null, updatedAt: at, statusAt: at })
             .where(eq(runs.id, run.id))
             .returning(fields(runs));
-          const exchangeHead = await endTurn(tx, run.id, "failed", at, { stopped: true, ...(commits !== undefined && { commits }) });
+          const ended = await endTurn(tx, run.id, "failed", at, { stopped: true, ...(commits !== undefined && { commits }) });
+          const exchangeHead = dropped !== undefined ? dropped : ended;
           // The open questions close in the same write, before the checks of Mark done of an ops watch.
           await closeRunQuestions(tx, run.id, `The run failed: ${error} No run reads this answer.`, at);
           if (!row!.sdkSessionId) await withdrawWaitingFixes(tx, row!);
@@ -858,7 +867,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
           .where(eq(runs.id, run.id))
           .returning(fields(runs));
         await endTurn(tx, run.id, "interrupted", at);
-        return withStack(tx, row!);
+        return withStack(tx, withHead(row!, dropped));
       });
       return c.json(row satisfies Run);
     })

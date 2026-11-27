@@ -145,9 +145,10 @@ export function createTurns({
     // runner interrupts it.
     const back = options.before;
     if (stoppedBeforeStart && back && (back.status === "waiting" || back.status === "failed" || back.status === "done")) {
-      // The put back carries this runner: 409 when another runner resumed the run.
+      // The put back carries this runner: 409 when another runner resumed the run. putBack: the API drops the exchange
+      // that the change to running opened, so the next turn of the input opens it again.
       let stoppedNow = false;
-      await client.runs.update(r.id, { status: back.status, error: back.error, runner: runner }).catch((err) => {
+      await client.runs.update(r.id, { status: back.status, error: back.error, runner: runner, putBack: true }).catch((err) => {
         if (byUser(err)) stoppedNow = true;
         else log(`put back run ${r.id} after a stop before its turn: ${err}`);
       });
@@ -167,10 +168,11 @@ export function createTurns({
         ...(usageLimit ? { resumeAt: new Date(usageLimit.resumeAt).toISOString() } : {}),
         ...(drained !== undefined ? { drained: true as const } : {}),
         ...(commits.length > 0 ? { commits } : {}),
+        ...(stoppedBeforeStart && back !== undefined && !usageLimit && drained === undefined ? { putBack: true as const } : {}),
         runner: runner,
       };
       // A stop before the turn started interrupts an interrupted run again with its error, as the put back of the
-      // poll does: the error of a drained run keeps the note for its pending drained wakeup.
+      // poll does: the error of a drained run keeps the note for its pending drained wakeup. It is a put back too.
       const reason =
         drained !== undefined
           ? drainedError(drained)

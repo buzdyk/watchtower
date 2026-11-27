@@ -4556,6 +4556,7 @@ describe("restarts", () => {
       await a.runner.idle();
       expect(a.calls).toHaveLength(0);
       expect(current()).toMatchObject({ status: "done", error: null });
+      expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done", error: null, runner: a.id, putBack: true });
       // The api decides where the refused message goes (WT-701).
       expect(fake.wakeups.ack.mock.calls).toEqual([["w1", { delivered: false, refused: true }]]);
       expect(pending).toEqual([]);
@@ -4938,8 +4939,9 @@ describe("restarts", () => {
       expect(fake.runs.interrupt).not.toHaveBeenCalled();
       expect(pending.map((w) => w.id)).toEqual(["w1"]);
       expect(current()).toMatchObject({ status: "waiting", error: "Earlier." });
-      // The put back carries the runner: a late put back does not end the turn of another runner.
-      expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", error: "Earlier.", runner: a.id });
+      // The put back carries the runner: a late put back does not end the turn of another runner. putBack: the api drops
+      // the exchange that the change to running opened.
+      expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", error: "Earlier.", runner: a.id, putBack: true });
 
       const b = runner(client, async function* () {
         yield result();
@@ -4986,7 +4988,7 @@ describe("restarts", () => {
       await stopDuring(a.runner, () => expect(fake.drafts.get).toHaveBeenCalled(), gate);
       expect(a.calls).toHaveLength(0);
       expect(fake.wakeups.ack).not.toHaveBeenCalled();
-      expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", STOPPED, { runner: a.id });
+      expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", STOPPED, { runner: a.id, putBack: true });
       expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: "interrupted" }));
       expect(pending.map((w) => w.id)).toEqual(["w1", "wr"]);
       expect(current().status).toBe("interrupted");
@@ -5006,7 +5008,7 @@ describe("restarts", () => {
       await stopDuring(a.runner, () => expect(fake.drafts.get).toHaveBeenCalled(), gate);
       expect(a.calls).toHaveLength(0);
       expect(fake.wakeups.ack).not.toHaveBeenCalled();
-      expect(fake.runs.interrupt).toHaveBeenCalledExactlyOnceWith("run1", drainedError(NOTE), { runner: a.id });
+      expect(fake.runs.interrupt).toHaveBeenCalledExactlyOnceWith("run1", drainedError(NOTE), { runner: a.id, putBack: true });
       expect(current()).toMatchObject({ status: "interrupted", error: drainedError(NOTE) });
       expect(pending.map((w) => w.reason)).toEqual(["drained", "runner-restarted"]);
 
