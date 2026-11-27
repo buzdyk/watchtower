@@ -708,16 +708,17 @@ export function createAgentTurn({
       return end({ outcome: "interrupted", error: text, usageLimit: { resumeAt, limit } });
     }
     // The run waits again, also after a failed chat turn: for the answer to its question, for the turn of an
-    // answer, or for the publish of its draft. A hand back ends the run.
-    if (keepWaiting && !tools.handedBack()) {
+    // answer, or for the publish of its draft. A hand back ends the run. A turn with no error of the run that holds
+    // the draft and has no open question goes on to the end of the draft below, whatever woke it: a chat message, or
+    // the restart, usage-limit or drained turn of a cut chat turn. A run with an open question waits for its answer.
+    if (keepWaiting && !tools.handedBack() && (error || !drafting || (await asking(r.id)))) {
       if (error) {
         log(`turn of run ${r.id}: ${error}. The run waits again.`);
         // The user sees in the messages that the turn failed, and what the run waits for. A run can wait
         // with no question open: for the turn of an answer, or for the publish of the draft of a scoping run
         // on an issue. For example, the user answered while the run was interrupted, and the restart turn
         // failed.
-        const asking = await client.questions.list({ runId: r.id, status: "open" }).then((q) => q.length > 0, () => true);
-        const wait = asking
+        const wait = (await asking(r.id))
           ? " It still waits for your answer."
           : scoping && r.issue
             ? await draftWait(r.issue, r.id)
@@ -803,6 +804,11 @@ export function createAgentTurn({
     const opened = tools.pr();
     const prUrl = opened && "url" in opened ? { prUrl: opened.url } : {};
     return end({ outcome: "done", error: null, handedBack: tools.handedBack(), ...prUrl });
+  }
+
+  // True when the run has an open question. A failed read gives true: the run waits.
+  async function asking(runId: string): Promise<boolean> {
+    return client.questions.list({ runId, status: "open" }).then((q) => q.length > 0, () => true);
   }
 
   // The sentence in the messages after a failed chat turn of a scoping run with no open question. The sentence
