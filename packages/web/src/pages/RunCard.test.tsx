@@ -314,6 +314,7 @@ describe("run card", () => {
         [run({ kind: "dev", issue: "WT-12" }), [runnerState("WT", { report: report(1, 2), lease: held })]],
         [run({ kind: "dev", issue: "WT-12", forcedAt: minutesAgo(1) }), atLimit],
         [run({ kind: "dev", issue: "WT-12", heldBy: ["WT-7"] }), atLimit],
+        [run({ kind: "dev", issue: "WT-12", heldByPaths: [{ issue: "WT-993", paths: ["docs/"] }] }), atLimit],
         [run({ kind: "handoff", issue: "WT-12" }), atLimit],
         [run({ kind: "dev", issue: "NS-12" }), atLimit],
         [run({ kind: "dev", issue: "WT-12", status: "running" }), atLimit],
@@ -341,6 +342,32 @@ describe("run card", () => {
     expect(within(held).getByRole("link", { name: "WT-7" })).toHaveAttribute("href", "/wt/issues/WT-7");
     expect(within(held).getByRole("link", { name: "WT-8" })).toHaveAttribute("href", "/wt/issues/WT-8");
     expect(within(held).getByText(/^Queued for 2m/)).toBeInTheDocument();
+  });
+
+  // ADR 0042: open work of the team that changes the paths of the run holds it.
+  it("shows the open work that changes the paths of a queued dev run, each issue with its link and its paths", () => {
+    const heldByPaths = [
+      { issue: "WT-993", paths: ["docs/team-tokens.md"] },
+      { issue: "WT-994", paths: ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts"] },
+    ];
+    const held = card(run({ kind: "dev", issue: "WT-12", heldByPaths }));
+    expect(held).toHaveTextContent(
+      "Waiting for WT-993 to merge: same paths docs/team-tokens.md; WT-994 to merge: same paths a.ts, b.ts, c.ts and 2 more",
+    );
+    expect(within(held).getByRole("link", { name: "WT-993" })).toHaveAttribute("href", "/wt/issues/WT-993");
+    expect(within(held).getByRole("link", { name: "WT-994" })).toHaveAttribute("href", "/wt/issues/WT-994");
+  });
+
+  it("shows no overlap wait for a run with no heldByPaths, a forced run or a run that is not queued", () => {
+    const heldByPaths = [{ issue: "WT-993", paths: ["docs/team-tokens.md"] }];
+    for (const r of [
+      run({ kind: "dev", issue: "WT-12" }),
+      run({ kind: "dev", issue: "WT-12", heldByPaths, forcedAt: minutesAgo(1) }),
+      run({ kind: "dev", issue: "WT-12", heldByPaths, status: "running" }),
+    ]) {
+      expect(card(r)).not.toHaveTextContent("to merge: same paths");
+      cleanup();
+    }
   });
 
   it("shows the release of the active check run that a queued check run waits for, with a link to its watch", () => {
@@ -1009,6 +1036,32 @@ describe("agent status card", () => {
     );
     expect(card()).toHaveTextContent(/Queued\. Waiting for the check run of release 1a2b3c4\.$/);
     expect(within(card()).getByRole("link", { name: "Open the watch of the check run" })).toHaveAttribute("href", "/watches/w0");
+  });
+
+  it("says which blockers hold a queued dev run, with a link to each issue", () => {
+    render(
+      <MemoryRouter>
+        <InTeam>
+          <AgentWorking run={run({ kind: "dev", issue: "WT-12", heldBy: ["WT-7", "WT-8"] })} />
+        </InTeam>
+      </MemoryRouter>,
+    );
+    expect(card()).toHaveTextContent(/Queued\. Waiting for WT-7, WT-8$/);
+    expect(card()).not.toHaveTextContent("No runner has claimed");
+    expect(within(card()).getByRole("link", { name: "WT-7" })).toHaveAttribute("href", "/wt/issues/WT-7");
+  });
+
+  it("says which open work changes the paths of a queued dev run, with a link to each issue", () => {
+    const heldByPaths = [{ issue: "WT-993", paths: ["docs/team-tokens.md"] }];
+    render(
+      <MemoryRouter>
+        <InTeam>
+          <AgentWorking run={run({ kind: "dev", issue: "WT-12", heldByPaths })} />
+        </InTeam>
+      </MemoryRouter>,
+    );
+    expect(card()).toHaveTextContent(/Queued\. Waiting for WT-993 to merge: same paths docs\/team-tokens\.md$/);
+    expect(within(card()).getByRole("link", { name: "WT-993" })).toHaveAttribute("href", "/wt/issues/WT-993");
   });
 
   // max_open_prs: the Messages tab of a watch says why its queued dev run waits, as the run card does.

@@ -1117,6 +1117,8 @@ describe("claim", () => {
 
     it("serve starts no tick when a turn frees its slot and no wakeup waits for a slot", async () => {
       const { fake, runner, gates, pending, end } = interrupted(2, [], undefined, { pollMs: 30_000 });
+      // Another run holds the draft, so the end of the turn reads no wakeups for the publish of the draft.
+      fake.drafts.get.mockResolvedValue(draft({ runId: "another-run" }));
       fake.wakeups.pending.mockResolvedValue(pending.slice(0, 1));
       const stop = new AbortController();
       const serving = runner.serve(stop.signal);
@@ -7592,12 +7594,44 @@ describe("merge runs that the runner queues", () => {
   });
 
   it("take the branch of an issue from Linear only once", async () => {
-    const { runner, linear, later } = behind([watchRow({ latestRun: run({ kind: "scoping", status: "done" }) })]);
+    const { runner, github, linear, later } = behind([watchRow({ latestRun: run({ kind: "scoping", status: "done" }) })]);
+    // Up to date: the check ends before the read of the live issue, so each call to Linear is a read of the branch.
+    github.behind.mockResolvedValue(0);
     for (let i = 0; i < 3; i++) {
       await runner.queueMerges();
       later();
     }
+    expect(github.behind).toHaveBeenCalledTimes(3);
     expect(linear.getIssue).toHaveBeenCalledTimes(1);
+  });
+
+  // The claim fails a merge run of a closed issue (WT-717): the check reads the live issue and queues none.
+  it("queue no merge run when the issue is Canceled, and read Linear again only when a commit moves", async () => {
+    const lines: string[] = [];
+    const { fake, runner, github, linear, later } = behind([watchRow()], { log: (l) => lines.push(l) });
+    linear.getIssue.mockResolvedValue(issue({ status: "Canceled" }));
+    await runner.queueMerges();
+    expect(linear.getIssue).toHaveBeenCalledWith("WT-12");
+    expect(fake.runs.create).not.toHaveBeenCalled();
+    // The same commits: Linear gets no new read, and the log no new line.
+    later();
+    await runner.queueMerges();
+    expect(linear.getIssue).toHaveBeenCalledTimes(1);
+    expect(lines.filter((l) => l.includes("WT-12 is Canceled"))).toHaveLength(1);
+    // main moves: the check reads Linear again.
+    github.head.mockResolvedValue("c".repeat(40));
+    later();
+    await runner.queueMerges();
+    expect(linear.getIssue).toHaveBeenCalledTimes(2);
+    expect(fake.runs.create).not.toHaveBeenCalled();
+  });
+
+  it("queue no merge run when the issue has a closedAt and an open status", async () => {
+    const { fake, runner, linear } = behind([watchRow()]);
+    linear.getIssue.mockResolvedValue(issue({ status: "In Review", closedAt: "2026-11-01T00:00:00.000Z" }));
+    await runner.queueMerges();
+    expect(linear.getIssue).toHaveBeenCalledWith("WT-12");
+    expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
   it("serve queues a merge run, and stop waits for the check that runs", async () => {
@@ -8808,15 +8842,30 @@ describe("watches that the merge of their PR ends", () => {
       expect(fake.watches.dropChecks).not.toHaveBeenCalled();
     });
 
-    it("drop the checks of a done watch whose PR closed", async () => {
+    it("report the close of a done watch whose PR closed to its PR log, then drop its checks", async () => {
       const { fake, runner, github, lines } = poll([waiting()]);
       github.prState.mockResolvedValue({ state: "CLOSED", mergedAt: null, base: "main" });
       fake.watches.dropChecks.mockResolvedValueOnce(dropped("closed"));
       await runner.checkMergedPrs();
       expect(github.prState).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl });
+      expect(fake.watches.prState).toHaveBeenCalledExactlyOnceWith("w5", { prUrl, state: "closed", at: expect.stringMatching(/Z$/) });
+      expect(fake.watches.prState.mock.invocationCallOrder[0]).toBeLessThan(fake.watches.dropChecks.mock.invocationCallOrder[0]!);
       expect(fake.watches.dropChecks).toHaveBeenCalledWith("w5", { prUrl, reason: "closed" });
       expect(fake.watches.merged).not.toHaveBeenCalled();
       expect(lines).toEqual([`merged check watch w5: ${prUrl} closed without a merge, so the runner dropped 1 waiting release check`]);
+    });
+
+    it("keep the checks of a done watch whose PR closed when the report of the close fails, and report again at the next poll", async () => {
+      const { fake, runner, github, lines, later } = poll([waiting()]);
+      github.prState.mockResolvedValue({ state: "CLOSED", mergedAt: null, base: "main" });
+      fake.watches.prState.mockRejectedValueOnce(new Error("down"));
+      await runner.checkMergedPrs();
+      expect(fake.watches.dropChecks).not.toHaveBeenCalled();
+      expect(lines).toEqual([`merged check watch w5: report of ${prUrl} closed: Error: down`]);
+      later();
+      await runner.checkMergedPrs();
+      expect(fake.watches.prState).toHaveBeenCalledTimes(2);
+      expect(fake.watches.dropChecks).toHaveBeenCalledWith("w5", { prUrl, reason: "closed" });
     });
 
     it("drop nothing for an open watch whose PR closed: the user can reopen the PR", async () => {

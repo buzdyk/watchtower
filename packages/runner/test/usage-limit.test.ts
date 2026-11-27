@@ -466,9 +466,10 @@ describe("a usage limit", () => {
         yield failed();
       } else yield result();
     });
-    // A scoping run on an issue waits for the publish of its draft. The published draft ends a turn done that
-    // does not keep the run waiting.
+    // A scoping run on an issue waits for the publish of its draft. The draft of the run is not published: the
+    // turn after the reset publishes it, and the run waits for the publish.
     store.current = run({ kind: "scoping", status: "waiting", worktree: "/repo", sdkSessionId: "sdk-1" });
+    fake.drafts.get.mockResolvedValue(draft());
     store.pending.push(wakeup({ id: "wr", reason: "review-answered", refId: "r1" }));
     await runner.poll();
     await runner.idle();
@@ -481,6 +482,7 @@ describe("a usage limit", () => {
     await runner.idle();
     expect(calls).toHaveLength(2);
     expect(calls[1]!.prompt).toBe(PROMPT);
+    expect(fake.drafts.complete).toHaveBeenCalledExactlyOnceWith("WT-12");
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", runner: RUNNER_ID, commits: null });
     expect(store.current.status).toBe("waiting");
   });

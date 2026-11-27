@@ -954,11 +954,14 @@ describe("wakeups", () => {
     const { fake, runner, calls } = setup(async function* () {
       yield result();
     });
+    // The draft of the run is not published. The turn publishes it, and the publish ends the run done.
+    fake.drafts.get.mockResolvedValue(draft());
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "review-answered", refId: "r1" })]);
     await runner.poll();
     await runner.idle();
     // A scoping run on an issue waits for the publish of its draft, not for an answer.
     expect(calls[0]!.prompt).not.toContain("Your question to the user is still open.");
+    expect(fake.drafts.complete).toHaveBeenCalledExactlyOnceWith("WT-12");
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", runner: RUNNER_ID, commits: null });
   });
 
@@ -1632,14 +1635,19 @@ describe("wakeups", () => {
       yield assistant([{ type: "text", text: turns === 1 ? "Noted." : "SQLite it is." }]);
       yield result();
     });
+    // The draft of the run is not published. The answer gets its turn first, so the draft does not publish.
+    fake.drafts.get.mockResolvedValue(draft());
+    const pending = [wakeup({ reason: "chat-reply", refId: "m1" }), wakeup({ id: "w2" })];
+    fake.wakeups.pending.mockImplementation(async () => [...pending]);
+    fake.wakeups.ack.mockImplementation(async (id: string) => pending.splice(pending.findIndex((w) => w.id === id), 1)[0]!);
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why do you wait?" })]);
-    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
     await runner.idle();
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", runner: RUNNER_ID, commits: null });
     expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: "done" }));
+    expect(fake.drafts.complete).not.toHaveBeenCalled();
+    expect(pending.map((w) => w.id)).toEqual(["w2"]);
 
-    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "w2" })]);
     await runner.poll();
     await runner.idle();
     expect(fake.runs.addMessage).toHaveBeenLastCalledWith("run1", { text: "SQLite it is.", subagent: null }, { timeoutMs: POST_TIMEOUT_MS });
@@ -4388,6 +4396,8 @@ describe("restarts", () => {
         const { fake, client, pending, drain, run: current } = store(stored({ status: "waiting" }), [wakeup({ reason: "chat-reply", refId: "m1" })]);
         fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Go on." })]);
         fake.questions.list.mockResolvedValue([]);
+        // The draft of the run is not published.
+        fake.drafts.get.mockResolvedValue(draft());
         const a = runner(
           client,
           async function* ({ call }) {
@@ -4416,7 +4426,9 @@ describe("restarts", () => {
         await b.runner.idle();
         expect(b.calls[0]!.prompt).toBe(drainedPrompt(drainedError(NOTE)));
         expect(b.calls[0]!.options.resume).toBe("sdk-1");
-        // The drained turn completes the chat turn on the waiting run: the run waits again.
+        // The drained turn completes the chat turn on the waiting run: it publishes the draft, and the run waits
+        // for the publish.
+        expect(fake.drafts.complete).toHaveBeenCalledExactlyOnceWith("WT-12");
         expect(current().status).toBe("waiting");
       });
 
@@ -4484,6 +4496,8 @@ describe("restarts", () => {
     it("leaves a waiting run with no open question waiting after a chat turn on a retry whose response was lost", async () => {
       const { fake, client, run: current } = store(stored({ status: "waiting" }), [wakeup({ reason: "chat-reply", refId: "m1" })]);
       fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "How is it going?" })]);
+      // The draft of the run is not published: the run waits for the publish.
+      fake.drafts.get.mockResolvedValue(draft());
       loseFirstResponse(fake);
       const a = runner(client, oneResult);
 

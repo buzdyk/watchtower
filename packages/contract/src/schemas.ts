@@ -1558,6 +1558,23 @@ export const StartChatRun = z.object({ prompt: z.string().trim().min(1) });
 // the list that the runner read.
 export const MergedWatch = z.object({ prUrl: SetWatchPr.shape.prUrl, mergedAt: Timestamp });
 
+// A PR of a watch in its PR log: one row for each PR that the watch had, with the time that it opened, merged and
+// closed with no merge. closedAt is the time of the runner check that saw the close, not the time of the close.
+// closedAt goes back to null when the PR opens again. The runner reports the close or merge of a done watch only
+// while the watch has waiting release checks: a null mergedAt or closedAt of a done watch with no waiting release
+// checks is not known.
+export const WatchPr = z.object({
+  url: SetWatchPr.shape.prUrl,
+  openedAt: Timestamp,
+  mergedAt: Timestamp.nullable(),
+  closedAt: Timestamp.nullable(),
+});
+
+// The body of POST /watches/:id/pr-state: the runner saw the PR at prUrl closed with no merge, or open again after a
+// close. at is the time of the check.
+export const PrStateKind = z.enum(["closed", "open"]);
+export const SetWatchPrState = z.object({ prUrl: SetWatchPr.shape.prUrl, state: PrStateKind, at: Timestamp });
+
 // The response of POST /watches/:id/merged. blocked: the Mark done check that keeps the watch open, with the
 // text of the 409 of Mark done. Null when the merge marked the watch done, or had nothing to do.
 export const MergedWatchResult = z.object({ watch: Watch, blocked: z.string().nullable() });
@@ -3476,6 +3493,9 @@ export type StartChatRun = z.input<typeof StartChatRun>;
 export type MergeDecision = z.infer<typeof MergeDecision>;
 export type PutMergeVerdict = z.input<typeof PutMergeVerdict>;
 export type MergedWatch = z.input<typeof MergedWatch>;
+export type WatchPr = z.infer<typeof WatchPr>;
+export type PrStateKind = z.infer<typeof PrStateKind>;
+export type SetWatchPrState = z.input<typeof SetWatchPrState>;
 export type MergedWatchResult = z.infer<typeof MergedWatchResult>;
 export type ChatBefore = z.infer<typeof ChatBefore>;
 export type Run = z.infer<typeof Run>;

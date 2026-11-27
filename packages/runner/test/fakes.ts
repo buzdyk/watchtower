@@ -63,7 +63,7 @@ import type {
   WatchWithRuns,
   ChatWithRuns,
 } from "@watchtower/contract";
-import { ApiRequestError, type Exchange, type ExchangeCommit, DRAIN_MS, CreateActivity, CreateUsage, type UsageTotals, DEFAULT_TEAM_SETTINGS, type SettingsVersion, type TeamSettings, CreateReplyRound, FinishReplyRound, PostedReply, PutPublish, PutRelease, PutRunDocument as PutRunDocumentBody, type Release, type ReleaseListItem, SetWatchPr, createClient, extractionHintAnswer, hintAnswer, type RunStatus, type UnreadableRunError } from "@watchtower/contract";
+import { ApiRequestError, type Exchange, type ExchangeCommit, DRAIN_MS, CreateActivity, CreateUsage, type UsageTotals, DEFAULT_TEAM_SETTINGS, type SettingsVersion, type TeamSettings, CreateReplyRound, FinishReplyRound, PostedReply, PutPublish, PutRelease, PutRunDocument as PutRunDocumentBody, type Release, type ReleaseListItem, SetWatchPr, type SetWatchPrState, type WatchPr, createClient, extractionHintAnswer, hintAnswer, type RunStatus, type UnreadableRunError } from "@watchtower/contract";
 import { expect, vi } from "vitest";
 import { createTeamSettings } from "../src/config.ts";
 import type {
@@ -814,6 +814,13 @@ export function fakeClient() {
         startedBy: null,
         startedVia: null,
         fullHandoff: false,
+      })),
+      // The row of the PR in the PR log of the watch, with the state of the report.
+      prState: vi.fn(async (_id: string, input: SetWatchPrState): Promise<WatchPr> => ({
+        url: input.prUrl,
+        openedAt: now,
+        mergedAt: null,
+        closedAt: input.state === "closed" ? input.at : null,
       })),
       // A merge that passes the checks of Mark done.
       merged: vi.fn(

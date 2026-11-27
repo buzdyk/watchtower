@@ -880,6 +880,97 @@ describe("publish of a draft", () => {
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", runner: RUNNER_ID, commits: [] });
   });
 
+  describe("the end of a turn of a waiting run that holds the draft (WT-1052)", () => {
+    // A chat message wakes the waiting run, as the user sends it with no click on Scoping complete.
+    const chatTurn = (t: ReturnType<typeof setup>) => {
+      t.fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Split WT-13." })]);
+      t.state.pending = [wakeup({ id: "w2", reason: "chat-reply", refId: "m1" })];
+    };
+
+    it("publishes a clean draft after a chat turn, and the run waits for the publish", async () => {
+      const t = setup();
+      chatTurn(t);
+      await t.publish();
+      expect(t.calls).toHaveLength(1);
+      expect(t.fake.drafts.complete).toHaveBeenCalledExactlyOnceWith("WT-12");
+      expect(t.fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", runner: RUNNER_ID, commits: [] });
+      expect(t.fake.runs.addMessage).not.toHaveBeenCalledWith("run1", expect.objectContaining({ note: true }), expect.anything());
+    });
+
+    it("leaves the run waiting for the user and logs it when the API refuses the publish after a chat turn", async () => {
+      const t = setup();
+      chatTurn(t);
+      t.fake.drafts.complete.mockRejectedValue(new ApiRequestError(409, { error: "WT-12 has problems" }));
+      await t.publish();
+      expect(t.fake.drafts.complete).toHaveBeenCalledOnce();
+      expect(t.fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", runner: RUNNER_ID, commits: [] });
+      expect(t.logs).toContainEqual(expect.stringMatching(/^auto-publish WT-12: .*WT-12 has problems/));
+    });
+
+    it("does not publish after a chat turn while a new chat message waits for its turn", async () => {
+      const t = setup();
+      chatTurn(t);
+      // The user sends a second message during the turn.
+      t.agent.onTurn = async () => {
+        t.state.pending = [...t.state.pending, wakeup({ id: "w3", reason: "chat-reply", refId: "m2" })];
+      };
+      await t.publish();
+      expect(t.calls).toHaveLength(1);
+      expect(t.fake.drafts.complete).not.toHaveBeenCalled();
+      expect(t.fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", runner: RUNNER_ID, commits: [] });
+    });
+
+    it.each([
+      ["complete", { completedAt: later }],
+      ["out of date", { outdated: "WT-12 is Done in Linear" }],
+    ] as const)("ends the run done after a chat turn when the draft is %s", async (_name, over) => {
+      const t = setup();
+      chatTurn(t);
+      t.agent.onTurn = async () => {
+        Object.assign(t.state.draft, over);
+      };
+      await t.publish();
+      expect(t.fake.drafts.complete).not.toHaveBeenCalled();
+      expect(t.fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done", runner: RUNNER_ID, commits: [] });
+    });
+
+    it("does not publish after a chat turn that fails, and the run waits", async () => {
+      const t = setup();
+      chatTurn(t);
+      t.agent.turnFails = true;
+      await t.publish();
+      expect(t.fake.drafts.complete).not.toHaveBeenCalled();
+      expect(t.fake.runs.addMessage).toHaveBeenCalledWith("run1", {
+        text: "The agent could not reply: Error: Claude API 500. The draft waits for Scoping complete.",
+        note: true,
+      }, { timeoutMs: POST_TIMEOUT_MS });
+      expect(t.fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", runner: RUNNER_ID, commits: [] });
+    });
+
+    it("does not publish after a chat turn while a question of the run is open, and the run waits for the answer", async () => {
+      const t = setup();
+      chatTurn(t);
+      t.fake.questions.list.mockResolvedValue([question({ status: "open", answer: null })]);
+      await t.publish();
+      expect(t.fake.drafts.complete).not.toHaveBeenCalled();
+      expect(t.fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", runner: RUNNER_ID, commits: [] });
+    });
+
+    it("publishes a clean draft after the restart turn of a cut chat turn, and the run waits for the publish", async () => {
+      const t = setup();
+      // The runner stopped in a chat turn on the waiting run. The run keeps the status from before the chat turn.
+      t.fake.runs.get.mockResolvedValue(
+        run({ kind: "scoping", status: "interrupted", sdkSessionId: "sdk-1", chatBefore: { status: "waiting", error: null } }),
+      );
+      t.state.pending = [wakeup({ id: "w2", reason: "runner-restarted", refId: "run1" })];
+      await t.publish();
+      expect(t.calls).toHaveLength(1);
+      expect(t.calls[0]!.prompt).toMatch(/^The runner restarted before your last turn ended\./);
+      expect(t.fake.drafts.complete).toHaveBeenCalledExactlyOnceWith("WT-12");
+      expect(t.fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", runner: RUNNER_ID, commits: [] });
+    });
+  });
+
   it("writes nothing when a new run took the draft after the click", async () => {
     const { fake, linear, state, publish } = setup();
     state.draft.runId = "run2";

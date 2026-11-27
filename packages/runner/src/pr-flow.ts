@@ -2,7 +2,9 @@ import {
   ApiRequestError,
   type Client,
   type InProgressWatch,
+  isClosed,
   isUnfiledBlock,
+  type PrStateKind,
   type ReplyRound,
   type ReplyRoundStatus,
   type Team,
@@ -107,6 +109,10 @@ export function createPrFlow({
   // The same commits of each issue whose merge had no conflicts at the last check, with mergeMain conflicts.
   // The API and git merge-tree get no new call until one of the two commits moves.
   const noConflicts = new Map<string, string>();
+  // The same commits of each issue that Linear gave closed at the last check. The claim fails a merge run of a
+  // closed issue (claim.ts), so the check queues none. Linear gets no new read, and the log no new line, until one
+  // of the two commits moves.
+  const closedIssues = new Map<string, string>();
   // Checks the PRs of the open watches for a merge in the background, at most once each mergeMs, and ends the
   // watch of a merged PR. Then the WT runner polls the watches with waiting checks. mergeMain does not turn it off.
   // Each of the two passes reads the target once, after its list (RunnerRepos).
@@ -130,6 +136,10 @@ export function createPrFlow({
   const waitingLines = new Map<string, string>();
   // The PR URL of each open watch whose PR closed with no merge at the last merged check.
   const closedPrs = new Map<string, string>();
+  // The PR state that the merged check last reported to the PR log of the API (POST /watches/:id/pr-state) for each
+  // open watch: its PR URL and closed or open. The first check after a start of the runner reports each state once,
+  // so a PR that opened again while the runner was down gets its open.
+  const reportedPrs = new Map<string, { prUrl: string; state: PrStateKind }>();
   // Runs the merge rule on the PRs of the open watches in the background, at most once each mergeMs, stores each
   // verdict and merges on merge (merge-check.ts).
   const checkingVerdicts = periodic({ name: "merge verdict", every: mergeMs, run: () => mergeCheck.check(), now, log });
@@ -176,7 +186,7 @@ export function createPrFlow({
     const watches = await ownWatches();
     // An issue that left the list loses its entries, so that the maps do not grow.
     const issues = new Set(watches.map((w) => w.issue));
-    for (const map of [mergeErrors, mergeBranches, noOpenPr, noConflicts]) {
+    for (const map of [mergeErrors, mergeBranches, noOpenPr, noConflicts, closedIssues]) {
       for (const issue of map.keys()) if (!issues.has(issue)) map.delete(issue);
     }
     let merging = watches.filter((w) => w.latestRun?.kind === "merge" && ACTIVE.includes(w.latestRun.status)).length;
@@ -211,7 +221,13 @@ export function createPrFlow({
     // One value of merge_main for the whole check of the watch. The skip of noConflicts is only for conflicts.
     const { mergeMain } = settings();
     if (mergeMain === "never") return false;
-    if (noOpenPr.get(issue)?.commits === commits || (mergeMain === "conflicts" && noConflicts.get(issue) === commits)) return false;
+    if (
+      noOpenPr.get(issue)?.commits === commits ||
+      closedIssues.get(issue) === commits ||
+      (mergeMain === "conflicts" && noConflicts.get(issue) === commits)
+    ) {
+      return false;
+    }
     const { runs } = await client.watches.get(w.id);
     if (runs.some((r) => r.kind === "merge" && r.baseSha === baseSha)) return false;
     // The fix commits of an answer run stay local until the user sends its round (ADR 0025). A merge run pushes
@@ -242,6 +258,14 @@ export function createPrFlow({
       return false;
     }
     noOpenPr.delete(issue);
+    // The live issue decides, as at the claim: the in-progress list keeps a watch of a closed issue until it is done.
+    const live = await linear.getIssue(issue);
+    if (isClosed(live)) {
+      log(`merge check ${issue}: ${issue} is ${live.status || "closed"}, no merge run`);
+      closedIssues.set(issue, commits);
+      return false;
+    }
+    closedIssues.delete(issue);
     try {
       const r = await client.runs.create({ watchId: w.id, kind: "merge", baseSha });
       log(`run ${r.id}: queued a merge of origin/${prBase} at ${baseSha.slice(0, 7)} into ${branch}`);
@@ -272,6 +296,7 @@ export function createPrFlow({
     const ids = new Set(watches.map((w) => w.id));
     for (const id of mergedLines.keys()) if (!ids.has(id)) mergedLines.delete(id);
     for (const id of closedPrs.keys()) if (!ids.has(id)) closedPrs.delete(id);
+    for (const id of reportedPrs.keys()) if (!ids.has(id)) reportedPrs.delete(id);
     for (const w of watches) {
       if (stopped()) return;
       if (!w.prUrl || w.mergeDoneAt) continue;
@@ -297,6 +322,7 @@ export function createPrFlow({
     let mergedAt = w.prMergedAt;
     if (!mergedAt) {
       const pr = await github.prState({ cwd: root, url: prUrl });
+      await reportPrState(w.id, prUrl, pr.state === "CLOSED" ? "closed" : "open", name);
       if (pr.state === "CLOSED") {
         closedPrs.set(w.id, prUrl);
         return null;
@@ -334,6 +360,22 @@ export function createPrFlow({
     return null;
   }
 
+  // Reports the state of the PR of the watch to its PR log when it is not the state that the runner last reported:
+  // closed for a PR closed with no merge, open for a PR that is open or merged. at is the time of the check. A failed
+  // report logs and gives false, and the next check reports again.
+  async function reportPrState(watchId: string, prUrl: string, state: PrStateKind, name: string): Promise<boolean> {
+    const last = reportedPrs.get(watchId);
+    if (last?.prUrl === prUrl && last.state === state) return true;
+    try {
+      await client.watches.prState(watchId, { prUrl, state, at: new Date(now()).toISOString() });
+      reportedPrs.set(watchId, { prUrl, state });
+      return true;
+    } catch (err) {
+      log(`merged check ${name}: report of ${prUrl} ${state}: ${err}`);
+      return false;
+    }
+  }
+
   // The watches with a PR and waiting checks (ADR 0024). A failure for one watch logs, and the next check tries again.
   async function pollWaitingChecks(pass: TargetPass | undefined): Promise<void> {
     if (stopped()) return;
@@ -358,7 +400,8 @@ export function createPrFlow({
   // another repo by its current name or of a repo that gives 404 drops its checks, after a read of the target in the
   // pass. A stale PR (targetPrRepo) waits for the next pass. A done watch with an old name of the target gets the URL
   // with the current name, as GitHub gives it, so that a release lists it. An open watch keeps its URL. For a done
-  // watch with no known merge, a closed PR drops its checks, and a merge (also through a chain) sets prMergedAt.
+  // watch with no known merge, a closed PR goes to the PR log and drops its checks, and a merge (also through a chain)
+  // sets prMergedAt.
   async function pollWaiting({ watchId, prUrl, doneAt, prMergedAt }: WaitingChecks, pass: TargetPass | undefined): Promise<string | null> {
     if (!prUrl) return null;
     const name = `watch ${watchId}`;
@@ -372,7 +415,8 @@ export function createPrFlow({
     }
     if (!doneAt || prMergedAt) return null;
     const pr = await github.prState({ cwd: root, url: prUrl });
-    if (pr.state === "CLOSED") return drop(watchId, prUrl, "closed", name);
+    // The close goes to the PR log before the drop: a failed report keeps the checks, so the next check reports again.
+    if (pr.state === "CLOSED") return (await reportPrState(watchId, prUrl, "closed", name)) ? drop(watchId, prUrl, "closed", name) : null;
     if (pr.state !== "MERGED") return null;
     let mergedAt = pr.mergedAt;
     const at = await baseOf(prUrl, pass);

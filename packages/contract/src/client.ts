@@ -349,6 +349,11 @@ export function createClient(options: ClientOptions) {
       // prUrl is not the PR of the watch, the call writes nothing.
       merged: (watchId: string, input: s.MergedWatch) =>
         call("POST", `/watches/${id(watchId)}/merged`, s.MergedWatchResult, input),
+      // The runner saw the PR at prUrl closed with no merge (closed), or open again after a close (open). closed sets
+      // closedAt of the PR in the PR log of the watch once, open sets it back to null. 404 when the log of the watch
+      // has no row of the PR.
+      prState: (watchId: string, input: s.SetWatchPrState) =>
+        call("POST", `/watches/${id(watchId)}/pr-state`, s.WatchPr, input),
       // The runner stores the verdict of its merge check on the watch. The API sets its time. When prUrl is not the
       // PR of the watch, the call writes nothing and returns the watch.
       mergeVerdict: (watchId: string, input: s.PutMergeVerdict) =>

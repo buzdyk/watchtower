@@ -390,9 +390,9 @@ export function createPoll({
             ? (r.chatBefore ?? undefined)
             : undefined;
     // A review turn is not a chat turn. The restart turn of a review turn on a waiting run reads chatBefore, so it
-    // is a chat turn, with no effect: keepWaiting is true, and turn() returns at the keepWaiting branch before it
-    // reads chat. After a hand back, missingPr does not run, and the note of a chat turn that did not start
-    // needs a done or failed status.
+    // is a chat turn. This has no effect: keepWaiting is true, and turn() returns at the keepWaiting branch, or goes
+    // on to the end of the draft of a scoping run, before it reads chat. After a hand back, missingPr does not run,
+    // and the note of a chat turn that did not start needs a done or failed status.
     const chat = wakeup.reason === "chat-reply" || (CUT.has(wakeup.reason) && before !== undefined);
     const keepWaiting = between && (before?.status === "waiting" || asked);
     // A waiting run without an open question waits for an answer whose wakeup is not done yet, or for the
