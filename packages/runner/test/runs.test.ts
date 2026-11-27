@@ -7321,8 +7321,8 @@ describe("merge runs that the runner queues", () => {
     expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
-  it("take the branch from Linear when the latest run has none, and queue nothing when origin has no such branch", async () => {
-    const { fake, runner, github, linear, later } = behind([watchRow({ latestRun: run({ kind: "scoping", status: "done" }) })]);
+  it("take the branch from Linear when no run of the watch has one, and queue nothing when origin has no such branch", async () => {
+    const { fake, runner, github, linear, later } = behind([watchRow({ latestRun: run({ kind: "scoping", status: "done" }), branch: null })]);
     await runner.queueMerges();
     expect(linear.getIssue).toHaveBeenCalledWith("WT-12");
     expect(github.behind).toHaveBeenCalledWith({ cwd: "/repo", branch, base: "main" });
@@ -7331,6 +7331,22 @@ describe("merge runs that the runner queues", () => {
     later();
     await runner.queueMerges();
     expect(fake.runs.create).toHaveBeenCalledTimes(1);
+  });
+
+  // WT-983: the newest run failed before its turn, and the title of the issue changed since the PR opened.
+  it("take the branch of the newest run that has one, not the branch in Linear, when the newest run has none", async () => {
+    const renamed = "greg/wt-12-keep-the-runs";
+    const { fake, runner, github, linear } = behind([
+      watchRow({ latestRun: run({ kind: "handoff", status: "failed", branch: null }), branch }),
+    ]);
+    linear.getIssue.mockResolvedValue(issue({ status: "In Review", branch: renamed }));
+    await runner.queueMerges();
+    expect(github.head).toHaveBeenCalledWith({ cwd: "/repo", ref: `origin/${branch}` });
+    expect(github.head).not.toHaveBeenCalledWith({ cwd: "/repo", ref: `origin/${renamed}` });
+    expect(github.behind).toHaveBeenCalledWith({ cwd: "/repo", branch, base: "main" });
+    // The one read of Linear is the read of the live issue, after the branch.
+    expect(linear.getIssue).toHaveBeenCalledTimes(1);
+    expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "merge", baseSha: MAIN_SHA });
   });
 
   it("queue no more merge runs than maxMergeRuns are active, oldest watch first", async () => {
@@ -7594,7 +7610,7 @@ describe("merge runs that the runner queues", () => {
   });
 
   it("take the branch of an issue from Linear only once", async () => {
-    const { runner, github, linear, later } = behind([watchRow({ latestRun: run({ kind: "scoping", status: "done" }) })]);
+    const { runner, github, linear, later } = behind([watchRow({ latestRun: run({ kind: "scoping", status: "done" }), branch: null })]);
     // Up to date: the check ends before the read of the live issue, so each call to Linear is a read of the branch.
     github.behind.mockResolvedValue(0);
     for (let i = 0; i < 3; i++) {

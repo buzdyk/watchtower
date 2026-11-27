@@ -95,7 +95,8 @@ export function createPrFlow({
   const queueing = periodic({ name: "merge check", every: mergeMs, run: () => checkMerges(), now, log });
   // The last error of the merge check of each issue. The same error logs once, not on each check.
   const mergeErrors = new Map<string, string>();
-  // The branch of each issue that the merge check took from Linear. The branch of an issue does not change.
+  // The branch of each issue that the merge check took from Linear, for a watch where no run has a branch. The
+  // branch of an issue in Linear changes when its title changes, so a branch of a run of the watch comes first.
   const mergeBranches = new Map<string, string>();
   // The commits of origin/<branch> and origin/<prBase> of each issue that got no merge run at the last
   // check: its branch had no open PR, another open PR, or a PR whose base is not prBase. GitHub gets no
@@ -203,7 +204,9 @@ export function createPrFlow({
   // True when the runner queued a merge run in the watch.
   async function queueMerge(w: InProgressWatch, issue: string, baseSha: string): Promise<boolean> {
     const retargetsAtStart = retargets;
-    let branch = w.latestRun?.branch ?? mergeBranches.get(issue);
+    // w.branch: the branch of the newest run that has one, the PR branch. The newest run can have no branch: it
+    // failed before its turn, or it is queued.
+    let branch = w.branch ?? mergeBranches.get(issue);
     if (!branch) {
       branch = (await linear.getIssue(issue)).branch;
       mergeBranches.set(issue, branch);
