@@ -616,7 +616,7 @@ describe("the team of a sighting and of a watch", () => {
   });
 });
 
-// The Done and Scoping pages show the stacks and the checkout of the team of the context only (WT-874, WT-1007).
+// The Done page shows the stacks of the team of the context only (WT-874). The Scoping page shows no checkout (WT-1007).
 const switchTo = async (v: View, user: ReturnType<typeof setupUser>, team: string) => {
   const aside = within(v.getByRole("complementary"));
   await user.click(aside.getByRole("button", { name: /^Team [A-Z]+(\.|$)/ }));
