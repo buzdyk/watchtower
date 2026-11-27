@@ -211,7 +211,7 @@ describe("team tokens", () => {
     const { call, client, db, token } = await withToken();
     await client.runner.report(report, { team: "NS" });
     const nsRun = await agentRun(client, "NS-1");
-    await client.watches.setPr(nsRun.watchId!, { prUrl: "https://github.com/o/r/pull/7" });
+    await client.watches.setPr(nsRun.watchId!, { prUrl: "https://github.com/O/R/pull/7" });
     const r1 = await client.reviews.create({ ...reviewInput((await asHandoff(db, nsRun)).id), repo: "o/r", pr: 7 });
     const wtRun = await asHandoff(db, await agentRun(client, "WT-1"));
     const r2 = await client.reviews.create({ ...reviewInput(wtRun.id), repo: "o/r", pr: 7 });
