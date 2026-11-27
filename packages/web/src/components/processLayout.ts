@@ -62,8 +62,13 @@ const LABEL_GAP = 3;
 export const LABEL_PAD = 2;
 // The space that a label keeps from a node, so that it reads as the label of an arrow, not of the node.
 export const NODE_CLEAR = 6;
-// The half size of the box of an arrowhead (a marker of 7px) at the end of an arrow.
-const HEAD = 5;
+// The arrowhead as it is drawn: a marker of 7 units of 10 at a stroke of 1.5, so 1.05px a unit. Its tip is 1 unit
+// past the end of the line, its back is 9 units before the end, and it is 5 units wide on each side of the line. The
+// stroke is in px of the view, so the arrowhead does not grow with the root font size.
+const HEAD_UNIT = (7 / 10) * 1.5;
+const HEAD_TIP = 1 * HEAD_UNIT;
+export const HEAD_BACK = 9 * HEAD_UNIT;
+const HEAD_HALF = 5 * HEAD_UNIT;
 // The points of the curve where a label can sit, in the order of the search: the middle first, then nearer the ends.
 const LABEL_AT = [0.5, 0.42, 0.58, 0.34, 0.66, 0.26, 0.74];
 
@@ -150,11 +155,29 @@ export const stubLine = (s: Stub): Point[] => [
 
 export const lineMeetsBox = (line: Point[], box: Box): boolean => line.slice(1).some((p, i) => segmentMeetsBox(line[i]!, p, box));
 
-// The box of the arrowhead at the end of a line.
-export const headBox = (line: Point[], k: number): Box => {
+// The triangle of the arrowhead at the end of a line, along the direction of its last segment.
+export const headTriangle = (line: Point[]): Point[] => {
   const end = line[line.length - 1]!;
-  return { x: end.x - HEAD * k, y: end.y - HEAD * k, w: 2 * HEAD * k, h: 2 * HEAD * k };
+  const prev = line[line.length - 2]!;
+  const len = Math.hypot(end.x - prev.x, end.y - prev.y) || 1;
+  const ux = (end.x - prev.x) / len;
+  const uy = (end.y - prev.y) / len;
+  const back = { x: end.x - ux * HEAD_BACK, y: end.y - uy * HEAD_BACK };
+  return [
+    { x: end.x + ux * HEAD_TIP, y: end.y + uy * HEAD_TIP },
+    { x: back.x - uy * HEAD_HALF, y: back.y + ux * HEAD_HALF },
+    { x: back.x + uy * HEAD_HALF, y: back.y - ux * HEAD_HALF },
+  ];
 };
+
+// True when the triangle meets the inside of the box: an edge of the triangle meets the box, or the box is inside
+// the triangle.
+export function triangleMeetsBox(tri: Point[], box: Box): boolean {
+  if (tri.some((p, i) => segmentMeetsBox(p, tri[(i + 1) % 3]!, box))) return true;
+  const mid = center(box);
+  const sides = tri.map((p, i) => Math.sign(cross(p, tri[(i + 1) % 3]!, mid)));
+  return sides.every((s) => s > 0) || sides.every((s) => s < 0);
+}
 
 // The layout of a machine at the scale k: the root font size divided by 16.
 export function layoutDiagram(machine: Machine, k = 1): Layout {
@@ -205,7 +228,7 @@ export function layoutDiagram(machine: Machine, k = 1): Layout {
     // and keeps clear of the node.
     const text = s.names.join(", ");
     const size = labelBox({ text, x: 0, y: 0 }, k);
-    const x = Math.min(box.x - stub / 2, box.x - (Math.max(HEAD, NODE_CLEAR) + LABEL_PAD) * k - size.w / 2);
+    const x = Math.min(box.x - stub / 2, box.x - Math.max(HEAD_BACK, NODE_CLEAR * k) - LABEL_PAD * k - size.w / 2);
     const dy = LABEL_GAP * k + size.h / 2;
     return { key, ...s, x0, x1, y, label: { text, x, y: below ? y + dy : y - dy } };
   });
@@ -230,13 +253,14 @@ export function layoutDiagram(machine: Machine, k = 1): Layout {
   // the pair do not sit between the two curves. The other labels try the outer side first.
   const pad = LABEL_PAD * k;
   const lines = [...curves.map((c) => ({ key: c.key, line: c.line })), ...stubs.map((s) => ({ key: s.key, line: stubLine(s) }))];
-  const heads = lines.map((l) => headBox(l.line, k));
+  const heads = lines.map((l) => headTriangle(l.line));
   const placed = stubs.map((s) => labelBox(s.label, k));
   const clear = (key: string, box: Box, own: boolean) => {
     const halo = grow(box, pad);
     return (
       ![...nodes.map((n) => n.box), unmapped].some((b) => boxesMeet(halo, grow(b, NODE_CLEAR * k))) &&
-      ![...heads, ...placed].some((b) => boxesMeet(halo, b)) &&
+      !heads.some((t) => triangleMeetsBox(t, halo)) &&
+      !placed.some((b) => boxesMeet(halo, b)) &&
       !lines.some((l) => (own || l.key !== key) && lineMeetsBox(l.line, halo))
     );
   };

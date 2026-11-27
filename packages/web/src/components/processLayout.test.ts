@@ -4,7 +4,7 @@ import {
   arrowLine,
   boxesMeet,
   grow,
-  headBox,
+  headTriangle,
   LABEL_PAD,
   NODE_CLEAR,
   labelBox,
@@ -12,6 +12,7 @@ import {
   lineMeetsBox,
   segmentsCross,
   stubLine,
+  triangleMeetsBox,
   type Box,
   type Layout,
   type Point,
@@ -41,7 +42,7 @@ function faults(l: Layout): string[] {
     for (const other of labels.slice(i + 1)) if (boxesMeet(label.box, other.box)) out.push(`${label.name} meets ${other.name}`);
     for (const line of lines) {
       if (line.key !== label.key && lineMeetsBox(line.points, label.box)) out.push(`${label.name} meets the arrow ${line.key}`);
-      if (boxesMeet(label.box, headBox(line.points, l.k))) out.push(`${label.name} meets the arrowhead of ${line.key}`);
+      if (triangleMeetsBox(headTriangle(line.points), label.box)) out.push(`${label.name} meets the arrowhead of ${line.key}`);
     }
     const { view } = l;
     if (label.box.x < view.x || label.box.y < view.y || label.box.x + label.box.w > view.x + view.w || label.box.y + label.box.h > view.y + view.h)
