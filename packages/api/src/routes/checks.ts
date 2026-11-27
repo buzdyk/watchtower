@@ -8,12 +8,13 @@ import {
   RecordCheckResult,
   type Release,
   type Team,
+  TeamFilter,
   type WaitingChecks,
   type Watch,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { asks, checks, extractions, fields, releases, type Row, runs, watchFields, watches } from "../db/schema.ts";
-import { conflict, notFound, now, readBody, teamOfKey } from "../http.ts";
+import { conflict, notFound, now, readBody, teamOfKey, teamQuery, validate } from "../http.ts";
 import { requireRowTeam, requireRunTeam } from "../row-team.ts";
 import { hasRunnerReport } from "./runner.ts";
 import { requireRun } from "./runs.ts";
@@ -127,13 +128,13 @@ export async function dropChecksOfPr(tx: Store, watch: Watch, prUrl: string, rea
 }
 
 // One item for each watch with a PR and at least one waiting check, oldest watch first. A watch with no PR is not
-// in the list: Mark done drops its checks.
-export async function waitingChecks(store: Reader): Promise<WaitingChecks[]> {
+// in the list: Mark done drops its checks. With team: only the watches of the team.
+export async function waitingChecks(store: Reader, team?: Team): Promise<WaitingChecks[]> {
   return store
     .selectDistinct({ watchId: watches.id, prUrl: watches.prUrl, doneAt: watches.doneAt, prMergedAt: watches.prMergedAt, createdAt: watches.createdAt })
     .from(checks)
     .innerJoin(watches, eq(watches.id, checks.watchId))
-    .where(and(eq(checks.status, "waiting"), isNotNull(watches.prUrl)))
+    .where(and(eq(checks.status, "waiting"), isNotNull(watches.prUrl), team ? eq(watches.team, team) : undefined))
     .orderBy(asc(watches.createdAt), asc(watches.id))
     .then((rows) => rows.map(({ createdAt: _c, ...row }) => row));
 }
@@ -252,7 +253,10 @@ export async function endChecks(tx: Store, run: { id: string; watchId: string })
 
 export function checkRoutes(db: Api) {
   return new Hono()
-    .get("/waiting", async (c) => c.json((await waitingChecks(db)) satisfies WaitingChecks[]))
+    .get("/waiting", async (c) => {
+      const { team } = validate(TeamFilter, teamQuery(c));
+      return c.json((await waitingChecks(db, team)) satisfies WaitingChecks[]);
+    })
     // A waiting check on the watch of the run. The run does not wait for it.
     .post("/", async (c) => {
       const { runId, ...input } = await readBody(c, RecordCheck);

@@ -316,7 +316,7 @@ describe("the order of a dev run", () => {
     // make worktree did not make the branch before the restart: the blockers give the order, and WT-8 holds the run.
     const notMade = hold(false);
     await claimOnce(notMade.runner);
-    expect(notMade.fake.runs.update.mock.calls).toEqual([["run1", { heldBy: ["WT-8"] }]]);
+    expect(notMade.fake.runs.update.mock.calls).toEqual([["run1", { heldBy: ["WT-8"], heldByPaths: [] }]]);
   });
 
   it("one open blocker with no branch: the worktree starts off origin/main, and the run is not held", async () => {
@@ -341,11 +341,11 @@ describe("the order of a dev run", () => {
     });
     state.queued = [queued];
     await claimOnce(runner);
-    expect(fake.runs.update.mock.calls).toEqual([["run1", { heldBy: ["WT-7", "WT-8"] }]]);
+    expect(fake.runs.update.mock.calls).toEqual([["run1", { heldBy: ["WT-7", "WT-8"], heldByPaths: [] }]]);
     expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
 
     // The next poll writes no change for a run that waits for the same blockers.
-    state.queued = [{ ...queued, heldBy: ["WT-7", "WT-8"] }];
+    state.queued = [{ ...queued, heldBy: ["WT-7", "WT-8"], heldByPaths: [] }];
     await claimOnce(runner);
     expect(fake.runs.update).toHaveBeenCalledTimes(1);
   });
@@ -353,21 +353,21 @@ describe("the order of a dev run", () => {
   it("two open blockers with a branch at the claim: the run goes back to the queue with heldBy", async () => {
     const { fake, runner, worktrees, calls } = setup({ blockers: [blocker("WT-7"), blocker("WT-8")], branches: ["WT-7", "WT-8"] });
     await claimOnce(runner);
-    expect(fake.runs.update.mock.calls).toEqual([["run1", { status: "queued", heldBy: ["WT-7", "WT-8"] }]]);
+    expect(fake.runs.update.mock.calls).toEqual([["run1", { status: "queued", heldBy: ["WT-7", "WT-8"], heldByPaths: [] }]]);
     expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
     expect(calls).toHaveLength(0);
   });
 
   it("a held run whose blockers close but one: the check frees it, and the claim stacks it on the branch left", async () => {
-    const held = run({ kind: "dev", status: "queued", claimedAt: null, heldBy: ["WT-7", "WT-8"] });
+    const held = run({ kind: "dev", status: "queued", claimedAt: null, heldBy: ["WT-7", "WT-8"], heldByPaths: [] });
     const { fake, runner, worktrees, state } = setup({
-      queue: [{ ...held, status: "running", heldBy: [] }],
+      queue: [{ ...held, status: "running", heldBy: [], heldByPaths: [] }],
       blockers: [blocker("WT-7", "Done"), blocker("WT-8")],
       branches: ["WT-7", "WT-8"],
     });
     state.queued = [held];
     await claimOnce(runner);
-    expect(fake.runs.update.mock.calls[0]).toEqual(["run1", { heldBy: [] }]);
+    expect(fake.runs.update.mock.calls[0]).toEqual(["run1", { heldBy: [], heldByPaths: [] }]);
     expect(worktrees.ensureWorktree).toHaveBeenCalledWith({
       key: "WT-12",
       branch: "greg/wt-12-store-the-runs",
@@ -379,15 +379,15 @@ describe("the order of a dev run", () => {
   });
 
   it("a held run whose blockers all close: the claim starts it off origin/main", async () => {
-    const held = run({ kind: "dev", status: "queued", claimedAt: null, heldBy: ["WT-7", "WT-8"] });
+    const held = run({ kind: "dev", status: "queued", claimedAt: null, heldBy: ["WT-7", "WT-8"], heldByPaths: [] });
     const { fake, runner, worktrees, state } = setup({
-      queue: [{ ...held, status: "running", heldBy: [] }],
+      queue: [{ ...held, status: "running", heldBy: [], heldByPaths: [] }],
       blockers: [blocker("WT-7", "Done"), blocker("WT-8", "Canceled")],
       branches: ["WT-7", "WT-8"],
     });
     state.queued = [held];
     await claimOnce(runner);
-    expect(fake.runs.update.mock.calls[0]).toEqual(["run1", { heldBy: [] }]);
+    expect(fake.runs.update.mock.calls[0]).toEqual(["run1", { heldBy: [], heldByPaths: [] }]);
     expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true, signal: expect.any(AbortSignal), onStep: expect.any(Function) });
   });
 
@@ -407,7 +407,7 @@ describe("the order of a dev run", () => {
       });
       state.queued = [queued];
       await claimOnce(runner);
-      expect(fake.runs.update.mock.calls).toEqual([["run1", { heldBy: ["WT-7"] }]]);
+      expect(fake.runs.update.mock.calls).toEqual([["run1", { heldBy: ["WT-7"], heldByPaths: [] }]]);
       expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
     }
   });
@@ -419,22 +419,22 @@ describe("the order of a dev run", () => {
       remote: ["main"],
     });
     await claimOnce(runner);
-    expect(fake.runs.update.mock.calls).toEqual([["run1", { status: "queued", heldBy: ["WT-7"] }]]);
+    expect(fake.runs.update.mock.calls).toEqual([["run1", { status: "queued", heldBy: ["WT-7"], heldByPaths: [] }]]);
     expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
     expect(calls).toHaveLength(0);
   });
 
   it("the branch of the active blocker comes on origin: the check frees the run, and the claim stacks it on that branch", async () => {
-    const held = run({ kind: "dev", status: "queued", claimedAt: null, heldBy: ["WT-7"] });
+    const held = run({ kind: "dev", status: "queued", claimedAt: null, heldBy: ["WT-7"], heldByPaths: [] });
     const { fake, runner, worktrees, state } = setup({
-      queue: [{ ...held, status: "running", heldBy: [] }],
+      queue: [{ ...held, status: "running", heldBy: [], heldByPaths: [] }],
       blockers: [blocker("WT-7")],
       blockerRuns: { "WT-7": [devRun("WT-7", "running", branchOf("WT-7"))] },
       remote: ["main", branchOf("WT-7")],
     });
     state.queued = [held];
     await claimOnce(runner);
-    expect(fake.runs.update.mock.calls[0]).toEqual(["run1", { heldBy: [] }]);
+    expect(fake.runs.update.mock.calls[0]).toEqual(["run1", { heldBy: [], heldByPaths: [] }]);
     expect(worktrees.ensureWorktree).toHaveBeenCalledWith({
       key: "WT-12",
       branch: "greg/wt-12-store-the-runs",
@@ -447,16 +447,16 @@ describe("the order of a dev run", () => {
 
   it("the dev run of the blocker ends with no branch on origin: the check frees the run, and it starts off origin/main", async () => {
     for (const status of ["done", "failed"] as const) {
-      const held = run({ kind: "dev", status: "queued", claimedAt: null, heldBy: ["WT-7"] });
+      const held = run({ kind: "dev", status: "queued", claimedAt: null, heldBy: ["WT-7"], heldByPaths: [] });
       const { fake, runner, worktrees, state } = setup({
-        queue: [{ ...held, status: "running", heldBy: [] }],
+        queue: [{ ...held, status: "running", heldBy: [], heldByPaths: [] }],
         blockers: [blocker("WT-7")],
         blockerRuns: { "WT-7": [devRun("WT-7", status, branchOf("WT-7"))] },
         remote: ["main"],
       });
       state.queued = [held];
       await claimOnce(runner);
-      expect(fake.runs.update.mock.calls[0]).toEqual(["run1", { heldBy: [] }]);
+      expect(fake.runs.update.mock.calls[0]).toEqual(["run1", { heldBy: [], heldByPaths: [] }]);
       expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true, signal: expect.any(AbortSignal), onStep: expect.any(Function) });
     }
   });
@@ -466,9 +466,9 @@ describe("the order of a dev run", () => {
       blockers: [blocker("WT-7")],
       blockerRuns: { "WT-7": [run({ id: "s7", issue: "WT-7", kind: "scoping", status: "running" })] },
     });
-    expect(await other.order.of(run({ kind: "dev" }))).toEqual({ base: null, heldBy: [] });
+    expect(await other.order.of(run({ kind: "dev" }))).toEqual({ base: null, heldBy: [], heldByPaths: [] });
     const team = setup({ blockers: [blocker("NS-7")], blockerRuns: { "NS-7": [devRun("NS-7", "running")] } });
-    expect(await team.order.of(run({ kind: "dev" }))).toEqual({ base: null, heldBy: [] });
+    expect(await team.order.of(run({ kind: "dev" }))).toEqual({ base: null, heldBy: [], heldByPaths: [] });
   });
 
   it("a held run stays held on its active blocker until a sync after the hold, and after it while the blocker is active", async () => {
@@ -477,17 +477,17 @@ describe("the order of a dev run", () => {
     const held = run({ kind: "dev", status: "queued", claimedAt: null, heldBy: ["WT-7"], updatedAt: at });
     const active = { queue: [], blockers: [blocker("WT-7")], blockerRuns: { "WT-7": [devRun("WT-7", "running")] } };
     const before = setup({ ...active, syncedAt: BEFORE_THE_HOLD });
-    expect(await before.order.check()(held)).toEqual({ base: null, heldBy: ["WT-7"] });
+    expect(await before.order.check()(held)).toEqual({ base: null, heldBy: ["WT-7"], heldByPaths: [] });
     // A sync after the hold: the copy shows the blocker, and its active dev run still holds the run.
     const after = setup({ ...active, syncedAt: AFTER_THE_HOLD });
-    expect(await after.order.check()(held)).toEqual({ base: null, heldBy: ["WT-7"] });
+    expect(await after.order.check()(held)).toEqual({ base: null, heldBy: ["WT-7"], heldByPaths: [] });
   });
 
   it("a blocker in the other team (NS) is no base and does not hold the run", async () => {
     const { runner, worktrees, order } = setup({ blockers: [blocker("NS-7"), blocker("NS-8")], branches: ["NS-7", "NS-8"] });
-    expect(await order.of(run({ kind: "dev" }))).toEqual({ base: null, heldBy: [] });
+    expect(await order.of(run({ kind: "dev" }))).toEqual({ base: null, heldBy: [], heldByPaths: [] });
     const mixed = setup({ blockers: [blocker("NS-7"), blocker("WT-8")], branches: ["NS-7", "WT-8"] });
-    expect(await mixed.order.of(run({ kind: "dev" }))).toEqual({ base: "greg/wt-8-work", heldBy: [] });
+    expect(await mixed.order.of(run({ kind: "dev" }))).toEqual({ base: "greg/wt-8-work", heldBy: [], heldByPaths: [] });
     await claimOnce(runner);
     expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true, signal: expect.any(AbortSignal), onStep: expect.any(Function) });
   });
@@ -496,7 +496,7 @@ describe("the order of a dev run", () => {
     const blocked = { blockers: [blocker("WT-7"), blocker("WT-8")], branches: ["WT-7", "WT-8"] };
     const { fake, runner, worktrees, calls, state, order } = setup({ queue: [run({ kind })], ...blocked });
     state.queued = [run({ id: "run2", kind, status: "queued" })];
-    expect(await order.of(run({ kind }))).toEqual({ base: null, heldBy: [] });
+    expect(await order.of(run({ kind }))).toEqual({ base: null, heldBy: [], heldByPaths: [] });
     await claimOnce(runner);
     expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
     expect(calls[0]!.options.cwd).toBe("/repo");
@@ -506,7 +506,7 @@ describe("the order of a dev run", () => {
   it("a dev run that has a worktree keeps its worktree and its base", async () => {
     const blocked = { blockers: [blocker("WT-7"), blocker("WT-8")], branches: ["WT-7", "WT-8"] };
     const { order, fake } = setup(blocked);
-    expect(await order.of(run({ kind: "dev", worktree: "/repo/.worktrees/wt-12", branch: "b" }))).toEqual({ base: null, heldBy: [] });
+    expect(await order.of(run({ kind: "dev", worktree: "/repo/.worktrees/wt-12", branch: "b" }))).toEqual({ base: null, heldBy: [], heldByPaths: [] });
     expect(fake.issues.get).not.toHaveBeenCalled();
 
     // A new dev run of an issue whose earlier dev run made the branch: the worktree keeps the branch and its base.
@@ -567,7 +567,7 @@ describe("the order of a dev run", () => {
   it("an issue that the sync did not store has no blockers in the check of the queue", async () => {
     const { fake, order, linear } = setup();
     fake.issues.get.mockRejectedValueOnce(new ApiRequestError(404, { error: "issue not found" }));
-    expect(await order.of(run({ kind: "dev" }))).toEqual({ base: null, heldBy: [] });
+    expect(await order.of(run({ kind: "dev" }))).toEqual({ base: null, heldBy: [], heldByPaths: [] });
     expect(linear.blockers).not.toHaveBeenCalled();
   });
 
@@ -590,7 +590,7 @@ describe("the order of a dev run", () => {
   it("a copy that is one sync old: the claim holds the run on the blockers that Linear has now", async () => {
     const { fake, runner, worktrees } = setup({ blockers: [], inLinear: [blocker("WT-7"), blocker("WT-8")], branches: ["WT-7", "WT-8"] });
     await claimOnce(runner);
-    expect(fake.runs.update.mock.calls).toEqual([["run1", { status: "queued", heldBy: ["WT-7", "WT-8"] }]]);
+    expect(fake.runs.update.mock.calls).toEqual([["run1", { status: "queued", heldBy: ["WT-7", "WT-8"], heldByPaths: [] }]]);
     expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
   });
 
@@ -677,7 +677,7 @@ describe("the order of a dev run", () => {
     const gone = setup({ blockers: [blocker("WT-7"), blocker("WT-8")], branches: ["WT-7", "WT-8"], earlier });
     local(gone, false);
     await claimOnce(gone.runner);
-    expect(gone.fake.runs.update.mock.calls).toEqual([["run1", { status: "queued", heldBy: ["WT-7", "WT-8"] }]]);
+    expect(gone.fake.runs.update.mock.calls).toEqual([["run1", { status: "queued", heldBy: ["WT-7", "WT-8"], heldByPaths: [] }]]);
     expect(gone.github.head).toHaveBeenCalledWith({ cwd: "/repo", ref: "refs/heads/greg/wt-12-store-the-runs" });
     expect(gone.worktrees.ensureWorktree).not.toHaveBeenCalled();
 
@@ -717,7 +717,7 @@ describe("the order of a dev run", () => {
     // In Linear, WT-7 and WT-8 hold WT-12. The copy has no blockers for it. The fake API claims the run
     // only when it is not held, as the API does.
     function held({ syncedAt, notStored = false }: { syncedAt: string; notStored?: boolean }) {
-      const queued = run({ kind: "dev", status: "queued", claimedAt: null, heldBy: ["WT-7", "WT-8"] });
+      const queued = run({ kind: "dev", status: "queued", claimedAt: null, heldBy: ["WT-7", "WT-8"], heldByPaths: [] });
       const t = setup({ queue: [], blockers: [], inLinear: [blocker("WT-7"), blocker("WT-8")], branches: ["WT-7", "WT-8"], syncedAt });
       t.state.queued = [queued];
       if (notStored) t.fake.issues.get.mockRejectedValue(new ApiRequestError(404, { error: "issue not found" }));
@@ -757,7 +757,7 @@ describe("the order of a dev run", () => {
     it("a sync that is newer than the hold: the check frees the run", async () => {
       const { fake, runner } = held({ syncedAt: AFTER_THE_HOLD });
       await claimOnce(runner);
-      expect(fake.runs.update.mock.calls[0]).toEqual(["run1", { heldBy: [] }]);
+      expect(fake.runs.update.mock.calls[0]).toEqual(["run1", { heldBy: [], heldByPaths: [] }]);
     });
   });
 
@@ -771,9 +771,9 @@ describe("the order of a dev run", () => {
     });
     worktrees.ensureWorktree.mockImplementationOnce(() => new Promise((resolve) => (release = () => resolve("/repo/.worktrees/wt-12"))));
     await runner.claim();
-    state.queued = [run({ id: "held", kind: "dev", status: "queued", claimedAt: null, heldBy: ["WT-7", "WT-8"] })];
+    state.queued = [run({ id: "held", kind: "dev", status: "queued", claimedAt: null, heldBy: ["WT-7", "WT-8"], heldByPaths: [] })];
     await runner.claim();
-    expect(fake.runs.update.mock.calls).toContainEqual(["held", { heldBy: [] }]);
+    expect(fake.runs.update.mock.calls).toContainEqual(["held", { heldBy: [], heldByPaths: [] }]);
     release();
     await runner.idle();
   });
@@ -786,9 +786,9 @@ describe("the order of a dev run", () => {
       branches: ["WT-7", "WT-8"],
       disk,
     });
-    state.queued = [run({ id: "held", kind: "dev", status: "queued", claimedAt: null, heldBy: ["WT-7", "WT-8"] })];
+    state.queued = [run({ id: "held", kind: "dev", status: "queued", claimedAt: null, heldBy: ["WT-7", "WT-8"], heldByPaths: [] })];
     await claimOnce(runner);
-    expect(fake.runs.update.mock.calls).toEqual([["held", { heldBy: [] }]]);
+    expect(fake.runs.update.mock.calls).toEqual([["held", { heldBy: [], heldByPaths: [] }]]);
     expect(fake.runs.claim).not.toHaveBeenCalled();
     expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
   });
@@ -890,7 +890,7 @@ describe("a run that the contract cannot read", () => {
     const { fake, runner } = setup({ queue: [], blockers: [blocker("WT-7"), blocker("WT-8")], branches: ["WT-7", "WT-8"] });
     serveRuns(fake, [queued, unknownKind("WT-7"), devRun("WT-7"), newerDev("WT-8")]);
     await claimOnce(runner);
-    expect(fake.runs.update.mock.calls).toEqual([["run1", { heldBy: ["WT-7", "WT-8"] }]]);
+    expect(fake.runs.update.mock.calls).toEqual([["run1", { heldBy: ["WT-7", "WT-8"], heldByPaths: [] }]]);
   });
 
   it("an unreadable dev run of a blocker that is active by its raw status holds the run, and a run of an unknown kind does not", async () => {
@@ -898,10 +898,10 @@ describe("a run that the contract cannot read", () => {
     const activeDev = { ...run({ id: "dev-WT-7", issue: "WT-7", kind: "dev", status: "running" }), heldBy: "WT-1" };
     const held = setup({ queue: [], blockers: [blocker("WT-7")] });
     serveRuns(held.fake, [activeDev]);
-    expect(await held.order.of(run({ kind: "dev" }))).toEqual({ base: null, heldBy: ["WT-7"] });
+    expect(await held.order.of(run({ kind: "dev" }))).toEqual({ base: null, heldBy: ["WT-7"], heldByPaths: [] });
     const free = setup({ queue: [], blockers: [blocker("WT-7")] });
     serveRuns(free.fake, [unknownKind("WT-7", { status: "running" })]);
-    expect(await free.order.of(run({ kind: "dev" }))).toEqual({ base: null, heldBy: [] });
+    expect(await free.order.of(run({ kind: "dev" }))).toEqual({ base: null, heldBy: [], heldByPaths: [] });
   });
 
   it("the check of the queue skips a queued run that it cannot read and holds the others", async () => {
@@ -909,6 +909,6 @@ describe("a run that the contract cannot read", () => {
     const { fake, runner } = setup({ queue: [], blockers: [blocker("WT-7"), blocker("WT-8")], branches: ["WT-7", "WT-8"] });
     serveRuns(fake, [unknownKind("WT-30", { status: "queued" }), queued, devRun("WT-7"), devRun("WT-8")]);
     await claimOnce(runner);
-    expect(fake.runs.update.mock.calls).toEqual([["run1", { heldBy: ["WT-7", "WT-8"] }]]);
+    expect(fake.runs.update.mock.calls).toEqual([["run1", { heldBy: ["WT-7", "WT-8"], heldByPaths: [] }]]);
   });
 });

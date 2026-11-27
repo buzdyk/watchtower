@@ -38,23 +38,21 @@ The client calls are `teamTokens.list` and `token.self` of `createClient`, and `
 | A team token on `POST /bundles` or `POST /bundles/:name/versions` | 403 `only the global token writes bundles`. The reads of `/bundles` pass |
 | `POST` or `DELETE /team-tokens` with `X-Watchtower-Actor`, with or without `X-Watchtower-On-Behalf` ([ADR 0040](adrs/0040-the-overseer-marks-its-writes.md)) | 403 `only a person makes and revokes tokens` |
 | `GET /team-tokens` with the headers of the overseer | 200, as with no headers |
-| `GET /token` with a team token | `{ team, repo }` of the token |
-| `GET /token` with the global token | `{ team: null, repo: null }` |
+| `GET /token` with a team token | `{ team }` of the token |
+| `GET /token` with the global token | `{ team: null }` |
 | `GET /health` | no token |
 
 A bearer value that starts with `wtp.` is a team token: the api looks up its hash. Any other value goes to the compare with the global token, in constant time.
 
 The routes that take a team are the routes of `TeamCalls` in `packages/runner/src/team.ts` (runner, supervisor, checkout, disk, stacks, the claim and the lists of the runs, wakeups, the issue sync, and the pending lists of the extractions and the chats), and `POST /watches` (the team of the issue), `POST /chats`, `POST /ops` and `GET /ops`. `tokenTeamOf` and `teamQuery` of `packages/api/src/http.ts` do the check.
 
-The lists also take the team of the token (WT-1018): `GET /watches`, `/chats`, `/questions`, `/extractions`, `/sightings`, `/sightings/hints/pending`, `/in-progress`, `/done`, `/feed`, `/asks`, `/issues`, `/issues/titles`, `/reviews`, `/metrics/prs` and `/metrics/jev`. With a team token, a list with no `team` query gives only the rows of the team of the token, and `?team=` of another team gives 403. `GET /metrics/*` with no team gives the metrics of the team of the token. The global token still needs a team there (400). `GET /sightings/hints/pending` gives only the sightings of the issues of the team. `GET /reviews` gives only the review rounds whose reviewer run is of a watch or a chat of the team, and the rounds on the PR of a watch of the team: the `repo` and the `pr` of the round give `https://github.com/<repo>/pull/<pr>`, the `prUrl` of the watch, with no regard to letter case. So the runner of the team also reads a round that a run of another team opened on its PR. The merge check reads the newest round of the PR, and holds the merge when the reviewer run of that round is of another watch. The read of the commits after the newest round also reads it. `GET /issues/:key` gives 403 for a key of another team.
+The lists also take the team of the token (WT-1018): `GET /watches`, `/chats`, `/questions`, `/extractions`, `/sightings`, `/sightings/hints/pending`, `/in-progress`, `/done`, `/feed`, `/asks`, `/issues`, `/issues/titles`, `/reviews`, `/metrics/prs`, `/metrics/jev`, and (WT-1016) `/releases`, `/usage/prs` and `/checks/waiting`. With a team token, a list with no `team` query gives only the rows of the team of the token, and `?team=` of another team gives 403. `GET /metrics/*` with no team gives the metrics of the team of the token. The global token still needs a team there (400). `GET /sightings/hints/pending` gives only the sightings of the issues of the team. `GET /reviews` gives only the review rounds whose reviewer run is of a watch or a chat of the team, and the rounds on the PR of a watch of the team: the `repo` and the `pr` of the round give `https://github.com/<repo>/pull/<pr>`, the `prUrl` of the watch, with no regard to letter case. So the runner of the team also reads a round that a run of another team opened on its PR. The merge check reads the newest round of the PR, and holds the merge when the reviewer run of that round is of another watch. The read of the commits after the newest round also reads it. `GET /releases` (also with `?unpublished=1`) gives only the releases whose run is of the team. `GET /usage/prs` and `GET /checks/waiting` give only the rows of the watches of the team. Only `WT` has releases and release checks (`CHECKS_TEAM` in `packages/runner/src/team.ts`, [ADR 0033](adrs/0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md)), so a token of another team gets an empty list there, not a 403. `GET /issues/:key` gives 403 for a key of another team.
 
 `GET /runners` gives a team token the whole `RunnerState` only of its team, and only `{ team }` (`RunnerTeam`) of each other team with a runner report. The runner reads only the team keys from it, for `record_extraction`. `isRunnerState` of the contract tells the two apart. A runner with a team token and a contract from before this change cannot parse this `GET /runners`. Until that runner updates, `record_extraction` offers only the team of the runner.
 
 `GET /events` stays open to a team token: the stream has only the names of the tables that changed, and no rows. The runner reads it.
 
 The routes with the team in their path (`/teams/:team/...`) check it with `pathTeamOf` of `packages/api/src/http.ts`. `PUT /issues` checks the team and the key of each issue, `POST /issues/remove` checks each key, and `PUT /issues/blockers` checks the blocked issue of each relation, before any write.
-
-The api does not check the team on `GET /releases`, `GET /usage/prs` and `GET /checks/waiting`.
 
 ## The team of a row
 
@@ -88,10 +86,10 @@ The create of an extraction checks only the team of the run: the run makes the e
 
 In the web app: Settings → Tokens (`/<team>/settings/tokens`, for example `/wt/settings/tokens`), the third tab after Runner and Bundles. The web proxy sends the global token, so the routes of `/team-tokens` work from the page.
 
-- Give the team key and the repo (`owner/name`), then click Make token. The api checks the form of both, and the page shows its 400 under the form.
-- When the make gets no answer in time, an answer that does not parse or a 5xx, the api can still have made the token. The error under the form then says to revoke the new token of that team and repo in the list, and to make the token again.
+- Give the team key, then click Make token. The form has only the Team key field. The api checks the team, and the page shows its 400 under the form.
+- When the make gets no answer in time, an answer that does not parse or a 5xx, the api can still have made the token. The error under the form then says to revoke the new token of that team in the list, then make the token again.
 - A box shows the token once, with a Copy button: "Copy it now. Watch Tower does not show it again." The box stays until the user closes it, leaves the page, or the list shows the token revoked. A reload does not show it.
-- The list has one row for each token, newest first: the team, the repo, the time of the make, and the time of the revoke or a Revoke button.
+- The list has one row for each token, newest first: the team, the time of the make, and the time of the revoke or a Revoke button.
 - Revoke asks first ("The runner with this token stops at its next call."), then sends `DELETE /team-tokens/:id`. The row shows the time of the revoke.
 
 The form takes `WT` too. The `WT` runner keeps the global token.
@@ -100,7 +98,7 @@ With curl and the global token:
 
 ```sh
 curl -sS -X POST "$API/team-tokens" -H "authorization: Bearer $WATCHTOWER_TOKEN" \
-  -H 'content-type: application/json' -d '{"team":"NS","repo":"buzdyk/nest-scout"}'
+  -H 'content-type: application/json' -d '{"team":"NS"}'
 ```
 
-The answer has the token. The runner of a project uses it as its `WATCHTOWER_TOKEN` after WT-988.
+The answer has the token. The runner of a project uses it as its `WATCHTOWER_TOKEN`.

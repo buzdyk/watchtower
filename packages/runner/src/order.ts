@@ -1,6 +1,8 @@
-import { ApiRequestError, isClosed, type Client, type Run } from "@watchtower/contract";
+import { ApiRequestError, isClosed, type Client, type HeldByPaths, type InProgressWatch, type Issue, type Run } from "@watchtower/contract";
 import type { GitHubPort } from "./github.ts";
 import type { LinearPort } from "./linear.ts";
+import { overlapping, parsePaths } from "./paths.ts";
+import { isOpenWork } from "./pr-limit.ts";
 import type { TeamClient } from "./team.ts";
 
 // The declared order of the dev runs (ADR 0018). A Linear "blocked by" relation stacks a dev run on the branch
@@ -8,17 +10,36 @@ import type { TeamClient } from "./team.ts";
 // and no branch on origin (ADR 0020). The claim reads the blockers from
 // Linear. The check of the queue reads the sync copy in the API, so that a held run sends no Linear request on
 // each poll.
+//
+// A queued dev run also waits while open work of its team changes a path of the Paths: line of its issue (ADR 0042).
+// The open work is the open PRs and the active dev runs of GET /in-progress, as pr-limit.ts reads them. Its files are
+// the diff of its branch on origin, else the Paths: line of its issue in the API copy.
+
+// A read of the open work or of its files failed: GET /in-progress, the branches of origin, the runs of an issue or
+// the API copy of an issue. The claim puts the run back in the queue for the next poll, up to a limit of claims in a
+// row (claim.ts): then it fails the run.
+export class OpenWorkReadError extends Error {
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    this.name = "OpenWorkReadError";
+  }
+}
 
 // base: the branch on origin that a new worktree starts from. Null: the default base of the runner.
 // heldBy: the open blockers that hold the run: each blocker with an active dev run and no branch on origin, and the
 // blockers with a branch when two or more have one. Empty when the run is not held.
-export type Order = { base: string | null; heldBy: string[] };
+// heldByPaths: the open work that changes a path of the Paths: line of the issue, and those paths. Empty when the
+// run is not held for an overlap, and when the blockers hold it.
+export type Order = { base: string | null; heldBy: string[]; heldByPaths: HeldByPaths[] };
 
 export type OrderPort = {
-  // The order of a dev run, at its claim or while it waits in the queue. atClaim: read the blockers from Linear.
-  of: (run: Run, options?: { atClaim?: boolean }) => Promise<Order>;
-  // One check of the queue. Its calls read the branches of origin and the time of the last sync once. stopped: after
-  // each await, the check of a run makes no other call when it gives true, and gives the hold that the run has.
+  // The order of a dev run, at its claim or while it waits in the queue. atClaim: read the blockers from Linear, and
+  // the Paths: line from description, the description of the issue from Linear. Without them, the API copy gives
+  // both. At the claim, a read of the open work that fails throws OpenWorkReadError.
+  of: (run: Run, claim?: { atClaim: true; description: string }) => Promise<Order>;
+  // One check of the queue. Its calls read the branches of origin, the time of the last sync, the open work and the
+  // files of each open work once. stopped: after each await, the check of a run makes no other call when it gives
+  // true, and gives the hold that the run has.
   check: (stopped?: () => boolean) => (run: Run) => Promise<Order>;
   // The base when origin has the branch. Else null: the default base.
   onOrigin: (base: string | null) => Promise<string | null>;
@@ -26,7 +47,7 @@ export type OrderPort = {
   issueBase: (issue: string) => Promise<string | null>;
 };
 
-const free: Order = { base: null, heldBy: [] };
+const free: Order = { base: null, heldBy: [], heldByPaths: [] };
 
 // The team of a key: the part before the number, for example WT of WT-12.
 const teamOf = (key: string) => key.slice(0, key.lastIndexOf("-"));
@@ -48,6 +69,13 @@ const lastDevRun = (runs: Run[]) => runs.find((r) => (r.kind ?? "dev") === "dev"
 export const ACTIVE: readonly Run["status"][] = ["queued", "running", "waiting", "interrupted"];
 const isActive = (status: unknown) => (ACTIVE as readonly unknown[]).includes(status);
 
+// True when the newest run of open work is an active dev run that the API claimed after the run. A queued run has no
+// claim time: each active dev run came before it.
+function claimedAfter(latest: Run | null, run: Run): boolean {
+  if (!latest || latest.kind !== "dev" || !isActive(latest.status) || !latest.claimedAt || !run.claimedAt) return false;
+  return Date.parse(latest.claimedAt) > Date.parse(run.claimedAt);
+}
+
 // The order from the open blockers of the team of the issue, each with the branch of its last dev run and whether
 // it has an active dev run, and the branches that origin has. A branch that origin does not have is no base. A
 // blocker with an active dev run and no branch on origin holds the run: its branch can still come, and the run
@@ -56,7 +84,7 @@ const isActive = (status: unknown) => (ACTIVE as readonly unknown[]).includes(st
 export function pickOrder(
   blockers: { key: string; branch: string | null; active?: boolean }[],
   remote: ReadonlySet<string>,
-): Order {
+): Omit<Order, "heldByPaths"> {
   const onOrigin = (b: { branch: string | null }) => b.branch !== null && remote.has(b.branch);
   const based = blockers.filter(onOrigin);
   const coming = blockers.filter((b) => b.active && !onOrigin(b));
@@ -64,7 +92,7 @@ export function pickOrder(
     const heldBy = [...coming, ...(based.length > 1 ? based : [])].map((b) => b.key);
     return { base: null, heldBy: heldBy.sort(byKey) };
   }
-  if (based.length === 0) return free;
+  if (based.length === 0) return { base: null, heldBy: [] };
   if (based.length === 1) return { base: based[0]!.branch, heldBy: [] };
   return { base: null, heldBy: based.map((b) => b.key).sort(byKey) };
 }
@@ -74,14 +102,29 @@ export function createOrder({
   linear,
   github,
   root,
+  prBase = "main",
+  closed = () => false,
+  log = () => {},
 }: {
   client: TeamClient;
   linear: Pick<LinearPort, "blockers">;
   github: GitHubPort;
   root: string;
+  // The base of the PRs: the base of the diff of a branch of open work that no dev run stacked.
+  prBase?: string;
+  // True when the merged check saw the PR of the watch closed with no merge, as for the open PRs (pr-limit.ts).
+  closed?: (watchId: string, prUrl: string) => boolean;
+  // A diff of the branch of open work that git cannot read for a reason other than a missing ref.
+  log?: (line: string) => void;
 }): OrderPort {
   // The reads that the runs of one check share. A new one for each check, so that each check reads them again.
-  type Pass = { remote: () => Promise<ReadonlySet<string>>; lastSyncAt: () => Promise<string | null> };
+  type Pass = {
+    remote: () => Promise<ReadonlySet<string>>;
+    lastSyncAt: () => Promise<string | null>;
+    openWork: () => Promise<InProgressWatch[]>;
+    // The files of each open watch, by watch ID.
+    files: Map<string, Promise<string[]>>;
+  };
   const once = <T>(read: () => Promise<T>) => {
     let value: Promise<T> | undefined;
     return () => (value ??= read());
@@ -89,16 +132,102 @@ export function createOrder({
   const newPass = (): Pass => ({
     remote: once(async () => new Set(await github.remoteBranches({ cwd: root }))),
     lastSyncAt: once(async () => (await client.issues.syncStatus()).lastSyncAt),
+    openWork: once(() => client.inProgress.list()),
+    files: new Map(),
   });
 
-  // The blockers of the issue from the API copy. Null when the copy does not have the issue.
-  async function copied(issue: string) {
+  // The issue from the API copy. Null when the copy does not have the issue.
+  async function copied(issue: string): Promise<Issue | null> {
     try {
-      return (await client.issues.get(issue)).blockers;
+      return await client.issues.get(issue);
     } catch (err) {
       if (err instanceof ApiRequestError && err.status === 404) return null;
       throw err;
     }
+  }
+
+  // The last line of a diff that git could not read, by watch ID and base: stacked open work has two diffs. The same
+  // line logs once.
+  const diffLines = new Map<string, string>();
+
+  // The files of the diff of the branch against the base. Null when git cannot read the diff. A missing ref, for
+  // example before the fetch of the checkout gets the branch, logs no line.
+  async function diffOf(w: InProgressWatch, base: string): Promise<string[] | null> {
+    const key = `${w.id} ${base}`;
+    try {
+      const files = await github.branchFiles({ cwd: root, branch: w.branch!, base });
+      diffLines.delete(key);
+      return files;
+    } catch (err) {
+      const text = err instanceof Error ? err.message : String(err);
+      if (/unknown revision|bad revision/.test(text)) return null;
+      const line = `open work ${w.issue}: git cannot read the diff of ${w.branch} against ${base}, so its files are the Paths: line of the issue: ${text}`;
+      if (diffLines.get(key) !== line) log(line);
+      diffLines.set(key, line);
+      return null;
+    }
+  }
+
+  // The files of the open watch: the diff of its branch against its base when origin has the branch, else the Paths:
+  // line of its issue in the API copy. The base is the base of the newest dev run of the issue when origin has it,
+  // else prBase. When the base is not prBase, the files are in both the diff against the base and the diff against
+  // prBase: a stacked base that origin keeps after its PR merged has no commits of prBase after the merge, so the diff
+  // against it alone also lists the files of those commits. A diff that git cannot read also gives the Paths: line.
+  // Empty when the issue has no Paths: line.
+  function filesOf(w: InProgressWatch & { issue: string }, branchOnOrigin: boolean, pass: Pass): Promise<string[]> {
+    let files = pass.files.get(w.id);
+    if (!files) {
+      files = (async () => {
+        if (branchOnOrigin) {
+          const base = (await onOrigin((await earlierRun(w.issue))?.base ?? null, pass)) ?? prBase;
+          const [diff, main] = await Promise.all([diffOf(w, base), base === prBase ? null : diffOf(w, prBase)]);
+          if (diff && base === prBase) return diff;
+          if (diff && main) return diff.filter((f) => main.includes(f));
+        }
+        return parsePaths((await copied(w.issue))?.description ?? "") ?? [];
+      })();
+      pass.files.set(w.id, files);
+    }
+    return files;
+  }
+
+  // The open work of the team of the run that changes a path of the Paths: line of the description, sorted by key.
+  // The run itself, its issue and its open blockers (ADR 0018 orders them) are no open work for it. An active dev run
+  // with no branch on origin that the API claimed after this run does not hold it: the earlier claim goes first, so
+  // that two runs do not hold each other. A forced run, and an issue with no Paths: line, are not held. Null after
+  // the stop or a lost lease.
+  async function overlapOf(
+    run: Run & { issue: string },
+    description: string,
+    blockers: ReadonlySet<string>,
+    pass: Pass,
+    stopped: () => boolean,
+  ): Promise<HeldByPaths[] | null> {
+    if (run.forcedAt !== null) return [];
+    const mine = parsePaths(description);
+    if (!mine) return [];
+    const team = teamOf(run.issue);
+    const work = (await pass.openWork()).filter(
+      (w): w is InProgressWatch & { issue: string } =>
+        isOpenWork(w, { team, closed }) && w.issue !== run.issue && !blockers.has(w.issue!),
+    );
+    if (stopped()) return null;
+    if (work.length === 0) return [];
+    const remote = await pass.remote();
+    if (stopped()) return null;
+    const held = new Map<string, Set<string>>();
+    for (const w of work) {
+      const branchOnOrigin = w.branch !== null && remote.has(w.branch);
+      if (!branchOnOrigin && claimedAfter(w.latestRun, run)) continue;
+      const files = await filesOf(w, branchOnOrigin, pass);
+      if (stopped()) return null;
+      const paths = overlapping(mine, files);
+      if (paths.length === 0) continue;
+      const seen = held.get(w.issue) ?? new Set<string>();
+      for (const p of paths) seen.add(p);
+      held.set(w.issue, seen);
+    }
+    return [...held.keys()].sort(byKey).map((issue) => ({ issue, paths: mine.filter((p) => held.get(issue)!.has(p)) }));
   }
 
   const onOrigin = async (base: string | null, pass: Pass) => (base && (await pass.remote()).has(base) ? base : null);
@@ -144,7 +273,13 @@ export function createOrder({
     return (await pass.remote()).has(branch);
   }
 
-  async function orderOf(run: Run, atClaim: boolean, pass: Pass, stopped: () => boolean = () => false): Promise<Order> {
+  // claim: the description of the issue from Linear at the claim. Null in a check of the queue.
+  async function orderOf(
+    run: Run,
+    claim: { description: string } | null,
+    pass: Pass,
+    stopped: () => boolean = () => false,
+  ): Promise<Order> {
     // Only a dev run gets a worktree, so only a dev run has an order. A run with a worktree keeps its base: the
     // claim of a run that went back to the queue after a restart writes the base again (WT-869). When origin does
     // not have that base, the run takes the default base: the blocker merged during the restart, and origin deleted
@@ -152,60 +287,83 @@ export function createOrder({
     // this order.
     if (run.kind !== "dev" || !run.issue) return free;
     // After the stop or a lost lease, the run keeps its hold, and the caller does not write it.
-    const kept: Order = { base: null, heldBy: run.heldBy };
-    if (run.worktree) return { base: await onOrigin(run.base, pass), heldBy: [] };
+    const kept: Order = { base: null, heldBy: run.heldBy, heldByPaths: run.heldByPaths };
+    if (run.worktree) return { ...free, base: await onOrigin(run.base, pass) };
     // The run has its own branch: an earlier claim of the run stored the branch and the base, and then a restart cut
     // it before make worktree ended. The branch exists when make made it: it starts off that base, and make does not
-    // move it. So the run keeps the base, as an earlier dev run of the issue does below, and is not held. The live
-    // blockers do not give the base again: a blocker that closed in the meantime would give the default base, and
-    // the PR would then carry the commits of the blocker.
+    // move it. So the run keeps the base, as an earlier dev run of the issue does below, and is not held: the claim
+    // made its branch, so it is a restart of the claim, as for a run with a worktree. The live blockers do not give
+    // the base again: a blocker that closed in the meantime would give the default base, and the PR would then carry
+    // the commits of the blocker.
     const ownBranch = !!run.branch && (await branchExists(run.branch, pass, stopped));
     if (stopped()) return kept;
     if (ownBranch) {
-      return { base: await onOrigin(run.base, pass), heldBy: [] };
+      return { ...free, base: await onOrigin(run.base, pass) };
     }
     // An earlier dev run of the issue made its branch: the worktree keeps its branch, and the run takes the base
     // of that run from the API. A worktree that is made again from origin/<branch> has no other record of it.
     // When origin does not have that base, the run takes the default base. The run keeps its branch and its base
     // before make worktree makes the branch. When make failed before that, the checkout and origin do not have the
-    // branch, and the blockers give the order again.
+    // branch, and the blockers give the order again. The blockers do not hold such a run, but open work with the same
+    // paths does (ADR 0042): the run has no worktree yet.
     const earlier = await earlierRun(run.issue, run.id);
     if (stopped()) return kept;
     const earlierBranch = earlier !== null && (await branchExists(earlier.branch, pass, stopped));
     if (stopped()) return kept;
+    // Undefined: the blockers give the base.
+    let earlierBase: string | null | undefined;
     if (earlier && earlierBranch) {
-      return { base: await onOrigin(earlier.base, pass), heldBy: [] };
+      earlierBase = await onOrigin(earlier.base, pass);
+      if (stopped()) return kept;
     }
     let found;
-    if (atClaim) found = await linear.blockers(run.issue);
-    else {
+    // The description of the issue, for its Paths: line.
+    let text: string;
+    if (claim) {
+      found = await linear.blockers(run.issue);
+      text = claim.description;
+    } else {
       // A held run stays held while the copy cannot show the blockers that held it: the last sync is not newer
       // than the hold, or the copy does not have the issue. Else the claim reads Linear and holds it again.
       const held = run.heldBy.length > 0;
       if (held) {
         const at = await pass.lastSyncAt();
         if (stopped()) return kept;
-        if (!at || Date.parse(at) <= Date.parse(run.updatedAt)) return { base: null, heldBy: run.heldBy };
+        if (!at || Date.parse(at) <= Date.parse(run.updatedAt)) return kept;
       }
-      found = await copied(run.issue);
+      const copy = await copied(run.issue);
       if (stopped()) return kept;
-      if (!found) return held ? { base: null, heldBy: run.heldBy } : free;
+      if (!copy) return held ? kept : { ...free, base: earlierBase ?? null };
+      found = copy.blockers;
+      text = copy.description;
     }
     // A blocker in another team has its code in another repo: it is no base and does not hold the run.
     const team = teamOf(run.issue);
     const open = found.filter((b) => !isClosed(b) && teamOf(b.key) === team);
-    if (open.length === 0) return free;
-    const blockers = await Promise.all(open.map(async (b) => ({ key: b.key, ...(await blockerRuns(b.key)) })));
-    if (stopped()) return kept;
-    if (blockers.every((b) => b.branch === null && !b.active)) return free;
-    return pickOrder(blockers, await pass.remote());
+    let order: Omit<Order, "heldByPaths"> = free;
+    if (earlierBase !== undefined) order = { base: earlierBase, heldBy: [] };
+    else if (open.length) {
+      const blockers = await Promise.all(open.map(async (b) => ({ key: b.key, ...(await blockerRuns(b.key)) })));
+      if (stopped()) return kept;
+      if (blockers.some((b) => b.branch !== null || b.active)) order = pickOrder(blockers, await pass.remote());
+      if (stopped()) return kept;
+    }
+    if (order.heldBy.length) return { ...order, heldByPaths: [] };
+    let heldByPaths: HeldByPaths[] | null;
+    try {
+      heldByPaths = await overlapOf({ ...run, issue: run.issue }, text, new Set(open.map((b) => b.key)), pass, stopped);
+    } catch (err) {
+      throw new OpenWorkReadError(err);
+    }
+    if (heldByPaths === null) return kept;
+    return { ...order, heldByPaths };
   }
 
   return {
-    of: (run, { atClaim = false } = {}) => orderOf(run, atClaim, newPass()),
+    of: (run, claim) => orderOf(run, claim ? { description: claim.description } : null, newPass()),
     check(stopped = () => false) {
       const pass = newPass();
-      return (run) => orderOf(run, false, pass, stopped);
+      return (run) => orderOf(run, null, pass, stopped);
     },
     onOrigin: (base) => onOrigin(base, newPass()),
     async issueBase(issue) {

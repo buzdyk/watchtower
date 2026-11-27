@@ -481,7 +481,7 @@ export async function insertRun(
 // again. Each pending wakeup of the run that starts a turn gets an ack with delivered false: no agent got it. A
 // chat-reply message goes to a later run of the watch, but a Fix here message that waits is withdrawn
 // (withdrawWaitingFixes). The wakeup of a turn that the agent started has an ack from the runner already, so the stop
-// does not change it. The runner gets a run-stopped wakeup. The stop clears heldBy: only a queued run is held.
+// does not change it. The runner gets a run-stopped wakeup. The stop clears heldBy and heldByPaths: only a queued run is held.
 // by: who stopped it: the user or the overseer (POST /runs/:id/stop, POST /runs/:id/cancel), or watchtower
 // (endWatchesOf). Each stop has one. The stop closes the open exchange with commits null: the runner of a running
 // turn sends them later (PUT /runs/:id/exchange-commits). An interrupted run has no turn of a runner: the stop clears
@@ -491,7 +491,7 @@ export async function stopRun(tx: Store, run: RunRow, error: string, by: { actor
   const turn = run.status === "interrupted" ? { turnRunner: null } : {};
   const [row] = await tx
     .update(runs)
-    .set({ status: "failed", error, stoppedAt: at, stoppedBy: by.actor, stoppedVia: by.via, turnWakeupId: null, forcedAt: null, heldBy: [], updatedAt: at, statusAt: at, ...turn })
+    .set({ status: "failed", error, stoppedAt: at, stoppedBy: by.actor, stoppedVia: by.via, turnWakeupId: null, forcedAt: null, heldBy: [], heldByPaths: [], updatedAt: at, statusAt: at, ...turn })
     .where(eq(runs.id, run.id))
     .returning(fields(runs));
   const exchangeHead = await endTurn(tx, run.id, "failed", at, { stopped: true });
@@ -551,7 +551,9 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
     })
     // The write lock comes before the select of the oldest queued run, so two claims never get the same run.
     // The WHERE also checks that the run is still queued, as a second check on the claim. A held run waits for
-    // its blockers: the claim skips it until the runner clears heldBy. A queued check run waits while another
+    // its blockers: the claim skips it until the runner clears heldBy. A run held for an overlap of paths waits for the
+    // open work that changes its paths: the claim skips it until the runner clears heldByPaths, apart from a forced run
+    // (ADR 0042), and the claim of a forced run clears it. A queued check run waits while another
     // check run is running, waiting or interrupted: the check runs share the one test watch (ADR 0027). The claim
     // gives the turn to the runner of the query. Only a run of a watch of the team of the query (ADR 0033). The claim
     // clears the bundle version and the settings version of an earlier turn: the runner of the turn sets the versions
@@ -572,6 +574,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
               and(
                 eq(runs.status, "queued"),
                 sql`${runs.heldBy} = '[]'::jsonb`,
+                or(sql`${runs.heldByPaths} = '[]'::jsonb`, isNotNull(runs.forcedAt)),
                 ofClaimer(kind),
                 ofTeam(team),
                 checkBusy ? sql`${runs.kind} is distinct from 'check'` : undefined,
@@ -586,7 +589,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         if (!oldest) return undefined;
         const [row] = await tx
           .update(runs)
-          .set({ status: "running", claimedAt: at, updatedAt: at, statusAt: at, turnWakeupId: null, turnRunner: runner, bundleVersionId: null, settingsVersionId: null })
+          .set({ status: "running", claimedAt: at, updatedAt: at, statusAt: at, turnWakeupId: null, turnRunner: runner, bundleVersionId: null, settingsVersionId: null, heldByPaths: [] })
           .where(and(eq(runs.id, oldest.id), eq(runs.status, "queued")))
           .returning(fields(runs));
         if (!row) return undefined;
@@ -778,11 +781,11 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         // Only a queued run is held. A run that goes back to the queue waits for a new claim. The end of the run ends
         // its force (Run.forcedAt).
         const queue =
-          input.status === "queued" ? { claimedAt: null } : input.status ? { heldBy: [], ...(isEnded(input.status) ? { forcedAt: null } : {}) } : {};
+          input.status === "queued" ? { claimedAt: null } : input.status ? { heldBy: [], heldByPaths: [], ...(isEnded(input.status) ? { forcedAt: null } : {}) } : {};
         // The hold check of the runner reads the queue before it writes heldBy. A run that left the queue since
         // then is not held: the write of heldBy alone does not change it. A status other than queued clears heldBy,
-        // also when the body sends one.
-        const { heldBy, ...rest } = set;
+        // also when the body sends one. The same applies to heldByPaths.
+        const { heldBy, heldByPaths, ...rest } = set;
         const change = (input.status ?? run.status) === "queued" ? set : rest;
         // turnAt equal to statusAt: the status is still the running of the chat turn. After a claim, an interrupt or
         // another change of status, chatBefore is of an earlier turn, and the change of status gets the time of the write.

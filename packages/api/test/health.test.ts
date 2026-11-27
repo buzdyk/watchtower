@@ -95,6 +95,15 @@ describe("GET /teams/:team/health", () => {
     expect(slots.oldestQueuedAt).toBeNull();
   });
 
+  it("gives null oldestQueuedAt when an overlap of paths holds the queued run, and its statusAt when the run is forced", async () => {
+    const { client, db } = await setup();
+    const heldByPaths = [{ issue: "WT-9", paths: ["docs/"] }];
+    await runWith(client, db, "WT-1", { kind: "dev", status: "queued", statusAt: iso(T0), heldByPaths });
+    expect((await client.teams.health("WT")).slots.oldestQueuedAt).toBeNull();
+    await db.update(runs).set({ forcedAt: iso(T0) });
+    expect((await client.teams.health("WT")).slots.oldestQueuedAt).toBe(iso(T0));
+  });
+
   it("gives the statusAt of a run that went back to queued as its oldestQueuedAt, not its createdAt", async () => {
     const { client, db } = await setup();
     await runWith(client, db, "WT-1", { kind: "dev", status: "queued", createdAt: iso(T0), statusAt: iso(T0 + 20 * 60_000) });

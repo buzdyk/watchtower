@@ -4,6 +4,7 @@ import {
   type Client,
   CONTRACT_STOP_LEAD,
   DEV_STATUSES,
+  type HeldByPaths,
   isClosed,
   type OpenPrs,
   prLimitReason,
@@ -30,7 +31,7 @@ import { type AfterRound, afterRound, checkRange, reviewRange, staleRound } from
 import type { RunnerIdentity } from "./identity.ts";
 import type { LinearPort } from "./linear.ts";
 import type { MakeTargets } from "./makefile.ts";
-import type { createOrder } from "./order.ts";
+import { OpenWorkReadError, type createOrder } from "./order.ts";
 import {
   answerPrompt,
   chatPrompt,
@@ -51,6 +52,10 @@ import type { TeamClient } from "./team.ts";
 
 // The longest wait before a claim after a stop.
 const CLAIM_RETRY_MAX_MS = 60 * 60_000;
+
+// The claims in a row of a dev run whose read of the open work fails that put the run back in the queue (ADR 0042).
+// The next such claim fails the run.
+const OPEN_WORK_READ_RETRIES = 3;
 
 // The reason of the claim stop when the contract of the runner is not the contract of the api. It has no
 // period at its end, as the other reasons: the log and the web app add one.
@@ -175,6 +180,9 @@ export function createClaim({
 }) {
   // The last line of the hold check of each queued dev run. The same line logs once.
   const holdLines = new Map<string, string>();
+  // Run ID to the count of the claims in a row of the run whose read of the open work failed. A read that succeeds
+  // and the failure of the run drop the entry.
+  const openWorkMisses = new Map<string, number>();
   // The stop of the runner: abortSetups aborts it, and with it the setup of each claimed run.
   const runnerStop = new AbortController();
   // Set when the runner stops claiming: a claimed run has no readable ID, the claim body cannot be read, or the
@@ -426,12 +434,33 @@ export function createClaim({
       if (kind === "dev" && !devStatuses.includes(issue.status)) {
         throw new Error(`${issue.key} has status ${issue.status || "unknown"}. A dev run needs ${devStatuses.join(", ")}.`);
       }
-      const { base, heldBy } = await step("the read of the blockers", order.of(r, { atClaim: true }));
-      if (heldBy.length) {
+      let ordered;
+      try {
+        ordered = await step("the read of the blockers and the open work", order.of(r, { atClaim: true, description: issue.description }));
+      } catch (err) {
+        if (!(err instanceof OpenWorkReadError) || signal.aborted || runnerStop.signal.aborted) throw err;
+        // A read of the open work failed (ADR 0042). The run goes back to the queue as it is, as the check of the
+        // queue leaves a run whose check failed, and the next poll checks it again. After OPEN_WORK_READ_RETRIES
+        // such claims in a row, the next one fails the run with the error of the read. A read of the blockers that
+        // fails still fails the run.
+        const misses = (openWorkMisses.get(r.id) ?? 0) + 1;
+        if (misses > OPEN_WORK_READ_RETRIES) {
+          openWorkMisses.delete(r.id);
+          throw err;
+        }
+        openWorkMisses.set(r.id, misses);
+        await step("the write of the queue", client.runs.update(r.id, { status: "queued" }));
+        log(`run ${r.id}: the read of the open work failed, so the run goes back to the queue: ${masked(err.message, env)}`);
+        return;
+      }
+      openWorkMisses.delete(r.id);
+      const { base, heldBy, heldByPaths } = ordered;
+      if (heldBy.length || heldByPaths.length) {
         // Linear has an open blocker with an active dev run and no branch on origin, or two or more open blockers
-        // with a branch. The run waits in the queue again, and the claim skips it until a check of the queue frees it.
-        await step("the write of the hold", client.runs.update(r.id, { status: "queued", heldBy }));
-        holdLine(r.id, `waits for ${heldBy.join(", ")}`);
+        // with a branch, or open work of the team changes a path of the Paths: line of the issue (ADR 0042). The run
+        // waits in the queue again, and the claim skips it until a check of the queue frees it.
+        await step("the write of the hold", client.runs.update(r.id, { status: "queued", heldBy, heldByPaths }));
+        holdLine(r.id, waitLine(heldBy, heldByPaths));
         return;
       }
       // A Makefile that does not read fails the run here with the error of the read: make worktree would fail too.
@@ -703,7 +732,8 @@ export function createClaim({
   }
 
   // Holds each queued dev run with an open blocker that has an active dev run and no branch on origin, or with two
-  // or more open blockers that have a branch. Frees each held run that has neither. The claim skips a held run, so
+  // or more open blockers that have a branch, or while open work of its team changes a path of the Paths: line of
+  // its issue (ADR 0042). Frees each held run that has none of them. The claim skips a held run, so
   // the claim after this check gets a free run. A check that fails leaves the run as it is, and the next poll checks
   // it again. The check skips a queued run that the runner cannot read: it cannot read its hold. A newer runner
   // holds it, or the claim of this runner fails it.
@@ -722,18 +752,26 @@ export function createClaim({
     const check = order.check(stopped);
     for (const r of dev) {
       try {
-        const { heldBy } = await check(r);
+        const { heldBy, heldByPaths } = await check(r);
         if (stopped()) return;
-        if (heldBy.join() === r.heldBy.join()) continue;
-        await client.runs.update(r.id, { heldBy });
+        if (heldBy.join() === r.heldBy.join() && JSON.stringify(heldByPaths) === JSON.stringify(r.heldByPaths)) continue;
+        await client.runs.update(r.id, { heldBy, heldByPaths });
         if (stopped()) return;
-        holdLine(r.id, heldBy.length ? `waits for ${heldBy.join(", ")}` : "waits for no blocker");
+        const free = r.heldBy.length === 0 && r.heldByPaths.length > 0 ? "waits for no open work with the same paths" : "waits for no blocker";
+        holdLine(r.id, heldBy.length || heldByPaths.length ? waitLine(heldBy, heldByPaths) : free);
       } catch (err) {
         // A read that fails after the stop or a lost lease logs no line, and the check of the next run does not start.
         if (stopped()) return;
         holdLine(r.id, `the hold check failed: ${masked(message(err), env)}`);
       }
     }
+  }
+
+  // The line of a hold: the blockers, else each issue of open work with the same paths, for example
+  // "waits for WT-993 (same paths: docs/team-tokens.md)".
+  function waitLine(heldBy: string[], heldByPaths: HeldByPaths[]): string {
+    if (heldBy.length) return `waits for ${heldBy.join(", ")}`;
+    return `waits for ${heldByPaths.map((h) => `${h.issue} (same paths: ${h.paths.join(", ")})`).join(", ")}`;
   }
 
   function holdLine(runId: string, line: string): void {

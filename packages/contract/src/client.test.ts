@@ -22,6 +22,7 @@ const run = {
   summary: null,
   opsFollowUp: null,
   heldBy: [],
+  heldByPaths: [],
   waitsForCheck: null,
   fromSighting: false,
   stoppedAt: null,
@@ -444,6 +445,12 @@ describe("runs.addUsage and usage.prs", () => {
     const { fetch, api } = client(200, [row]);
     expect(await api.usage.prs()).toEqual([row]);
     expect(fetch.mock.calls.map((c) => [c[0], c[1]?.method])).toEqual([["http://api/usage/prs", "GET"]]);
+  });
+
+  it("gets the merged PRs of the team with the team in the query", async () => {
+    const { fetch, api } = client(200, []);
+    expect(await api.usage.prs({ team: "NS" })).toEqual([]);
+    expect(fetch.mock.calls.map((c) => [c[0], c[1]?.method])).toEqual([["http://api/usage/prs?team=NS", "GET"]]);
   });
 
   it("gets the merged PRs of the metrics with the team and the range in the query", async () => {

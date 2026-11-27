@@ -2,6 +2,8 @@
 
 [ADR 0020](0020-the-publish-queues-the-dev-runs.md) adds a hold: an open blocker with an active dev run and no branch on `origin` holds the run.
 
+[ADR 0042](0042-a-dev-run-waits-for-open-work-that-changes-its-paths.md) adds a hold: open work of the team that changes a path of the `Paths:` line of the issue holds the run (`Run.heldByPaths`).
+
 Status: accepted
 Date: 2026-10-28
 

@@ -283,6 +283,33 @@ describe("runs", () => {
     expect(await client.runs.claim({ team: "WT" })).toMatchObject({ id: held.id, status: "running", heldBy: [] });
   });
 
+  // The runner holds a dev run while open work of its team changes an overlapping path (ADR 0042).
+  it("skips a run held for an overlap of paths in the claim until the runner clears heldByPaths", async () => {
+    const { client } = await setup();
+    const held = await startRun(client, "WT-1");
+    const next = await startRun(client, "WT-2");
+    expect(held.heldByPaths).toEqual([]);
+    const heldByPaths = [{ issue: "WT-993", paths: ["docs/team-tokens.md"] }];
+    expect((await client.runs.update(held.id, { heldByPaths })).heldByPaths).toEqual(heldByPaths);
+
+    expect(await client.runs.claim({ team: "WT" })).toMatchObject({ id: next.id, status: "running" });
+    expect(await client.runs.claim({ team: "WT" })).toBeNull();
+
+    await client.runs.update(held.id, { heldByPaths: [] });
+    expect(await client.runs.claim({ team: "WT" })).toMatchObject({ id: held.id, status: "running", heldByPaths: [] });
+  });
+
+  it("clears heldByPaths on a change to a status other than queued, and does not hold a run that left the queue", async () => {
+    const { client } = await setup();
+    const run = await startRun(client, "WT-1");
+    const heldByPaths = [{ issue: "WT-993", paths: ["docs/"] }];
+    await client.runs.claim({ team: "WT" });
+    expect(await client.runs.update(run.id, { heldByPaths })).toMatchObject({ status: "running", heldByPaths: [] });
+
+    expect(await client.runs.update(run.id, { status: "queued", heldByPaths })).toMatchObject({ status: "queued", heldByPaths, claimedAt: null });
+    expect(await client.runs.update(run.id, { status: "failed", error: "Stopped.", heldByPaths })).toMatchObject({ heldByPaths: [] });
+  });
+
   it("puts a claimed run back in the queue with heldBy and no claim time, and clears heldBy on another status", async () => {
     const { client } = await setup();
     const run = await startRun(client, "WT-1");

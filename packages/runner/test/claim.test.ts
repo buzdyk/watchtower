@@ -108,7 +108,7 @@ function claimOf({
     client: client as unknown as TeamClient,
     linear: fakeLinear() as unknown as LinearPort,
     github: github as unknown as GitHubPort,
-    order: { check: () => async () => ({ heldBy: [] }), of: async () => ({ base: null, heldBy }) } as unknown as ReturnType<typeof createOrder>,
+    order: { check: () => async () => ({ heldBy: [], heldByPaths: [] }), of: async () => ({ base: null, heldBy, heldByPaths: [] }) } as unknown as ReturnType<typeof createOrder>,
     slots,
     root: "/repo",
     prBase: "main",
@@ -589,7 +589,7 @@ describe("createClaim", () => {
       expect(slots.forcedFree()).toBe(false);
       await slots.claimTask(forced.id);
       await settled();
-      expect(client.runs.update).toHaveBeenCalledWith(forced.id, { status: "queued", heldBy: ["WT-11"] });
+      expect(client.runs.update).toHaveBeenCalledWith(forced.id, { status: "queued", heldBy: ["WT-11"], heldByPaths: [] });
       expect(lines.some((l) => l.includes("waits for WT-11"))).toBe(true);
       expect(startRun).not.toHaveBeenCalled();
       expect(slots.forcedFree()).toBe(true);
