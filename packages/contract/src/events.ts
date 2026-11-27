@@ -45,6 +45,7 @@ export const CHANGE_TOPICS = [
   "team_settings_versions",
   "team_tokens",
   "wakeups",
+  "watch_prs",
   "watches",
 ] as const;
 

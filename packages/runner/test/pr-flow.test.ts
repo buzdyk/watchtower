@@ -18,9 +18,19 @@ function prFlowOf({
   const client = {
     inProgress: { list: vi.fn(async () => []) },
     checks: { waiting: vi.fn(async () => []) },
+    watches: {
+      prState: vi.fn(async (_id: string, input: { prUrl: string; state: string; at: string }) => ({
+        url: input.prUrl,
+        openedAt: input.at,
+        mergedAt: null,
+        closedAt: input.state === "closed" ? input.at : null,
+      })),
+      merged: vi.fn(async (id: string) => ({ watch: { id, mergeDoneAt: null }, blocked: null })),
+    },
     releases: { unpublished: vi.fn(async () => [release({ status: "done", number: 7, sha: "a".repeat(40) })]), publish: vi.fn() },
   };
   let stopped = false;
+  const logs: string[] = [];
   const flow = createPrFlow({
     team: "WT",
     client: client as unknown as Client,
@@ -38,9 +48,9 @@ function prFlowOf({
     stopped: () => stopped,
     leaseGone,
     now,
-    log: () => {},
+    log: (line: string) => logs.push(line),
   });
-  return { flow, client, github, stop: () => ((stopped = true), flow.stop()) };
+  return { flow, client, github, logs, stop: () => ((stopped = true), flow.stop()) };
 }
 
 describe("createPrFlow", () => {
@@ -151,5 +161,66 @@ describe("createPrFlow", () => {
     client.inProgress.list.mockImplementation(async () => [] as never);
     await check();
     expect(flow.closedPr("w1", url)).toBe(false);
+  });
+
+  describe("the report of the PR state", () => {
+    const url = "https://github.com/buzdyk/watchtower/pull/9";
+    const watch = { id: "w1", issue: "WT-12", team: "WT", prUrl: url, prMergedAt: null, mergeDoneAt: null };
+
+    function withWatch() {
+      // The merged check runs at most once each mergeMs.
+      const clock = { now: Date.parse("2026-10-28T09:00:00.000Z") };
+      const t = prFlowOf({ now: () => clock.now });
+      t.client.inProgress.list.mockImplementation(async () => [watch] as never);
+      const check = async (state: "OPEN" | "CLOSED" | "MERGED") => {
+        clock.now += 60_000;
+        t.github.prState.mockResolvedValueOnce({ state, mergedAt: state === "MERGED" ? "2026-10-28T08:00:00.000Z" : null, base: "main" } as never);
+        await t.flow.checkMergedPrs();
+      };
+      const at = () => new Date(clock.now).toISOString();
+      return { ...t, check, at };
+    }
+
+    it("reports closed with the time of the check when it sees the PR closed, once", async () => {
+      const { client, check, at } = withWatch();
+      await check("CLOSED");
+      expect(client.watches.prState).toHaveBeenCalledExactlyOnceWith("w1", { prUrl: url, state: "closed", at: at() });
+      await check("CLOSED");
+      expect(client.watches.prState).toHaveBeenCalledOnce();
+    });
+
+    it("reports open with the time of the check when it sees a closed PR open again, once", async () => {
+      const { client, check, at } = withWatch();
+      await check("CLOSED");
+      await check("OPEN");
+      expect(client.watches.prState).toHaveBeenLastCalledWith("w1", { prUrl: url, state: "open", at: at() });
+      await check("OPEN");
+      expect(client.watches.prState).toHaveBeenCalledTimes(2);
+    });
+
+    it("reports open for a closed PR that merged", async () => {
+      const { client, check, at } = withWatch();
+      await check("CLOSED");
+      await check("MERGED");
+      expect(client.watches.prState).toHaveBeenLastCalledWith("w1", { prUrl: url, state: "open", at: at() });
+      expect(client.watches.merged).toHaveBeenCalledOnce();
+    });
+
+    // A PR that opened again while the runner was down gets its open at the first check.
+    it("reports the state of the PR at the first check after a start", async () => {
+      const { client, check, at } = withWatch();
+      await check("OPEN");
+      expect(client.watches.prState).toHaveBeenCalledExactlyOnceWith("w1", { prUrl: url, state: "open", at: at() });
+    });
+
+    it("logs a failed report, goes on with the check, and reports again at the next check", async () => {
+      const { client, check, logs, flow } = withWatch();
+      client.watches.prState.mockRejectedValueOnce(new Error("down"));
+      await check("CLOSED");
+      expect(logs).toContain(`merged check WT-12: report of ${url} closed: Error: down`);
+      expect(flow.closedPr("w1", url)).toBe(true);
+      await check("CLOSED");
+      expect(client.watches.prState).toHaveBeenCalledTimes(2);
+    });
   });
 });
