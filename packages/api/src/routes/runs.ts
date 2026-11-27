@@ -731,6 +731,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
           summary,
           opsFollowUp,
           wakeupId: _wakeup,
+          wakeupIds,
           runner: _runner,
           closeQuestions,
           head,
@@ -799,10 +800,11 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         // closes no exchange.
         const dropped = putBack ? await dropPutBackExchange(tx, run) : undefined;
         // The retry of a change to running returned above, so it starts no second turn. back: a chat turn ended in the
-        // status of its chatBefore, so its exchange ends as a reply.
+        // status of its chatBefore, so its exchange ends as a reply. The batch of the turn: the wakeups that it delivers,
+        // wakeupId first.
         const ended =
           input.status === "running"
-            ? await startTurn(tx, run, at, wakeupId, chatBefore !== null, head)
+            ? await startTurn(tx, run, at, wakeupIds ?? (wakeupId !== undefined ? [wakeupId] : []), chatBefore !== null, head)
             : input.status
               ? await endTurn(tx, run.id, input.status, at, { ...(commits !== undefined && { commits }), kept: back !== undefined })
               : head !== undefined

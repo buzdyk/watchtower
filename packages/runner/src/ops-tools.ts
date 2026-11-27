@@ -914,8 +914,10 @@ export function createOpsTools({
       return out;
     }
     if (executed.exitCode !== 0) {
-      // A merge step that failed before the merge ran: the read of MERGE_HEAD failed, so no command of the step exited.
-      if (!executed.mergeNotRun) out.push(`\`${executed.failedStep}\` exited with ${executed.exitCode}.`);
+      // A merge step that failed before the merge ran: the read of MERGE_HEAD failed, or the check of git merge-tree
+      // stopped it, so no command of the step exited.
+      const checkStopped = pulls && executed.failedStep === MERGE_STEP && stoppedByCheck(executed);
+      if (!executed.mergeNotRun && !checkStopped) out.push(`\`${executed.failedStep}\` exited with ${executed.exitCode}.`);
       // The removal of the lock runs first in the cleanup after the merge step, so its line comes first too.
       if (pulls && executed.lockCleanup) out.push(lockCleanupLine(executed.lockCleanup, executed.failedStep));
       const local = !!executed.localCommits;
@@ -932,8 +934,9 @@ export function createOpsTools({
         out.push(
           `git cannot read MERGE_HEAD before \`${MERGE_STEP}\`: \`git rev-parse -q --verify MERGE_HEAD\` exited with ${executed.exitCode}. So the merge did not run, and nothing was pushed. Nothing was reset, stashed or forced.`,
         );
-      } else if (pulls && executed.failedStep === MERGE_STEP && executed.aborted !== undefined) {
-        // A merge in progress that the supervisor aborted, or tried to abort (ADR 0035).
+      } else if (checkStopped || (pulls && executed.failedStep === MERGE_STEP && executed.aborted !== undefined)) {
+        // A merge that the check of git merge-tree stopped (ADR 0041), or a merge in progress that the supervisor
+        // aborted, or tried to abort (ADR 0035).
         out.push(stoppedMergeLine(executed));
       } else if (pulls && executed.failedStep === mergeStep && executed.headMoved !== false) {
         // A merge that timed out can have moved HEAD (ADR 0017). Then git can fail to read HEAD or the diff after it.
@@ -1174,20 +1177,36 @@ function localLine(n: number, moved: boolean): string {
   return `main had ${count(n, "commit")} that origin/main did not have. The ${one ? "commit is" : "commits are"} on origin/main now: ${steps}`;
 }
 
-// The line of a merge of origin/main into local commits that stopped with a merge in progress (ADR 0035). The ops
-// agent resolves no conflict: a person does. No conflicts: git cannot read the files with a conflict, so the merge can
-// have one.
+// True when the check of git merge-tree stopped the merge step before it ran: a conflict, or an error (ADR 0041).
+function stoppedByCheck({ conflictCheck: check }: ExecuteResult): boolean {
+  return !!check && ("error" in check || check.conflicts.length > 0);
+}
+
+// The line of a merge of origin/main into local commits that the check of git merge-tree stopped (ADR 0041), or that
+// stopped with a merge in progress (ADR 0035). The ops agent resolves no conflict: a person does. No conflicts: git
+// cannot read the files with a conflict, so the merge can have one.
 function stoppedMergeLine(e: ExecuteResult): string {
+  const check = `\`git merge-tree --write-tree origin/main HEAD\``;
+  const resolve = " A person merges origin/main into main, resolves the conflict and pushes main. Then the next pull or release runs as usual.";
+  if (e.conflictCheck && "error" in e.conflictCheck) {
+    return `${check} failed before the merge of origin/main into the local commits, so the supervisor cannot tell whether the merge has a conflict. The merge did not run, and nothing in the checkout changed. Nothing was pushed. A new pull or release runs the check again.`;
+  }
+  if (e.conflictCheck?.conflicts.length) {
+    return `${check} found a conflict of origin/main and the local commits in: ${e.conflictCheck.conflicts.join(", ")}. So the merge did not run, and HEAD and the work tree did not move. Nothing was pushed.${resolve}`;
+  }
   const files = !e.conflicts
     ? " git cannot read the files with a conflict."
     : e.conflicts.length
       ? ` The merge has a conflict in: ${e.conflicts.join(", ")}.`
       : "";
   if (!e.aborted) {
-    return `The merge of origin/main into the local commits stopped with a merge in progress.${files} \`git merge --abort\` failed, so the merge stays in progress. Nothing was pushed. A person ends the merge before the next pull or release.`;
+    const failed = e.resetMerge === false ? "`git merge --abort` and `git reset --merge` failed" : "`git merge --abort` failed";
+    return `The merge of origin/main into the local commits stopped with a merge in progress.${files} ${failed}, so the merge stays in progress. Nothing was pushed. A person ends the merge before the next pull or release: \`git update-index --refresh\`, then \`git merge --abort\` or \`git reset --merge\` in the checkout.`;
   }
-  const resolve = !e.conflicts || e.conflicts.length ? " A person merges origin/main into main, resolves the conflict and pushes main. Then the next pull or release runs as usual." : "";
-  return `The merge of origin/main into the local commits stopped with a merge in progress.${files} The supervisor ran \`git merge --abort\`, so HEAD and the work tree did not move. Nothing was pushed.${resolve}`;
+  const how = e.resetMerge
+    ? "`git merge --abort` failed, so the supervisor ran `git reset --merge`. HEAD and the work tree went back to HEAD."
+    : "The supervisor ran `git merge --abort`, so HEAD and the work tree did not move.";
+  return `The merge of origin/main into the local commits stopped with a merge in progress.${files} ${how} Nothing was pushed.${!e.conflicts || e.conflicts.length ? resolve : ""}`;
 }
 
 // The line of the cleanup after a failed merge that did not move HEAD: the untracked files of origin/main that the
