@@ -17,8 +17,7 @@ const forTeam = (team: string) => ({ status: 403, body: { error: `the token is f
 
 const report = { claimStop: null, usageLimit: null };
 
-// The lists with the team of the token (WT-1018). Each takes ?team=, and with a team token no team gives the team of
-// the token.
+// The lists with the team of the token. Each takes ?team=, and with a team token no team gives the team of the token.
 const LISTS = [
   "/watches",
   "/chats",
@@ -232,7 +231,7 @@ describe("team tokens", () => {
     expect((await call("GET", "/issues/WT-1")).status).toBe(200);
   });
 
-  it("gives the metrics of WT to an NS token: 403", async () => {
+  it("gives 403 to an NS token on the metrics of WT", async () => {
     const { call, token } = await withToken();
     expect(await call("GET", "/metrics/prs?team=WT", undefined, token)).toEqual(forTeam("NS"));
     expect(await call("GET", "/metrics/jev?team=WT", undefined, token)).toEqual(forTeam("NS"));
