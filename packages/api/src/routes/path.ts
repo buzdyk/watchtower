@@ -1,0 +1,117 @@
+import { and, asc, eq, gt, inArray, isNull, or } from "drizzle-orm";
+import type { PathSpan, RunStatus, WatchPath } from "@watchtower/contract";
+import type { Reader } from "../db/index.ts";
+import { issueStatusSpans, runs, runTurns, watchPrs } from "../db/schema.ts";
+import { requireWatch } from "./watches.ts";
+
+// The Path of a watch (WT-1051): a lane for its issue, each PR of its PR log and each of its runs, with the time in
+// each state. The PR and the run states have the names of the spec (processMap.json in the web app), so the Path and
+// the Process diagrams read the same.
+
+const RUN_STATES: Record<RunStatus, string> = {
+  queued: "Queued",
+  running: "Running",
+  waiting: "Waiting",
+  interrupted: "Interrupted",
+  done: "Done",
+  failed: "Failed",
+};
+
+// The name of a span with no Linear state (IssueStatusSpan.status null).
+const NO_STATUS = "Unknown";
+
+type Pr = { url: string; openedAt: string; mergedAt: string | null; closedAt: string | null };
+
+// PrOpen from openedAt, then PrMerged from mergedAt or PrClosed from closedAt. A merge wins over a close. The log keeps
+// only the last close: a PR that opened again has a null closedAt, so it is in PrOpen.
+export function prSpans(pr: Pr): PathSpan[] {
+  const end = pr.mergedAt ? { state: "PrMerged", at: pr.mergedAt } : pr.closedAt ? { state: "PrClosed", at: pr.closedAt } : null;
+  if (!end) return [{ state: "PrOpen", startedAt: pr.openedAt, endedAt: null }];
+  return [
+    { state: "PrOpen", startedAt: pr.openedAt, endedAt: end.at },
+    { state: end.state, startedAt: end.at, endedAt: null },
+  ];
+}
+
+type Turn = { queuedAt: string; startedAt: string; endedAt: string | null; endStatus: RunStatus | null };
+type RunRow = { status: RunStatus; createdAt: string; statusAt: string };
+
+// Each turn: Queued from queuedAt to startedAt, Running to endedAt, then its end status to the queuedAt of the next
+// turn, or open after the last turn. When the run left the end status of its last turn with no new turn, for example a
+// stop of a waiting run or a send back to the queue, the end status ends at the statusAt of the run, and the current
+// status follows from there. A run with no turns: a queued run that no runner claimed yet is Queued from its
+// createdAt. Any other run is from before the turn log (WT-953): one span of its current status from its statusAt, and
+// partial.
+export function runSpans(run: RunRow, turns: Turn[]): { spans: PathSpan[]; partial: boolean } {
+  if (turns.length === 0) {
+    if (run.status === "queued") return { spans: [{ state: "Queued", startedAt: run.createdAt, endedAt: null }], partial: false };
+    return { spans: [{ state: RUN_STATES[run.status], startedAt: run.statusAt, endedAt: null }], partial: true };
+  }
+  const spans: PathSpan[] = [];
+  turns.forEach((turn, i) => {
+    spans.push({ state: "Queued", startedAt: turn.queuedAt, endedAt: turn.startedAt });
+    spans.push({ state: "Running", startedAt: turn.startedAt, endedAt: turn.endedAt });
+    if (turn.endedAt === null || turn.endStatus === null) return;
+    spans.push({ state: RUN_STATES[turn.endStatus], startedAt: turn.endedAt, endedAt: turns[i + 1]?.queuedAt ?? null });
+  });
+  const last = spans.at(-1)!;
+  const current = RUN_STATES[run.status];
+  if (last.endedAt === null && last.state !== current && Date.parse(run.statusAt) > Date.parse(last.startedAt)) {
+    last.endedAt = run.statusAt;
+    spans.push({ state: current, startedAt: run.statusAt, endedAt: null });
+  }
+  return { spans, partial: false };
+}
+
+export async function watchPath(store: Reader, id: string): Promise<WatchPath> {
+  const watch = await requireWatch(store, id);
+  const issue = watch.issue
+    ? {
+        key: watch.issue,
+        spans: (
+          await store
+            .select({ status: issueStatusSpans.status, startedAt: issueStatusSpans.startedAt, endedAt: issueStatusSpans.endedAt })
+            .from(issueStatusSpans)
+            .where(
+              and(
+                eq(issueStatusSpans.issue, watch.issue),
+                or(isNull(issueStatusSpans.endedAt), gt(issueStatusSpans.endedAt, watch.createdAt)),
+              ),
+            )
+            .orderBy(asc(issueStatusSpans.n))
+        ).map((s) => ({ state: s.status ?? NO_STATUS, startedAt: s.startedAt, endedAt: s.endedAt })),
+      }
+    : null;
+  const prs = await store
+    .select({ url: watchPrs.url, openedAt: watchPrs.openedAt, mergedAt: watchPrs.mergedAt, closedAt: watchPrs.closedAt })
+    .from(watchPrs)
+    .where(eq(watchPrs.watchId, watch.id))
+    .orderBy(asc(watchPrs.openedAt), asc(watchPrs.seq));
+  const runRows = await store
+    .select({ id: runs.id, kind: runs.kind, status: runs.status, createdAt: runs.createdAt, statusAt: runs.statusAt })
+    .from(runs)
+    .where(eq(runs.watchId, watch.id))
+    .orderBy(asc(runs.createdAt), asc(runs.seq));
+  const turnRows = runRows.length
+    ? await store
+        .select({
+          runId: runTurns.runId,
+          queuedAt: runTurns.queuedAt,
+          startedAt: runTurns.startedAt,
+          endedAt: runTurns.endedAt,
+          endStatus: runTurns.endStatus,
+        })
+        .from(runTurns)
+        .where(inArray(runTurns.runId, runRows.map((r) => r.id)))
+        .orderBy(asc(runTurns.runId), asc(runTurns.n))
+    : [];
+  const turnsOf = new Map<string, Turn[]>();
+  for (const t of turnRows) turnsOf.set(t.runId, [...(turnsOf.get(t.runId) ?? []), t]);
+  return {
+    from: watch.createdAt,
+    to: watch.doneAt,
+    issue,
+    prs: prs.map((pr) => ({ url: pr.url, spans: prSpans(pr) })),
+    runs: runRows.map((r) => ({ id: r.id, kind: r.kind, ...runSpans(r, turnsOf.get(r.id) ?? []) })),
+  };
+}

@@ -1570,6 +1570,24 @@ export const WatchPr = z.object({
   closedAt: Timestamp.nullable(),
 });
 
+// A time that an issue, a PR or a run of the Path of a watch spent in one state. state: the Linear name of an issue
+// status, or the name of the state in processMap.json for a PR or a run (PrOpen, Queued, ...). endedAt: null for the
+// current state.
+export const PathSpan = z.object({ state: z.string().min(1), startedAt: Timestamp, endedAt: Timestamp.nullable() });
+
+// The response of GET /watches/:id/path: the lanes of the Path of the watch, each with its spans oldest first.
+// from: the createdAt of the watch. to: its doneAt, null while the watch is open.
+// issue: null for a watch with no issue; the spans are the status spans that end after from.
+// prs: the PR log of the watch, in the order of openedAt. runs: the runs of the watch, in the order of createdAt.
+// partial: the run has no turn log (a run from before WT-953), so its lane has only its current status.
+export const WatchPath = z.object({
+  from: Timestamp,
+  to: Timestamp.nullable(),
+  issue: z.object({ key: IssueKey, spans: z.array(PathSpan) }).nullable(),
+  prs: z.array(z.object({ url: SetWatchPr.shape.prUrl, spans: z.array(PathSpan) })),
+  runs: z.array(z.object({ id: Id, kind: RunKind.nullable(), spans: z.array(PathSpan), partial: z.boolean() })),
+});
+
 // The body of POST /watches/:id/pr-state: the runner saw the PR at prUrl closed with no merge, or open again after a
 // close. at is the time of the check.
 export const PrStateKind = z.enum(["closed", "open"]);
@@ -3494,6 +3512,8 @@ export type MergeDecision = z.infer<typeof MergeDecision>;
 export type PutMergeVerdict = z.input<typeof PutMergeVerdict>;
 export type MergedWatch = z.input<typeof MergedWatch>;
 export type WatchPr = z.infer<typeof WatchPr>;
+export type PathSpan = z.infer<typeof PathSpan>;
+export type WatchPath = z.infer<typeof WatchPath>;
 export type PrStateKind = z.infer<typeof PrStateKind>;
 export type SetWatchPrState = z.input<typeof SetWatchPrState>;
 export type MergedWatchResult = z.infer<typeof MergedWatchResult>;

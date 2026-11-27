@@ -37,6 +37,7 @@ import {
   TEST_WATCH_FIRST_RUN,
   type Via,
   type WatchPr,
+  type WatchPath,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import {
@@ -65,6 +66,7 @@ import { dropChecks, dropChecksOfPr, listChecks } from "./checks.ts";
 import { listExtractions, unfixMerged } from "./extractions.ts";
 import { addUserMessage, latestRunUnstarted, listMessages, messageWaits } from "./messages.ts";
 import { ofWatch } from "./owner.ts";
+import { watchPath } from "./path.ts";
 import { listReplyRounds } from "./reply-rounds.ts";
 import { listWatchDocuments } from "./run-documents.ts";
 import { active, insertRun, requireRun, requireRunFits, selectRuns, stopRun, toRuns, withStack } from "./runs.ts";
@@ -697,6 +699,7 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
       const dropped = await db.write(async (tx) => dropChecksOfPr(tx, await requireWatch(tx, c.req.param("id")), prUrl, reason));
       return c.json(dropped satisfies Check[]);
     })
+    .get("/:id/path", async (c) => c.json((await watchPath(db, c.req.param("id"))) satisfies WatchPath))
     .get("/:id/reply-rounds", async (c) => {
       const watch = await requireWatch(db, c.req.param("id"));
       return c.json((await listReplyRounds(db, watch.id)) satisfies ReplyRound[]);

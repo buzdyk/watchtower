@@ -354,6 +354,9 @@ export function createClient(options: ClientOptions) {
       // has no row of the PR.
       prState: (watchId: string, input: s.SetWatchPrState) =>
         call("POST", `/watches/${id(watchId)}/pr-state`, s.WatchPr, input),
+      // The Path of the watch: a lane for its issue, each PR and each run, with the time in each state. 404 for an
+      // unknown watch.
+      path: (watchId: string) => call("GET", `/watches/${id(watchId)}/path`, s.WatchPath),
       // The runner stores the verdict of its merge check on the watch. The API sets its time. When prUrl is not the
       // PR of the watch, the call writes nothing and returns the watch.
       mergeVerdict: (watchId: string, input: s.PutMergeVerdict) =>
