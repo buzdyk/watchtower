@@ -606,11 +606,11 @@ describe("the removal of the index lock after a merge step that timed out", () =
   }
 });
 
-// A checkout with a local commit, whose merge of origin/main holds the index lock: a merge driver of the repo that
-// sleeps. The rest of the commands run the real git.
 // The result of the check of git merge-tree with no conflict.
 const CLEAN_CHECK = { exitCode: 0, output: `${"f".repeat(40)}\0` };
 
+// A checkout with a local commit, whose merge of origin/main holds the index lock: a merge driver of the repo that
+// sleeps. The rest of the commands run the real git.
 async function slowMerge() {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "ops-")));
   const origin = join(dir, "origin");

@@ -175,10 +175,9 @@ export const MERGE_REFUSED = /would be overwritten by merge/;
 export const UNTRACKED_READ = ["--literal-pathspecs", ...NO_QUOTES, "ls-files", "-z", "--others", "--"];
 // The read of the changed tracked files of the checkout.
 export const STATUS_READ = [...NO_QUOTES, "status", "--porcelain", "-z", "--untracked-files=no"];
-// The check of the merge of origin/main into the local commits, before the merge step (ADR 0041). It writes the tree
-// of the merge to the object store, and does not touch the index or the work tree. It exits 0 with no conflict, 1 with
-// a conflict, and git also exits 1 on some errors. With -z, stdout is the tree, NUL, each path with a conflict and a
-// NUL, then one more NUL and the messages.
+// The check of the merge of origin/main into the local commits, before the merge step (ADR 0041). It does not touch
+// the index or the work tree. It exits 0 with no conflict, and 1 with a conflict or on some errors: parseMergeTree
+// tells them apart.
 export const MERGE_TREE_READ = ["merge-tree", "--write-tree", "--name-only", "-z", "origin/main", "HEAD"];
 // The refresh of the stat data of the index before git merge --abort: a stale entry of a file that the merge changed
 // makes the abort fail with "not uptodate" (ADR 0041). With a file with a conflict, it exits 1.

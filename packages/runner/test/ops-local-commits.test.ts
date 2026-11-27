@@ -687,7 +687,7 @@ describe("a pull with local commits in a git repo", () => {
 // A merge that fails all the same after a check with no conflict, as when origin/main moves between the check and the
 // merge. Before the abort, a process changes the mtime of a file of HEAD that the merge changed with no conflict, as
 // the watchers of the stack can: its stat entry in the index is stale, and git merge --abort fails with "not
-// uptodate" (ADR 0041, 2026-11-27).
+// uptodate" (ADR 0041).
 describe("a failed merge with a stale stat entry in the index, in a git repo", () => {
   // The checkout with a local commit of a.txt, and origin/main with a commit of a.txt, a conflict, and a commit of
   // m.txt, which the merge changes with no conflict. refresh: the exec of git update-index --refresh, null for git.
