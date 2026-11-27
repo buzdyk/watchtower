@@ -293,7 +293,7 @@ When the check of `git merge-tree` of a release finds a conflict, `op_execute` g
 
 With `asked-stop` or `failed`, the checkout does not move, and the release fails with the failed step `op_resolve`. With `resolved`, the failed step is the step that did not exit 0, or null.
 
-When the steps of `op_resolve` reject after the session committed, for example when a git command cannot start, `op_resolve` throws, as `op_execute` does. The supervisor removes the scratch worktree. The release fails with the failed step `op_resolve`, and `op_finish` refuses `done`. The first line of the summary names the commit of the session and the reason. The summary says that the supervisor does not know which steps from the fast-forward on ran: a person reads the output on the watch, and checks HEAD and `origin/main`.
+When the steps of `op_resolve` reject after the session committed, for example when a git command cannot start, `op_resolve` throws, as `op_execute` does. The supervisor removes the scratch worktree. The release fails with the failed step `op_resolve`, and `op_finish` refuses `done`. The first line of the summary names the commit of the session and the reason. The summary says that the supervisor does not know which steps from the fast-forward on ran: a person reads the output on the watch, and checks HEAD and `origin/main`. When the note before the steps rejects, no step runs: the summary says so, and that the checkout did not move.
 
 ## The contract version
 
