@@ -31,6 +31,7 @@ import {
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { chats, extractionHints, extractions, fields, issues, messages, type Row, runs, sightings, wakeups, watches } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, teamQuery, uniqueConflict, validate } from "../http.ts";
+import { requireRowTeam, requireRunTeam } from "../row-team.ts";
 import { writerOf } from "../writer.ts";
 import { chatAbout } from "./chats.ts";
 import { addUserMessage, giveBackMessage, laterReader, latestRun } from "./messages.ts";
@@ -584,13 +585,18 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
     .post("/", async (c) => {
       const { runId, ...input } = await readBody(c, RecordExtraction);
       const { row, repeat } = await db.write(async (tx) => {
+        // The run makes the extraction, so the team of the run makes it: the target team does not.
+        await requireRunTeam(c, tx, runId);
         // The agent sends a tool call again when the response was lost. That call gets the stored
         // row, also when the watch is done now.
         if (input.toolCallId !== undefined) {
           const before = await first(
             tx.select(fields(extractions)).from(extractions).where(eq(extractions.toolCallId, input.toolCallId)).limit(1),
           );
-          if (before) return { row: await toExtraction(tx, before), repeat: true };
+          if (before) {
+            await requireRowTeam(c, tx, "extraction", before.id);
+            return { row: await toExtraction(tx, before), repeat: true };
+          }
         }
         const run = await requireRun(tx, runId);
         // A new extraction would be unfiled, and a done watch has no unfiled extraction. A closed chat keeps its

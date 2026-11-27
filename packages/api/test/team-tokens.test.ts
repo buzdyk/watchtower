@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { readTeamToken } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
-import { teamTokens } from "../src/db/schema.ts";
-import { agentRun, questionInput, setup } from "./helpers.ts";
+import { releases, replies, replyRounds, sightings, teamTokens, wakeups } from "../src/db/schema.ts";
+import { agentRun, asHandoff, decisionInput, findingInput, questionInput, reviewInput, setup } from "./helpers.ts";
 
 // A store and a token of team NS, made with the global token.
 async function withToken(options: Parameters<typeof setup>[0] = {}) {
@@ -202,5 +202,134 @@ describe("team tokens", () => {
     expect(await client.teamTokens.list()).toEqual([{ ...made, token: undefined }].map(({ token: _, ...t }) => t));
     expect((await client.teamTokens.revoke(made.id)).revokedAt).not.toBeNull();
     expect(await client.token.self()).toEqual({ team: null });
+  });
+});
+
+// The rows of each kind of the routes by ID, all of team WT, and an NS run. A row with no route that makes it goes
+// straight into the store. A draft needs no row: its team is the team of its root key.
+async function rowsOfWt(ctx: Awaited<ReturnType<typeof withToken>>) {
+  const { client, db } = ctx;
+  await ctx.call("PUT", "/runner?team=NS", { claimStop: null, usageLimit: null });
+  const run = await agentRun(client, "WT-1");
+  const nsRun = await agentRun(client, "NS-1");
+  const chat = (await client.chats.start({ prompt: "Look" })).chat;
+  const question = await client.questions.create({ ...questionInput(run.id), toolCallId: "wt-question" });
+  const ask = await client.asks.record({ runId: run.id, title: "Set a token", body: "Put it in .env." });
+  const check = await client.checks.record({ runId: run.id, title: "Check the page", body: "It loads." });
+  const extraction = await client.extractions.record({ runId: run.id, title: "Later", team: "WT" });
+  const review = await client.reviews.create(reviewInput((await asHandoff(db, run)).id));
+  const finding = await client.reviews.addFinding(review.id, { ...findingInput("B1"), severity: "blocking" });
+  const at = new Date().toISOString();
+  const [wakeup] = await db.insert(wakeups).values({ id: crypto.randomUUID(), runId: run.id, reason: "question-answered", refId: question.id, createdAt: at }).returning();
+  const [release] = await db.insert(releases).values({ id: crypto.randomUUID(), runId: run.id, status: "running", prs: [], startedAt: at }).returning();
+  const [round] = await db
+    .insert(replyRounds)
+    .values({ id: crypto.randomUUID(), watchId: run.watchId!, runId: run.id, repo: "o/r", pr: 1, headSha: "a", pushSha: "b", status: "draft", createdAt: at })
+    .returning();
+  const [reply] = await db
+    .insert(replies)
+    .values({ id: crypto.randomUUID(), roundId: round!.id, threadId: "t", pr: 1, triage: "answer", body: "Done.", resolve: false })
+    .returning();
+  const [sighting] = await db.insert(sightings).values({ id: crypto.randomUUID(), issue: "WT-7", status: "open", createdAt: at }).returning();
+  return { run, nsRun, chat, question, ask, check, extraction, review, finding, wakeup: wakeup!, release: release!, round: round!, reply: reply!, sighting: sighting! };
+}
+
+// Each row of the store, to show that a refused request changed nothing.
+async function dump(db: Awaited<ReturnType<typeof setup>>["db"]) {
+  const tables = await db.$client.query<{ tablename: string }>("SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename");
+  const out: Record<string, unknown> = {};
+  for (const { tablename } of tables.rows) {
+    if (tablename === "activity" || tablename.startsWith("__")) continue;
+    out[tablename] = (await db.$client.query(`SELECT * FROM "${tablename}" ORDER BY 1`)).rows;
+  }
+  return out;
+}
+
+describe("team tokens on the routes by ID", () => {
+  it("gives 403 on a route by ID of each row kind of another team, and changes nothing", async () => {
+    const ctx = await withToken();
+    const { call, db, token } = ctx;
+    const r = await rowsOfWt(ctx);
+    const before = await dump(db);
+    for (const [method, path, body] of [
+      ["PATCH", `/runs/${r.run.id}`, { status: "done" }],
+      ["GET", `/runs/${r.run.id}`],
+      ["POST", `/watches/${r.run.watchId}/done`, {}],
+      ["POST", `/chats/${r.chat.id}/close`, {}],
+      ["POST", `/questions/${r.question.id}/answer`, { optionKey: "a" }],
+      ["POST", `/wakeups/${r.wakeup.id}/ack`, {}],
+      ["POST", `/asks/${r.ask.id}/dismiss`, {}],
+      ["POST", `/checks/${r.check.id}/result`, { runId: r.nsRun.id, status: "passed", body: "ok" }],
+      ["PUT", `/releases/${r.release.id}/publish`, {}],
+      ["POST", `/reply-rounds/${r.round.id}/send`, {}],
+      ["PATCH", `/replies/${r.reply.id}`, { body: "Changed." }],
+      ["POST", `/reviews/${r.review.id}/close`, { coversSha: "c" }],
+      ["POST", `/findings/${r.finding.id}/answers`, { authorRunId: r.nsRun.id, triage: "answer", body: "No." }],
+      ["POST", `/extractions/${r.extraction.id}/drop`, {}],
+      ["POST", `/sightings/${r.sighting.id}/decision`, { decision: "dismissed" }],
+      ["GET", "/drafts/WT-1"],
+      ["POST", "/drafts/WT-2", { runId: r.nsRun.id, members: [{ key: "WT-2", title: "Root", parent: null }] }],
+    ] as const) {
+      expect([method, path, await call(method, path, body, token)]).toEqual([method, path, forTeam("NS")]);
+    }
+    expect(await dump(db)).toEqual(before);
+  });
+
+  it("acts as before on a row of the team of the token, and gives 404 for an unknown ID", async () => {
+    const ctx = await withToken();
+    const { call, token } = ctx;
+    const { nsRun } = await rowsOfWt(ctx);
+    expect(await call("GET", `/runs/${nsRun.id}`, undefined, token)).toEqual(await call("GET", `/runs/${nsRun.id}`));
+    expect((await call("GET", `/watches/${nsRun.watchId}`, undefined, token)).status).toBe(200);
+    const question = await call("POST", "/questions", questionInput(nsRun.id), token);
+    expect(question.status).toBe(201);
+    expect((await call("GET", `/questions/${question.body.id}`, undefined, token)).status).toBe(200);
+    expect((await call("POST", "/runs/claim", undefined, token)).status).toBe(204);
+    const unknown = "00000000-0000-4000-8000-000000000009";
+    for (const path of [`/runs/${unknown}`, `/watches/${unknown}`, `/questions/${unknown}`, `/extractions/${unknown}`]) {
+      expect([path, (await call("GET", path, undefined, token)).status]).toEqual([path, 404]);
+    }
+  });
+
+  it("gives 403 to a run ID in the body of a run of another team, and writes no row", async () => {
+    const ctx = await withToken();
+    const { call, db, token } = ctx;
+    const { run } = await rowsOfWt(ctx);
+    const before = await dump(db);
+    const search = { question: "Which?", status: "failed", summary: null, sources: [], queries: ["q"], fetched: [], error: "No page." };
+    for (const [path, body] of [
+      ["/questions", questionInput(run.id)],
+      ["/questions/decisions", decisionInput(run.id)],
+      ["/asks", { runId: run.id, title: "Set a token", body: "Put it in .env." }],
+      ["/checks", { runId: run.id, title: "Check the page", body: "It loads." }],
+      ["/extractions", { runId: run.id, title: "Later", team: "NS" }],
+      ["/searches", { runId: run.id, ...search }],
+      ["/reviews", reviewInput(run.id)],
+    ] as const) {
+      expect([path, await call("POST", path, body, token)]).toEqual([path, forTeam("NS")]);
+    }
+    expect(await dump(db)).toEqual(before);
+  });
+
+  it("gives 403 to a repeat of a tool call of another team", async () => {
+    const ctx = await withToken();
+    const { call, token } = ctx;
+    const { nsRun } = await rowsOfWt(ctx);
+    expect(await call("POST", "/questions", { ...questionInput(nsRun.id), toolCallId: "wt-question" }, token)).toEqual(forTeam("NS"));
+  });
+
+  it("passes an extraction of an NS run with target WT for an NS token and a WT token, and gives 403 for a third team", async () => {
+    const ctx = await withToken();
+    const { call, client } = ctx;
+    const { nsRun } = await rowsOfWt(ctx);
+    const extraction = await client.extractions.record({ runId: nsRun.id, title: "Later", team: "WT" });
+    const wt = (await call("POST", "/team-tokens", { team: "WT" })).body.token;
+    const xy = (await call("POST", "/team-tokens", { team: "XY" })).body.token;
+    const path = `/extractions/${extraction.id}`;
+    expect(await call("GET", path, undefined, ctx.token)).toEqual(await call("GET", path));
+    expect(await call("GET", path, undefined, wt)).toEqual(await call("GET", path));
+    expect(await call("GET", path, undefined, xy)).toEqual(forTeam("XY"));
+    expect(await call("POST", `${path}/drop`, {}, xy)).toEqual(forTeam("XY"));
+    expect((await call("POST", `${path}/drop`, {}, wt)).status).toBe(200);
   });
 });

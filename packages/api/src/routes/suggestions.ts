@@ -22,15 +22,20 @@ export async function listSuggestions(store: Reader, owner: Owner): Promise<Sugg
 }
 
 // Stores the list of the run in its watch or its chat. repeat is true when the store already has the tool call ID; row is then the stored row.
+// checkRepeat runs on the stored row before it goes back, for example the team check of a team token.
 export async function addSuggestion(
   store: Store,
   owner: Owner,
   { runId, toolCallId, items }: CreateSuggestion,
+  checkRepeat: (row: Suggestion) => Promise<void> = async () => {},
 ): Promise<{ row: Suggestion; repeat: boolean }> {
   // The agent sends a tool call again when the response was lost. That call gets the stored row.
   if (toolCallId !== undefined) {
     const before = await first(store.select(fields(suggestions)).from(suggestions).where(eq(suggestions.toolCallId, toolCallId)).limit(1));
-    if (before) return { row: toSuggestion(before), repeat: true };
+    if (before) {
+      await checkRepeat(toSuggestion(before));
+      return { row: toSuggestion(before), repeat: true };
+    }
   }
   const run = await requireRun(store, runId);
   if (run.watchId !== owner.watchId || run.chatId !== owner.chatId) {
