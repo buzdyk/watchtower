@@ -138,4 +138,52 @@ describe("the PR log of a watch", () => {
       expect((await call("POST", `/watches/${watch.id}/pr-state`, body)).status, JSON.stringify(body)).toBe(400);
     }
   });
+
+  describe("GET /watches/unsettled-prs", () => {
+    // A done watch of the issue with a PR, marked done by the user with no merge.
+    async function done(client: Awaited<ReturnType<typeof setup>>["client"], issue: string, prUrl: string) {
+      const run = await agentRun(client, issue);
+      await client.runs.update(run.id, { status: "done" });
+      await client.watches.setPr(run.watchId!, { prUrl, openedAt });
+      return client.watches.done(run.watchId!);
+    }
+
+    it("lists the done watches of the team whose current PR has no merge and no close in the log, the oldest first", async () => {
+      const t = await setup();
+      const first = await done(t.client, "WT-1", pr);
+      const second = await done(t.client, "WT-2", other);
+      // An open watch with a PR.
+      const open = await agentRun(t.client, "WT-3");
+      await t.client.watches.setPr(open.watchId!, { prUrl: "https://github.com/buzdyk/watchtower/pull/11", openedAt });
+      // A done watch whose PR merged, and one whose PR closed.
+      const merged = await done(t.client, "WT-4", "https://github.com/buzdyk/watchtower/pull/12");
+      await t.client.watches.merged(merged.id, { prUrl: "https://github.com/buzdyk/watchtower/pull/12", mergedAt });
+      const closed = await done(t.client, "WT-5", "https://github.com/buzdyk/watchtower/pull/13");
+      await t.client.watches.prState(closed.id, { prUrl: "https://github.com/buzdyk/watchtower/pull/13", state: "closed", at: closedAt });
+      // A done watch of another team.
+      await t.client.runner.report({ claimStop: null, usageLimit: null }, { team: "NS" });
+      await done(t.client, "NS-1", "https://github.com/buzdyk/watchtower/pull/14");
+      expect(await t.client.watches.unsettledPrs({ team: "WT" })).toEqual([
+        { watchId: first.id, prUrl: pr },
+        { watchId: second.id, prUrl: other },
+      ]);
+      expect((await t.client.watches.unsettledPrs({ team: "NS" })).map((w) => w.prUrl)).toEqual(["https://github.com/buzdyk/watchtower/pull/14"]);
+    });
+
+    it("lists only the row of the current PR: a replaced PR with no merge is not in the list", async () => {
+      const t = await setup();
+      const run = await agentRun(t.client, "WT-1");
+      await t.client.watches.setPr(run.watchId!, { prUrl: pr, openedAt });
+      await t.client.watches.setPr(run.watchId!, { prUrl: other });
+      await t.client.watches.prState(run.watchId!, { prUrl: other, state: "closed", at: closedAt });
+      await t.client.runs.update(run.id, { status: "done" });
+      await t.client.watches.done(run.watchId!);
+      expect(await t.client.watches.unsettledPrs({ team: "WT" })).toEqual([]);
+    });
+
+    it("returns 400 with no team", async () => {
+      const { call } = await setup();
+      expect((await call("GET", "/watches/unsettled-prs")).status).toBe(400);
+    });
+  });
 });

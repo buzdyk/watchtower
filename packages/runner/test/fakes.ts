@@ -11,6 +11,7 @@ import type {
   Activity,
   Check,
   WaitingChecks,
+  UnsettledPr,
   Client,
   CreateExtractionHint,
   CreateSightingHint,
@@ -406,7 +407,12 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
     markPrReady: vi.fn(async (_input: { cwd: string; url: string }) => {}),
     markPrDraft: vi.fn(async (_input: { cwd: string; url: string }) => {}),
     prState: vi.fn(
-      async (_input: { cwd: string; url: string }): Promise<PrState & { base: string }> => ({ state: "OPEN", mergedAt: null, base: "main" }),
+      async (_input: { cwd: string; url: string }): Promise<PrState & { base: string; closedAt: string | null }> => ({
+        state: "OPEN",
+        mergedAt: null,
+        base: "main",
+        closedAt: null,
+      }),
     ),
     branchPrs: vi.fn(
       async (_input: { cwd: string; branch: string; repo?: string }): Promise<Array<PrState & { url: string; base: string }>> => [],
@@ -815,6 +821,8 @@ export function fakeClient() {
         startedVia: null,
         fullHandoff: false,
       })),
+      // No done watch of the team has a PR with no merge and no close in the PR log.
+      unsettledPrs: vi.fn(async (_input: TeamOption): Promise<UnsettledPr[]> => []),
       // The row of the PR in the PR log of the watch, with the state of the report.
       prState: vi.fn(async (_id: string, input: SetWatchPrState): Promise<WatchPr> => ({
         url: input.prUrl,

@@ -1571,6 +1571,10 @@ export const WatchPr = z.object({
   closedAt: Timestamp.nullable(),
 });
 
+// An item of GET /watches/unsettled-prs: a done watch whose current PR (prUrl) has a row in the PR log with no
+// mergedAt and no closedAt. The runner reads the PR from GitHub once at its start, and writes a merge or a close.
+export const UnsettledPr = z.object({ watchId: Id, prUrl: SetWatchPr.shape.prUrl });
+
 // A time that an issue, a PR or a run of the Path of a watch spent in one state. state: the Linear name of an issue
 // status, or the name of the state in processMap.json for a PR or a run (PrOpen, Queued, ...). endedAt: null for the
 // current state.
@@ -3513,6 +3517,7 @@ export type MergeDecision = z.infer<typeof MergeDecision>;
 export type PutMergeVerdict = z.input<typeof PutMergeVerdict>;
 export type MergedWatch = z.input<typeof MergedWatch>;
 export type WatchPr = z.infer<typeof WatchPr>;
+export type UnsettledPr = z.infer<typeof UnsettledPr>;
 export type PathSpan = z.infer<typeof PathSpan>;
 export type WatchPath = z.infer<typeof WatchPath>;
 export type PrStateKind = z.infer<typeof PrStateKind>;

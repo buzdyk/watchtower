@@ -565,20 +565,42 @@ describe("createGitHub", () => {
     expect(exec).toHaveBeenCalledTimes(1);
   });
 
-  it("reads the state of a PR, when it merged, and its base, with gh", async () => {
+  it("reads the state of a PR, when it merged, when it closed, and its base, with gh", async () => {
     const url = "https://github.com/o/r/pull/4";
-    const merged = setup({ stdout: '{"state":"MERGED","mergedAt":"2026-10-28T09:00:00Z","baseRefName":"main"}' });
-    expect(await merged.github.prState({ cwd: "/repo", url })).toEqual({ state: "MERGED", mergedAt: "2026-10-28T09:00:00Z", base: "main" });
-    expect(merged.exec).toHaveBeenCalledWith("gh", ["pr", "view", url, "--json", "state,mergedAt,baseRefName"], { cwd: "/repo", env });
-    expect(await setup({ stdout: '{"state":"OPEN","mergedAt":null,"baseRefName":"greg/wt-11"}' }).github.prState({ cwd: "/repo", url })).toEqual({
+    const merged = setup({ stdout: '{"state":"MERGED","mergedAt":"2026-10-28T09:00:00Z","closedAt":"2026-10-28T09:00:00Z","baseRefName":"main"}' });
+    expect(await merged.github.prState({ cwd: "/repo", url })).toEqual({ state: "MERGED", mergedAt: "2026-10-28T09:00:00Z", base: "main", closedAt: "2026-10-28T09:00:00Z" });
+    expect(merged.exec).toHaveBeenCalledWith("gh", ["pr", "view", url, "--json", "state,mergedAt,closedAt,baseRefName"], { cwd: "/repo", env });
+    expect(await setup({ stdout: '{"state":"OPEN","mergedAt":null,"closedAt":null,"baseRefName":"greg/wt-11"}' }).github.prState({ cwd: "/repo", url })).toEqual({
       state: "OPEN",
       mergedAt: null,
       base: "greg/wt-11",
+      closedAt: null,
     });
-    expect(await setup({ stdout: '{"state":"CLOSED","mergedAt":null,"baseRefName":"main"}' }).github.prState({ cwd: "/repo", url })).toEqual({
+    // A PR that closed and opened again keeps the time of its last close on GitHub: an open PR has no close.
+    expect(await setup({ stdout: '{"state":"OPEN","mergedAt":null,"closedAt":"2026-10-28T08:00:00Z","baseRefName":"main"}' }).github.prState({ cwd: "/repo", url })).toEqual({
+      state: "OPEN",
+      mergedAt: null,
+      base: "main",
+      closedAt: null,
+    });
+    expect(await setup({ stdout: '{"state":"CLOSED","mergedAt":null,"closedAt":"2026-10-28T08:00:00Z","baseRefName":"main"}' }).github.prState({ cwd: "/repo", url })).toEqual({
       state: "CLOSED",
       mergedAt: null,
       base: "main",
+      closedAt: "2026-10-28T08:00:00Z",
+    });
+    await expect(setup({ stdout: '{"state":"CLOSED","mergedAt":null,"closedAt":null,"baseRefName":"main"}' }).github.prState({ cwd: "/repo", url })).rejects.toThrow(
+      `gh pr view gave the close time null for the closed PR ${url}`,
+    );
+    await expect(setup({ stdout: '{"state":"CLOSED","mergedAt":null,"closedAt":"soon","baseRefName":"main"}' }).github.prState({ cwd: "/repo", url })).rejects.toThrow(
+      'the close time "soon"',
+    );
+    // The merged check reads only mergedAt: a merged PR with no close time gets its merge time.
+    expect(await setup({ stdout: '{"state":"MERGED","mergedAt":"2026-10-28T09:00:00Z","baseRefName":"main"}' }).github.prState({ cwd: "/repo", url })).toEqual({
+      state: "MERGED",
+      mergedAt: "2026-10-28T09:00:00Z",
+      base: "main",
+      closedAt: "2026-10-28T09:00:00Z",
     });
     await expect(setup({ stdout: '{"state":"DRAFT","baseRefName":"main"}' }).github.prState({ cwd: "/repo", url })).rejects.toThrow('the state "DRAFT"');
     await expect(setup({ stdout: '{"state":"OPEN","mergedAt":null}' }).github.prState({ cwd: "/repo", url })).rejects.toThrow(

@@ -310,7 +310,7 @@ export function createRunner({
     now,
     log,
   });
-  const { queueMerges, checkMergedPrs, checkMergeVerdicts, checkPublishes } = prFlow;
+  const { queueMerges, checkMergedPrs, checkMergeVerdicts, checkPublishes, checkUnsettledPrs } = prFlow;
   // The acks of the delivered wakeups, and the notes of the runner in the messages of a watch.
   const acks = createAcks({ client, log });
   const notes = createNotes({ client, log });
@@ -522,6 +522,8 @@ export function createRunner({
         void updateCheckout();
         void queueMerges();
         void checkMergedPrs();
+        // Once for each start of the runner (pr-flow.ts).
+        void checkUnsettledPrs();
         void checkMergeVerdicts();
         void checkPublishes();
         stacksJob.kick();
@@ -606,7 +608,7 @@ export function createRunner({
     leasing.clearDeadline();
   }
 
-  return { startRun, poll, claim, serve, idle, stop, release, updateCheckout, queueMerges, checkMergedPrs, checkMergeVerdicts, checkPublishes };
+  return { startRun, poll, claim, serve, idle, stop, release, updateCheckout, queueMerges, checkMergedPrs, checkMergeVerdicts, checkPublishes, checkUnsettledPrs };
 }
 
 // Serves until the signal or a lost lease, then stops the runner. After a clean stop it releases the lease.
