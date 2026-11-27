@@ -5,6 +5,7 @@ import { RecordSearch, type Search } from "@watchtower/contract";
 import { type Api, first, type Reader } from "../db/index.ts";
 import { fields, type Row, searches } from "../db/schema.ts";
 import { conflict, now, readBody } from "../http.ts";
+import { requireRowTeam, requireRunTeam } from "../row-team.ts";
 import { byOwner, type Owner, ownerOf } from "./owner.ts";
 import { isEnded, requireRun } from "./runs.ts";
 
@@ -27,11 +28,15 @@ export function searchRoutes(db: Api) {
   return new Hono().post("/", async (c) => {
     const input = await readBody(c, RecordSearch);
     const { row, repeat } = await db.write(async (tx) => {
+      await requireRunTeam(c, tx, input.runId);
       // The agent sends a tool call again when the response was lost. That call gets the stored
       // row, also when the run ended now.
       if (input.toolCallId !== undefined) {
         const before = await first(tx.select(fields(searches)).from(searches).where(eq(searches.toolCallId, input.toolCallId)).limit(1));
-        if (before) return { row: toSearch(before), repeat: true };
+        if (before) {
+          await requireRowTeam(c, tx, "search", before.id);
+          return { row: toSearch(before), repeat: true };
+        }
       }
       const run = await requireRun(tx, input.runId);
       if (isEnded(run.status)) throw conflict(`the run is ${run.status}`);

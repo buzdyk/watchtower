@@ -5,6 +5,7 @@ import { CloseReview, CreateFinding, CreateReview, type Finding, Review, type Te
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { fields, findings, reviews, runs, type Row as StoredRow, watches } from "../db/schema.ts";
 import { conflict, forbidden, notFound, now, readBody, teamQuery, validate } from "../http.ts";
+import { requireRunTeam } from "../row-team.ts";
 import { loadFindings, reopenReview, toFinding } from "./findings.ts";
 import { ownedByTeam, requireWatchRun } from "./owner.ts";
 import { requireNotStopped, requireRun } from "./runs.ts";
@@ -42,6 +43,7 @@ export function reviewRoutes(db: Api) {
     .post("/", async (c) => {
       const input = await readBody(c, CreateReview);
       const row = await db.write(async (tx) => {
+        await requireRunTeam(c, tx, input.reviewerRunId);
         // A chat run has no review tools (ADR 0038).
         const reviewer = requireWatchRun(await requireRun(tx, input.reviewerRunId), "review");
         // Only a handoff run reviews: the merge check reads the status and the watch of the reviewer run, not its kind.
