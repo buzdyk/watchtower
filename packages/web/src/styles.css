@@ -3221,10 +3221,12 @@ html:has(.bundle-save-bar) {
   font-variant-numeric: tabular-nums;
 }
 
+/* The strokes are in rem, so they grow with the root font size like the layout: EDGE_STROKE and 2 * LABEL_PAD of
+   processLayout.ts at 16px. The arrowhead is in units of the stroke, so it grows too. */
 .process-edge path {
   fill: none;
   stroke: var(--gray-11);
-  stroke-width: 1.5;
+  stroke-width: 0.09375rem;
 }
 
 .process-arrowhead {
@@ -3236,7 +3238,7 @@ html:has(.bundle-save-bar) {
   font-size: var(--text-xs);
   paint-order: stroke;
   stroke: var(--gray-2);
-  stroke-width: 4px;
+  stroke-width: 0.25rem;
 }
 
 .process-chip {
