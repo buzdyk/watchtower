@@ -1916,8 +1916,7 @@ export const SetIssueBlockers = z.array(IssueBlocking);
 
 // Where the sync continues: the highest stored updatedAt of the issues of the team, and the keys of those issues
 // with that updatedAt. With no team, of all the issues. Null and no keys when no such issue is stored. noSpans: up to
-// ISSUE_NO_SPANS_MAX keys of the stored issues of the team with no status spans, the newest update first, so that the
-// sync reads their spans a batch at a time.
+// ISSUE_NO_SPANS_MAX keys of the stored issues of the team whose spans were never read, the newest update first.
 export const IssueCursor = z.object({ at: Timestamp.nullable(), keys: z.array(IssueKey), noSpans: z.array(IssueKey) });
 
 // The most keys in IssueCursor.noSpans.

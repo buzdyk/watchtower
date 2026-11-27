@@ -33,6 +33,7 @@ describe("issues", () => {
     expect(put.status).toBe(200);
     expect(Object.keys(put.body[0]).sort()).toEqual(Object.keys(get.body[0]).sort());
     expect(put.body[0]).not.toHaveProperty("previousKeys");
+    expect(put.body[0]).not.toHaveProperty("spansReadAt");
   });
 
   it("stores every issue, open or closed, and lists them by status", async () => {
@@ -816,6 +817,30 @@ describe("the status spans of an issue", () => {
     expect(noSpans).toEqual(Array.from({ length: 50 }, (_, i) => `WT-${55 - i}`));
     await client.issues.upsert(noSpans.map((key, i) => issueInput({ key, updatedAt: at(54 - i), statusSpans: [todo] })));
     expect((await client.issues.cursor({ team: "WT" })).noSpans).toEqual(["WT-5", "WT-4", "WT-3", "WT-2", "WT-1"]);
+  });
+
+  it("takes a key out of noSpans on an upsert with no spans, and the row and the cursor stay", async () => {
+    const { client, call } = await setup();
+    await client.issues.upsert([issueInput({ key: "WT-1", title: "Stored", updatedAt: "2026-10-05T00:00:00.000Z" })]);
+    const before = await client.issues.get("WT-1");
+    const cursor = await client.issues.cursor({ team: "WT" });
+    expect(cursor.noSpans).toEqual(["WT-1"]);
+    const put = await call("PUT", "/issues", [
+      issueInput({ key: "WT-1", title: "Not written", updatedAt: "2026-10-05T00:00:00.000Z", statusSpans: [] }),
+    ]);
+    expect(put).toEqual({ status: 200, body: [] });
+    expect(await client.issues.get("WT-1")).toEqual(before);
+    expect(await client.issues.cursor({ team: "WT" })).toEqual({ ...cursor, noSpans: [] });
+  });
+
+  it("leaves a key in noSpans on an upsert with no statusSpans, and out of it after its spans were read", async () => {
+    const { client } = await setup();
+    await client.issues.upsert([issueInput({ key: "WT-1" }), issueInput({ key: "WT-2", statusSpans: [] })]);
+    await client.issues.upsert([
+      issueInput({ key: "WT-1", updatedAt: "2026-10-03T00:00:00.000Z" }),
+      issueInput({ key: "WT-2", updatedAt: "2026-10-03T00:00:00.000Z" }),
+    ]);
+    expect((await client.issues.cursor({ team: "WT" })).noSpans).toEqual(["WT-1"]);
   });
 
   it("rejects a span with no startedAt, before any write", async () => {

@@ -1,3 +1,5 @@
+ALTER TABLE "issues" ADD COLUMN "spans_read_at" timestamp with time zone;
+--> statement-breakpoint
 CREATE TABLE "issue_status_spans" (
 	"issue" text NOT NULL,
 	"n" integer NOT NULL,

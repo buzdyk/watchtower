@@ -776,6 +776,9 @@ export const issues = pgTable(
     // The keys that the issue had before it moved to another team (UpsertIssue.previousKeys). A done watch on one of
     // these keys stays done (ADR 0033). Empty for an issue that did not move, and for a row from before the column.
     previousKeys: jsonb("previous_keys").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    // When an upsert with statusSpans last replaced the spans of the issue (issue_status_spans), also with no spans.
+    // Null: the spans were never read, and the key is in IssueCursor.noSpans.
+    spansReadAt: timestamptz("spans_read_at"),
   },
   (t) => [index("issues_status_idx").on(t.status), index("issues_updated_at_idx").on(t.updatedAt)],
 );

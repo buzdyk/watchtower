@@ -46,7 +46,7 @@ const chunks = <T>(rows: T[]) =>
 const relation = (issue: string, blocker: string) => `${issue} ${blocker}`;
 
 // The columns of the contract Issue.
-const { sightable: _sightable, previousKeys: _previousKeys, ...stored } = fields(issues);
+const { sightable: _sightable, previousKeys: _previousKeys, spansReadAt: _spansReadAt, ...stored } = fields(issues);
 const issueColumns = { ...stored, blockers: blockersOf(issues.key) };
 
 // The order of GET /issues and GET /issues/titles: the newest update first, and the key breaks a tie.
@@ -108,8 +108,8 @@ export function issueRoutes(db: Api) {
     // (endWatchesOf), and its watched sighting goes. The watches, runs and questions keep the previous key.
     // A team token writes only the issues of its team: 403 for an issue whose team or key is of another team, before
     // any write. A previous key can be of another team: the issue moved in.
-    // statusSpans replace the stored spans of the issue, also when the row does not change: the sync sends the spans
-    // of a stored issue with no spans (IssueCursor.noSpans) with its stored updatedAt. No statusSpans: the spans stay.
+    // statusSpans replace the stored spans of the issue, also when the row does not change, and set spansReadAt. No
+    // statusSpans: the spans and spansReadAt stay.
     .put("/", async (c) => {
       const { fetchStartedAt } = validate(UpsertIssuesQuery, c.req.query());
       const input = await readBody(c, UpsertIssues);
@@ -208,9 +208,11 @@ export function issueRoutes(db: Api) {
               endedAt: span.endedAt && iso(span.endedAt),
             }));
             for (const chunk of chunks(spans)) await tx.insert(issueStatusSpans).values(chunk);
+            // A statement of its own: the setWhere of the upsert keeps a row that is not newer, and its spans are read.
+            await tx.update(issues).set({ spansReadAt: at }).where(eq(issues.key, issue.key));
           }
-          // The response leaves out previousKeys, as GET /issues does.
-          for (const { sightable, previousKeys: _previousKeys, ...rest } of rows) {
+          // The response leaves out previousKeys and spansReadAt, as GET /issues does.
+          for (const { sightable, previousKeys: _previousKeys, spansReadAt: _spansReadAt, ...rest } of rows) {
             await sight(tx, { ...rest, sightable });
             const { blockers } = (await first(
               tx.select({ blockers: blockersOf(issues.key) }).from(issues).where(eq(issues.key, rest.key)).limit(1),
@@ -301,6 +303,7 @@ export function issueRoutes(db: Api) {
       return c.json(removed.sort() satisfies string[]);
     })
     // The cursor of the issues of the team. The runner sends its team (ADR 0033). noSpans: the newest updates first.
+    // No index: the store has some thousand issues of a team, and the cursor is one request of each sync.
     .get("/cursor", async (c) => {
       const ofTeam = eq(issues.team, teamOf(c));
       const at = (await first(db.select({ at: max(issues.updatedAt) }).from(issues).where(ofTeam)))?.at ?? null;
@@ -317,7 +320,7 @@ export function issueRoutes(db: Api) {
         await db
           .select({ key: issues.key })
           .from(issues)
-          .where(and(ofTeam, sql`not exists (select 1 from ${issueStatusSpans} where ${issueStatusSpans.issue} = ${issues.key})`))
+          .where(and(ofTeam, isNull(issues.spansReadAt)))
           .orderBy(...listOrder)
           .limit(ISSUE_NO_SPANS_MAX)
       ).map((r) => r.key);
