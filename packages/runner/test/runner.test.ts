@@ -4563,6 +4563,33 @@ describe("restarts", () => {
       expect(fake.runs.addMessage.mock.calls.filter(([, m]) => /did not reach the agent: Linear could not get WT-12/.test(m.text))).toHaveLength(1);
     });
 
+    // As above, on an interrupted run. PATCH cannot set interrupted, so the put back interrupts the run again, with
+    // putBack: the api drops the exchange that the change to running opened.
+    it("interrupts an interrupted run again when the retry of a chat turn whose response was lost cannot read the issue", async () => {
+      const { fake, client, pending, run: current } = store(stored({ status: "interrupted", error: STOPPED }), [
+        wakeup({ reason: "chat-reply", refId: "m1" }),
+      ]);
+      fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "One more thing." })]);
+      loseFirstResponse(fake);
+      const linear = fakeLinear();
+      linear.getIssue.mockResolvedValueOnce(issue({ status: "In Progress" }));
+      linear.getIssue.mockRejectedValue(new LinearLastingError("Linear could not get WT-12: Entity not found: Issue"));
+      const a = runner(client, oneResult, { linear });
+
+      await a.runner.poll();
+      await a.runner.idle();
+      expect(current().status).toBe("running");
+      await a.nextPoll();
+      await a.runner.poll();
+      await a.runner.idle();
+      expect(a.calls).toHaveLength(0);
+      expect(current()).toMatchObject({ status: "interrupted", error: STOPPED });
+      expect(fake.runs.interrupt).toHaveBeenCalledExactlyOnceWith("run1", STOPPED, { runner: a.id, putBack: true });
+      expect(fake.wakeups.ack.mock.calls).toEqual([["w1", { delivered: false, refused: true }]]);
+      // The interrupt gives the run a runner-restarted wakeup, as at a stop before the turn.
+      expect(pending.map((w) => w.reason)).toEqual(["runner-restarted"]);
+    });
+
     // The put back fails once. The poll after the skip still has the read of the first try, and puts the run back.
     it("puts the run back on the poll after the skip when the put back after a lost response fails", async () => {
       const { fake, client, pending, run: current } = store(stored({ status: "done", error: null }), [
