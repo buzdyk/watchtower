@@ -111,6 +111,13 @@ describe("the Path of a watch", () => {
     expect(bars(v, "review run")[0]).toHaveStyle({ left: "90%", width: "10%" });
   });
 
+  it("numbers the lanes of two runs of the same kind", () => {
+    const twice = { ...path, runs: [path.runs[0]!, { ...path.runs[0]!, id: "r3", spans: [{ state: "Running", startedAt: t(9), endedAt: null }] }] };
+    const v = within(render(<WatchPathView path={twice} now={Date.parse(t(20))} />).container);
+    expect(bars(v, "dev run 1")).toHaveLength(9);
+    expect(bars(v, "dev run 2").map((b) => b.textContent)).toEqual(["Running 1h 0m"]);
+  });
+
   it("marks a run from before the turn log as partial", () => {
     const v = within(render(<WatchPathView path={path} now={Date.parse(t(20))} />).container);
     const lanes = v.getAllByRole("listitem").filter((li) => li.classList.contains("path-lane"));

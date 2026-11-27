@@ -30,12 +30,21 @@ const prLabel = (url: string) => {
   return n ? `PR #${n}` : url;
 };
 
+// The lanes of the Path. Each lane of a label that repeats gets a number, for example "dev run 1" and "dev run 2".
 export function pathLanes(path: WatchPath): Lane[] {
-  return [
+  const lanes = [
     ...(path.issue ? [{ key: "issue", label: `Issue ${path.issue.key}`, partial: false, spans: path.issue.spans }] : []),
     ...path.prs.map((pr) => ({ key: `pr-${pr.url}`, label: prLabel(pr.url), partial: false, spans: pr.spans })),
     ...path.runs.map((r) => ({ key: `run-${r.id}`, label: `${r.kind ? KIND_NAMES[r.kind] : "run"} run`, partial: r.partial, spans: r.spans })),
   ];
+  const count = (label: string) => lanes.filter((l) => l.label === label).length;
+  const seen = new Map<string, number>();
+  return lanes.map((lane) => {
+    if (count(lane.label) === 1) return lane;
+    const n = (seen.get(lane.label) ?? 0) + 1;
+    seen.set(lane.label, n);
+    return { ...lane, label: `${lane.label} ${n}` };
+  });
 }
 
 // The Path of a watch (WT-1051): a lane for each issue, PR and run, with a bar for each state. The scale goes from the
