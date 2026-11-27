@@ -1,5 +1,5 @@
 import { tool, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
-import { type Client, type OpsAction, type OpsFollowUp, type PutRelease, type Run, type RunnerLease, type RunStackService, type Team, type UnreadableRunError } from "@watchtower/contract";
+import { type Client, failedReleaseLine, type OpsAction, type OpsFollowUp, type PutRelease, type Run, type RunnerLease, type RunStackService, type Team, type UnreadableRunError } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { z } from "zod";
 import {
@@ -194,8 +194,8 @@ export type OpsToolset = {
   // runner in a project: true when watchtower install of op_execute in this process exited 0.
   installed: () => boolean;
   // release: the failed report and its summary lines when a turn ends with no op_finish. release is null when the
-  // sha of HEAD cannot be read.
-  failedRelease: () => Promise<{ release: PutRelease | null; lines: string[] }>;
+  // sha of HEAD cannot be read. first: the first line of the summary, with the cause and the next step.
+  failedRelease: () => Promise<{ release: PutRelease | null; first: string; lines: string[] }>;
   // The change to the code that the supervisor loads, by the steps of this run, by an earlier turn of the run, or by
   // an earlier run whose make install did not succeed. Files that git cannot read count as a change.
   supervisorChange: () => SupervisorChange;
@@ -351,6 +351,9 @@ export function createOpsTools({
   // The result of op_execute in this process. A restart of the supervisor loses it: the command then has no
   // result that the agent can report as done.
   let executed: Executed | null = null;
+  // The reason when the steps of op_execute rejected in this turn, after its note. Null when they did not reject.
+  // executed then stays null.
+  let executeError: string | null = null;
   // The op_execute in progress, or the steps of op_resolve, null when none runs.
   let executing: Promise<void> | null = null;
   // The op_resolve in progress, null when none runs.
@@ -643,7 +646,13 @@ export function createOpsTools({
         await client.runs.addMessage(r.id, { text: executeNote(action, ahead, team), note: true });
         installedContract = contract;
         const beforeRestart = drains ? drain : undefined;
-        executed = contract !== null ? await ops.executeProjectRunner(contract, beforeRestart) : await ops.execute(action, releaseRow?.prevSha ?? null, ahead, beforeRestart);
+        try {
+          executed = contract !== null ? await ops.executeProjectRunner(contract, beforeRestart) : await ops.execute(action, releaseRow?.prevSha ?? null, ahead, beforeRestart);
+        } catch (err) {
+          // The agent gets the rejection. The line of a failed release names it.
+          executeError = (err as Error).message;
+          throw err;
+        }
       } finally {
         executing = null;
         done();
@@ -921,6 +930,8 @@ export function createOpsTools({
       const end = status === "done" && release?.put === null ? "failed" : status;
       const lines = [summary, ...facts(end, followUp), ...(release !== undefined ? releaseFacts(release) : [])];
       if (end !== status) lines.push(NO_SHA_FAILED);
+      // The line of a failed release comes first, so that the Ops page shows it.
+      if (end === "failed" && release !== undefined) lines.unshift(failedLine(release));
       finished = { status: end, summary: mask(lines.join("\n\n")), followUp, ...(release !== undefined ? { release: release.put } : {}) };
       return ok({ status: end, followUp, result: "The run ends now." });
     },
@@ -942,7 +953,9 @@ export function createOpsTools({
   }
 
   // errors: the lines for the summary of what the supervisor cannot read.
-  type ReleaseEnd = { put: PutRelease | null; errors: string[] };
+  // ran: with no result of op_execute in this turn, whether a turn of this run ran op_execute. Null when the messages
+  // of the watch cannot be read.
+  type ReleaseEnd = { put: PutRelease | null; errors: string[]; ran: boolean | null };
 
   // The end of the release for PUT /runs/:id/release (ADR 0023): the sha of HEAD, the failed step, and the PRs and
   // the commits with no PR of the main line from the sha of the release before. The main line goes to the merge-base
@@ -952,7 +965,7 @@ export function createOpsTools({
   async function releaseEnd(status: OpsFinish["status"]): Promise<ReleaseEnd> {
     const sha = await ops.head().catch((err: Error) => err);
     if (sha instanceof Error) {
-      return { put: null, errors: [`${sentence(`The supervisor cannot record the release: it cannot read the sha of HEAD: ${sha.message}`)} The api ends the release failed, with no sha and no failed step.`] };
+      return { put: null, errors: [`${sentence(`The supervisor cannot record the release: it cannot read the sha of HEAD: ${sha.message}`)} The api ends the release failed, with no sha and no failed step.`], ran: null };
     }
     let line: MainLine = { prs: [], commits: [] };
     let error: string | null = null;
@@ -975,30 +988,79 @@ export function createOpsTools({
     }
     const errors = error ? [error] : [];
     let failedStep: string | null = null;
+    let ran: boolean | null = false;
     if (status === "failed") {
       const step = await failedStepOf();
       failedStep = step.step;
+      ran = step.ran;
       if (step.error) errors.push(step.error);
     }
-    return { put: { status, sha, failedStep, ...line, prsError: error ? mask(error) : null }, errors };
+    return { put: { status, sha, failedStep, ...line, prsError: error ? mask(error) : null }, errors, ran };
   }
 
   // The failed step of a failed release (ADR 0023): the step that did not exit 0. op_health: each step exited 0, and
-  // the health was not healthy. op_finish: each step exited 0, the health was healthy or not read, and the turn
-  // ended with no op_finish. op_execute: a restart of the supervisor lost the result of the steps. Null when
-  // op_execute did not run. When the messages of the watch cannot be read, the step is null, and error has the reason.
-  async function failedStepOf(): Promise<{ step: string | null; error?: string }> {
+  // the health was not healthy. op_finish: each step exited 0, and the turn ended with no op_finish. op_execute: this
+  // turn has no result of the steps, and op_execute failed in this turn or ran in an earlier turn. Null when op_execute
+  // did not run. ran: whether a turn of this run ran op_execute. Null with error when the messages cannot be read.
+  async function failedStepOf(): Promise<{ step: string | null; ran: boolean | null; error?: string }> {
     if (executed) {
-      if (executed.exitCode !== 0) return { step: executed.failedStep };
+      if (executed.exitCode !== 0) return { step: executed.failedStep, ran: true };
       // A person stopped the drain: the follow-up did not run.
-      if (executed.stopped) return { step: executed.stoppedStep ?? null };
-      return { step: lastHealth && lastHealth.healthy !== true ? "op_health" : "op_finish" };
+      if (executed.stopped) return { step: executed.stoppedStep ?? null, ran: true };
+      return { step: lastHealth && lastHealth.healthy !== true ? "op_health" : "op_finish", ran: true };
     }
+    if (executeError !== null) return { step: "op_execute", ran: true };
     try {
-      return { step: (await ranBefore()) ? "op_execute" : null };
+      const ran = await ranBefore();
+      return { step: ran ? "op_execute" : null, ran };
     } catch (err) {
-      return { step: null, error: sentence(`The release has no failed step: the supervisor cannot tell whether op_execute ran: ${(err as Error).message}`) };
+      return { step: null, ran: null, error: sentence(`The release has no failed step: the supervisor cannot tell whether op_execute ran: ${(err as Error).message}`) };
     }
+  }
+
+  // The first line of the summary of a failed release: the failed step, the cause and the next step (WT-1037). With
+  // no failed step, the line names no next step. A null put has no sha of HEAD. noFinish: the turn ended with no op_finish.
+  function failedLine({ put, ran }: ReleaseEnd, noFinish = false): string {
+    const step = put?.failedStep ?? null;
+    const { cause, next } = put ? failedCause(step, ran, noFinish) : { cause: "the supervisor cannot read the sha of HEAD", next: null };
+    return failedReleaseLine(step, clause(cause), clause(next ?? NEW_RELEASE));
+  }
+
+  // The cause and the next step of a failed release, from the result of the steps and the health. A null next step
+  // is NEW_RELEASE. ran: as in ReleaseEnd.
+  function failedCause(failedStep: string | null, ran: boolean | null, noFinish: boolean): { cause: string; next: string | null } {
+    if (!executed && failedStep === "op_execute" && executeError !== null) {
+      return { cause: `op_execute failed in this turn: ${executeError}`, next: "fix the cause, then start a new release" };
+    }
+    if (!executed && failedStep === "op_execute") {
+      return { cause: "this turn has no result of the steps: an earlier turn of the run or a supervisor before a restart ran them", next: "read the output of op_execute on the watch, then start a new release" };
+    }
+    if (!executed && ran === null) return { cause: "the supervisor cannot tell whether op_execute ran", next: null };
+    if (!executed) return { cause: lastCheck?.blockers.length ? "op_check found a blocker, so the release did not run" : "op_execute did not run", next: null };
+    if (executed.stopped) {
+      const next = executed.followUp ? `start the follow-up ${executed.followUp} with its button on the Ops page` : null;
+      return { cause: "a person stopped the drain", next };
+    }
+    const code = executed.exitCode;
+    const step = executed.failedStep;
+    if (code !== 0) {
+      const exited = code === 124 ? "the step timed out" : `the step exited with ${code}`;
+      if (executed.mergeNotRun) return { cause: "git cannot read MERGE_HEAD, so the merge did not run", next: null };
+      if (step === MERGE_STEP && executed.aborted !== undefined) {
+        const conflicts = executed.conflicts?.length ? `the merge of origin/main has a conflict in ${executed.conflicts.join(", ")}` : "the merge of origin/main stopped with a merge in progress";
+        if (!executed.aborted) return { cause: `${conflicts}, and git merge --abort failed`, next: "a person ends the merge in the checkout, then starts a new release" };
+        const resolve = !executed.conflicts || executed.conflicts.length > 0;
+        return { cause: conflicts, next: resolve ? "a person merges origin/main into main, resolves the conflict and pushes main, then starts a new release" : null };
+      }
+      if (isMerge(step) && executed.mergeRefused) {
+        return { cause: "git refused the merge: a local change or an untracked file blocks it", next: "a person commits, stashes or removes it, then starts a new release" };
+      }
+      if (isMerge(step)) return { cause: exited, next: "read the output on the watch, then start a new release" };
+      if (step === PUSH_STEP) return { cause: code === 124 ? "the push of main timed out" : "the push of main failed", next: "start a new release: it merges and pushes again" };
+      return { cause: exited, next: "fix the cause in the output on the watch, then start a new release" };
+    }
+    if (lastHealth && lastHealth.healthy !== true) return { cause: lastHealth.problem ?? "the stack is not healthy", next: "fix the stack, then start a new release" };
+    return { cause: noFinish ? "the ops agent ended the turn with no op_finish" : "the ops agent ended the release failed after each step exited 0", next: null };
   }
 
   function releaseFacts({ put, errors }: ReleaseEnd): string[] {
@@ -1258,7 +1320,7 @@ export function createOpsTools({
     installed,
     failedRelease: async () => {
       const end = await releaseEnd("failed");
-      return { release: end.put, lines: end.errors.map(mask) };
+      return { release: end.put, first: mask(failedLine(end, true)), lines: end.errors.map(mask) };
     },
     supervisorChange: () => change()?.state ?? null,
     supervisorLines,
@@ -1290,6 +1352,16 @@ const FOLLOW_UP_WHY: Record<OpsFollowUp, string> = {
   up: "The pull changed the dependencies or the image of the stack. They take effect after up.",
   runner: "The pull changed the runner. The change and the new dependencies of the runner take effect after runner.",
 };
+
+// The next step of a failed release when the cause needs no other step.
+const NEW_RELEASE = "start a new release";
+
+// A cause or a next step as a part of a line after a colon: one line, with no end period, and with a small first
+// letter for a word, not for a name such as watchtower-api or MERGE_HEAD.
+function clause(text: string): string {
+  const one = text.replace(/\s+/g, " ").trim().replace(/\.+$/, "");
+  return /^[A-Z][a-z]/.test(one) ? one[0]!.toLowerCase() + one.slice(1) : one;
+}
 
 function block(title: string, text: string): string {
   return `${title}:\n\`\`\`\n${text.replaceAll("```", "'''")}\n\`\`\``;

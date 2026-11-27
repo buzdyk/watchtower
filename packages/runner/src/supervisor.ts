@@ -6,6 +6,7 @@ import {
   ApiRequestError,
   ApiTimeoutError,
   type Client,
+  failedReleaseLine,
   OpsAction,
   type PutRelease,
   RELEASE_IS,
@@ -42,6 +43,8 @@ export const NOT_WT_ACTION = "Only the supervisor of WT runs pull, up and releas
 // The ops actions that only the supervisor of WT runs.
 const WT_ACTIONS: readonly OpsAction[] = ["pull", "up", "release"];
 export const RELEASE_NOT_DONE = "The run ends failed, not done: the api did not record the done release.";
+// The first line of the summary of a done release that the api did not record as done: the Ops page shows it.
+export const NOT_DONE_LINE = failedReleaseLine(null, "the api did not record the done release", "");
 // The log line in WT when the contract of the supervisor is not the contract of the api. The runner action of WT
 // does not restart the supervisor, so the supervisor claims the ops runs also with another contract.
 export const SUPERVISOR_CONTRACT =
@@ -763,7 +766,9 @@ export function createSupervisor({
       // does not record the done release, the run ends failed.
       const report = finished.release ? await reportRelease(r.id, finished.release) : null;
       const status = finished.status === "done" && report?.notDone ? "failed" : finished.status;
-      const lines = [finished.summary, report?.line ?? null, status !== finished.status ? RELEASE_NOT_DONE : null, restartLine()];
+      const notDone = status !== finished.status;
+      // The line of the failed release comes first, so that the Ops page shows it.
+      const lines = [notDone ? NOT_DONE_LINE : null, finished.summary, report?.line ?? null, notDone ? RELEASE_NOT_DONE : null, restartLine()];
       const summary = lines.filter((l) => l !== null).join("\n\n");
       await retryPost((o) => client.runs.addMessage(r.id, { text: summary, note: true }, o)).catch((err) => log(`message ${r.id}: ${err}`));
       await client.runs.update(r.id, {
@@ -796,6 +801,8 @@ export function createSupervisor({
     if (r.opsAction === "release") {
       try {
         const end = await tools.failedRelease();
+        // The line of the failed release comes first, so that the Ops page shows it.
+        lines.unshift(end.first);
         lines.push(...end.lines);
         // The run ends failed here, so notDone changes nothing: only the line counts.
         const report = end.release ? await reportRelease(r.id, end.release) : null;
