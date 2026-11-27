@@ -1588,6 +1588,10 @@ export const UpdateRun = z
     // The pending wakeup that starts the turn. Only with the change to running. The API refuses a wakeup
     // that is not pending. A retry with the wakeup and the runner of the turn of the run gets the run as it is.
     wakeupId: Id,
+    // The wakeups that the turn delivers, wakeupId first. Only with wakeupId. The API builds the input of the exchange
+    // and the queue time of the turn from these wakeups only, and ignores an ID that is not a pending wakeup of the
+    // run. Without it, the batch is [wakeupId].
+    wakeupIds: z.array(Id).min(1),
     // The bundle version that the turn loaded (ADR 0034). With the change to running: a change to running
     // without it sets it null. Without a status, with runner: only on a running run, from the runner of its
     // turn, for the turn that a claim started. The API refuses a version that does not exist.
@@ -1638,6 +1642,10 @@ export const UpdateRun = z
   .refine((input) => input.wakeupId === undefined || input.status === "running", {
     message: "wakeupId needs status running",
     path: ["wakeupId"],
+  })
+  .refine((input) => input.wakeupIds === undefined || input.wakeupIds[0] === input.wakeupId, {
+    message: "wakeupIds needs wakeupId, and wakeupId first",
+    path: ["wakeupIds"],
   })
   .refine(
     (input) =>

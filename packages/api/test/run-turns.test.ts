@@ -218,7 +218,7 @@ describe("the turn log", () => {
     expect((await turnsOf(db, run.id))[1]).toMatchObject({ n: 2, queuedAt: waiting.statusAt, wakeupReason: "question-answered" });
   });
 
-  it("a turn of two answers waits from the later answer", async () => {
+  it("a turn of two answers in its batch waits from the later answer", async () => {
     const { client, db } = await setup();
     const run = await claimed(client);
     const first = await client.questions.create(questionInput(run.id));
@@ -229,13 +229,31 @@ describe("the turn log", () => {
     await client.questions.answer(second.id, { optionKey: "b" });
     const [older, newer] = await pendingOf(db, run.id);
     expect(Date.parse(older!.createdAt)).toBeLessThan(Date.parse(newer!.createdAt));
-    // The runner sends the oldest wakeup of the batch, and acks each one after the change to running.
-    await client.runs.update(run.id, { status: "running", wakeupId: older!.id, runner: RUNNER });
+    // The runner sends the batch, the oldest wakeup first, and acks each one after the change to running.
+    await client.runs.update(run.id, { status: "running", wakeupId: older!.id, wakeupIds: [older!.id, newer!.id], runner: RUNNER });
     for (const w of [older!, newer!]) await client.wakeups.ack(w.id);
     expect((await turnsOf(db, run.id))[1]).toMatchObject({ n: 2, queuedAt: newer!.createdAt, wakeupReason: "question-answered" });
   });
 
-  it("a cut turn that is not a chat turn gets the pending answers: it waits from the later answer or end of the turn before it", async () => {
+  it("a pending answer that is not in the batch is not in the queuedAt of the turn, also with no wakeupIds", async () => {
+    for (const batch of [true, false]) {
+      const { client, db } = await setup();
+      const run = await claimed(client);
+      const first = await client.questions.create(questionInput(run.id));
+      const second = await client.questions.create(questionInput(run.id));
+      await client.runs.update(run.id, { status: "waiting", runner: RUNNER });
+      await client.questions.answer(first.id, { optionKey: "a" });
+      await sleep(5);
+      await client.questions.answer(second.id, { optionKey: "b" });
+      const [older, newer] = await pendingOf(db, run.id);
+      expect(Date.parse(older!.createdAt)).toBeLessThan(Date.parse(newer!.createdAt));
+      // An earlier ack of the newer answer failed: it is pending, but the turn does not deliver it.
+      await client.runs.update(run.id, { status: "running", wakeupId: older!.id, ...(batch && { wakeupIds: [older!.id] }), runner: RUNNER });
+      expect((await turnsOf(db, run.id))[1]).toMatchObject({ n: 2, queuedAt: older!.createdAt, wakeupReason: "question-answered" });
+    }
+  });
+
+  it("a cut turn with answers in its batch waits from the later answer or end of the turn before it", async () => {
     const { client, db } = await setup();
     const run = await claimed(client);
     const question = await client.questions.create(questionInput(run.id));
@@ -245,12 +263,12 @@ describe("the turn log", () => {
     await client.questions.answer(question.id, { optionKey: "a" });
     const answer = (await pendingOf(db, run.id)).find((w) => w.reason === "question-answered")!;
     expect(Date.parse(answer.createdAt)).toBeGreaterThan(Date.parse(interrupted.statusAt));
-    await client.runs.update(run.id, { status: "running", error: null, wakeupId: drained.id, runner: RUNNER });
+    await client.runs.update(run.id, { status: "running", error: null, wakeupId: drained.id, wakeupIds: [drained.id, answer.id], runner: RUNNER });
     const due = Date.parse(answer.createdAt) > Date.parse(interrupted.statusAt) ? answer.createdAt : interrupted.statusAt;
     expect((await turnsOf(db, run.id))[1]).toMatchObject({ n: 2, queuedAt: due, wakeupReason: "drained" });
   });
 
-  it("a cut turn with an open question does not wait from a pending answer", async () => {
+  it("a cut turn with no answers in its batch does not wait from a pending answer", async () => {
     const { client, db } = await setup();
     const run = await claimed(client);
     const first = await client.questions.create(questionInput(run.id));
@@ -262,7 +280,7 @@ describe("the turn log", () => {
     const answer = (await pendingOf(db, run.id)).find((w) => w.reason === "question-answered")!;
     expect(Date.parse(answer.createdAt)).toBeGreaterThan(Date.parse(interrupted.statusAt));
     // The second question is open, so the turn leaves the run waiting: the runner does not give it the answer.
-    await client.runs.update(run.id, { status: "running", error: null, wakeupId: drained.id, runner: RUNNER });
+    await client.runs.update(run.id, { status: "running", error: null, wakeupId: drained.id, wakeupIds: [drained.id], runner: RUNNER });
     expect((await turnsOf(db, run.id))[1]).toMatchObject({ n: 2, queuedAt: interrupted.statusAt, wakeupReason: "drained" });
   });
 
@@ -291,7 +309,7 @@ describe("the turn log", () => {
     const run = await claimed(client);
     await client.runs.interrupt(run.id, "Drained.", { drained: true, runner: RUNNER });
     const wakeup = await wakeupOf(db, run.id);
-    const change = { status: "running", error: null, wakeupId: wakeup.id, runner: RUNNER } as const;
+    const change = { status: "running" as const, error: null, wakeupId: wakeup.id, wakeupIds: [wakeup.id], runner: RUNNER };
     await client.runs.update(run.id, change);
     await client.runs.update(run.id, change);
     expect((await turnsOf(db, run.id)).map((t) => [t.n, t.endStatus, t.wakeupReason])).toEqual([
