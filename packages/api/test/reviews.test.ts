@@ -106,6 +106,56 @@ describe("reviews", () => {
     expect((await call("GET", "/reviews?pr=abc")).status).toBe(400);
   });
 
+  it("filters by a repeated path: the rounds with a finding on one of the paths, each with all its findings", async () => {
+    const { call, client, review, reviewer } = await withReview();
+    await call("POST", `/reviews/${review.id}/findings`, { ...findingInput("B1"), path: "src/a.ts" });
+    await call("POST", `/reviews/${review.id}/findings`, { ...findingInput("N1"), path: "src/b.ts" });
+    const other = (await call("POST", "/reviews", { ...reviewInput(reviewer.id), pr: 8 })).body;
+    await call("POST", `/reviews/${other.id}/findings`, { ...findingInput("B1"), path: "src/c.ts" });
+    // A round of another repo on the same path.
+    const elsewhere = (await call("POST", "/reviews", { ...reviewInput(reviewer.id), repo: "someone/else" })).body;
+    await call("POST", `/reviews/${elsewhere.id}/findings`, { ...findingInput("B1"), path: "src/a.ts" });
+
+    const repo = "repo=buzdyk/rental-ledger";
+    const ids = async (query: string) => (await call("GET", `/reviews?${query}`)).body.map((r: { id: string }) => r.id);
+    const one = (await call("GET", `/reviews?${repo}&path=src/a.ts`)).body;
+    expect(one.map((r: { id: string }) => r.id)).toEqual([review.id]);
+    expect(one[0].findings.map((f: { path: string }) => f.path)).toEqual(["src/a.ts", "src/b.ts"]);
+    expect(await ids(`${repo}&path=src/a.ts&path=src/c.ts`)).toEqual([other.id, review.id]);
+    expect(await ids(`${repo}&pr=7&path=src/c.ts`)).toEqual([]);
+    expect(await ids(`${repo}&pr=8&path=src/a.ts&path=src/c.ts`)).toEqual([other.id]);
+    // An exact match: no prefix.
+    expect(await ids(`${repo}&path=src`)).toEqual([]);
+    expect(await ids(`${repo}&path=src/none.ts`)).toEqual([]);
+    expect((await client.reviews.list({ repo: "buzdyk/rental-ledger", path: ["src/b.ts", "src/c.ts"] })).map((r) => r.id)).toEqual([other.id, review.id]);
+    expect((await call("GET", `/reviews?${repo}&path=`)).status).toBe(400);
+  });
+
+  it("client.reviews.list rejects an empty path, and gives no rounds of other paths", async () => {
+    const { call, client, review, reviewer } = await withReview();
+    await call("POST", `/reviews/${review.id}/findings`, { ...findingInput("B1"), path: "src/a.ts" });
+    await call("POST", "/reviews", { ...reviewInput(reviewer.id), pr: 8 });
+    // The client rejects before a request: no ApiRequestError, and not the two rounds.
+    await expect(client.reviews.list({ repo: "buzdyk/rental-ledger", path: [] })).rejects.toMatchObject({ name: "ZodError" });
+    expect(await client.reviews.list({ repo: "buzdyk/rental-ledger", path: ["src/b.ts"] })).toEqual([]);
+  });
+
+  it("gives the newest rounds to the limit, and 400 for a limit out of range", async () => {
+    const { call, review, reviewer } = await withReview();
+    const second = (await call("POST", "/reviews", { ...reviewInput(reviewer.id), pr: 8 })).body;
+    const third = (await call("POST", "/reviews", { ...reviewInput(reviewer.id), pr: 9 })).body;
+    for (const r of [review, second, third]) await call("POST", `/reviews/${r.id}/findings`, { ...findingInput("B1"), path: "src/a.ts" });
+
+    const ids = async (query: string) => (await call("GET", `/reviews?${query}`)).body.map((r: { id: string }) => r.id);
+    const repo = "repo=buzdyk/rental-ledger";
+    expect(await ids(`${repo}&path=src/a.ts&limit=2`)).toEqual([third.id, second.id]);
+    expect(await ids(`${repo}&path=src/a.ts`)).toEqual([third.id, second.id, review.id]);
+    expect(await ids(`${repo}&limit=100`)).toEqual([third.id, second.id, review.id]);
+    for (const limit of ["0", "101", "1.5", "abc", ""]) {
+      expect((await call("GET", `/reviews?${repo}&path=src/a.ts&limit=${limit}`)).status, limit).toBe(400);
+    }
+  });
+
   // GitHub names a repo with no regard to letter case, so the merge check finds the round of a PR URL in another case.
   it("filters by repo with no regard to letter case", async () => {
     const { call, review } = await withReview();
