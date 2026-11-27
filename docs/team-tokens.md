@@ -38,8 +38,8 @@ The client calls are `teamTokens.list` and `token.self` of `createClient`, and `
 | A team token on `POST /bundles` or `POST /bundles/:name/versions` | 403 `only the global token writes bundles`. The reads of `/bundles` pass |
 | `POST` or `DELETE /team-tokens` with `X-Watchtower-Actor`, with or without `X-Watchtower-On-Behalf` ([ADR 0040](adrs/0040-the-overseer-marks-its-writes.md)) | 403 `only a person makes and revokes tokens` |
 | `GET /team-tokens` with the headers of the overseer | 200, as with no headers |
-| `GET /token` with a team token | `{ team, repo }` of the token |
-| `GET /token` with the global token | `{ team: null, repo: null }` |
+| `GET /token` with a team token | `{ team }` of the token |
+| `GET /token` with the global token | `{ team: null }` |
 | `GET /health` | no token |
 
 A bearer value that starts with `wtp.` is a team token: the api looks up its hash. Any other value goes to the compare with the global token, in constant time.
@@ -86,10 +86,10 @@ The create of an extraction checks only the team of the run: the run makes the e
 
 In the web app: Settings → Tokens (`/<team>/settings/tokens`, for example `/wt/settings/tokens`), the third tab after Runner and Bundles. The web proxy sends the global token, so the routes of `/team-tokens` work from the page.
 
-- Give the team key and the repo (`owner/name`), then click Make token. The api checks the form of both, and the page shows its 400 under the form.
-- When the make gets no answer in time, an answer that does not parse or a 5xx, the api can still have made the token. The error under the form then says to revoke the new token of that team and repo in the list, and to make the token again.
+- Give the team key, then click Make token. The form has only the Team key field. The api checks the team, and the page shows its 400 under the form.
+- When the make gets no answer in time, an answer that does not parse or a 5xx, the api can still have made the token. The error under the form then says to revoke the new token of that team in the list, then make the token again.
 - A box shows the token once, with a Copy button: "Copy it now. Watch Tower does not show it again." The box stays until the user closes it, leaves the page, or the list shows the token revoked. A reload does not show it.
-- The list has one row for each token, newest first: the team, the repo, the time of the make, and the time of the revoke or a Revoke button.
+- The list has one row for each token, newest first: the team, the time of the make, and the time of the revoke or a Revoke button.
 - Revoke asks first ("The runner with this token stops at its next call."), then sends `DELETE /team-tokens/:id`. The row shows the time of the revoke.
 
 The form takes `WT` too. The `WT` runner keeps the global token.
@@ -98,7 +98,7 @@ With curl and the global token:
 
 ```sh
 curl -sS -X POST "$API/team-tokens" -H "authorization: Bearer $WATCHTOWER_TOKEN" \
-  -H 'content-type: application/json' -d '{"team":"NS","repo":"buzdyk/nest-scout"}'
+  -H 'content-type: application/json' -d '{"team":"NS"}'
 ```
 
-The answer has the token. The runner of a project uses it as its `WATCHTOWER_TOKEN` after WT-988.
+The answer has the token. The runner of a project uses it as its `WATCHTOWER_TOKEN`.
