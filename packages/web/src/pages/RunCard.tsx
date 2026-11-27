@@ -518,7 +518,6 @@ function HeldByPathsText({ run }: { run: Run }) {
   );
 }
 
-// The first three paths, then "and N more".
 function pathsText(paths: string[]): string {
   const shown = paths.slice(0, SHOWN_PATHS).join(", ");
   return paths.length > SHOWN_PATHS ? `${shown} and ${paths.length - SHOWN_PATHS} more` : shown;
