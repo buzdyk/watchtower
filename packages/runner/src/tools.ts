@@ -86,6 +86,8 @@ export type ToolContext = {
   // The abortController.signal of the agent turn. After its abort, a tool makes no more calls to GitHub, Linear or the
   // api, and gives a tool error (WT-711). A call that started before the abort runs to its end. Without it, no check.
   signal?: AbortSignal;
+  // The log of the runner.
+  log?: (message: string) => void;
 };
 
 export type Toolset = {
@@ -215,6 +217,7 @@ export function createToolset(context: ToolContext): Toolset {
     secrets,
     prCheck,
     draining = () => false,
+    log = () => {},
   } = {
     ...context,
     client: guard(context.client),
@@ -429,6 +432,35 @@ export function createToolset(context: ToolContext): Toolset {
         }),
     ),
   );
+  // ADR 0021: the merge check skips a watch with an active run, so the close checks the head against origin/<base>, with
+  // the base of the PR (WT-1043). Returns the error of the close, or null. A failed read, fetch or check logs and gives
+  // null: the merge check covers the PR.
+  async function baseConflict(coversSha: string): Promise<string | null> {
+    if (!work || !handoff) return null;
+    const { worktree, branch } = work.run;
+    let base: string;
+    try {
+      // A stacked PR goes into the branch of another PR, not into prBase.
+      ({ base } = await work.github.prState({ cwd: worktree, url: handoff.prUrl }));
+      await work.github.fetch({ cwd: worktree, ...(signal ? { signal } : {}) });
+      if (!(await work.github.conflicts({ cwd: worktree, branch, base, head: coversSha }))) return null;
+    } catch (err) {
+      if (signal?.aborted) throw new Error(runStopped(signal));
+      const text = describeError(err);
+      log(`run ${runId}: close_review closes the round with no conflict check of ${coversSha}: ${mask ? mask(text) : text}`);
+      return null;
+    }
+    const sha = await work.github.head({ cwd: worktree, ref: `origin/${base}` }).catch(() => {
+      if (signal?.aborted) throw new Error(runStopped(signal));
+      return null;
+    });
+    const at = sha ? ` at ${sha}` : "";
+    return (
+      `The round is not closed: a merge of origin/${base}${at} into ${coversSha} has conflicts. ` +
+      `Merge origin/${base} again as in step 0, resolve the conflicts, push_branch(), re-grill the merge commits, then call close_review at the new head.`
+    );
+  }
+
   // Only a handoff run reviews: the api opens and closes a round only for a handoff run, and the model of another run
   // does not see the reviewer tools. A merge and an answer run are not handoff runs.
   if (kind === "handoff" && !handoff?.merge && !handoff?.answer) {
@@ -470,6 +502,8 @@ export function createToolset(context: ToolContext): Toolset {
         { reviewId: Id, ...closeShape },
         ({ reviewId, ...args }) =>
           call(CloseReview, { ...args, authorRunId: runId }, async (input) => {
+            const conflict = work ? await baseConflict(input.coversSha) : null;
+            if (conflict) throw new Error(conflict);
             const review = await client.reviews.close(reviewId, input);
             return { reviewId: review.id, coversSha: review.coversSha };
           }),
