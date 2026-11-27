@@ -83,9 +83,9 @@ export function createSync({ client, linear, team }: SyncDeps) {
 
     // A stored issue whose spans were never read keeps its stored fields and updatedAt, so the API writes only its
     // spans, and the cursor does not move past an issue that changed after the pages. Linear gives no spans of a key
-    // that it does not show to the user or that has no state history: the PUT sends no spans, so the key leaves
-    // noSpans. Linear gives the createdAt, which the API reads only when the row is gone. With no createdAt, the epoch
-    // keeps such a row not sightable.
+    // that it does not show to the user or that has no state history: the PUT sends an empty statusSpans, so the key
+    // leaves noSpans. Linear gives the createdAt, which the API reads only when the row is gone. With no createdAt, the
+    // epoch keeps such a row not sightable.
     const goneKeys = new Set(gone);
     const freshKeys = new Set(fresh.map((i) => i.key));
     const missing = cursor.noSpans.filter((key) => !freshKeys.has(key) && !goneKeys.has(key));

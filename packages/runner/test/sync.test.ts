@@ -614,7 +614,7 @@ describe("the status spans of the sync", () => {
     expect(linear.listStatusSpans).not.toHaveBeenCalled();
   });
 
-  it("sends no spans for a noSpans key whose spans Linear does not give, so the next sync does not read it", async () => {
+  it("sends an empty statusSpans for a noSpans key whose spans Linear does not give, so the next sync does not read it", async () => {
     const hidden = linearIssue({ key: "WT-2", title: "Stored title", updatedAt: "2026-10-02T00:00:00.000Z" });
     const store = fakeStore([storedRow(linearIssue()), storedRow(hidden)]);
     store.spans.set("WT-1", [todo]);
