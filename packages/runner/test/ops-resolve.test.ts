@@ -266,6 +266,9 @@ describe("op_resolve", () => {
     await callTool(next, OP_FINISH, { status: "failed", summary: "The user stopped the release." });
     const finished = next.finished()!;
     expect(finished.release).toMatchObject({ status: "failed", sha: local, failedStep: OP_RESOLVE });
+    expect(finished.summary.split("\n\n")[0]).toBe(
+      "Failed at op_resolve: the user stopped the resolver session of the conflict in ops.ts. Next: a person merges origin/main into main, resolves the conflict and pushes main, or starts a new release.",
+    );
     expect(finished.summary).toContain("The user stopped the resolver session of the conflict in ops.ts");
   });
 
@@ -375,6 +378,9 @@ describe("op_resolve", () => {
       expect(s.branchGone()).toBe(true);
       await s.call(OP_FINISH, { status: "failed", summary: "The release failed." });
       expect(s.tools.finished()!.release).toMatchObject({ status: "failed", sha: local, failedStep: OP_RESOLVE });
+      expect(s.tools.finished()!.summary.split("\n\n")[0]).toBe(
+        "Failed at op_resolve: the resolver session did not resolve the conflict in ops.ts. Next: a person merges origin/main into main, resolves the conflict and pushes main, or starts a new release.",
+      );
     });
   }
 
@@ -539,6 +545,43 @@ describe("op_resolve at the edges", () => {
     expect(o.git(o.checkout, "rev-parse", "HEAD")).toBe(local);
     expect(existsSync(s.scratch)).toBe(false);
     expect(s.branchGone()).toBe(true);
+  });
+
+  it("steps of op_resolve that reject after the session committed: op_resolve throws, and the release fails at op_resolve with the commit and the reason", async () => {
+    const o = await gitRepo();
+    await repeatedChange(o);
+    // The first call is the one of op_execute, the second the one of op_resolve.
+    const execute = vi.fn<typeof o.ops.execute>(async (...args) => {
+      if (execute.mock.calls.length === 1) return o.ops.execute(...args);
+      throw new Error("spawn git ENOENT");
+    });
+    let sha = "";
+    const turn: Turn = async (input, r) => {
+      const end = await keepOrigin(input, r);
+      sha = r.git(input.cwd, "rev-parse", "HEAD");
+      return end;
+    };
+    const s = await release(o, [turn], new Map(), { ops: { ...o.ops, services: async () => HEALTHY, execute } });
+    await s.call(OP_EXECUTE);
+    await expect(s.call(OP_RESOLVE)).rejects.toThrow("spawn git ENOENT");
+    expect(execute).toHaveBeenCalledTimes(2);
+    expect(s.resolves.get("ops1")!.ended).toBe(true);
+    const line = `Failed at op_resolve: op_resolve failed in this turn after the resolver session committed ${sha.slice(0, 12)}: spawn git ENOENT. Next: fix the cause, then start a new release.`;
+    // The turn ends with no op_finish: the supervisor gives the same line.
+    expect((await s.tools.failedRelease()).first).toBe(line);
+    const done = await s.call(OP_FINISH, { status: "done", summary: "Released." });
+    expect(done.error).toBe(true);
+    expect(done.text).toContain("op_resolve failed in this turn: spawn git ENOENT.");
+    await s.call(OP_FINISH, { status: "failed", summary: "The release failed." });
+    const finished = s.tools.finished()!;
+    expect(finished.release).toMatchObject({ status: "failed", failedStep: OP_RESOLVE });
+    const [first, , fact] = finished.summary.split("\n\n");
+    expect(first).toBe(line);
+    expect(fact).toBe(
+      `op_resolve failed after the resolver session committed ${sha}: spawn git ENOENT. The supervisor does not know which steps from the fast-forward on ran: read the output on the watch, and check HEAD and origin/main.`,
+    );
+    expect(finished.summary).not.toContain("git merge-tree");
+    expect(existsSync(s.scratch)).toBe(false);
   });
 
   it("a stop of the supervisor during the reads after the session: failed, no step runs, and nothing is pushed", async () => {

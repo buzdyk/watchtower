@@ -354,6 +354,10 @@ export function createOpsTools({
   // The reason when the steps of op_execute rejected in this turn, after its note. Null when they did not reject.
   // executed then stays null.
   let executeError: string | null = null;
+  // The commit of the resolver session and the reason when the steps of op_resolve rejected in this turn, after the
+  // session committed. Null when they did not reject. executed then keeps the result of op_execute, whose check
+  // stopped the merge: the steps from the fast-forward on can have run in part, so no line of that result counts.
+  let resolveError: { sha: string; reason: string } | null = null;
   // The op_execute in progress, or the steps of op_resolve, null when none runs.
   let executing: Promise<void> | null = null;
   // The op_resolve in progress, null when none runs.
@@ -788,6 +792,10 @@ export function createOpsTools({
     try {
       await client.runs.addMessage(r.id, { text: `The supervisor runs \`${resolvedStep(commit.sha)} && ${PUSH_STEP} && make install\`, then the follow-up.`, note: true });
       executed = { ...(await ops.execute("release", row.prevSha, state.ahead, drains ? drain : undefined, commit.sha)), resolve: result };
+    } catch (err) {
+      // As for op_execute: the agent gets the rejection. The line of a failed release and the summary name it.
+      resolveError = { sha: commit.sha, reason: (err as Error).message };
+      throw err;
     } finally {
       // Also when the message or the steps throw: the scratch worktree and its branch go.
       state.ended = true;
@@ -902,6 +910,7 @@ export function createOpsTools({
       const { status, summary } = parsed.data;
       if (status === "done") {
         if (!executed) return refuse("done needs a result of op_execute in this turn. Call op_finish with status failed and the reason.");
+        if (resolveError) return refuse(`done needs a result of the steps. ${OP_RESOLVE} failed in this turn: ${sentence(resolveError.reason)} Use status failed.`);
         if (executed.stopped) return refuse(`A person stopped the drain, so \`${executed.stoppedStep}\` did not run. Use status failed with the summary "${STOPPED_SUMMARY}"`);
         if (executed.exitCode !== 0) return refuse(`done needs exit code 0. The command exited with ${executed.exitCode}. Use status failed.`);
         if (action !== "pull" && lastHealth?.healthy !== true) {
@@ -1000,9 +1009,12 @@ export function createOpsTools({
 
   // The failed step of a failed release (ADR 0023): the step that did not exit 0. op_health: each step exited 0, and
   // the health was not healthy. op_finish: each step exited 0, and the turn ended with no op_finish. op_execute: this
-  // turn has no result of the steps, and op_execute failed in this turn or ran in an earlier turn. Null when op_execute
-  // did not run. ran: whether a turn of this run ran op_execute. Null with error when the messages cannot be read.
+  // turn has no result of the steps, and op_execute failed in this turn or ran in an earlier turn. op_resolve: the
+  // resolver session did not resolve the conflict or the user stopped it, or the steps of op_resolve rejected in this
+  // turn. Null when op_execute did not run. ran: whether a turn of this run ran op_execute. Null with error when the
+  // messages cannot be read.
   async function failedStepOf(): Promise<{ step: string | null; ran: boolean | null; error?: string }> {
+    if (resolveError) return { step: OP_RESOLVE, ran: true };
     if (executed) {
       if (executed.exitCode !== 0) return { step: executed.failedStep, ran: true };
       // A person stopped the drain: the follow-up did not run.
@@ -1029,6 +1041,9 @@ export function createOpsTools({
   // The cause and the next step of a failed release, from the result of the steps and the health. A null next step
   // is NEW_RELEASE. ran: as in ReleaseEnd.
   function failedCause(failedStep: string | null, ran: boolean | null, noFinish: boolean): { cause: string; next: string | null } {
+    if (failedStep === OP_RESOLVE && resolveError) {
+      return { cause: `op_resolve failed in this turn after the resolver session committed ${resolveError.sha.slice(0, 12)}: ${resolveError.reason}`, next: "fix the cause, then start a new release" };
+    }
     if (!executed && failedStep === "op_execute" && executeError !== null) {
       return { cause: `op_execute failed in this turn: ${executeError}`, next: "fix the cause, then start a new release" };
     }
@@ -1045,10 +1060,27 @@ export function createOpsTools({
     const step = executed.failedStep;
     if (code !== 0) {
       const exited = code === 124 ? "the step timed out" : `the step exited with ${code}`;
+      if (step === OP_RESOLVE && executed.resolve) {
+        const { status, files } = executed.resolve;
+        const what = status === "asked-stop" ? "the user stopped the resolver session of" : "the resolver session did not resolve";
+        return { cause: `${what} the conflict in ${files.join(", ")}`, next: "a person merges origin/main into main, resolves the conflict and pushes main, or starts a new release" };
+      }
       if (executed.mergeNotRun) return { cause: "git cannot read MERGE_HEAD, so the merge did not run", next: null };
+      // The check of git merge-tree stopped the merge step before the merge ran (ADR 0041). A new release runs the check again.
+      if (step === MERGE_STEP && stoppedByCheck(executed)) {
+        const check = executed.conflictCheck!;
+        if ("error" in check) return { cause: "git merge-tree failed, so the merge did not run", next: null };
+        return {
+          cause: `git merge-tree found a conflict of origin/main and the local commits in ${check.conflicts.join(", ")}, so the merge did not run`,
+          next: "a person merges origin/main into main, resolves the conflict and pushes main, then starts a new release",
+        };
+      }
       if (step === MERGE_STEP && executed.aborted !== undefined) {
         const conflicts = executed.conflicts?.length ? `the merge of origin/main has a conflict in ${executed.conflicts.join(", ")}` : "the merge of origin/main stopped with a merge in progress";
-        if (!executed.aborted) return { cause: `${conflicts}, and git merge --abort failed`, next: "a person ends the merge in the checkout, then starts a new release" };
+        if (!executed.aborted) {
+          const failed = executed.resetMerge === false ? "git merge --abort and git reset --merge failed" : "git merge --abort failed";
+          return { cause: `${conflicts}, and ${failed}`, next: "a person ends the merge in the checkout, then starts a new release" };
+        }
         const resolve = !executed.conflicts || executed.conflicts.length > 0;
         return { cause: conflicts, next: resolve ? "a person merges origin/main into main, resolves the conflict and pushes main, then starts a new release" : null };
       }
@@ -1106,6 +1138,14 @@ export function createOpsTools({
       out.push(...pauseLines(executed));
       out.push(...drainLines());
       out.push(...supervisorLines());
+      return out;
+    }
+    if (resolveError) {
+      // The steps of op_resolve rejected after the session committed: the result of op_execute does not tell which
+      // steps ran (ADR 0041).
+      out.push(resolveErrorLine(resolveError));
+      out.push(...drainLines());
+      out.push(NEW_RELEASE_LINE);
       return out;
     }
     if (executed.resolve && executed.failedStep === OP_RESOLVE) {
@@ -1275,7 +1315,8 @@ export function createOpsTools({
   // run that did not succeed (restartPending). A make install of this turn that succeeds also gives installed for a
   // change of an earlier run (restartPending).
   function change(): { state: Exclude<SupervisorChange, null>; reason: string } | null {
-    if (!executed) {
+    // The steps of op_resolve rejected: as for op_execute that rejects, this turn has no result of the steps.
+    if (!executed || resolveError) {
       if (supervisorChanged) return restartPending ? { state: "not-installed", reason: LATER_FAILED_REASON } : { state: "installed", reason: EARLIER_REASON };
       return supervisorNotInstalled ? { state: "not-installed", reason: EARLIER_REASON } : null;
     }
@@ -1412,6 +1453,11 @@ function localLine(n: number, moved: boolean): string {
   const one = n === 1;
   const steps = moved ? "the run merged origin/main into main and pushed main." : "the run pushed main.";
   return `main had ${count(n, "commit")} that origin/main did not have. The ${one ? "commit is" : "commits are"} on origin/main now: ${steps}`;
+}
+
+// The line of the steps of op_resolve that rejected after the resolver session committed sha (ADR 0041).
+function resolveErrorLine({ sha, reason }: { sha: string; reason: string }): string {
+  return `${OP_RESOLVE} failed after the resolver session committed ${sha}: ${sentence(reason)} The supervisor does not know which steps from the fast-forward on ran: read the output on the watch, and check HEAD and origin/main.`;
 }
 
 // True when the check of git merge-tree stopped the merge step before it ran: a conflict, or an error (ADR 0041).
