@@ -1,6 +1,7 @@
 import type { MetricsRun, MetricsTurn } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
-import { byDay, byRunKey, groupsOf, modelKeys, otherModels, percentile, prGroup, prStats, reworkTotals, runKey, runTime, runTotals, waitsByReason } from "./metrics.ts";
+import { byDay, byRunKey, groupsOf, keyRuns, modelKeys, otherModels, percentile, prGroup, prStats, reworkTotals, runKey, runTime, runTotals, waitsByReason } from "./metrics.ts";
+import { usage } from "./test/fixtures.ts";
 import { METRICS_PRS, MODEL_PRS, metricsRun, TURN_PRS } from "./test/metricsFixture.ts";
 
 const MIN = 60_000;
@@ -153,6 +154,65 @@ describe("group by model", () => {
       { kind: "dev", bundle: "wt v1", settings: "settings v2", model: "claude-opus-5-5", effort: "high", otherModels: ["claude-haiku-5-5"], value: ["r61", "r72", "r73"] },
       { kind: "dev", bundle: "wt v1", settings: "settings v3", model: "claude-opus-5-5", effort: "low", otherModels: [], value: ["r62"] },
     ]);
+  });
+});
+
+describe("a run with no key (WT-964)", () => {
+  const at = "2026-11-15T10:00:00.000Z";
+  const v7 = { bundle: "wt", number: 7 };
+  const v8 = { bundle: "wt", number: 8 };
+  const s5 = { team: "WT", number: 5 };
+  const scoping = metricsRun("s", at, 1, 5, { kind: "scoping", bundleVersion: v8, settingsVersion: s5, usage: usage({ costUsd: 1 }) });
+  const dev = metricsRun("d", at, 1, 10, {
+    bundleVersion: v8,
+    settingsVersion: s5,
+    modelSetting: { model: "claude-opus-5-5", effort: "high" },
+    usage: usage({ costUsd: 2 }),
+  });
+  // A handoff run that failed before a turn loaded a bundle: the claim set no version, and it has no usage.
+  const failed = metricsRun("f", at, 2, 3, { kind: "handoff", status: "failed", error: "boom" });
+  const pr = (...runs: MetricsRun[]) => ({ ...METRICS_PRS[0]!, runs });
+  const rows = (prs: ReturnType<typeof pr>[], by: "bundle" | "model") =>
+    groupsOf(prs, by).map((g) => [g.key, g.prs.map((p) => p.pr.issue), g.runs.map((r) => r.id)]);
+
+  it("leaves it out of the key of its PR, and keeps it in the totals of its PR and in the runs of none", () => {
+    const both = pr(scoping, dev, failed);
+    expect(prGroup(both)).toBe("wt v8");
+    expect(rows([both], "bundle")).toEqual([
+      ["wt v8", ["WT-4"], ["s", "d"]],
+      ["none", [], ["f"]],
+    ]);
+    const stats = groupsOf([both]).find((g) => g.key === "wt v8")!.prs[0]!;
+    expect(stats.totals).toMatchObject({ runs: 3, failed: 1, spanMs: 18 * MIN });
+    expect(stats.totals.costUsd).toBeCloseTo(3);
+  });
+
+  it("with model, gives the pair of the runs with a version, and keeps the run in the group of its PR", () => {
+    const both = pr(scoping, dev, failed);
+    expect(prGroup(both, "model")).toBe("wt v8 · settings v5");
+    expect(rows([both], "model")).toEqual([["wt v8 · settings v5", ["WT-4"], ["s", "d", "f"]]]);
+    const group = groupsOf([both], "model")[0]!;
+    expect(keyRuns(group.runs).map((r) => r.id)).toEqual(["s", "d"]);
+    expect(modelKeys(keyRuns(group.runs))).toBe("scoping default default, dev claude-opus-5-5 high");
+    expect(modelKeys(group.runs)).toContain("handoff default default");
+  });
+
+  it("puts a PR with only runs with no key in none", () => {
+    expect(prGroup(pr(failed))).toBe("none");
+    expect(prGroup(pr(failed), "model")).toBe("none");
+    expect(rows([pr(failed)], "bundle")).toEqual([["none", ["WT-4"], ["f"]]]);
+  });
+
+  it("keeps a PR mixed with a run with no version and with usage", () => {
+    const old = metricsRun("o", at, 1, 4, { usage: usage({ costUsd: 1 }) });
+    expect(prGroup(pr(scoping, dev, old))).toBe("mixed");
+    expect(prGroup(pr(scoping, dev, old), "model")).toBe("mixed");
+  });
+
+  it("keeps a PR of two versions mixed", () => {
+    const v7dev = { ...dev, id: "d7", bundleVersion: v7 };
+    expect(prGroup(pr(scoping, v7dev, failed))).toBe("mixed");
+    expect(prGroup(pr(scoping, v7dev, failed), "model")).toBe("mixed");
   });
 });
 

@@ -13,6 +13,7 @@ import {
   groupsOf,
   isModelKind,
   type KeyRow,
+  keyRuns,
   MIXED,
   modelKeys,
   NONE,
@@ -143,7 +144,7 @@ const usd = (value: number) => `$${value.toFixed(2)}`;
 const plural = (n: number, one: string, more: string) => `${n} ${n === 1 ? one : more}`;
 
 // The title of a group. With model, the title of a version pair also has the model and the effort of each model kind
-// of its runs, for example "wt v3 · settings v5 · scoping default default, dev claude-opus-5-5 high".
+// of its runs that give the key (keyRuns), for example "wt v3 · settings v5 · scoping default default, dev claude-opus-5-5 high".
 const groupTitle = (group: Group, by: GroupBy) =>
   group.key === MIXED
     ? by === "bundle"
@@ -153,7 +154,7 @@ const groupTitle = (group: Group, by: GroupBy) =>
       ? "none: no bundle version, or no run that reads the run models"
       : by === "bundle"
         ? group.key
-        : `${group.key} · ${modelKeys(group.runs)}`;
+        : `${group.key} · ${modelKeys(keyRuns(group.runs))}`;
 
 // The time to merge, the cost and the rework of the merged PRs of the team of the context, grouped by bundle version, or by bundle version and
 // settings version. The api gives the PRs and their runs. The page makes the groups, the days and the p50 and the p90.

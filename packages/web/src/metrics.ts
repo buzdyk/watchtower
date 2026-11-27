@@ -1,8 +1,8 @@
 import { MODEL_KINDS, type MetricsPr, type MetricsRework, type MetricsRun, type RunKind, type TurnEndStatus, type WakeupReason } from "@watchtower/contract";
 
 // The version groups (WT-931). Each run goes in the group of its own bundle version, or in none. The
-// totals of a PR go in the group of the version of all its runs of a model kind (see pairRuns), in mixed when these runs
-// have two versions or more, and in none when they have no version.
+// totals of a PR go in the group of the version of all its runs that give the key (see keyRuns), in mixed when these runs
+// have two versions or more, and in none when they have no version or when the PR has no such run.
 export const MIXED = "mixed";
 export const NONE = "none";
 
@@ -50,13 +50,17 @@ export const settingsKey = (run: MetricsRun): string => (run.settingsVersion ? `
 
 // The runs that give the version of a PR, with bundle and with model: the runs of a model kind. A run of another kind
 // (ops, review) does not read run_models, and the runner gives it no bundle version and no settings version, so it does
-// not split the PRs of one version or make a PR mixed.
-const pairRuns = (pr: MetricsPr) => pr.runs.filter((r) => isModelKind(r.kind));
+// not split the PRs of one version or make a PR mixed. A run with no bundle version and no usage ended before a turn
+// loaded a bundle (WT-964): it did no agent work, so it also gives no key. It still counts in the totals of its PR and
+// in the runs of none. A run with no bundle version and with usage (from before the bundle store) gives the key none.
+export const keyRuns = (runs: MetricsRun[]) =>
+  runs.filter((r) => isModelKind(r.kind) && !(r.bundleVersion === null && r.usage === null));
+const pairRuns = (pr: MetricsPr) => keyRuns(pr.runs);
 
-// The group of the totals of a PR, from its runs of a model kind. With bundle: the version of all these runs, else
-// mixed. With model: the version pair of all these runs, for example "wt v3 · settings v5", else mixed. A run with no
+// The group of the totals of a PR, from its runs that give the key (see keyRuns). With bundle: the version of all these
+// runs, else mixed. With model: the version pair of all these runs, for example "wt v3 · settings v5", else mixed. A run with no
 // settings version is a pair of its own, so a PR with such a run and a run with a settings version is mixed. In none: a
-// PR with no run of a model kind, or with no bundle version.
+// PR with no run that gives the key, or with no bundle version.
 export function prGroup(pr: MetricsPr, by: GroupBy = "bundle"): string {
   const keyed = pairRuns(pr);
   const keys = new Set(keyed.map((r) => (by === "bundle" ? versionKey(r) : `${versionKey(r)} · ${settingsKey(r)}`)));
