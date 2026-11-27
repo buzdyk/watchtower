@@ -5261,7 +5261,6 @@ describe("handoff runs", () => {
     expect(lines.filter((l) => l.includes("The handoff reads the branch against"))).toEqual([]);
   });
 
-  // A handoff run after a closed round gets the range of the commits after it, also after a dev run (WT-1022).
   it("after a Fix here, an answer run or a failed merge run with a closed round, record the range of the commits after the round, and start the prompt with it (WT-1022)", async () => {
     const covers = "c".repeat(40);
     const fix = "d".repeat(40);
@@ -5283,6 +5282,18 @@ describe("handoff runs", () => {
       expect(calls[0]!.prompt).toContain("This handoff run comes after a closed review round.");
       expect(calls[0]!.prompt.indexOf("## The range of this review")).toBeLessThan(calls[0]!.prompt.indexOf("## 0. Merge the base"));
     }
+  });
+
+  it("read the branch against its base and log one line when the read of the rounds fails on a first handoff (WT-1022)", async () => {
+    const lines: string[] = [];
+    const { fake, runner, calls, runUpdates } = setup({ queue: [handoffRun({ id: "run9" })], found: inReview, log: (l) => lines.push(l) });
+    fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl, runs: [run({ id: "run1", kind: "dev", status: "done" }), handoffRun({ id: "run9", status: "running" })] }));
+    fake.reviews.list.mockRejectedValue(new Error("HTTP 502"));
+    await runner.claim();
+    await runner.idle();
+    const shape = (runUpdates()[0]![1] as { handoffShape: object }).handoffShape;
+    expect(["range" in shape, calls[0]!.prompt.includes("## The range of this review")]).toEqual([false, false]);
+    expect(lines.filter((l) => l.startsWith("run run9: the commits after"))).toEqual(["run run9: the commits after the newest round: HTTP 502. The handoff reads the branch against main."]);
   });
 
   it("read the branch against its base with no closed round, no commit with changes of its own after it, more than 50, a full handoff, a hand back after the round, or a reviewer run of another watch (#510 B1, WT-1022)", async () => {
