@@ -143,9 +143,14 @@ merge of the base has no changes of its own.
   exist. With none, the merge verdict passes the head as it is, and no handoff run follows. A
   PR with no closed round, or commits that git cannot read, gets the handoff run.
 - A handoff run whose PR has a closed round and such commits after it has a range, also after
-  a dev run or an answer run: `from` is the `coversSha` of the newest round, `to` the head at the pick, and
-  `commits` the commits with changes of their own, at most 50. The shape records the range.
-  With no such commits or more than 50, or with `Watch.fullHandoff`, the shape has no range.
+  a dev run or an answer run: `from` is the `coversSha` of the newest round, `to` the head at
+  the pick, and `commits` the commits with changes of their own, at most 50. The shape records
+  the range. With no such commits or more than 50, or with `Watch.fullHandoff`, the shape has
+  no range.
+- A handoff run that handed back the PR at or after the reviewer run of the newest round also
+  gives no range: the spec can change in Scoping, so the round does not cover the branch. A
+  reviewer run that is not a run of the watch gives no range, as in the merge verdict. The log
+  gets one line.
 - In each case of the table, the pick drops the range, and the pick and the review read the
   whole branch. The log gets one line for each drop.
 
@@ -191,10 +196,17 @@ merge of the base has no changes of its own.
   only the changes of the commits of the range, and post no finding on other code.
 - The output proof of a shape with a range does not write the proof document again. It adds
   the section `## Output after <short sha>` at the end of the proof document, with the commands
-  and their output for the changes of the range, the tests of the range at least, and sets the
-  sha in `## Walkthrough` of the PR body. It takes no screenshots and starts no browser. The
-  shots and the sections of the earlier round stay. The shots proof of a shape with a range
-  stays as it is.
+  and their output for the changes of the range, the tests of the range at least. It takes no
+  screenshots and starts no browser. The shots and the sections of the earlier round stay. The
+  shots proof of a shape with a range stays as it is.
+- The agent sends only the new section, with `save_issue_document` and `append: true`. The
+  runner reads the stored markdown of the document from Linear and adds the section at its end.
+  The Linear MCP gives the shots of a document as links that expire after 5 minutes, so a full
+  write by the agent can break the shots. When the runner cannot read the stored content, it
+  writes nothing.
+- The section names the sha of the shots. `## Walkthrough` of the PR body keeps the sha of the
+  shots and gets the line `Output after <short sha>: <link>`. A re-record appends a new section
+  that names the section that it replaces.
 - The watch page shows the range on the shape line of the run: `from..to` as short SHAs with a
   link to the compare view, and the count of the commits of the range (`own commits`). The
   compare view also shows the commits of the base that a merge brings. The reason `merge` shows
@@ -218,15 +230,16 @@ It goes through the request path and the filter of [ADR 0015](0015-the-text-that
 With a range, the files are the files of the range, and a line after the issue tells Jev what the
 range is. For a range of merges of the base, the line says that the run reviews again only the
 changes of a merge after a review round. For each other range, the line says that the run
-reviews the PR again after a closed review round, that the round and its proof cover the branch
-up to the round, with screenshots for a web change, and that the files are only the changes of
-the commits after the round. Jev then judges `pOutput` and `pLight` on the range only. A minor
+reviews the PR again after a closed review round. It says that the round and its proof cover the
+branch before the round, with screenshots for a web change. It also says that the files are only
+the changes of the commits after the round. Jev then judges `pOutput` and `pLight` on the range only. A minor
 range gets `output` proof, and the size rule gives `skim` on the lines of the range.
 
 ### The instructions of a handoff run
 
 The runner package (`packages/runner`) holds the instruction blocks of a handoff run. Each value
-of each axis has one block. Three more blocks go to each run: step 0 (merge the base), step 4
+of each axis has one block. The `output` value has a second block for a shape with a range
+([The range after a closed round](#the-range-after-a-closed-round)). Three more blocks go to each run: step 0 (merge the base), step 4
 (the outstanding items) and step 6 (close the records and close the round) of `/handoff-pr`.
 The runner builds the first message of each handoff run from the blocks of its shape, in the order
 of the steps. The first message is not `/handoff-pr <PR number>`.

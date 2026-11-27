@@ -27,6 +27,9 @@ row: an issue is also In Review with a document of the issue and no PR.
   - With `id`, it replaces the title and the body of that document. Only a document of the issue of
     the run changes. A document of another issue, of a project, or an unknown id gets a tool error,
     and nothing changes in Linear.
+  - With `id` and `append: true`, the content is a section. The runner reads the stored content
+    of the document and adds the section at its end, and the title stays
+    ([ADR 0031](0031-the-runner-picks-the-shape-of-a-handoff-run.md)). A failed read writes nothing.
 - A dev run and a handoff run have the tool. A merge run, an answer run, a scoping run, a check run
   and a chat do not.
 - A dev run and a handoff run have `upload_proof({ path, title? })`

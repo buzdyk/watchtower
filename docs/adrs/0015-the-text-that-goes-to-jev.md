@@ -1,6 +1,6 @@
 # 0015. The text that goes to Jev
 
-[ADR 0031](0031-the-runner-picks-the-shape-of-a-handoff-run.md) adds the Jev call `handoff`: it sends the title and the description of the issue, and the paths of the branch files with their added and removed line counts. A file whose path matches a glob of `testPaths`, a setting of the team, is a test file: its line starts with `test`, and the totals give the lines of the code files and the lines of the test files apart. A handoff run with a range sends only the files of the range, and a line after the issue says what the range is: the changes of a merge after a review round, or the commits after a closed review round, whose round and proof cover the branch up to the round.
+[ADR 0031](0031-the-runner-picks-the-shape-of-a-handoff-run.md) adds the Jev call `handoff`: it sends the title and the description of the issue, and the paths of the branch files with their added and removed line counts. A file whose path matches a glob of `testPaths`, a setting of the team, is a test file: its line starts with `test`, and the totals give the lines of the code files and the lines of the test files apart. A handoff run with a range sends only the files of the range. A line after the issue says what the range is. It is the changes of a merge after a review round, or the commits after a closed review round. For the commits after a closed round, the line says that the round and its proof cover the branch before the round.
 
 Status: accepted
 Date: 2026-10-28
