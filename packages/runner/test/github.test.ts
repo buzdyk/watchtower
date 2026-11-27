@@ -199,10 +199,10 @@ describe("createGitHub", () => {
     const input = { cwd: "/repo", branch: "greg/wt-12", base: "main" };
     const { exec, github } = setup(new Error("none"));
     expect(await github.conflicts(input)).toBe(false);
-    expect(exec).toHaveBeenCalledWith("git", ["merge-tree", "--write-tree", "--quiet", "origin/main", "origin/greg/wt-12"], { cwd: "/repo", env });
+    expect(exec).toHaveBeenCalledWith("git", ["merge-tree", "--write-tree", "origin/main", "origin/greg/wt-12"], { cwd: "/repo", env });
     exec.mockClear();
     expect(await github.conflicts({ ...input, head: "HEAD" })).toBe(false);
-    expect(exec).toHaveBeenCalledWith("git", ["merge-tree", "--write-tree", "--quiet", "origin/main", "HEAD"], { cwd: "/repo", env });
+    expect(exec).toHaveBeenCalledWith("git", ["merge-tree", "--write-tree", "origin/main", "HEAD"], { cwd: "/repo", env });
     exec.mockRejectedValueOnce(Object.assign(new Error("Command failed"), { code: 1, stderr: "" }));
     expect(await github.conflicts(input)).toBe(true);
     exec.mockRejectedValueOnce(Object.assign(new Error("Command failed"), { code: 1, stderr: "merge-tree: origin/gone - not something we can merge\n" }));

@@ -484,10 +484,11 @@ export function createGitHub({
 
     async conflicts({ cwd, branch, base, head = `origin/${branch}` }) {
       try {
-        await exec("git", ["merge-tree", "--write-tree", "--quiet", `origin/${base}`, head], { cwd, env });
+        await exec("git", ["merge-tree", "--write-tree", `origin/${base}`, head], { cwd, env });
         return false;
       } catch (err) {
-        // --quiet: exit code 1 and no output on a conflict. A bad ref also gives exit code 1, with stderr.
+        // Exit code 1 with the conflicts on stdout and no stderr on a conflict. A bad ref gives stderr. No --quiet:
+        // git before 2.40 does not have it (the CI VM, a project devcontainer).
         const stderr = (err as { stderr?: string }).stderr?.trim();
         if ((err as { code?: unknown }).code === 1 && !stderr) return true;
         throw new Error(`git merge-tree failed: ${stderr || String(err)}`);
