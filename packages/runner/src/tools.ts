@@ -450,7 +450,10 @@ export function createToolset(context: ToolContext): Toolset {
       log(`run ${runId}: close_review closes the round with no conflict check of ${coversSha}: ${mask ? mask(text) : text}`);
       return null;
     }
-    const sha = await work.github.head({ cwd: worktree, ref: `origin/${base}` }).catch(() => null);
+    const sha = await work.github.head({ cwd: worktree, ref: `origin/${base}` }).catch(() => {
+      if (signal?.aborted) throw new Error(runStopped(signal));
+      return null;
+    });
     const at = sha ? ` at ${sha}` : "";
     return (
       `The round is not closed: a merge of origin/${base}${at} into ${coversSha} has conflicts. ` +

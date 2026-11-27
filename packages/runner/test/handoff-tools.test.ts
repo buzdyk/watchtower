@@ -702,6 +702,20 @@ describe("hand_back of a handoff run (WT-193)", () => {
       expect(lines).toEqual([]);
     });
 
+    it("gives the stop of the run, not the conflict, when the turn aborts before the read of the sha of the base", async () => {
+      const abort = new AbortController();
+      const t = setup({ signal: abort.signal });
+      t.github.conflicts.mockImplementationOnce(async () => {
+        abort.abort("Stopped by the user.");
+        return true;
+      });
+      const res = await t.call("close_review", { reviewId: "r1", coversSha: sha });
+      expect(res.isError).toBe(true);
+      expect(t.text(res)).toBe("The run stopped: Stopped by the user.");
+      expect(t.github.head).not.toHaveBeenCalled();
+      expect(t.client.reviews.close).not.toHaveBeenCalled();
+    });
+
     it("masks the error in the log line of a failed fetch", async () => {
       const lines: string[] = [];
       const t = setup({ log: (line) => lines.push(line), mask: (text) => text.replaceAll("gh-secret-123", "***") });
