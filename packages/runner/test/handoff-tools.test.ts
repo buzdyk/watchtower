@@ -30,6 +30,7 @@ function setup({
   linear = fakeLinear(),
   log = () => {},
   signal,
+  mask,
 }: {
   handoff?: boolean;
   merge?: boolean;
@@ -39,6 +40,7 @@ function setup({
   linear?: ReturnType<typeof fakeLinear>;
   log?: (message: string) => void;
   signal?: AbortSignal;
+  mask?: (text: string) => string;
 } = {}) {
   const { fake, client } = fakeClient();
   const github = fakeGitHub();
@@ -53,6 +55,7 @@ function setup({
     kind: kind ?? (merge ? "merge" : answer ? "answer" : handoff ? "handoff" : "dev"),
     log,
     ...(signal ? { signal } : {}),
+    ...(mask ? { mask } : {}),
   });
   const call = (name: string, args: Record<string, unknown>) =>
     toolset.tools.find((t) => t.name === name)!.handler(args, {});
@@ -697,6 +700,16 @@ describe("hand_back of a handoff run (WT-193)", () => {
       expect(t.text(done)).toBe("The run stopped: Stopped by the user.");
       expect(t.client.reviews.close).not.toHaveBeenCalled();
       expect(lines).toEqual([]);
+    });
+
+    it("masks the error in the log line of a failed fetch", async () => {
+      const lines: string[] = [];
+      const t = setup({ log: (line) => lines.push(line), mask: (text) => text.replaceAll("gh-secret-123", "***") });
+      t.github.fetch.mockRejectedValueOnce(new Error("could not read https://x:gh-secret-123@github.com/buzdyk/watchtower"));
+      expect((await t.call("close_review", { reviewId: "r1", coversSha: sha })).isError).toBeUndefined();
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain("could not read https://x:***@github.com/buzdyk/watchtower");
+      expect(lines[0]).not.toContain("gh-secret-123");
     });
 
     // A stacked PR goes into the branch of another PR: the close checks against the base of the PR, not against work.base.

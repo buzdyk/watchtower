@@ -446,7 +446,8 @@ export function createToolset(context: ToolContext): Toolset {
       if (!(await work.github.conflicts({ cwd: worktree, branch, base, head: coversSha }))) return null;
     } catch (err) {
       if (signal?.aborted) throw new Error(runStopped(signal));
-      log(`run ${runId}: close_review closes the round with no conflict check of ${coversSha}: ${describeError(err)}`);
+      const text = describeError(err);
+      log(`run ${runId}: close_review closes the round with no conflict check of ${coversSha}: ${mask ? mask(text) : text}`);
       return null;
     }
     const sha = await work.github.head({ cwd: worktree, ref: `origin/${base}` }).catch(() => null);
