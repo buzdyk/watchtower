@@ -1,15 +1,12 @@
 import type { Machine, MachineId } from "../processMap.ts";
 
 // The geometry of a diagram of the Process page: the boxes of the nodes, the curves of the arrows and the places of
-// their labels. ProcessDiagram draws it, and the geometry test checks that no label sits on a node, on another label
-// or on an arrow that is not its own, and that no two arrows cross.
+// their labels.
 
 // The cell of each state in a grid: [column, row]. The initial state of the spec has no cell: its moves are stubs at
 // the left edge of the grid. A state of the spec that is not here goes to a row below the grid, so the diagram still
-// shows each state of the spec. The cells of the Run machine keep each arrow clear of the others: Running is the hub,
-// Done is above it, Waiting and Interrupted are above and below the arrow from Running to Failed, and Failed is at
-// the right. Waiting and Interrupted sit a quarter of a column to the right, so the labels of the arrows from Running
-// to them clear Done.
+// shows each state of the spec. The Run cells keep the arrows from crossing. Waiting and Interrupted sit a quarter
+// column right, so the labels of the arrows to them clear Done.
 const LAYOUT: Record<MachineId, Record<string, [number, number]>> = {
   run: { Queued: [0, 1], Running: [1, 1], Done: [1, 0], Waiting: [2.25, 0], Interrupted: [2.25, 2], Failed: [3, 1] },
   issue: {
