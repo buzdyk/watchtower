@@ -133,6 +133,12 @@ describe("the Path of a watch", () => {
     expect(within(mark.closest("li")!).getByRole("list", { name: "scoping run" })).toBeInTheDocument();
   });
 
+  it("says that the watch has no issue, PR or run yet", () => {
+    const v = within(render(<WatchPathView path={{ from, to: null, issue: null, prs: [], runs: [] }} now={Date.parse(t(1))} />).container);
+    expect(v.getByText("The watch has no issue, PR or run yet.")).toBeInTheDocument();
+    expect(v.queryByRole("list")).toBeNull();
+  });
+
   it("says that the states of an issue are not synced yet, and that an issue has no states", () => {
     const v = within(render(<WatchPathView path={{ ...path, issue: { key: "WT-12", spans: null } }} now={Date.parse(t(20))} />).container);
     expect(v.getByText("States not synced yet")).toBeInTheDocument();
