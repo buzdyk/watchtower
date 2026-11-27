@@ -8,12 +8,12 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { ApiRequestError, DRAIN_MS, drainedError, OpsAction, RunnerDrain } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { DRAIN, drainEndLine, executeNote, GO_ON, NOT_IN_LOOP, NOT_INSTALLED, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP, SUPERVISOR_RESTART } from "../src/ops-tools.ts";
-import { changesSupervisor, commandEnv, composeJson, createOps, type Exec, FETCH_TIMEOUT_MS, githubRepo, INSTALL_TIMEOUT_MS, EXEC_OUTPUT_MAX, KILL_GRACE_MS, MERGE_TIMEOUT_MS, OPS_COMMANDS, MAIN_LINE_FORMAT, OUTPUT_TAIL, parseComposePs, parseMainLine, parseStatus, pullFollowUp, spawnExec, spawnStreams, STEP_TIMEOUTS } from "../src/ops.ts";
+import { changesSupervisor, commandEnv, composeJson, createOps, type Exec, FETCH_TIMEOUT_MS, githubRepo, INSTALL_TIMEOUT_MS, EXEC_OUTPUT_MAX, KILL_GRACE_MS, MERGE_STEP, MERGE_TIMEOUT_MS, OPS_COMMANDS, MAIN_LINE_FORMAT, OUTPUT_TAIL, parseComposePs, parseMainLine, parseStatus, pullFollowUp, spawnExec, spawnStreams, STEP_TIMEOUTS } from "../src/ops.ts";
 import { readOrigin } from "../src/repos.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
 import { drainRunner, RESUME_AFTER_CUT } from "../src/drain.ts";
 import { deferred, message, question, releaseItem, run, serveRuns, settled } from "./fakes.ts";
-import { ADDED, callTool, CHANGED, DIFF, type ExecState, fakeExec, HEALTHY, isRead, MERGE_BASE, opsSetup, stubDocker } from "./ops-fakes.ts";
+import { ADDED, callTool, CHANGED, CONFLICTS, DIFF, type ExecState, fakeExec, HEALTHY, isRead, MERGE_BASE, opsSetup, stubDocker } from "./ops-fakes.ts";
 
 // drainRunner is the real function, unless a test makes it throw: so a test pins the catch of op_execute alone.
 vi.mock("../src/drain.ts", async (importOriginal) => {
@@ -488,6 +488,7 @@ describe("the drain of op_execute", () => {
     const finished = tools.finished()!;
     expect(finished.followUp).toBe("up");
     expect(finished.release).toMatchObject({ status: "failed", failedStep: "make up" });
+    expect(finished.summary.split("\n\n")[0]).toBe("Failed at make up: a person stopped the drain. Next: start the follow-up up with its button on the Ops page.");
     expect(finished.summary).toContain("The pull and make install happened. The follow-up up did not run. Nothing was reset or rolled back. Start the follow-up with its button on the Ops page.");
     expect(finished.summary).toContain("A person stopped the drain on the Ops page, so the restart did not run.");
     expect(finished.summary).toContain("Nothing rolled back.");
@@ -2034,6 +2035,191 @@ async function gitRepo(current?: string) {
 
 const commitOf = (sha: string, subject: string) => ({ sha, subject, url: `https://github.com/o/r/commit/${sha}` });
 const prOf = (number: number, title: string) => ({ number, title, url: `https://github.com/o/r/pull/${number}` });
+
+// The Ops page shows the first line of the summary of a failed release: the failed step, the cause and the next step.
+// The agent summary and the output come after it.
+describe("the first line of the summary of a failed release", () => {
+  const paragraphs = (summary: string) => summary.split("\n\n");
+  const failed = async (over: Partial<ExecState>, health = false) => {
+    const { call, tools } = await opsSetup("release", over);
+    await call(OP_EXECUTE);
+    if (health) await call(OP_HEALTH);
+    await call(OP_FINISH, { status: "failed", summary: "The release failed." });
+    return tools.finished()!.summary;
+  };
+
+  it("a conflict of the merge step: names the files, and says that a person resolves the conflict", async () => {
+    const summary = await failed({ ahead: 1, behind: 2, conflicts: ["packages/api/src/app.ts", "docs/x.md"] });
+    const [first, second] = paragraphs(summary);
+    expect(first).toBe(
+      "Failed at git merge --no-edit origin/main: the merge of origin/main has a conflict in packages/api/src/app.ts, docs/x.md. Next: a person merges origin/main into main, resolves the conflict and pushes main, then starts a new release.",
+    );
+    expect(second).toBe("The release failed.");
+    expect(summary.indexOf("The end of the output:")).toBeGreaterThan(first!.length);
+  });
+
+  it("a failed fast-forward: gives the exit code, and the output on the watch", async () => {
+    const summary = await failed({ fail: { "git merge --ff-only origin/main": { exitCode: 128, output: "fatal: Not possible to fast-forward\n" } } });
+    expect(paragraphs(summary)[0]).toBe("Failed at git merge --ff-only origin/main: the step exited with 128. Next: read the output on the watch, then start a new release.");
+    expect(summary).toContain("fatal: Not possible to fast-forward");
+  });
+
+  for (const [why, result, cause] of [
+    ["fails", { exitCode: 1, output: " ! [rejected]        main -> main (fetch first)\n" }, "the push of main failed"],
+    ["times out", { exitCode: 124, output: "git push origin main timed out after 120 s\n" }, "the push of main timed out"],
+  ] as const) {
+    it(`a push that ${why}: says that a new release merges and pushes again`, async () => {
+      const summary = await failed({ ahead: 1, behind: 2, fail: { "git push origin main": result } });
+      expect(paragraphs(summary)[0]).toBe(`Failed at git push origin main: ${cause}. Next: start a new release: it merges and pushes again.`);
+    });
+  }
+
+  it("a failed health check: gives the problem of op_health", async () => {
+    const services = HEALTHY.map((x) => (x.name === "watchtower-api" ? { ...x, state: "exited", health: null } : x));
+    const summary = await failed({ services }, true);
+    expect(paragraphs(summary)[0]).toBe("Failed at op_health: watchtower-api is exited. Next: fix the stack, then start a new release.");
+  });
+
+  it("a failed make install: gives the exit code and the next step", async () => {
+    const summary = await failed({ fail: { "make install": { exitCode: 2, output: "boom\n" } } });
+    expect(paragraphs(summary)[0]).toBe("Failed at make install: the step exited with 2. Next: fix the cause in the output on the watch, then start a new release.");
+  });
+
+  it("a release with no failed step: names no next step, and sends the user to the watch", async () => {
+    const { call, tools } = await opsSetup("release");
+    await call(OP_FINISH, { status: "failed", summary: "The checkout is not ready." });
+    expect(tools.finished()!.release).toMatchObject({ failedStep: null });
+    expect(paragraphs(tools.finished()!.summary)[0]).toBe("Failed: op_execute did not run. Open the watch for the cause.");
+  });
+
+  it("a later turn with no result of the steps: does not guess a restart, and sends the user to the output of op_execute", async () => {
+    const { call, fake, make } = await opsSetup("release", { ahead: 1, behind: 2, conflicts: ["docs/x.md"] });
+    expect((await call(OP_EXECUTE)).json).toMatchObject({ failedStep: MERGE_STEP });
+    await call(ASK_QUESTION, { question: "Resolve the conflict?", options: [{ key: "yes", label: "Yes" }, { key: "no", label: "No" }], recommendation: "yes" });
+    // The next turn of the run: a new toolset finds the note of op_execute of the turn before.
+    const note = fake.runs.addMessage.mock.calls[0]![1].text;
+    fake.watches.messages.mockResolvedValue([message({ watchId: "wops", runId: "ops1", author: "agent", text: note })]);
+    const later = make();
+    await callTool(later, OP_FINISH, { status: "failed", summary: "The merge has a conflict." });
+    const first = paragraphs(later.finished()!.summary)[0]!;
+    expect(first).not.toContain("a restart of the supervisor lost");
+    expect(first).toBe(
+      "Failed at op_execute: this turn has no result of the steps: an earlier turn of the run or a supervisor before a restart ran them. Next: read the output of op_execute on the watch, then start a new release.",
+    );
+  });
+
+  it("op_execute that rejects after its note in this turn: says that op_execute failed in this turn, with the reason", async () => {
+    const { call, exec, fake, tools } = await opsSetup("release");
+    // The read of HEAD fails once, after the note of op_execute: the first read of the steps. op_finish reads HEAD again.
+    let noted = false;
+    const addMessage = fake.runs.addMessage.getMockImplementation()!;
+    fake.runs.addMessage.mockImplementation(async (...args) => ((noted = true), addMessage(...args)));
+    const run = exec.exec.getMockImplementation()!;
+    let failed = false;
+    exec.exec.mockImplementation(async (file, args, options) =>
+      noted && !failed && [file, ...args].join(" ") === "git rev-parse HEAD" ? ((failed = true), { exitCode: 128, output: "fatal: bad HEAD\n" }) : run(file, args, options),
+    );
+    await expect(call(OP_EXECUTE)).rejects.toThrow("fatal: bad HEAD");
+    // The watch has the note of op_execute: the line names this turn, not an earlier turn.
+    const note = fake.runs.addMessage.mock.calls[0]![1].text;
+    fake.watches.messages.mockResolvedValue([message({ watchId: "wops", runId: "ops1", author: "agent", text: note })]);
+    const line = "Failed at op_execute: op_execute failed in this turn: git rev-parse HEAD exited with 128: fatal: bad HEAD. Next: fix the cause, then start a new release.";
+    // The turn ends with no op_finish: the supervisor gives the same line.
+    expect((await tools.failedRelease()).first).toBe(line);
+    await call(OP_FINISH, { status: "failed", summary: "The release failed." });
+    expect(tools.finished()!.release).toMatchObject({ failedStep: "op_execute" });
+    expect(paragraphs(tools.finished()!.summary)[0]).toBe(line);
+  });
+
+  it("messages of the watch that cannot be read: says that the supervisor cannot tell whether op_execute ran", async () => {
+    const { call, fake, tools } = await opsSetup("release");
+    fake.watches.messages.mockRejectedValue(new Error("the api is down"));
+    await call(OP_FINISH, { status: "failed", summary: "The release failed." });
+    expect(tools.finished()!.release).toMatchObject({ failedStep: null });
+    expect(paragraphs(tools.finished()!.summary)[0]).toBe("Failed: the supervisor cannot tell whether op_execute ran. Open the watch for the cause.");
+  });
+
+  // Each other cause of the line. The health of a release with no problem is healthy, and op_finish refuses failed
+  // after each step exited 0 and a healthy health, so these lines do not occur. A drain that a person stopped has a
+  // follow-up: see "release: Stop on the drain line".
+  const MERGE_HEAD = "git rev-parse -q --verify MERGE_HEAD";
+  const CONFLICT = { ahead: 1, behind: 2, conflicts: ["docs/x.md"] };
+  type Row = [string, () => Promise<string>, string];
+  const finishOnly = async (over: Partial<ExecState>, check = false) => {
+    const { call, tools } = await opsSetup("release", over);
+    if (check) await call(OP_CHECK);
+    await call(OP_FINISH, { status: "failed", summary: "The release failed." });
+    return tools.finished()!.summary;
+  };
+  const withExec = async (over: Partial<ExecState>, prep: (exec: Awaited<ReturnType<typeof opsSetup>>["exec"]) => void) => {
+    const { call, exec, tools } = await opsSetup("release", over);
+    prep(exec);
+    await call(OP_EXECUTE);
+    await call(OP_FINISH, { status: "failed", summary: "The release failed." });
+    return tools.finished()!.summary;
+  };
+  it.for<Row>([
+    ["no sha of HEAD", () => finishOnly({ fail: { "git rev-parse HEAD": { exitCode: 128, output: "fatal: bad HEAD\n" } } }), "Failed: the supervisor cannot read the sha of HEAD. Open the watch for the cause."],
+    ["a blocker of op_check", () => finishOnly({ branch: "feature" }, true), "Failed: op_check found a blocker, so the release did not run. Open the watch for the cause."],
+    [
+      "a step that timed out",
+      () => failed({ fail: { "make install": { exitCode: 124, output: "make install timed out after 600 s\n" } } }),
+      "Failed at make install: the step timed out. Next: fix the cause in the output on the watch, then start a new release.",
+    ],
+    [
+      "a read of MERGE_HEAD that fails before the merge",
+      () =>
+        withExec({ ahead: 1, behind: 2 }, (exec) => {
+          const fake = exec.exec.getMockImplementation()!;
+          let reads = 0;
+          // The first read is the one of the checkout. The second is the read just before the merge step.
+          exec.exec.mockImplementation(async (file, args, options) =>
+            [file, ...args].join(" ") === MERGE_HEAD && ++reads === 2 ? { exitCode: 128, output: "fatal: index file corrupt\n" } : fake(file, args, options),
+          );
+        }),
+      `Failed at ${MERGE_STEP}: git cannot read MERGE_HEAD, so the merge did not run. Next: start a new release.`,
+    ],
+    [
+      "a git merge --abort that fails",
+      () => failed({ ...CONFLICT, fail: { "git merge --abort": { exitCode: 128, output: "fatal: cannot abort\n" } } }),
+      `Failed at ${MERGE_STEP}: the merge of origin/main has a conflict in docs/x.md, and git merge --abort failed. Next: a person ends the merge in the checkout, then starts a new release.`,
+    ],
+    [
+      "a merge in progress with an empty list of conflicts",
+      () => withExec(CONFLICT, (exec) => (exec.state.fail[CONFLICTS] = { exitCode: 0, output: "" })),
+      `Failed at ${MERGE_STEP}: the merge of origin/main stopped with a merge in progress. Next: start a new release.`,
+    ],
+    [
+      "a merge that git refused",
+      () => failed({ ahead: 1, behind: 2, fail: { [MERGE_STEP]: { exitCode: 128, output: "error: Your local changes to the following files would be overwritten by merge\n" } } }),
+      `Failed at ${MERGE_STEP}: git refused the merge: a local change or an untracked file blocks it. Next: a person commits, stashes or removes it, then starts a new release.`,
+    ],
+    [
+      "a turn with no op_finish after each step exited 0",
+      async () => {
+        const { call, tools } = await opsSetup("release");
+        await call(OP_EXECUTE);
+        await call(OP_HEALTH);
+        return (await tools.failedRelease()).first;
+      },
+      "Failed at op_finish: the ops agent ended the turn with no op_finish. Next: start a new release.",
+    ],
+  ])("%s: gives the cause and the next step", async ([, summary, line]) => {
+    expect(paragraphs(await summary())[0]).toBe(line);
+  });
+
+  it("a done release and a failed pull have no such line", async () => {
+    const done = await opsSetup("release");
+    await done.call(OP_EXECUTE);
+    await done.call(OP_HEALTH);
+    await done.call(OP_FINISH, { status: "done", summary: "Released." });
+    expect(paragraphs(done.tools.finished()!.summary)[0]).toBe("Released.");
+    const pull = await opsSetup("pull", { fail: { "make install": { exitCode: 2, output: "boom\n" } } });
+    await pull.call(OP_EXECUTE);
+    await pull.call(OP_FINISH, { status: "failed", summary: "The pull failed." });
+    expect(paragraphs(pull.tools.finished()!.summary)[0]).toBe("The pull failed.");
+  });
+});
 
 describe("mergedPrs: the main line of a release in a git repo", () => {
   it("lists a PR merge in prs with the first line of its body as the title, and not the commits of its PR branch", async () => {

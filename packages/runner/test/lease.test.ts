@@ -743,7 +743,7 @@ describe("the runner lease", () => {
     lease.holder = { ...B, expiresAt: new Date(Date.now() + 60_000).toISOString() };
     expect(await exit).toBe(1);
     expect(a.logs).toContain("lease: the runner with pid 202 took the runner lease. This runner stops.");
-    expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", "The runner stopped before the turn ended.", { runner: A.runner });
+    expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", "The runner stopped before the turn ended.", { runner: A.runner, commits: null });
     expect(fake.runner.release).not.toHaveBeenCalled();
     expect(lease.holder.runner).toBe(B.runner);
   });
@@ -788,7 +788,7 @@ describe("the runner lease", () => {
 
     stop.abort();
     expect(await exit).toBe(0);
-    expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", "The runner stopped before the turn ended.", { runner: A.runner });
+    expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", "The runner stopped before the turn ended.", { runner: A.runner, commits: null });
     expect(fake.runner.release.mock.calls).toEqual([[{ runner: A.runner }, expect.anything()]]);
     expect(fake.runner.release.mock.invocationCallOrder[0]).toBeGreaterThan(fake.runs.interrupt.mock.invocationCallOrder[0]!);
     expect(lease.holder).toBeNull();
@@ -936,7 +936,7 @@ describe("the runner lease", () => {
     expect(await Promise.race([exit, timeout])).toBe(1);
     expect(stream.signal()?.aborted).toBe(true);
     expect(stop.signal.aborted).toBe(false);
-    expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", "The runner stopped before the turn ended.", { runner: A.runner });
+    expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", "The runner stopped before the turn ended.", { runner: A.runner, commits: null });
   });
 
   it("takes the lease at once on a change of the runner report while it waits for the lease", async () => {
@@ -1017,7 +1017,7 @@ describe("the runner lease", () => {
 
       await vi.advanceTimersByTimeAsync(1);
       expect(s.aborted()).toBe(1);
-      expect(s.fake.runs.interrupt).toHaveBeenCalledExactlyOnceWith("run1", LEASE_LAPSED, { runner: A.runner });
+      expect(s.fake.runs.interrupt).toHaveBeenCalledExactlyOnceWith("run1", LEASE_LAPSED, { runner: A.runner, commits: null });
       expect(s.a.logs).toContain(
         "lease: no held renew of the runner lease for 60 s. The runner aborts its turns, and claims and resumes nothing until a renew holds the lease.",
       );
@@ -1103,7 +1103,7 @@ describe("the runner lease", () => {
       expect(s.a.logs.filter((l) => l.includes("no held renew"))).toEqual([]);
       await s.end();
       // The stop interrupts the turn, with the stop reason.
-      expect(s.fake.runs.interrupt).toHaveBeenCalledExactlyOnceWith("run1", "The runner stopped before the turn ended.", { runner: A.runner });
+      expect(s.fake.runs.interrupt).toHaveBeenCalledExactlyOnceWith("run1", "The runner stopped before the turn ended.", { runner: A.runner, commits: null });
     });
 
     it("aborts at once a turn that begins after the deadline, also a first turn", async () => {
@@ -1122,7 +1122,7 @@ describe("the runner lease", () => {
       await vi.advanceTimersByTimeAsync(0);
       expect(await started).toBe("interrupted");
       expect(s.aborted()).toBe(1);
-      expect(s.fake.runs.interrupt).toHaveBeenCalledWith("run2", LEASE_LAPSED, { runner: A.runner });
+      expect(s.fake.runs.interrupt).toHaveBeenCalledWith("run2", LEASE_LAPSED, { runner: A.runner, commits: [] });
       await s.end();
     });
 
@@ -1249,7 +1249,7 @@ describe("the runner lease", () => {
       claimed.resolve();
       await vi.advanceTimersByTimeAsync(0);
       expect(s.fake.runs.claim.mock.calls.length).toBe(claims + 1);
-      await vi.waitFor(() => expect(s.fake.runs.interrupt).toHaveBeenCalledWith("run2", LEASE_LAPSED, { runner: A.runner }));
+      await vi.waitFor(() => expect(s.fake.runs.interrupt).toHaveBeenCalledWith("run2", LEASE_LAPSED, { runner: A.runner, commits: null }));
       await s.end();
     });
 
@@ -1413,7 +1413,7 @@ describe("the runner lease", () => {
       await vi.advanceTimersByTimeAsync(1);
       expect(await started).toBe("interrupted");
       expect(s.aborted()).toBe(2);
-      expect(s.fake.runs.interrupt).toHaveBeenCalledWith("run2", LEASE_LAPSED, { runner: A.runner });
+      expect(s.fake.runs.interrupt).toHaveBeenCalledWith("run2", LEASE_LAPSED, { runner: A.runner, commits: [] });
       await stopping;
     });
 
@@ -1504,7 +1504,7 @@ describe("the runner lease", () => {
       await a.runner.idle();
       expect(fake.runs.claim).toHaveBeenCalledWith({ runner: A.runner, team: "WT" });
       // The dev run of run() opens no PR, so its turn ends failed.
-      expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "failed", error: "The agent ended without a PR.", runner: A.runner });
+      expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "failed", error: "The agent ended without a PR.", runner: A.runner, commits: null });
       await a.runner.stop();
     });
   });
@@ -1521,7 +1521,7 @@ describe("the runner lease", () => {
       await a.runner.claim();
       await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledWith("run1", { sdkSessionId: "sdk-1" }));
       await a.runner.stop();
-      expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", "The runner stopped before the turn ended.", { runner: A.runner });
+      expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", "The runner stopped before the turn ended.", { runner: A.runner, commits: null });
       expect(a.logs).toContain(`interrupt run run1: ApiRequestError: ${RUN_TURN_OF_OTHER_RUNNER}`);
     });
 
@@ -1536,7 +1536,7 @@ describe("the runner lease", () => {
       const a = runnerOn(client, A);
       await a.runner.claim();
       await a.runner.idle();
-      expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "failed", error: "The agent ended without a PR.", runner: A.runner });
+      expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "failed", error: "The agent ended without a PR.", runner: A.runner, commits: null });
       expect(a.logs).toContain(`end run run1: ApiRequestError: ${RUN_TURN_OF_OTHER_RUNNER}`);
       await a.runner.stop();
     });
