@@ -67,6 +67,22 @@ describe("record_extraction in the prompts", () => {
   });
 });
 
+describe("the paths of a spec in the scoping prompt", () => {
+  it("asks for a Paths: line in the Scope section of the template, before the Out: line", () => {
+    const prompt = issuePrompt("scoping", issue());
+    const scope = prompt.slice(prompt.indexOf("## Scope"), prompt.indexOf("## Done when"));
+    expect(scope).toMatch(/^Then a line that starts with "Paths:": the files and the directories \(with a trailing \/\) that the change rewrites in large parts, for example docs, routes and their tests/m);
+    expect(scope).toContain("Do not list a shared file where the change only adds an entry, for example packages/contract/src/schemas.ts.");
+    expect(scope.indexOf('"Paths:"')).toBeLessThan(scope.indexOf('"Out:"'));
+  });
+
+  it("tells step 6 to put blockedBy between children whose paths overlap, in the order of the work", () => {
+    expect(issuePrompt("scoping", issue())).toMatch(
+      /^6\. .*When the Paths: lines of two children overlap, give the later child in the order of the work a blockedBy on the earlier one, so that they run one after another\. Two paths overlap when they are the same file, or when one is a file in the directory of the other\./m,
+    );
+  });
+});
+
 // A run in a watch without an issue has ask_question and record_decision too.
 describe("decisions in the prompts", () => {
   const decide = (append: string) => append.split("\n").filter((line) => /ask_question|record_decision/.test(line));
