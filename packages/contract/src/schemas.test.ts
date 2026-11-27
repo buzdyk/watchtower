@@ -995,6 +995,17 @@ describe("handoff shapes", () => {
       expect(HandoffShape.safeParse({ ...noJev, review: "skim", reviewReason: "size" }).success).toBe(false);
     });
 
+    // WT-1023: a claim compares the head of the pick with HEAD.
+    it("takes the head of the pick on a skim of the size rule with no range, and refuses it on another shape", () => {
+      const head = "a".repeat(40);
+      expect(HandoffShape.parse({ ...skim, head })).toEqual({ ...skim, head });
+      expect(StoredHandoffShape.parse({ ...skim, head })).toEqual({ ...skim, head });
+      expect(HandoffShape.safeParse({ ...skim, head: "abc" }).success).toBe(false);
+      expect(HandoffShape.safeParse({ ...shape, head }).success).toBe(false);
+      const range = { from: "b".repeat(40), to: head, commits: [head], files: null };
+      expect(HandoffShape.safeParse({ ...skim, range, head }).success).toBe(false);
+    });
+
     it("refuses skim with shots proof", () => {
       expect(HandoffShape.safeParse({ ...skim, proof: "shots", proofReason: "jev-unsure" }).success).toBe(false);
     });

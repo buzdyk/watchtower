@@ -12,6 +12,7 @@ export type WebClient = {
   asks: Pick<Client["asks"], "list" | "get" | "done" | "dismiss" | "chat">;
   replies: Pick<Client["replies"], "update">;
   replyRounds: Pick<Client["replyRounds"], "send">;
+  reviews: Pick<Client["reviews"], "list">;
   sightings: Pick<Client["sightings"], "list" | "decide">;
   issues: Pick<Client["issues"], "list" | "titles" | "get" | "syncStatus">;
   inProgress: Pick<Client["inProgress"], "list">;

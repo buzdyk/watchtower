@@ -1122,6 +1122,154 @@ describe("createClaim", () => {
       expect(lines.some((line) => line.includes("has no round cap"))).toBe(false);
     });
 
+    // A run that went back to the queue before its agent started keeps its stored shape. A push after the pick moves
+    // HEAD past the stored range, so the claim picks again and the new shape replaces the stored shape (WT-1023).
+    describe("a stored shape behind HEAD (WT-1023)", () => {
+      const T = "7".repeat(40);
+      const U = "8".repeat(40);
+      const RANGED: HandoffShape = { ...SHAPE, range: { from: "6".repeat(40), to: T, commits: [T], files: null } };
+      const claimAt = async (claimed: Run, head: () => Promise<string | null>, pick: HandoffShape = USER_SHAPE) => {
+        const github = fakeGitHub();
+        github.head.mockImplementation(head);
+        const out = claimOf({ claims: [claimed], github, pick: async () => pick });
+        await out.claim.claim();
+        await Promise.all(out.slots.claimTasks());
+        await settled();
+        return { ...out, github };
+      };
+      const picked = "the handoff shape is shots (user) and full (user), at most 2 review rounds";
+
+      it("keeps a stored shape with no range when HEAD moved: no read of HEAD, no pick, no write, no line", async () => {
+        const claimed = run({ kind: "handoff", handoffShape: SHAPE });
+        const { client, github, handoffShape, startRun, lines } = await claimAt(claimed, async () => U);
+        expect(github.head).not.toHaveBeenCalledWith(expect.objectContaining({ ref: "HEAD" }));
+        expect(handoffShape).not.toHaveBeenCalled();
+        expect(client.runs.update).not.toHaveBeenCalledWith(claimed.id, expect.objectContaining({ handoffShape: expect.anything() }));
+        expect(startRun).toHaveBeenCalledWith(claimed, expect.anything(), expect.any(Function));
+        expect(lines.some((line) => line.includes("handoff"))).toBe(false);
+      });
+
+      it("keeps a stored shape whose range ends at HEAD: no pick, no write, no line", async () => {
+        const claimed = run({ kind: "handoff", handoffShape: RANGED });
+        const { client, github, handoffShape, startRun, lines } = await claimAt(claimed, async () => T);
+        expect(github.head).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", ref: "HEAD" });
+        expect(github.fastForward.mock.invocationCallOrder[0]!).toBeLessThan(github.head.mock.invocationCallOrder[0]!);
+        expect(handoffShape).not.toHaveBeenCalled();
+        expect(client.runs.update).not.toHaveBeenCalledWith(claimed.id, expect.objectContaining({ handoffShape: expect.anything() }));
+        expect(startRun).toHaveBeenCalledWith(claimed, expect.anything(), expect.any(Function));
+        expect(lines.some((line) => line.includes("handoff"))).toBe(false);
+      });
+
+      it("picks again when HEAD moved past the stored range, writes the new shape, and starts with its blocks", async () => {
+        const claimed = run({ kind: "handoff", handoffShape: RANGED });
+        const { client, handoffShape, startRun, lines } = await claimAt(claimed, async () => U);
+        expect(handoffShape).toHaveBeenCalledOnce();
+        expect(client.runs.update).toHaveBeenCalledWith(claimed.id, { handoffShape: USER_SHAPE, runner: RUNNER });
+        expect(client.runs.update.mock.invocationCallOrder[0]!).toBeLessThan(startRun.mock.invocationCallOrder[0]!);
+        const [started, input] = startRun.mock.calls[0]! as unknown as [Run, { prompt: string }];
+        expect(started.handoffShape).toEqual(USER_SHAPE);
+        expect(input.prompt).toContain("proof shots, review full");
+        expect(input.prompt).toContain(fillBlock(BLOCKS.fullReview, 9, 2));
+        expect(input.prompt).not.toContain(fillBlock(BLOCKS.lightReview, 9, 2));
+        expect(lines.filter((line) => line.includes("handoff"))).toEqual([
+          `run ${claimed.id}: the stored handoff range ends at 7777777, and HEAD is 8888888, so the claim picks the shape again: ${picked}`,
+        ]);
+      });
+
+      for (const [name, head, reason] of [
+        ["fails", async () => { throw new Error("git rev-parse failed: bad object"); }, "git rev-parse failed: bad object"],
+        ["gives no commit", async () => null, "no commit"],
+      ] as const) {
+        it(`picks again when the read of HEAD ${name}, and logs one line`, async () => {
+          const claimed = run({ kind: "handoff", handoffShape: RANGED });
+          const { client, handoffShape, startRun, lines } = await claimAt(claimed, head);
+          expect(handoffShape).toHaveBeenCalledOnce();
+          expect(client.runs.update).toHaveBeenCalledWith(claimed.id, { handoffShape: USER_SHAPE, runner: RUNNER });
+          expect(startRun).toHaveBeenCalledOnce();
+          expect(lines.filter((line) => line.includes("handoff"))).toEqual([
+            `run ${claimed.id}: the stored handoff range ends at 7777777, and the runner cannot read HEAD (${reason}), so the claim picks the shape again: ${picked}`,
+          ]);
+        });
+      }
+
+      it("fails the run with the error that names the write when the write of the new shape fails", async () => {
+        const claimed = run({ kind: "handoff", handoffShape: RANGED });
+        const github = fakeGitHub();
+        github.head.mockResolvedValue(U);
+        const out = claimOf({ claims: [claimed], github });
+        out.client.runs.update.mockImplementation(async (_id: string, patch: Record<string, unknown>) => {
+          if ("handoffShape" in patch) throw new Error("HTTP 500");
+        });
+        await out.claim.claim();
+        await Promise.all(out.slots.claimTasks());
+        await settled();
+        expect(out.startRun).not.toHaveBeenCalled();
+        expect(out.client.runs.update).toHaveBeenCalledWith(claimed.id, {
+          status: "failed",
+          error: "the write of the handoff shape failed: HTTP 500",
+          runner: RUNNER,
+        });
+      });
+
+      // The size rule gave skim on the lines of the branch at the head of the pick. A push after it can pass skimMaxLines.
+      const SKIM: HandoffShape = { ...SHAPE, review: "skim", reviewReason: "size", reviewPaths: [] };
+
+      it("writes the head of the pick in a skim of the size rule with no range", async () => {
+        const claimed = run({ kind: "handoff" });
+        const { client, startRun } = await claimAt(claimed, async () => T, SKIM);
+        expect(client.runs.update).toHaveBeenCalledWith(claimed.id, { handoffShape: { ...SKIM, head: T }, runner: RUNNER });
+        expect((startRun.mock.calls[0]! as unknown as [Run])[0].handoffShape).toEqual({ ...SKIM, head: T });
+      });
+
+      it("writes a skim of the size rule with no head when the read of HEAD fails", async () => {
+        const claimed = run({ kind: "handoff" });
+        const { client, startRun } = await claimAt(claimed, async () => { throw new Error("git rev-parse failed: bad object"); }, SKIM);
+        expect(client.runs.update).toHaveBeenCalledWith(claimed.id, { handoffShape: SKIM, runner: RUNNER });
+        expect(startRun).toHaveBeenCalledOnce();
+      });
+
+      it("keeps a stored skim of the size rule whose head is HEAD: no pick, no write, no line", async () => {
+        const claimed = run({ kind: "handoff", handoffShape: { ...SKIM, head: T } });
+        const { client, handoffShape, startRun, lines } = await claimAt(claimed, async () => T);
+        expect(handoffShape).not.toHaveBeenCalled();
+        expect(client.runs.update).not.toHaveBeenCalledWith(claimed.id, expect.objectContaining({ handoffShape: expect.anything() }));
+        expect(startRun).toHaveBeenCalledWith(claimed, expect.anything(), expect.any(Function));
+        expect(lines.some((line) => line.includes("handoff"))).toBe(false);
+      });
+
+      for (const [name, stored, reason] of [
+        ["HEAD moved past the head of the pick", { ...SKIM, head: T }, "the stored skim of the size rule is of 7777777"],
+        ["the stored skim has no head of the pick", SKIM, "the stored skim of the size rule has no head of the pick"],
+      ] as const) {
+        it(`picks again a skim of the size rule with no range when ${name}, and logs one line`, async () => {
+          const claimed = run({ kind: "handoff", handoffShape: stored });
+          const { client, handoffShape, startRun, lines } = await claimAt(claimed, async () => U);
+          expect(handoffShape).toHaveBeenCalledOnce();
+          expect(client.runs.update).toHaveBeenCalledWith(claimed.id, { handoffShape: USER_SHAPE, runner: RUNNER });
+          expect((startRun.mock.calls[0]! as unknown as [Run])[0].handoffShape).toEqual(USER_SHAPE);
+          expect(lines.filter((line) => line.includes("handoff"))).toEqual([
+            `run ${claimed.id}: ${reason}, and HEAD is 8888888, so the claim picks the shape again: ${picked}`,
+          ]);
+        });
+      }
+
+      it("keeps a stored skim of the size rule of a run with an Agent SDK session, also when HEAD moved", async () => {
+        const claimed = run({ kind: "handoff", handoffShape: { ...SKIM, head: T }, sdkSessionId: "s-1" });
+        const { handoffShape, lines } = await claimAt(claimed, async () => U);
+        expect(handoffShape).not.toHaveBeenCalled();
+        expect(lines.some((line) => line.includes("handoff"))).toBe(false);
+      });
+
+      // Out of WT-1023: a resume of a run with a session keeps its shape, and the api refuses another shape for it.
+      it("keeps the stored shape of a run with an Agent SDK session, also when HEAD moved", async () => {
+        const claimed = run({ kind: "handoff", handoffShape: RANGED, sdkSessionId: "s-1" });
+        const { client, handoffShape, lines } = await claimAt(claimed, async () => U);
+        expect(handoffShape).not.toHaveBeenCalled();
+        expect(client.runs.update).not.toHaveBeenCalledWith(claimed.id, expect.objectContaining({ handoffShape: expect.anything() }));
+        expect(lines.some((line) => line.includes("handoff"))).toBe(false);
+      });
+    });
+
     it("fails the run with an error that names the write when the write of the shape fails, and starts no turn", async () => {
       const claimed = run({ kind: "handoff" });
       const out = claimOf({ claims: [claimed] });

@@ -154,7 +154,7 @@ export function createClaim({
   }) => Promise<string>;
   // The make targets of the target repo. The prompt of a dev run names make install only for a repo that has it.
   targets: () => Promise<MakeTargets>;
-  watchPr: (watchId: string, cwd: string, branch: string) => Promise<OpenPr>;
+  watchPr: (watchId: string, cwd: string, branch: string, kind: RunKind) => Promise<OpenPr>;
   mergeBaseError: (open: { url: string; base: string }) => string | null;
   // Picks the shape of a handoff run (ADR 0031).
   handoffShape: ReturnType<typeof createHandoffShape>;
@@ -318,14 +318,40 @@ export function createClaim({
       if (r.kind === "handoff") {
         // The run works on the PR of the watch, in the worktree of the issue. The issue stays in its status.
         // The runner fetches origin for it: step 0 of its steps compares origin/main with origin/<base>.
+        // The PR check reads GitHub from the root checkout, before the worktree: a PR that merged or closed gets no
+        // worktree, no fetch and no turn (WT-970).
+        const { url: prUrl, base } = await step("the read of the PR", watchPr(r.watchId!, root, branch, r.kind));
         const cwd = await worktreeOf({ key: issue.key, branch: branch });
-        const { url: prUrl, base } = await step("the read of the PR", watchPr(r.watchId!, cwd, branch));
         await fetched(cwd);
         // The pick and the turn read the files of HEAD (ADR 0031), so the branch moves to origin/<branch> first, also
         // for a run with a stored shape, as for an answer run (ADR 0025).
         await step("the fast-forward of the branch", fastForward(cwd, branch));
-        // The runner picks the shape once (ADR 0031). A run that has its shape keeps it, and Jev gets no second call.
+        // A run that has its shape keeps it, and Jev gets no second call (ADR 0031), apart from a run with no Agent SDK
+        // session whose stored range, or skim of the size rule with no range, is from before HEAD: the shape misses the
+        // commits of a push after the pick, and the agent did not run on it. The claim then picks again, also when it
+        // cannot read HEAD, or when the skim has no head of the pick.
         let shape = r.handoffShape;
+        let repick: string | null = null;
+        const readHead = () =>
+          step("the read of HEAD", github.head({ cwd, ref: "HEAD" })).catch((err: unknown) => {
+            if (setup.aborted || isStopped(err)) throw err;
+            return new Error(message(err));
+          });
+        if (shape && !r.sdkSessionId && (shape.range || shape.reviewReason === "size")) {
+          const at = shape.range?.to ?? shape.head;
+          const stored = !at
+            ? "the stored skim of the size rule has no head of the pick"
+            : shape.range
+              ? `the stored handoff range ends at ${at.slice(0, 7)}`
+              : `the stored skim of the size rule is of ${at.slice(0, 7)}`;
+          const head = await readHead();
+          if (head instanceof Error || head === null) {
+            repick = `${stored}, and the runner cannot read HEAD (${head === null ? "no commit" : head.message}), so the claim picks the shape again`;
+          } else if (head !== at) {
+            repick = `${stored}, and HEAD is ${head.slice(0, 7)}, so the claim picks the shape again`;
+          }
+          if (repick) shape = null;
+        }
         if (!shape) {
           // After a closed round, the pick and the review read only the commits with changes of their own after the
           // newest closed round: after a merge run, a Fix here, an answer run or another push. A failed read logs one
@@ -353,14 +379,20 @@ export function createClaim({
             range = checked.range;
           }
           const input = { fullHandoff: watch.fullHandoff, worktree: cwd, base: `origin/${base}`, title: issue.title, description: issue.description, range };
-          const picked = await step("the pick of the handoff shape", handoffShape(r.id, input, setup));
+          let picked = await step("the pick of the handoff shape", handoffShape(r.id, input, setup));
+          // A skim of the size rule with no range keeps the HEAD that it read, for the compare of a later claim.
+          if (picked.reviewReason === "size" && !picked.range) {
+            const head = await readHead();
+            if (typeof head === "string") picked = { ...picked, head };
+          }
           // The error names the failed write (ADR 0031). A stop stays as it is, so that the catch below sees it.
           await step("the write of the handoff shape", client.runs.update(r.id, { handoffShape: picked, runner })).catch((err: unknown) => {
             if (setup.aborted || isStopped(err)) throw err;
             throw new Error(`the write of the handoff shape failed: ${message(err)}`);
           });
           const of = picked.range ? ` of ${picked.range.from.slice(0, 7)}..${picked.range.to.slice(0, 7)}` : "";
-          log(`run ${r.id}: the handoff shape is ${picked.proof} (${picked.proofReason}) and ${picked.review} (${picked.reviewReason})${of}, at most ${picked.maxRounds} review rounds`);
+          const line = `the handoff shape is ${picked.proof} (${picked.proofReason}) and ${picked.review} (${picked.reviewReason})${of}, at most ${picked.maxRounds} review rounds`;
+          log(`run ${r.id}: ${repick ? `${repick}: ${line}` : line}`);
           shape = picked;
         }
         // A stored shape from before WT-921 has no round cap, and a run that goes back to the queue keeps it. The first
@@ -384,8 +416,9 @@ export function createClaim({
         // run does (ADR 0025). The runner fetches origin for it and moves the branch to origin/<branch>, so that
         // /answer-pr pins the head of the PR. A branch that is only ahead keeps its commits: the fix commits of an
         // earlier round that the user did not send. The issue keeps its status.
+        // The PR check comes before the worktree, as for a handoff run.
+        const { url: prUrl } = await step("the read of the PR", watchPr(r.watchId!, root, branch, r.kind));
         const cwd = await worktreeOf({ key: issue.key, branch: branch });
-        const { url: prUrl } = await step("the read of the PR", watchPr(r.watchId!, cwd, branch));
         await fetched(cwd);
         await step("the fast-forward of the branch", fastForward(cwd, branch));
         const prompt = withUserMessage(answerPrompt(prNumber(prUrl)), r.prompt);
@@ -395,10 +428,11 @@ export function createClaim({
       if (r.kind === "merge") {
         // The run merges the base into the PR of the watch, in the worktree of the issue (ADR 0013).
         // The agent has no token, so the runner fetches the base for it. The issue stays in its status.
-        const cwd = await worktreeOf({ key: issue.key, branch: branch });
-        const open = await step("the read of the PR", watchPr(r.watchId!, cwd, branch));
+        // The PR check and the check of the base come before the worktree, as for a handoff run.
+        const open = await step("the read of the PR", watchPr(r.watchId!, root, branch, r.kind));
         const baseError = mergeBaseError(open);
         if (baseError) throw new Error(baseError);
+        const cwd = await worktreeOf({ key: issue.key, branch: branch });
         const prUrl = open.url;
         await fetched(cwd);
         // The turn merges the base onto HEAD and pushes the branch, so the branch moves to origin/<branch> first, as

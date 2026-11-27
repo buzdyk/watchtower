@@ -232,6 +232,11 @@ describe("team tokens", () => {
     expect(ids(await call("GET", "/reviews?repo=o/r&pr=8", undefined, token))).toEqual([]);
     expect(ids(await call("GET", "/reviews", undefined, token))).toEqual([r2.id, r1.id]);
     expect(ids(await call("GET", "/reviews?team=WT"))).toEqual([r3.id, r2.id]);
+    // The path filter keeps the team filter.
+    for (const r of [r1, r2, r3]) await client.reviews.addFinding(r.id, { ...findingInput("B1"), severity: "blocking", path: "src/a.ts" });
+    expect(ids(await call("GET", "/reviews?repo=o/r&path=src/a.ts", undefined, token))).toEqual([r2.id, r1.id]);
+    expect(ids(await call("GET", "/reviews?repo=o/r&path=src/a.ts&team=WT"))).toEqual([r3.id, r2.id]);
+    expect(ids(await call("GET", "/reviews?repo=o/r&path=src/a.ts"))).toEqual([r3.id, r2.id, r1.id]);
   });
 
   it("gives an issue of the token team, and 403 for a key of another team", async () => {
@@ -663,5 +668,82 @@ describe("team tokens on the routes by ID", () => {
     expect(await call("GET", path, undefined, xy)).toEqual(forTeam("XY"));
     expect(await call("POST", `${path}/drop`, {}, xy)).toEqual(forTeam("XY"));
     expect((await call("POST", `${path}/drop`, {}, wt)).status).toBe(200);
+  });
+});
+
+// The lists of WT-1016 with the team of the token. A release is of the team of its run, a usage PR and a waiting check
+// of the team of the watch.
+const RELEASE_LISTS = ["/releases", "/releases?unpublished=1", "/usage/prs", "/checks/waiting"];
+
+// A token of NS, and in WT: a watch with a merged PR, a waiting check and a done release with no publish. The ops run
+// of the release is in a watch of WT.
+async function wtRows() {
+  const ctx = await withToken();
+  const { client, db } = ctx;
+  await client.runner.report(report, { team: "NS" });
+  const run = await agentRun(client, "WT-1");
+  const at = new Date().toISOString();
+  await db.update(watches).set({ prUrl: "https://github.com/buzdyk/wt/pull/1", prOpenedAt: at, prMergedAt: at }).where(eq(watches.id, run.watchId!));
+  await client.checks.record({ runId: run.id, title: "Check the page", body: "It loads." });
+  const { run: ops } = await client.ops.start({ action: "release", team: "WT" });
+  await client.runs.claim({ kind: "ops", team: "WT" });
+  await client.releases.finish(ops.id, { status: "done", sha: "a".repeat(40), failedStep: null, prs: [] });
+  return { ...ctx, run, ops };
+}
+
+// The rows of wtRows, and the same rows in NS. Only the WT runner makes a release, so the release of NS goes straight
+// into the store, on the run of the NS watch.
+async function bothTeams() {
+  const ctx = await wtRows();
+  const { client, db } = ctx;
+  const nsRun = await agentRun(client, "NS-1");
+  const at = new Date().toISOString();
+  await db.update(watches).set({ prUrl: "https://github.com/buzdyk/ns/pull/1", prOpenedAt: at, prMergedAt: at }).where(eq(watches.id, nsRun.watchId!));
+  await client.checks.record({ runId: nsRun.id, title: "Check the page", body: "It loads." });
+  await db.insert(releases).values({ id: crypto.randomUUID(), runId: nsRun.id, status: "done", sha: "b".repeat(40), prs: [], startedAt: at, finishedAt: at, number: 2 });
+  return { ...ctx, nsRun };
+}
+
+// The team of each row of a list of RELEASE_LISTS: the run of a release, or the watch of a usage PR or a check.
+function teamsOf(ctx: Awaited<ReturnType<typeof bothTeams>>, body: { runId?: string; watchId?: string }[]) {
+  const ns = [ctx.nsRun.id, ctx.nsRun.watchId];
+  return body.map((row) => (ns.includes(row.runId ?? row.watchId ?? null) ? "NS" : "WT"));
+}
+
+describe("team tokens on GET /releases, /usage/prs and /checks/waiting", () => {
+  it("gives the global token all the rows with no team, and only the rows of the team with ?team=", async () => {
+    const ctx = await bothTeams();
+    for (const path of RELEASE_LISTS) {
+      const sep = path.includes("?") ? "&" : "?";
+      const all = await ctx.call("GET", path);
+      expect([path, all.status, teamsOf(ctx, all.body).toSorted()]).toEqual([path, 200, ["NS", "WT"]]);
+      for (const team of ["WT", "NS"]) {
+        const one = await ctx.call("GET", `${path}${sep}team=${team}`);
+        expect([path, one.status, teamsOf(ctx, one.body)]).toEqual([path, 200, [team]]);
+      }
+      expect([path, (await ctx.call("GET", `${path}${sep}team=ns`)).status]).toEqual([path, 400]);
+    }
+  });
+
+  it("gives a team token only the rows of its team, with no team and with its team, and 403 for another team", async () => {
+    const ctx = await bothTeams();
+    const { call, token } = ctx;
+    for (const path of RELEASE_LISTS) {
+      const sep = path.includes("?") ? "&" : "?";
+      const ns = await call("GET", `${path}${sep}team=NS`);
+      const own = await call("GET", path, undefined, token);
+      expect([path, own.status, teamsOf(ctx, own.body)]).toEqual([path, 200, ["NS"]]);
+      expect([path, own.body]).toEqual([path, ns.body]);
+      expect([path, await call("GET", `${path}${sep}team=NS`, undefined, token)]).toEqual([path, ns]);
+      expect([path, await call("GET", `${path}${sep}team=WT`, undefined, token)]).toEqual([path, forTeam("NS")]);
+    }
+  });
+
+  it("gives a token of a team other than WT an empty list of releases and of waiting checks, not a 403", async () => {
+    const { call, token } = await wtRows();
+    for (const path of ["/releases", "/releases?unpublished=1", "/checks/waiting"]) {
+      expect([path, (await call("GET", path)).body]).toEqual([path, [expect.anything()]]);
+      expect([path, await call("GET", path, undefined, token)]).toEqual([path, { status: 200, body: [] }]);
+    }
   });
 });

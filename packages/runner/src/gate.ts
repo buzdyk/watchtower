@@ -24,6 +24,9 @@ export type GateContext = {
   documents?: boolean;
   // The plugin directory of the turn (ADR 0034). A deny reason names a script of the bundle with its full path.
   bundle?: string;
+  // True for the resolver session of op_resolve (ADR 0041). It has no open_pr and no push_branch: its deny reasons say
+  // to commit the merge, as the supervisor pushes main.
+  resolver?: boolean;
   // True for a tool call of a subagent. A subagent does not ask the user, does not hand back and does not save
   // the replies.
   subagent?: boolean;
@@ -65,6 +68,9 @@ function answerSends(ctx: GateContext): string {
     : "Commit the fixes on the current branch, and call save_replies with the draft replies.";
   return `An answer run does not push and does not post. ${save} The user sends the replies from the watch.`;
 }
+// The end of each deny reason of a push or a post in the resolver session of op_resolve.
+const RESOLVER_SENDS =
+  "The resolver session does not push and does not post. Commit the merge in this worktree and end your turn: the supervisor checks the commit, moves the checkout to it and pushes main.";
 // The end of the deny reason of a GraphQL read in an answer run: gh api sends a GraphQL query as a POST.
 function graphqlRead(bundle: string | undefined): string {
   const script = bundle ? `${bundle}/scripts/open-threads` : "scripts/open-threads";
@@ -93,13 +99,13 @@ export function checkToolUse(toolName: string, input: unknown, ctx: GateContext)
 
 export function pushGate(
   worktree: string,
-  { handoff, documents, bundle }: Pick<GateContext, "handoff" | "documents" | "bundle"> = {},
+  { handoff, documents, bundle, resolver }: Pick<GateContext, "handoff" | "documents" | "bundle" | "resolver"> = {},
 ): HookCallback {
   return async (input) => {
     if (input.hook_event_name !== "PreToolUse") return {};
     // The SDK sets agent_id only for the tool calls of a subagent.
     const subagent = input.agent_id !== undefined;
-    const decision = checkToolUse(input.tool_name, input.tool_input, { worktree, handoff, documents, bundle, subagent });
+    const decision = checkToolUse(input.tool_name, input.tool_input, { worktree, handoff, documents, bundle, resolver, subagent });
     if (decision.allow) return {};
     return {
       hookSpecificOutput: {
@@ -213,6 +219,7 @@ function checkGit(args: string[], ctx: GateContext): string | null {
   }
   if (args[i] === "push") {
     if (ctx.handoff?.answer) return `git push is blocked. ${answerSends(ctx)}`;
+    if (ctx.resolver) return `git push is blocked. ${RESOLVER_SENDS}`;
     if (ctx.handoff) {
       return "git push is blocked. Commit on the current branch, then call push_branch. The runner pushes HEAD to the PR branch, with no force.";
     }
@@ -234,6 +241,7 @@ function checkGh(all: string[], ctx: GateContext): string | null {
     return `${what} is blocked. A run uses gh only to read: ${GH_READ_LIST}. ${readsGraphql ? `${graphqlRead(ctx.bundle)} ` : ""}${answerSends(ctx)}`;
   }
   if (group === "pr" && GH_PR_WRITES.has(action)) {
+    if (ctx.resolver) return `gh pr ${action} is blocked. ${RESOLVER_SENDS}`;
     if (!ctx.handoff) return `gh pr ${action} is blocked. Call open_pr to open the draft PR. Nothing merges from a run.`;
     if (ctx.handoff.merge && (action === "edit" || action === "ready")) {
       return `gh pr ${action} is blocked. A merge run does not change the PR. Merge the base, commit, then call push_branch.`;
@@ -245,6 +253,7 @@ function checkGh(all: string[], ctx: GateContext): string | null {
   if (group === "api") {
     const method = apiMethod(apiArgs(args));
     if (method === "GET") return null;
+    if (ctx.resolver) return `gh api with method ${method} is blocked. Only GET calls are allowed. ${RESOLVER_SENDS}`;
     if (ctx.handoff && !ctx.handoff.merge) {
       return `gh api with method ${method} is blocked. Only GET calls are allowed. Call update_pr to set the PR body or to mark the PR ready.`;
     }
@@ -252,6 +261,7 @@ function checkGh(all: string[], ctx: GateContext): string | null {
   }
   if (!group || GH_READS[group]?.has(action)) return null;
   const blocked = `gh ${[group, action].filter(Boolean).join(" ")} is blocked. A run uses gh only to read: ${GH_READ_LIST}.`;
+  if (ctx.resolver) return `${blocked} ${RESOLVER_SENDS}`;
   if (!ctx.handoff) return `${blocked} Call open_pr to open the draft PR.`;
   if (ctx.handoff.merge) return `${blocked} Commit, then call push_branch. Nothing posts to GitHub from a merge run.`;
   return `${blocked} Call push_branch to push, and update_pr to set the PR body or to mark the PR ready. Nothing posts a comment or a review to GitHub from a run.`;

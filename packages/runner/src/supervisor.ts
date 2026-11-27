@@ -20,12 +20,13 @@ import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { sleep } from "./abort.ts";
 import { type ApiHealth, healthReader } from "./contract-check.ts";
 import { OPS_TOOL_NAMES, opsServer, SERVER } from "./mcp-servers.ts";
-import { createOpsTools, isProject, OP_FINISH, OPS_TOOLS, type OpsToolset, projectRestartLine } from "./ops-tools.ts";
+import { createOpsTools, isProject, OP_FINISH, OP_RESOLVE, OPS_TOOLS, type OpsToolset, projectRestartLine, type ResolveState } from "./ops-tools.ts";
 import { CONTRACT_PATTERN, type ExecuteResult, type OpsPort, projectRunnerSteps, tail } from "./ops.ts";
 import { noAnswer, retryPost } from "./post.ts";
 import { answersPrompt, OPS_RESTART_PROMPT, opsPrompt, opsSystemPrompt } from "./prompts.ts";
 import { rawKind } from "./errors.ts";
 import { ACTIVITY_FLUSH_MS, type QueryFn } from "./runner.ts";
+import { createResolveSession, type ResolveSession } from "./resolver.ts";
 import { masked, sessionEnv } from "./run-env.ts";
 import { teamClient } from "./team.ts";
 import { activityLog } from "./tool-activity.ts";
@@ -147,6 +148,8 @@ export type SupervisorDeps = {
   // project in the loop, with a digest, installs the package of the api when the api gives another contract or
   // another digest (installPackage).
   packageDigest?: string | null;
+  // The resolver session of op_resolve (ADR 0041). Default: a session of query.
+  resolveSession?: ResolveSession;
 };
 
 type OpsRun = Run & { opsAction: OpsAction };
@@ -170,6 +173,7 @@ export function createSupervisor({
   opsTools = createOpsTools,
   inLoop = false,
   packageDigest = null,
+  resolveSession,
 }: SupervisorDeps) {
   // Each call of the supervisor to a route of one team sends the team of the supervisor.
   const client = teamClient(apiClient, team);
@@ -183,6 +187,10 @@ export function createSupervisor({
   // True after a call of stop(): a stop of the user. serve then gives "stopped", also after the end of a runner run.
   let stopCalled = false;
   const mask = (text: string) => masked(text, env);
+  const resolver = resolveSession ?? createResolveSession({ query, client: apiClient, env, mask, log });
+  // The state of op_resolve of each run, from the check of op_execute to the end of the run (ADR 0041). A turn after an
+  // answer to the resolver session reads it. A restart of the supervisor loses it.
+  const resolves = new Map<string, ResolveState>();
   // The claimed runs that the supervisor cannot read and did not fail yet: the ID and the error.
   const unfailed = new Map<string, string>();
   const skipUnreadable = unreadableSkipper(log, "supervisor");
@@ -641,6 +649,9 @@ export function createSupervisor({
       supervisorNotInstalled: notInstalled.has(r.id),
       restartPending,
       inLoop,
+      resolves,
+      resolveSession: resolver,
+      signal: abortController.signal,
     });
     controllers.set(abortController, tools);
     // A stop can come after the stop checks of tick and before the turn is in controllers. The turn then runs no
@@ -678,6 +689,7 @@ export function createSupervisor({
         PostToolUse: [
           { matcher: `mcp__${SERVER}__${ASK_QUESTION}`, hooks: [stopAfter] },
           { matcher: `mcp__${SERVER}__${OP_FINISH}`, hooks: [stopAfter] },
+          { matcher: `mcp__${SERVER}__${OP_RESOLVE}`, hooks: [stopAfter] },
           ...activity.hooks.PostToolUse,
         ],
       },
@@ -723,9 +735,9 @@ export function createSupervisor({
     const flushWait = new AbortController();
     await Promise.race([activity.flush(), sleep(ACTIVITY_FLUSH_MS, flushWait.signal)]);
     flushWait.abort();
-    // A query that throws can leave op_execute running, and its steps can still change the supervisor. op_finish
-    // refuses while op_execute runs, and op_execute refuses after op_finish.
-    await tools.executing();
+    // A query that throws can leave op_execute or op_resolve running, and their steps can still change the supervisor.
+    // op_finish refuses while they run, and they refuse after op_finish.
+    await tools.settled();
     // The watchtower install of a runner run of a project exited 0, so the run started the runner: the pending start of
     // installPackage ends. Also when a stop aborted the turn after op_execute.
     if (isProject(team) && r.opsAction === "runner" && tools.installed()) pendingStart = false;
@@ -767,7 +779,7 @@ export function createSupervisor({
         runner: id,
       });
       log(`ops run ${r.id}: ${r.opsAction} ${status}${finished.followUp ? `, follow-up ${finished.followUp}` : ""}`);
-      restartAfter(r.id);
+      await restartAfter(r.id, r.opsAction);
       return tools;
     }
     // The run waits for the answer only after the turn, so an answer during the turn starts no second turn.
@@ -803,7 +815,7 @@ export function createSupervisor({
     lines.push(...tools.supervisorLines().map(mask));
     const reason = lines.join("\n\n");
     await client.runs.update(r.id, { status: "failed", error: reason, summary: reason, runner: id });
-    restartAfter(r.id);
+    await restartAfter(r.id, r.opsAction);
     return tools;
   }
 
@@ -811,14 +823,31 @@ export function createSupervisor({
   // supervisor in the loop claims no other run, and serve stops and gives "restart". A run that waits for an
   // answer does not end, so it does not get here. Out of the loop, the supervisor goes on with its old code. After a
   // make install that did not succeed (restartPending), it goes on with its old code too: a new start can fail on the
-  // dependencies of that install.
-  function restartAfter(runId: string): void {
+  // dependencies of that install. The removal of the scratch worktree ends before the restart, so a restart does not
+  // cut it.
+  async function restartAfter(runId: string, action: OpsAction): Promise<void> {
     // The run ends, so no later turn reads its ID.
     notInstalled.delete(runId);
+    await endResolve(runId, action);
     if (!changedSupervisor.delete(runId) || restartPending || stopped || !inLoop) return;
     log(`ops run ${runId}: the run changed the supervisor. The supervisor stops and starts again on the new code.`);
     stopped = true;
     restart.abort();
+  }
+
+  // The end of a release run whose op_resolve did not end, for example a run that ended with op_finish after a question
+  // of the resolver session: its scratch worktree and its branch go (ADR 0041). A release run with no state goes the
+  // same way: a supervisor that stopped during a resolver session can leave them, and the turn after the restart ends
+  // the run with no op_resolve. With no scratch worktree and no branch, the removal changes nothing. It gives no error:
+  // each error goes in the log.
+  async function endResolve(runId: string, action: OpsAction): Promise<void> {
+    const state = resolves.get(runId);
+    resolves.delete(runId);
+    if (state?.ended || (!state && action !== "release")) return;
+    await ops
+      .removeScratch(runId)
+      .then((errors) => errors.forEach((e) => log(`ops run ${runId}: the scratch worktree stays: ${e}`)))
+      .catch((err) => log(`ops run ${runId}: the removal of the scratch worktree: ${err}`));
   }
 
   // PUT /runs/:id/release, with a timeout on each try (retryPost): the api answers a retry of a PUT that it wrote with

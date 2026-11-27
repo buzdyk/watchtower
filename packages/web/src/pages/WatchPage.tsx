@@ -49,6 +49,7 @@ import { SearchList } from "./Searches.tsx";
 import { ExtractionList, fixesHere, unfiledCount } from "./Extractions.tsx";
 import { QuestionCard } from "./QuestionCard.tsx";
 import { RepliesPanel } from "./Replies.tsx";
+import { openBlockers, prOf, ReviewList } from "./Reviews.tsx";
 import { AgentWorking, RunCard } from "./RunCard.tsx";
 import { loadPickFacts, SuggestionList, type PickFacts } from "./Suggestions.tsx";
 import { chatPath, ownerPath, teamOf } from "../owner.ts";
@@ -139,7 +140,7 @@ function MovedChat({ id }: { id: string }) {
   );
 }
 
-type Tab = "messages" | "runs" | "inbox" | "checks" | "searches" | "activity" | "draft" | "actions";
+type Tab = "messages" | "runs" | "review" | "inbox" | "checks" | "searches" | "activity" | "draft" | "actions";
 
 function WatchChat({ watchId }: { watchId: string }) {
   const team = useTeam();
@@ -181,6 +182,14 @@ function WatchChat({ watchId }: { watchId: string }) {
   const documents = useLive(() => client.watches.documents(watchId), topicsOf("documents"));
   const activity = useLive(() => client.watches.activity(watchId), topicsOf("activity"));
   const rounds = useLive(() => client.watches.replyRounds(watchId), topicsOf("replyRounds"));
+  // The review rounds of the PR of the watch, newest first. A watch with no PR reads none. The key drops the rounds of
+  // an old PR.
+  const pr = state.data?.watch.prUrl ? prOf(state.data.watch.prUrl) : null;
+  const reviews = useLive(
+    () => (pr ? client.reviews.list({ repo: pr.repo, pr: pr.pr }) : Promise.resolve([])),
+    topicsOf("reviews"),
+    pr ? `${pr.repo}#${pr.pr}` : "",
+  );
   const [tab, setTab] = useState<Tab>("messages");
   // True when the draft could not load and no earlier load gave a draft.
   const [draftFailed, setDraftFailed] = useState(false);
@@ -235,6 +244,29 @@ function WatchChat({ watchId }: { watchId: string }) {
         </>
       ),
     },
+    // Only the PR of a watch with review rounds, or whose list did not load, has the tab.
+    ...(pr && (reviews.data?.length || (!reviews.data && reviews.error))
+      ? [
+          {
+            key: "review" as const,
+            label: (
+              <>
+                Review
+                {reviews.data && openBlockers(reviews.data) > 0 && (
+                  <>
+                    {" "}
+                    <span className="count">
+                      {openBlockers(reviews.data)}
+                      <span className="visually-hidden"> open blocking</span>
+                    </span>
+                  </>
+                )}
+                {!reviews.data && reviews.error && <FailedMark />}
+              </>
+            ),
+          },
+        ]
+      : []),
     {
       key: "inbox",
       label: (
@@ -503,6 +535,19 @@ function WatchChat({ watchId }: { watchId: string }) {
           />
         )}
       </div>
+      {pr && (
+        <div id={`${id}-review`} role="tabpanel" aria-labelledby={`${id}-review-tab`} hidden={tab !== "review"}>
+          <LoadState state={reviews} />
+          {reviews.data && (
+            <ReviewList
+              reviews={reviews.data}
+              runs={state.data?.watch.runs ?? []}
+              inboxTab={`#${id}-inbox`}
+              onShowInbox={() => selectTab("inbox")}
+            />
+          )}
+        </div>
+      )}
       <div
         id={`${id}-inbox`}
         role="tabpanel"

@@ -2,6 +2,12 @@ import { describe, expect, it } from "vitest";
 import { READS } from "./topics.ts";
 
 describe("READS", () => {
+  // GET /reviews gives each round with its findings, their answers and verdicts, and the status and the Linear issue of
+  // the extraction of a filed finding.
+  it("gives the findings, their threads and the extractions for the reviews", () => {
+    expect(READS.reviews).toEqual(["reviews", "findings", "finding_answers", "finding_verdicts", "extractions"]);
+  });
+
   // GET /watches/:id/extractions reads the pending filings from wakeups (pendingFiles).
   it("gives wakeups for the extractions of a watch", () => {
     expect(READS.extractions).toContain("wakeups");

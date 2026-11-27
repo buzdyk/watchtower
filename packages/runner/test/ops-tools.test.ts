@@ -7,13 +7,13 @@ import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { ApiRequestError, DRAIN_MS, drainedError, OpsAction, RunnerDrain } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
-import { DRAIN, drainEndLine, executeNote, GO_ON, NOT_IN_LOOP, NOT_INSTALLED, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP, SUPERVISOR_RESTART } from "../src/ops-tools.ts";
+import { DRAIN, drainEndLine, executeNote, GO_ON, NOT_IN_LOOP, NOT_INSTALLED, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OP_RESOLVE, OPS_TOOLS, STOP, SUPERVISOR_RESTART } from "../src/ops-tools.ts";
 import { changesSupervisor, commandEnv, composeJson, createOps, type Exec, FETCH_TIMEOUT_MS, githubRepo, INSTALL_TIMEOUT_MS, EXEC_OUTPUT_MAX, KILL_GRACE_MS, MERGE_STEP, MERGE_TIMEOUT_MS, OPS_COMMANDS, MAIN_LINE_FORMAT, OUTPUT_TAIL, parseComposePs, parseMainLine, parseStatus, pullFollowUp, spawnExec, spawnStreams, STEP_TIMEOUTS } from "../src/ops.ts";
 import { readOrigin } from "../src/repos.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
 import { drainRunner, RESUME_AFTER_CUT } from "../src/drain.ts";
 import { deferred, message, question, releaseItem, run, serveRuns, settled } from "./fakes.ts";
-import { ADDED, callTool, CHANGED, CONFLICTS, DIFF, type ExecState, fakeExec, HEALTHY, isRead, MERGE_BASE, opsSetup, stubDocker } from "./ops-fakes.ts";
+import { ADDED, callTool, CHANGED, CONFLICTS, DIFF, type ExecState, fakeExec, HEALTHY, isRead, MERGE_BASE, MERGE_TREE, opsSetup, stubDocker } from "./ops-fakes.ts";
 
 // drainRunner is the real function, unless a test makes it throw: so a test pins the catch of op_execute alone.
 vi.mock("../src/drain.ts", async (importOriginal) => {
@@ -37,11 +37,11 @@ const FETCH = "git fetch origin main";
 const fetches = (action: OpsAction) => (action === "pull" || action === "release" ? [FETCH] : []);
 
 describe("the ops tools", () => {
-  it("are only op_check, op_execute, op_health, ask_question and op_finish", async () => {
+  it("are only op_check, op_execute, op_resolve, op_health, ask_question and op_finish (ADR 0041)", async () => {
     for (const action of OpsAction.options) {
       const { tools } = await opsSetup(action);
-      expect(tools.tools.map((t) => t.name)).toEqual([OP_CHECK, OP_EXECUTE, OP_HEALTH, ASK_QUESTION, OP_FINISH]);
-      expect([...OPS_TOOLS]).toEqual([OP_CHECK, OP_EXECUTE, OP_HEALTH, ASK_QUESTION, OP_FINISH]);
+      expect(tools.tools.map((t) => t.name)).toEqual([OP_CHECK, OP_EXECUTE, OP_RESOLVE, OP_HEALTH, ASK_QUESTION, OP_FINISH]);
+      expect([...OPS_TOOLS]).toEqual([OP_CHECK, OP_EXECUTE, OP_RESOLVE, OP_HEALTH, ASK_QUESTION, OP_FINISH]);
     }
   });
 
@@ -2048,8 +2048,9 @@ describe("the first line of the summary of a failed release", () => {
     return tools.finished()!.summary;
   };
 
+  // checkConflicts []: the check of git merge-tree finds no conflict, and the merge step has one all the same.
   it("a conflict of the merge step: names the files, and says that a person resolves the conflict", async () => {
-    const summary = await failed({ ahead: 1, behind: 2, conflicts: ["packages/api/src/app.ts", "docs/x.md"] });
+    const summary = await failed({ ahead: 1, behind: 2, conflicts: ["packages/api/src/app.ts", "docs/x.md"], checkConflicts: [] });
     const [first, second] = paragraphs(summary);
     expect(first).toBe(
       "Failed at git merge --no-edit origin/main: the merge of origin/main has a conflict in packages/api/src/app.ts, docs/x.md. Next: a person merges origin/main into main, resolves the conflict and pushes main, then starts a new release.",
@@ -2144,6 +2145,19 @@ describe("the first line of the summary of a failed release", () => {
   // follow-up: see "release: Stop on the drain line".
   const MERGE_HEAD = "git rev-parse -q --verify MERGE_HEAD";
   const CONFLICT = { ahead: 1, behind: 2, conflicts: ["docs/x.md"] };
+  // A clean check of git merge-tree, then a merge step with a conflict.
+  const MERGE_CONFLICT = { ...CONFLICT, checkConflicts: [] };
+  // git merge --abort fails on a stale entry, so git reset --merge after it fails too.
+  const STALE = "error: Entry 'docs/x.md' not uptodate. Cannot merge.\nfatal: Could not reset index file to revision 'HEAD'.\n";
+  // The line that the summary of op_finish and the end of a turn with no op_finish both give.
+  const both = async (over: Partial<ExecState>, context: Parameters<typeof opsSetup>[2] = {}) => {
+    const { call, tools } = await opsSetup("release", over, context);
+    await call(OP_EXECUTE);
+    const first = (await tools.failedRelease()).first;
+    await call(OP_FINISH, { status: "failed", summary: "The release failed." });
+    expect(paragraphs(tools.finished()!.summary)[0]).toBe(first);
+    return tools.finished()!.summary;
+  };
   type Row = [string, () => Promise<string>, string];
   const finishOnly = async (over: Partial<ExecState>, check = false) => {
     const { call, tools } = await opsSetup("release", over);
@@ -2180,13 +2194,28 @@ describe("the first line of the summary of a failed release", () => {
       `Failed at ${MERGE_STEP}: git cannot read MERGE_HEAD, so the merge did not run. Next: start a new release.`,
     ],
     [
-      "a git merge --abort that fails",
-      () => failed({ ...CONFLICT, fail: { "git merge --abort": { exitCode: 128, output: "fatal: cannot abort\n" } } }),
-      `Failed at ${MERGE_STEP}: the merge of origin/main has a conflict in docs/x.md, and git merge --abort failed. Next: a person ends the merge in the checkout, then starts a new release.`,
+      "a git merge --abort that fails, and a git reset --merge after it that fails too",
+      () => failed({ ...MERGE_CONFLICT, fail: { "git merge --abort": { exitCode: 128, output: STALE } } }),
+      `Failed at ${MERGE_STEP}: the merge of origin/main has a conflict in docs/x.md, and git merge --abort and git reset --merge failed. Next: a person ends the merge in the checkout, then starts a new release.`,
+    ],
+    [
+      "a conflict that the check of git merge-tree finds",
+      () => both(CONFLICT),
+      `Failed at ${MERGE_STEP}: git merge-tree found a conflict of origin/main and the local commits in docs/x.md, so the merge did not run. Next: a person merges origin/main into main, resolves the conflict and pushes main, then starts a new release.`,
+    ],
+    [
+      "a conflict that the check of git merge-tree finds, with a resolver session and no op_resolve",
+      () => both(CONFLICT, { resolveSession: vi.fn() }),
+      `Failed at ${MERGE_STEP}: git merge-tree found a conflict of origin/main and the local commits in docs/x.md, so the merge did not run. Next: a person starts a new release, whose ${OP_RESOLVE} can resolve the conflict, or merges origin/main into main, resolves the conflict and pushes main.`,
+    ],
+    [
+      "a check of git merge-tree that fails",
+      () => both({ ahead: 1, behind: 2, fail: { [MERGE_TREE]: { exitCode: 128, output: "fatal: bad object\n" } } }),
+      `Failed at ${MERGE_STEP}: git merge-tree failed, so the merge did not run. Next: start a new release.`,
     ],
     [
       "a merge in progress with an empty list of conflicts",
-      () => withExec(CONFLICT, (exec) => (exec.state.fail[CONFLICTS] = { exitCode: 0, output: "" })),
+      () => withExec(MERGE_CONFLICT, (exec) => (exec.state.fail[CONFLICTS] = { exitCode: 0, output: "" })),
       `Failed at ${MERGE_STEP}: the merge of origin/main stopped with a merge in progress. Next: start a new release.`,
     ],
     [
@@ -2206,6 +2235,28 @@ describe("the first line of the summary of a failed release", () => {
     ],
   ])("%s: gives the cause and the next step", async ([, summary, line]) => {
     expect(paragraphs(await summary())[0]).toBe(line);
+  });
+
+  it("a conflict that the check of git merge-tree finds: the line of the stopped merge gives the same next step as the first line", async () => {
+    const stopped = (summary: string) => paragraphs(summary).find((p) => p.startsWith("`git merge-tree --write-tree origin/main HEAD` found a conflict"));
+    // With a resolver session, a new release with its op_resolve is a next step too.
+    expect(stopped(await both(CONFLICT, { resolveSession: vi.fn() }))).toContain(
+      `Nothing was pushed. A person starts a new release, whose ${OP_RESOLVE} can resolve the conflict, or merges origin/main into main, resolves the conflict and pushes main.`,
+    );
+    // With no resolver session, only a person resolves the conflict.
+    const person = stopped(await both(CONFLICT));
+    expect(person).toContain("Nothing was pushed. A person merges origin/main into main, resolves the conflict and pushes main. Then the next pull or release runs as usual.");
+    expect(person).not.toContain(OP_RESOLVE);
+  });
+
+  it("a conflict that the check of git merge-tree finds in a pull with a resolver session: the line of the stopped merge gives only the person step", async () => {
+    // op_resolve runs only in a release, so a pull keeps the person step.
+    const { call, tools } = await opsSetup("pull", CONFLICT, { resolveSession: vi.fn() });
+    await call(OP_EXECUTE);
+    await call(OP_FINISH, { status: "failed", summary: "The pull failed." });
+    const stopped = paragraphs(tools.finished()!.summary).find((p) => p.startsWith("`git merge-tree --write-tree origin/main HEAD` found a conflict"));
+    expect(stopped).toContain("Nothing was pushed. A person merges origin/main into main, resolves the conflict and pushes main. Then the next pull or release runs as usual.");
+    expect(stopped).not.toContain(OP_RESOLVE);
   });
 
   it("a done release and a failed pull have no such line", async () => {

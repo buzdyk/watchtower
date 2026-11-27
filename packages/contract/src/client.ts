@@ -169,9 +169,13 @@ function createTransport({ baseUrl, token, fetch: doFetch = fetch, timeoutMs: de
     return schema.parse(await request(method, path, body, options));
   }
 
-  const query = (params: Record<string, string | number | undefined>) => {
+  // An array value repeats its key.
+  const query = (params: Record<string, string | number | string[] | undefined>) => {
     const q = new URLSearchParams();
-    for (const [k, v] of Object.entries(params)) if (v !== undefined) q.set(k, String(v));
+    for (const [k, v] of Object.entries(params)) {
+      if (Array.isArray(v)) for (const item of v) q.append(k, item);
+      else if (v !== undefined) q.set(k, String(v));
+    }
     const str = q.toString();
     return str ? `?${str}` : "";
   };
@@ -250,8 +254,11 @@ export function createClient(options: ClientOptions) {
     },
     reviews: {
       create: (input: s.CreateReview) => call("POST", "/reviews", s.Review, input),
-      list: (params: { repo?: string; pr?: number; team?: s.Team } = {}) =>
-        call("GET", `/reviews${query(params)}`, z.array(s.Review)),
+      // An empty path rejects here: the query would have no path, and the API would give all the rounds.
+      list: async (params: s.ListReviews & { team?: s.Team } = {}) => {
+        s.ListReviews.parse(params);
+        return call("GET", `/reviews${query(params)}`, z.array(s.Review));
+      },
       get: (reviewId: string) => call("GET", `/reviews/${id(reviewId)}`, s.Review),
       addFinding: (reviewId: string, input: s.CreateFinding) =>
         call("POST", `/reviews/${id(reviewId)}/findings`, s.Finding, input),
@@ -755,8 +762,9 @@ export function createClient(options: ClientOptions) {
         call("PUT", `/supervisor${query({ team })}`, s.SupervisorReport, input),
     },
     usage: {
-      // The watches with a merged PR, each with the usage of all its runs. Newest merge first.
-      prs: () => call("GET", "/usage/prs", z.array(s.UsagePr)),
+      // The watches with a merged PR, each with the usage of all its runs. Newest merge first. team: only the watches
+      // of the team.
+      prs: (params: { team?: s.Team } = {}) => call("GET", `/usage/prs${query(params)}`, z.array(s.UsagePr)),
     },
     metrics: {
       // The watches of the team with a merged PR in the range, newest merge first, each with all its runs other than
