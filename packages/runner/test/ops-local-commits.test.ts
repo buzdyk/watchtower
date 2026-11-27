@@ -265,17 +265,35 @@ for (const action of ACTIONS) {
       if (action === "release") expect(tools.finished()!.release).toMatchObject({ failedStep: MERGE_STEP });
     });
 
+    // git merge --abort runs git reset --merge itself. So a later git reset --merge can pass only when the cause of the
+    // failed abort went, as an index lock of another git that exits between the two.
     it("a merge in progress that git merge --abort cannot end: runs git reset --merge, and says that the checkout went back to HEAD", async () => {
-      const { call, exec, tools } = await setup(action, { ahead: 1, behind: 2, conflicts: ["docs/x.md"], checkConflicts: [] });
-      exec.state.fail[ABORT] = { exitCode: 128, output: "error: Entry 'a.ts' not uptodate. Cannot merge.\n" };
+      const { call, exec, tools, cwd } = await setup(action, { ahead: 1, behind: 2, conflicts: ["docs/x.md"], checkConflicts: [] });
+      const locked = `fatal: Unable to create '${cwd}/.git/index.lock': File exists.\n`;
+      exec.state.fail[ABORT] = { exitCode: 128, output: locked };
       const res = await call(OP_EXECUTE);
       expect(res.json).toMatchObject({ failedStep: MERGE_STEP, conflicts: ["docs/x.md"], aborted: true, resetMerge: true, headMoved: false });
-      expect(res.json.outputTail).toContain(`$ ${ABORT}\nerror: Entry 'a.ts' not uptodate. Cannot merge.\n${ABORT} exited with 128.\n$ ${RESET_MERGE}\n`);
+      expect(res.json.outputTail).toContain(`$ ${ABORT}\n${locked}${ABORT} exited with 128.\n$ ${RESET_MERGE}\n`);
       expect(actions(exec)).toEqual([FETCH, FETCH, MERGE_STEP, REFRESH, ABORT, RESET_MERGE]);
       expect(exec.state.mergeInProgress).toBe(false);
       await finish(call, action, "failed", "The merge has a conflict.");
       expect(tools.finished()!.summary).toContain(
         "The merge of origin/main into the local commits stopped with a merge in progress. The merge has a conflict in: docs/x.md. `git merge --abort` failed, so the supervisor ran `git reset --merge`. HEAD and the work tree went back to HEAD. Nothing was pushed. A person merges origin/main into main, resolves the conflict and pushes main.",
+      );
+    });
+
+    it("a merge in progress that git merge --abort cannot end on an entry that is not up to date: git reset --merge fails on it too, and the merge stays in progress", async () => {
+      const { call, exec, tools } = await setup(action, { ahead: 1, behind: 2, conflicts: ["docs/x.md"], checkConflicts: [] });
+      const stale = "error: Entry 'a.ts' not uptodate. Cannot merge.\nfatal: Could not reset index file to revision 'HEAD'.\n";
+      exec.state.fail[ABORT] = { exitCode: 128, output: stale };
+      const res = await call(OP_EXECUTE);
+      expect(res.json).toMatchObject({ failedStep: MERGE_STEP, conflicts: ["docs/x.md"], aborted: false, resetMerge: false, headMoved: false });
+      expect(res.json.outputTail).toContain(`$ ${ABORT}\n${stale}${ABORT} exited with 128.\n$ ${RESET_MERGE}\n${stale}${RESET_MERGE} exited with 128.`);
+      expect(actions(exec)).toEqual([FETCH, FETCH, MERGE_STEP, REFRESH, ABORT, RESET_MERGE]);
+      expect(exec.state.mergeInProgress).toBe(true);
+      await finish(call, action, "failed", "The merge has a conflict.");
+      expect(tools.finished()!.summary).toContain(
+        "The merge of origin/main into the local commits stopped with a merge in progress. The merge has a conflict in: docs/x.md. `git merge --abort` and `git reset --merge` failed, so the merge stays in progress. Nothing was pushed. A person ends the merge before the next pull or release: `git update-index --refresh`, then `git merge --abort` or `git reset --merge` in the checkout.",
       );
     });
 

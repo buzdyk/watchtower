@@ -137,6 +137,9 @@ export function fakeExec(over: Partial<ExecState> = {}) {
   let fastForward: string | null = null;
   // The count of the merge commits of git merge --no-edit origin/main.
   let merges = 0;
+  // The output of the last git merge --abort of fail. git merge --abort runs git reset --merge itself, so a later
+  // git reset --merge fails on the same stale entry ("not uptodate").
+  let abortFailure: string | null = null;
   const out = (output: string): ExecResult => ({ exitCode: 0, output });
   const exec = vi.fn<Exec>(async (file, args, options) => {
     const line = [file, ...args].join(" ");
@@ -167,6 +170,7 @@ export function fakeExec(over: Partial<ExecState> = {}) {
         await writeFile(join(cwd, ".git", "index.lock"), "");
       }
     }
+    if (failed && line === "git merge --abort") abortFailure = failed.output;
     if (failed) return failed;
     if (line === "git rev-parse --abbrev-ref HEAD") return out(`${state.branch}\n`);
     if (line === STATUS) return out(state.changed.map((f) => ` M ${f}\0`).join(""));
@@ -210,6 +214,7 @@ export function fakeExec(over: Partial<ExecState> = {}) {
       return { exitCode: unmerged.length ? 1 : 0, output: unmerged.map((f) => `${f}: needs merge\n`).join("") };
     }
     if (line === RESET_MERGE) {
+      if (abortFailure && /not uptodate/.test(abortFailure)) return { exitCode: 128, output: abortFailure };
       state.mergeInProgress = false;
       return out("");
     }
