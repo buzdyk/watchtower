@@ -639,15 +639,17 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         ) {
           throw conflict(DEV_RUN_DONE_NEEDS_PR);
         }
-        // Only a running handoff run takes a shape, once, from the runner of the turn (ADR 0031). The check comes
+        // Only a running handoff run takes a shape, from the runner of the turn (ADR 0031). The check comes
         // before the early return of a waiting run, so that a waiting run does not drop the shape with 200. The
-        // same shape again is a retry. The compare ignores the key order, because jsonb can change it.
+        // same shape again is a retry. The compare ignores the key order, because jsonb can change it. Another
+        // shape replaces the stored shape only while the run has no Agent SDK session: the agent did not run on the
+        // stored shape, and the claim picks again when the stored shape is from before HEAD.
         if (input.handoffShape !== undefined) {
           if (run.kind !== "handoff") throw conflict(NOT_A_HANDOFF_RUN);
           requireNotStopped(run);
           if (run.status !== "running") throw conflict(RUN_IS_NOT_RUNNING);
           requireTurnRunner(run, input.runner);
-          if (run.handoffShape !== null && !isDeepStrictEqual(run.handoffShape, input.handoffShape)) {
+          if (run.handoffShape !== null && run.sdkSessionId !== null && !isDeepStrictEqual(run.handoffShape, input.handoffShape)) {
             throw conflict(HANDOFF_SHAPE_IS_SET);
           }
         }

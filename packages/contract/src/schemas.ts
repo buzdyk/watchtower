@@ -941,6 +941,9 @@ const ShapeFields = z
     // The range of a handoff run after a closed review round (ADR 0031): the review and the pick read only the commits
     // of the range. No key: the review and the pick read the branch against its base.
     range: ReviewRange.optional(),
+    // The HEAD at the pick of a skim of the size rule with no range: a claim compares it with HEAD (ADR 0031). No key
+    // in the other shapes, and when the runner could not read HEAD.
+    head: Sha.optional(),
   })
   .superRefine((shape, ctx) => {
     const fail = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
@@ -1008,6 +1011,9 @@ const ShapeFields = z
 export const HandoffShape = ShapeFields.superRefine((shape, ctx) => {
   const fail = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
   if (shape.maxRounds === null) fail("maxRounds", "the runner records the round cap of the settings in the shape");
+  if (shape.head !== undefined && (shape.reviewReason !== "size" || shape.range !== undefined)) {
+    fail("head", "only a skim of the size rule with no range has the head of the pick");
+  }
   for (const key of ["proofReason", "reviewReason"] as const) {
     if (shape[key] === "hold-path") fail(key, "hold-path is only for a stored shape: rule 4 gives review-path");
   }
@@ -1739,7 +1745,8 @@ export const RUN_IS_STOPPED = "the run is stopped";
 export const DEV_RUN_DONE_NEEDS_PR = "only the runner ends a dev run with no PR done";
 // The error of the 409 of a PATCH with handoffShape or handedBack on a run that is not a handoff run.
 export const NOT_A_HANDOFF_RUN = "the run is not a handoff run";
-// The error of the 409 of a PATCH with handoffShape on a run that has another shape: the runner sets it once.
+// The error of the 409 of a PATCH with handoffShape on a run that has another shape and an Agent SDK session: the
+// agent ran on the stored shape.
 export const HANDOFF_SHAPE_IS_SET = "the run has a handoff shape";
 // The error of the 409 of a PATCH with handoffOutcome on a handoff run with no shape: the shape gives the counts
 // that the outcome has.

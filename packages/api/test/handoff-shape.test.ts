@@ -235,10 +235,38 @@ describe("Run.handoffShape", () => {
     expect((await client.runs.get(run.id)).handoffShape).toEqual(jevShape);
   });
 
-  it("refuses a second write of another shape with 409 HANDOFF_SHAPE_IS_SET, and keeps the first", async () => {
+  // The claim picks again when the stored range ends before HEAD (ADR 0031): the agent did not run on the stored shape.
+  it("replaces the stored shape with another shape on a run with no sdkSessionId", async () => {
     const { client } = await setup();
     const run = await runningHandoff(client);
     await client.runs.update(run.id, { handoffShape: jevShape });
+    for (const shape of [safeShape, { ...jevShape, pLight: 0.9 }]) {
+      expect((await client.runs.update(run.id, { handoffShape: shape })).handoffShape).toEqual(shape);
+      expect((await client.runs.get(run.id)).handoffShape).toEqual(shape);
+    }
+  });
+
+  // The claim compares the head of the pick of a skim of the size rule with HEAD (ADR 0031).
+  it("stores the head of the pick of a skim of the size rule, and the run read gives it", async () => {
+    const { client } = await setup();
+    const run = await runningHandoff(client);
+    const skim: HandoffShape = { ...jevShape, review: "skim", reviewReason: "size", head: "a".repeat(40) };
+    expect((await client.runs.update(run.id, { handoffShape: skim })).handoffShape).toEqual(skim);
+    expect((await client.runs.get(run.id)).handoffShape).toEqual(skim);
+  });
+
+  it("gives 200 for the same shape again on a run with an sdkSessionId, and changes nothing", async () => {
+    const { client } = await setup();
+    const run = await runningHandoff(client);
+    await client.runs.update(run.id, { handoffShape: jevShape, sdkSessionId: "s-1" });
+    expect((await client.runs.update(run.id, { handoffShape: jevShape })).handoffShape).toEqual(jevShape);
+    expect(await client.runs.get(run.id)).toMatchObject({ sdkSessionId: "s-1", handoffShape: jevShape });
+  });
+
+  it("refuses another shape on a run with an sdkSessionId with 409 HANDOFF_SHAPE_IS_SET, and keeps the first", async () => {
+    const { client } = await setup();
+    const run = await runningHandoff(client);
+    await client.runs.update(run.id, { handoffShape: jevShape, sdkSessionId: "s-1" });
     for (const shape of [safeShape, { ...jevShape, pLight: 0.9 }]) {
       const err = await errorOf(client.runs.update(run.id, { handoffShape: shape }));
       expect(err).toBeInstanceOf(ApiRequestError);
