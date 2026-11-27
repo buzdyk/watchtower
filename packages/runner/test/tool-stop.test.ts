@@ -20,7 +20,8 @@ function setup({
   signal = true,
   queued = false,
   prCheck = false,
-}: { handoff?: boolean; signal?: boolean; queued?: boolean; prCheck?: boolean } = {}) {
+  log,
+}: { handoff?: boolean; signal?: boolean; queued?: boolean; prCheck?: boolean; log?: (message: string) => void } = {}) {
   const { fake, client } = fakeClient();
   const github = fakeGitHub();
   const linear = fakeLinear();
@@ -38,6 +39,7 @@ function setup({
     ...(prCheck ? { prCheck: { watchId: "w1", github, cwd: "/repo" } } : {}),
     kind: handoff ? "handoff" : "dev",
     ...(signal ? { signal: abort.signal } : {}),
+    ...(log ? { log } : {}),
   });
   const call = (name: string, args: Record<string, unknown> = {}) => toolset.tools.find((t) => t.name === name)!.handler(args, {});
   const text = (res: Awaited<ReturnType<typeof call>>) => (res.content[0] as { text: string }).text;
@@ -224,6 +226,31 @@ describe("a stop of the turn during a tool call", () => {
     expect(github.fetch).toHaveBeenCalledTimes(2);
     expect(github.fetch).toHaveBeenLastCalledWith(expect.objectContaining({ cwd: worktree }));
     expect(fake.reviews.close).toHaveBeenCalled();
+  });
+
+  it("close_review: a stop while the fetch of the conflict check waits in the queue gives the stop at once, and makes no fetch", async () => {
+    const lines: string[] = [];
+    const { fake, github, queue, call, text, stop } = setup({ handoff: true, queued: true, log: (line) => lines.push(line) });
+    const fetch = pending();
+    github.fetch.mockImplementationOnce(() => fetch.promise);
+    const fetched = queue.fetchOrigin("/repo");
+    let done: Awaited<ReturnType<typeof call>> | undefined;
+    void call("close_review", { reviewId: "r1", coversSha: "b".repeat(40) }).then((r) => (done = r));
+    await expect.poll(() => github.prState.mock.calls.length).toBe(1);
+    await settle();
+    stop();
+    // The result comes before the entry that holds the queue ends.
+    await expect.poll(() => done).toBeDefined();
+    expect(done!.isError).toBe(true);
+    expect(text(done!)).toBe(STOPPED_TEXT);
+    fetch.resolve();
+    await fetched;
+    await settle();
+    expect(github.fetch).toHaveBeenCalledTimes(1);
+    expect(github.fetch).toHaveBeenCalledWith(expect.objectContaining({ cwd: "/repo" }));
+    expect(github.conflicts).not.toHaveBeenCalled();
+    expect(fake.reviews.close).not.toHaveBeenCalled();
+    expect(lines).toEqual([]);
   });
 
   it("open_pr: a stop during the check of the worktree does not read the base", async () => {
