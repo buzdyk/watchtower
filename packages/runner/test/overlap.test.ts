@@ -294,6 +294,21 @@ describe("the overlap hold of a queued dev run (ADR 0042)", () => {
     ]);
   });
 
+  it("holds a run whose issue has an earlier dev run with a branch on origin, and keeps the base of that run", async () => {
+    const t = setup({
+      ...openPr(),
+      remote: ["main", branchOf("WT-993"), "greg/wt-12", branchOf("WT-7")],
+      runsOf: { "WT-12": [run({ id: "dev-1", issue: "WT-12", kind: "dev", status: "failed", branch: "greg/wt-12", base: branchOf("WT-7") })] },
+      issues: { "WT-12": { description: spec("docs/team-tokens.md") } },
+    });
+    const heldByPaths = [{ issue: "WT-993", paths: ["docs/team-tokens.md"] }];
+    expect(await t.order().check()(queuedOf("WT-12"))).toEqual({ base: branchOf("WT-7"), heldBy: [], heldByPaths });
+    t.fake.runs.claim.mockResolvedValueOnce(run({ ...queuedOf("WT-12"), status: "running", claimedAt: at(10) }));
+    await t.claimOnce();
+    expect(t.fake.runs.update.mock.calls).toEqual([["run-WT-12", { status: "queued", heldBy: [], heldByPaths }]]);
+    expect(t.worktrees.ensureWorktree).not.toHaveBeenCalled();
+  });
+
   it("reads the files of each open work once in a check of the queue", async () => {
     const t = setup({ ...openPr(), issues: { "WT-12": { description: spec("docs/") }, "WT-14": { description: spec("docs/") } } });
     t.state.queued = [queuedOf("WT-12"), queuedOf("WT-14")];
