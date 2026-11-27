@@ -6,7 +6,7 @@
 // A path is a file of the repo, or a directory with a trailing /.
 
 // The paths of the first Paths: line in the Scope section of the description, in their order, each once. A path in
-// backticks is as it is. A line with no backticks is split at the commas. A leading ./ goes. Null when the section
+// backticks is as it is. A line with no backticks is split at the commas. A leading ./ or / goes. Null when the section
 // has no Paths: line, or the line has no path. A line in a fenced code block (``` or ~~~) is no heading and no Paths:
 // line.
 export function parsePaths(description: string): string[] | null {
@@ -37,7 +37,7 @@ export function parsePaths(description: string): string[] | null {
     const quoted = [...rest.matchAll(/`([^`]+)`/g)].map((m) => m[1]!);
     // Linear escapes the marks of markdown in a path with no backticks, for example team\_tokens.
     const raw = quoted.length ? quoted : rest.split(",").map((p) => p.replace(/\\(.)/g, "$1"));
-    const paths = [...new Set(raw.map((p) => p.trim().replace(/^\.\//, "")).filter((p) => p !== "" && p !== "/"))];
+    const paths = [...new Set(raw.map((p) => p.trim().replace(/^\.?\//, "")).filter((p) => p !== ""))];
     return paths.length ? paths : null;
   }
   return null;

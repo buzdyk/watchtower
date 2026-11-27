@@ -174,6 +174,12 @@ describe("parsePaths", () => {
     expect(parsePaths("### Scope\n- Paths: docs/team\\_tokens.md, packages/api/test/")).toEqual(["docs/team_tokens.md", "packages/api/test/"]);
   });
 
+  it("drops a leading / of a path, and a path that is only /", () => {
+    expect(parsePaths("## Scope\nPaths: `/docs/a.md`")).toEqual(["docs/a.md"]);
+    expect(parsePaths("## Scope\nPaths: `/packages/api/`, `/`, `docs/a.md`")).toEqual(["packages/api/", "docs/a.md"]);
+    expect(parsePaths("## Scope\nPaths: `/`")).toBeNull();
+  });
+
   it("reads no heading and no Paths: line in a fenced code block", () => {
     for (const fence of ["```", "~~~", "````"]) {
       // A # line in a fence does not end the Scope section, and a Paths: line in a fence is not the line.
