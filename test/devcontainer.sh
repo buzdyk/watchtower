@@ -90,17 +90,20 @@ cp .devcontainer/repos.sh "$ws/.devcontainer/"
 printf '#!/bin/sh\necho "$REPOS_UID"\n' >"$ws/bin/stat"
 printf '#!/bin/sh\necho 1000\n' >"$ws/bin/id"
 printf '#!/bin/sh\necho "sudo $*" >>"$REPOS_LOG"\n' >"$ws/bin/sudo"
-printf '#!/bin/sh\necho "git $*" >>"$REPOS_LOG"\n[ "$1" = clone ] && mkdir -p "$3/.git"\nexit 0\n' >"$ws/bin/git"
+# The stub git makes the .git of a clone only at a relative path: a clone at an absolute path, /workspace/repos/<name>,
+# writes only to the log.
+printf '#!/bin/sh\necho "git $*" >>"$REPOS_LOG"\ncase "$1 $3" in "clone /"*) ;; clone*) mkdir -p "$3/.git" ;; esac\nexit 0\n' >"$ws/bin/git"
 chmod +x "$ws/bin"/*
-# run_repos runs repos.sh, or the script REPOS_SH of $ws/.devcontainer, with the owner of repos/ in $1 and GH_TOKEN in
-# $2 (default x).
+# run_repos runs repos.sh, or the script REPOS_SH of $ws/.devcontainer, with the owner of repos/ in $1, GH_TOKEN in $2
+# (default x) and WATCHTOWER_TOKEN in REPOS_TOKEN (default empty). HOME is $ws/home. The output goes to $out.
 run_repos() {
-  rm -rf "$ws/repos"
+  rm -rf "$ws/repos" "$ws/home"
   : >"$ws/log"
-  REPOS_UID=$1 REPOS_LOG="$ws/log" GH_TOKEN=${2-x} PATH="$ws/bin:$PATH" \
-    bash "$ws/.devcontainer/${REPOS_SH:-repos.sh}" >/dev/null 2>&1
+  REPOS_UID=$1 REPOS_LOG="$ws/log" GH_TOKEN=${2-x} WATCHTOWER_TOKEN=${REPOS_TOKEN-} HOME="$ws/home" \
+    PATH="$ws/bin:$PATH" bash "$ws/.devcontainer/${REPOS_SH:-repos.sh}" >"$ws/out" 2>&1
   rc=$?
   log=$(cat "$ws/log")
+  out=$(cat "$ws/out")
 }
 clone="git clone https://github.com/buzdyk/watchtower.git repos/watchtower"
 run_repos 0
@@ -156,6 +159,10 @@ check "the project template starts when another devcontainer makes the shared ne
   '[ "$(run_init $tpl/devcontainer.json)" = 0 ]'
 check "the project template has the feature watchtower-runner" \
   '[ "$(jsonc_of $tpl/devcontainer.json "JSON.stringify(j.features[\"./watchtower-runner\"])")" = "{}" ]'
+home=$(jsonc_of $tpl/devcontainer.json \
+  '(j.mounts ?? []).filter((m) => /(^|,)target=\/home\/vscode\/\.watchtower(,|$)/.test(m)).join("\n")')
+check "the project template mounts the volume of the devcontainer at ~/.watchtower" \
+  '[ "$home" = "source=watchtower-project-home-\${devcontainerId},target=/home/vscode/.watchtower,type=volume" ]'
 check "the project template mounts ~/.claude for the Claude login" \
   '[ "$(jsonc_of $tpl/devcontainer.json "j.mounts.filter((m) => m.includes(\"target=/home/vscode/.claude,\")).length")" = 1 ]'
 check "the feature starts the runner and the supervisor on each start" \
@@ -199,6 +206,35 @@ for bad in "" "$ws/elsewhere"; do
   WATCHTOWER_REPO=$bad REPOS_SH=project-repos.sh run_repos 1000
   check "the repos.sh of the template with WATCHTOWER_REPO '$bad' stops with exit 1, before git clone" \
     '[ $rc -eq 1 ] && [ -z "$log" ]'
+done
+# The rows of the table of WT-995. A team token starts with wtp.: with it and an empty WATCHTOWER_REPO, repos.sh gives
+# repos/ and ~/.watchtower to the user, and makes no clone. The runner clones the repo.
+team=wtp.payload.secret
+WATCHTOWER_REPO='' REPOS_TOKEN=$team REPOS_SH=project-repos.sh run_repos 0
+check "the repos.sh of the template with a team token and no WATCHTOWER_REPO gives repos/ and ~/.watchtower to the user, with no clone" \
+  '[ $rc -eq 0 ] && [ "$log" = "$(printf "sudo chown 1000:1000 repos\nsudo chown 1000:1000 %s" "$ws/home/.watchtower")" ] && [ -d "$ws/home/.watchtower" ] && [[ $out == *"the runner clones the repo into \$WATCHTOWER_HOME/repos/<name>"* ]]'
+WATCHTOWER_REPO='' REPOS_TOKEN=$team REPOS_SH=project-repos.sh run_repos 1000
+check "the repos.sh of the template with a team token does not run chown on a repos/ and ~/.watchtower of the user" \
+  '[ $rc -eq 0 ] && [ -z "$log" ]'
+# WATCHTOWER_REPO in /workspace/repos/: as with no team token. The name has no .git, and the stub git makes none there.
+name=/workspace/repos/wt-995-no-such-clone
+for token in "" secret $team; do
+  WATCHTOWER_REPO=$name REPOS_TOKEN=$token REPOS_SH=project-repos.sh run_repos 1000
+  check "the repos.sh of the template with WATCHTOWER_TOKEN '$token' and WATCHTOWER_REPO in /workspace/repos/ clones the origin" \
+    '[ $rc -eq 0 ] && [ "$log" = "$(printf "git remote get-url origin\ngit clone  %s" "$name")" ]'
+  WATCHTOWER_REPO=$name REPOS_TOKEN=$token REPOS_SH=project-repos.sh run_repos 1000 ""
+  check "the repos.sh of the template with WATCHTOWER_TOKEN '$token', WATCHTOWER_REPO in /workspace/repos/ and no GH_TOKEN stops with exit 1, before git clone" \
+    '[ $rc -eq 1 ] && [[ $log != *"git clone"* ]]'
+done
+WATCHTOWER_REPO="$ws/elsewhere" REPOS_TOKEN=$team REPOS_SH=project-repos.sh run_repos 1000
+check "the repos.sh of the template with a team token and WATCHTOWER_REPO out of /workspace/repos/ stops with exit 1, before git clone" \
+  '[ $rc -eq 1 ] && [ -z "$log" ]'
+# With no token, the global token or a token of another form, an empty WATCHTOWER_REPO stops repos.sh. The message names
+# both ways.
+for token in "" secret wtx.payload.secret; do
+  WATCHTOWER_REPO='' REPOS_TOKEN=$token REPOS_SH=project-repos.sh run_repos 0
+  check "the repos.sh of the template with WATCHTOWER_TOKEN '$token' and no WATCHTOWER_REPO stops with exit 1, before git clone, and names both ways" \
+    '[ $rc -eq 1 ] && [ -z "$log" ] && [[ $out == *"set it to /workspace/repos/<name>"* ]] && [[ $out == *"team token"* ]]'
 done
 
 # The install of the feature needs the bin watchtower that project-devcontainer copies into the feature.
