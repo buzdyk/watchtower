@@ -1074,12 +1074,12 @@ export function createOpsTools({
       if (step === MERGE_STEP && stoppedByCheck(executed)) {
         const check = executed.conflictCheck!;
         if ("error" in check) return { cause: "git merge-tree failed, so the merge did not run", next: null };
-        // op_resolve did not run in this turn. With a resolver session, op_resolve of a new release resolves the conflict
-        // (ADR 0041).
-        const person = "a person merges origin/main into main, resolves the conflict and pushes main";
+        // The supervisor has no result of op_resolve. With a resolver session, op_resolve of a new release can resolve
+        // the conflict (ADR 0041).
+        const person = "merges origin/main into main, resolves the conflict and pushes main";
         return {
           cause: `git merge-tree found a conflict of origin/main and the local commits in ${check.conflicts.join(", ")}, so the merge did not run`,
-          next: action === "release" && resolveSession ? `start a new release, whose ${OP_RESOLVE} resolves the conflict, or ${person}` : `${person}, then starts a new release`,
+          next: action === "release" && resolveSession ? `a person starts a new release, whose ${OP_RESOLVE} can resolve the conflict, or ${person}` : `a person ${person}, then starts a new release`,
         };
       }
       if (step === MERGE_STEP && executed.aborted !== undefined) {
@@ -1187,7 +1187,7 @@ export function createOpsTools({
       } else if (checkStopped || (pulls && executed.failedStep === MERGE_STEP && executed.aborted !== undefined)) {
         // A merge that the check of git merge-tree stopped (ADR 0041), or a merge in progress that the supervisor
         // aborted, or tried to abort (ADR 0035).
-        out.push(stoppedMergeLine(executed));
+        out.push(stoppedMergeLine(executed, action === "release" && !!resolveSession));
       } else if (pulls && executed.failedStep === mergeStep && executed.headMoved !== false) {
         // A merge that timed out can have moved HEAD (ADR 0017). Then git can fail to read HEAD or the diff after it.
         out.push(
@@ -1480,16 +1480,21 @@ function stoppedByCheck({ conflictCheck: check }: ExecuteResult): boolean {
 }
 
 // The line of a merge of origin/main into local commits that the check of git merge-tree stopped (ADR 0041), or that
-// stopped with a merge in progress (ADR 0035). The ops agent resolves no conflict: a person does. No conflicts: git
-// cannot read the files with a conflict, so the merge can have one.
-function stoppedMergeLine(e: ExecuteResult): string {
+// stopped with a merge in progress (ADR 0035). The ops agent resolves no conflict: a person does, or op_resolve of a new
+// release when the supervisor has a resolver session (ADR 0041). No conflicts: git cannot read the files with a conflict,
+// so the merge can have one.
+function stoppedMergeLine(e: ExecuteResult, resolver: boolean): string {
   const check = `\`git merge-tree --write-tree origin/main HEAD\``;
   const resolve = " A person merges origin/main into main, resolves the conflict and pushes main. Then the next pull or release runs as usual.";
+  // The same next step as the first line of the summary.
+  const checkResolve = resolver
+    ? ` A person starts a new release, whose ${OP_RESOLVE} can resolve the conflict, or merges origin/main into main, resolves the conflict and pushes main.`
+    : resolve;
   if (e.conflictCheck && "error" in e.conflictCheck) {
     return `${check} failed before the merge of origin/main into the local commits, so the supervisor cannot tell whether the merge has a conflict. The merge did not run, and nothing in the checkout changed. Nothing was pushed. A new pull or release runs the check again.`;
   }
   if (e.conflictCheck?.conflicts.length) {
-    return `${check} found a conflict of origin/main and the local commits in: ${e.conflictCheck.conflicts.join(", ")}. So the merge did not run, and HEAD and the work tree did not move. Nothing was pushed.${resolve}`;
+    return `${check} found a conflict of origin/main and the local commits in: ${e.conflictCheck.conflicts.join(", ")}. So the merge did not run, and HEAD and the work tree did not move. Nothing was pushed.${checkResolve}`;
   }
   const files = !e.conflicts
     ? " git cannot read the files with a conflict."

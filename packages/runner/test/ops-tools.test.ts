@@ -2206,7 +2206,7 @@ describe("the first line of the summary of a failed release", () => {
     [
       "a conflict that the check of git merge-tree finds, with a resolver session and no op_resolve",
       () => both(CONFLICT, { resolveSession: vi.fn() }),
-      `Failed at ${MERGE_STEP}: git merge-tree found a conflict of origin/main and the local commits in docs/x.md, so the merge did not run. Next: start a new release, whose ${OP_RESOLVE} resolves the conflict, or a person merges origin/main into main, resolves the conflict and pushes main.`,
+      `Failed at ${MERGE_STEP}: git merge-tree found a conflict of origin/main and the local commits in docs/x.md, so the merge did not run. Next: a person starts a new release, whose ${OP_RESOLVE} can resolve the conflict, or merges origin/main into main, resolves the conflict and pushes main.`,
     ],
     [
       "a check of git merge-tree that fails",
@@ -2235,6 +2235,18 @@ describe("the first line of the summary of a failed release", () => {
     ],
   ])("%s: gives the cause and the next step", async ([, summary, line]) => {
     expect(paragraphs(await summary())[0]).toBe(line);
+  });
+
+  it("a conflict that the check of git merge-tree finds: the line of the stopped merge gives the same next step as the first line", async () => {
+    const stopped = (summary: string) => paragraphs(summary).find((p) => p.startsWith("`git merge-tree --write-tree origin/main HEAD` found a conflict"));
+    // With a resolver session, a new release with its op_resolve is a next step too.
+    expect(stopped(await both(CONFLICT, { resolveSession: vi.fn() }))).toContain(
+      `Nothing was pushed. A person starts a new release, whose ${OP_RESOLVE} can resolve the conflict, or merges origin/main into main, resolves the conflict and pushes main.`,
+    );
+    // With no resolver session, only a person resolves the conflict.
+    const person = stopped(await both(CONFLICT));
+    expect(person).toContain("Nothing was pushed. A person merges origin/main into main, resolves the conflict and pushes main. Then the next pull or release runs as usual.");
+    expect(person).not.toContain(OP_RESOLVE);
   });
 
   it("a done release and a failed pull have no such line", async () => {
