@@ -131,6 +131,15 @@ describe("reviews", () => {
     expect((await call("GET", `/reviews?${repo}&path=`)).status).toBe(400);
   });
 
+  it("client.reviews.list rejects an empty path, and gives no rounds of other paths", async () => {
+    const { call, client, review, reviewer } = await withReview();
+    await call("POST", `/reviews/${review.id}/findings`, { ...findingInput("B1"), path: "src/a.ts" });
+    await call("POST", "/reviews", { ...reviewInput(reviewer.id), pr: 8 });
+    // The client rejects before a request: no ApiRequestError, and not the two rounds.
+    await expect(client.reviews.list({ repo: "buzdyk/rental-ledger", path: [] })).rejects.toMatchObject({ name: "ZodError" });
+    expect(await client.reviews.list({ repo: "buzdyk/rental-ledger", path: ["src/b.ts"] })).toEqual([]);
+  });
+
   it("gives the newest rounds to the limit, and 400 for a limit out of range", async () => {
     const { call, review, reviewer } = await withReview();
     const second = (await call("POST", "/reviews", { ...reviewInput(reviewer.id), pr: 8 })).body;

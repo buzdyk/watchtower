@@ -254,9 +254,11 @@ export function createClient(options: ClientOptions) {
     },
     reviews: {
       create: (input: s.CreateReview) => call("POST", "/reviews", s.Review, input),
-      // path: the rounds with a finding on one of the paths (ListReviews).
-      list: (params: s.ListReviews & { team?: s.Team } = {}) =>
-        call("GET", `/reviews${query(params)}`, z.array(s.Review)),
+      // An empty path rejects here: the query would have no path, and the API would give all the rounds.
+      list: async (params: s.ListReviews & { team?: s.Team } = {}) => {
+        s.ListReviews.parse(params);
+        return call("GET", `/reviews${query(params)}`, z.array(s.Review));
+      },
       get: (reviewId: string) => call("GET", `/reviews/${id(reviewId)}`, s.Review),
       addFinding: (reviewId: string, input: s.CreateFinding) =>
         call("POST", `/reviews/${id(reviewId)}/findings`, s.Finding, input),

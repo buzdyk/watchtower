@@ -392,7 +392,7 @@ export const CreateReview = z.object({
 export const ListReviews = z.object({
   repo: Review.shape.repo.optional(),
   pr: Review.shape.pr.optional(),
-  path: z.array(CreateFinding.shape.path).optional(),
+  path: z.array(CreateFinding.shape.path).min(1).optional(),
   limit: z.number().int().min(1).max(100).optional(),
 });
 // The reviewer run closes the round at the PR head that it covers: each blocking finding is accepted, and each

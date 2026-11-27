@@ -131,7 +131,7 @@ export const LIST_REVIEWS_MAX = 20;
 const listReviewsShape = {
   repo: ListReviews.shape.repo.unwrap(),
   pr: ListReviews.shape.pr,
-  paths: ListReviews.shape.path.unwrap().min(1).max(LIST_REVIEWS_MAX).optional(),
+  paths: ListReviews.shape.path.unwrap().max(LIST_REVIEWS_MAX).optional(),
 };
 const ListReviewsInput = z
   .object(listReviewsShape)
