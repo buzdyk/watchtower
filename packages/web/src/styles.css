@@ -67,6 +67,9 @@
   /* The shade at an edge of a box that scrolls to the side, where content is hidden. Black with alpha, as the
      shadow of a popup. In dark, the shade needs more alpha to show on a dark page. */
   --shade-scroll: rgb(0 0 0 / 14%);
+  /* The color of the cover that hides the shade of a box that scrolls: the color of the box under it. The page is
+     gray 1. A box in another color, such as a card, sets it for the boxes in it. */
+  --scroll-cover: var(--gray-1);
 
   color-scheme: light dark;
 }
@@ -1013,6 +1016,7 @@ a {
 
 /* A box for a form, a notice or a group. An item of a list is a .row. */
 .card {
+  --scroll-cover: var(--gray-2);
   padding: var(--space-4) var(--space-5);
   overflow-wrap: anywhere;
   background: var(--gray-2);
@@ -1030,6 +1034,7 @@ a {
 
 .row:is(:focus-visible, :has(:focus-visible)),
 li:focus-visible > .row {
+  --scroll-cover: var(--gray-5);
   background: var(--gray-5);
 }
 
@@ -2035,9 +2040,18 @@ button.link-button:disabled {
   min-width: 0;
 }
 
+/* A shade at each edge while columns are hidden at that edge, also with an overlay scrollbar that does not show. The
+   shades stay at the edges of the box (scroll). A cover at each edge moves with the table (local) and hides the shade
+   at the start and at the end of the scroll, and when the table is not wider than the box. The cover has the color of
+   the box under the table (--scroll-cover). The cells have no background, so the shade shows through them. */
 .markdown-table {
   max-width: 100%;
   overflow-x: auto;
+  background:
+    linear-gradient(to right, var(--scroll-cover) 40%, transparent) left / 32px 100% no-repeat local,
+    linear-gradient(to left, var(--scroll-cover) 40%, transparent) right / 32px 100% no-repeat local,
+    linear-gradient(to right, var(--shade-scroll), transparent) left / 12px 100% no-repeat scroll,
+    linear-gradient(to left, var(--shade-scroll), transparent) right / 12px 100% no-repeat scroll;
 }
 
 .markdown-table table {

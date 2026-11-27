@@ -262,6 +262,22 @@ describe("Markdown", () => {
     expect(css).toMatch(/@media \(min-width: 768px\)[\s\S]*\.content\s*\{[^}]*min-width:\s*0/);
   });
 
+  it("shades each edge of a table box while columns are hidden at that edge", () => {
+    const table = rule(".markdown-table");
+    // A cover that moves with the table (local) over a shade that stays at the edge of the box (scroll), at each edge.
+    for (const edge of ["left", "right"]) {
+      expect(table).toMatch(new RegExp(`var\\(--scroll-cover\\) 40%, transparent\\) ${edge} / 32px 100% no-repeat local`));
+      expect(table).toMatch(new RegExp(`var\\(--shade-scroll\\), transparent\\) ${edge} / 12px 100% no-repeat scroll`));
+    }
+    // The covers come first, so they paint over the shades.
+    expect(table.lastIndexOf(" local")).toBeLessThan(table.indexOf(" scroll"));
+    // On a card the cover has the color of the card.
+    expect(css).toMatch(/\n\.card \{[^}]*--scroll-cover:\s*var\(--gray-2\)/);
+    // On a row with the keyboard focus the cover has the color of the focused row.
+    expect(rule("li:focus-visible > .row")).toMatch(/--scroll-cover:\s*var\(--gray-5\)/);
+    expect(rule(":root")).toMatch(/--scroll-cover:\s*var\(--gray-1\)/);
+  });
+
   it("shows inline code and a code block that keeps its spaces", () => {
     const box = show("Run `make up`.\n\n```\nif x:\n    go()\n```");
     expect(box.querySelector("p > code")).toHaveTextContent("make up");
