@@ -762,7 +762,6 @@ a {
   margin: 0 0 var(--space-4);
 }
 
-.runner-rows > li > .checkout-state,
 .runner-row > .checkout-state {
   margin-top: var(--space-2);
 }
