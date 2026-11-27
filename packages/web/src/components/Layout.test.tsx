@@ -63,12 +63,16 @@ describe("layout", () => {
     expect(rule(".chat-actions")).toMatch(/align-items:\s*flex-start;/);
   });
 
-  it("has no title line with a start button", () => {
+  it("has no title line with a start button, and spaces the runner rows under the title only", () => {
     // jsdom has no layout, so the test checks the rules.
     const { css } = stylesheet();
     expect(css).not.toMatch(/\.page-head|\.start-add/);
     // The runner rows have their space under a title.
     expect(css).toMatch(/\.page h1 \+ \.runner-rows\s*\{/);
+    // No page has a line after the runner rows, so no rule spaces one.
+    expect(css).not.toMatch(/\.runner-rows \+ \.card-meta/);
+    // No runner row item holds a checkout line of its own, so no rule spaces one.
+    expect(css).not.toMatch(/\.runner-rows > li > \.checkout-state/);
   });
 
   it("opens and closes More with a click, and keeps it open on a page of More", async ({ signal }) => {
