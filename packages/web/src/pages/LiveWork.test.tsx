@@ -27,4 +27,16 @@ describe("LiveWork", () => {
     expect(within(live).getByRole("link", { name: "WT-1" })).toBeInTheDocument();
     expect(within(live).getByRole("link", { name: "NS-2" })).toBeInTheDocument();
   });
+
+  it("links each row to the Path of its watch", () => {
+    render(
+      <MemoryRouter>
+        <TeamContext.Provider value="WT">
+          <LiveWork watches={[inProgressWatch({ id: "w1", issue: "WT-1", team: "WT" })]} sightings={[]} stale={false} />
+        </TeamContext.Provider>
+      </MemoryRouter>,
+    );
+    const live = screen.getByRole("region", { name: "Live work" });
+    expect(within(live).getByRole("link", { name: "Path of WT-1" })).toHaveAttribute("href", "/wt/watches/w1#path");
+  });
 });

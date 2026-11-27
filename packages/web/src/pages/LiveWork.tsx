@@ -97,6 +97,10 @@ function LiveRowView({ row, now, stale }: { row: LiveRow; now: number; stale: bo
         <span className="live-title" title={title}>
           {title}
         </span>
+        {/* The Path tab of the watch: the time in each state of its issue, PRs and runs. */}{" "}
+        <Link className="live-path" to={`${watchPath(watch.id, watch.team)}#path`} aria-label={`Path of ${watchLabel(watch)}`}>
+          Path
+        </Link>
       </td>
       <td data-label="Stage">{STAGES[stageOf(watch)].title}</td>
       <td data-label="Issue">{watch.issue ? (watch.issueStatus ?? "Not synced") : "No issue"}</td>

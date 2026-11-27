@@ -1928,6 +1928,8 @@ describe("watch extractions", () => {
     await user.keyboard("{ArrowRight}");
     expect(tab(v, "Runs")).toHaveFocus();
     await user.keyboard("{ArrowRight}");
+    expect(tab(v, "Path")).toHaveFocus();
+    await user.keyboard("{ArrowRight}");
     expect(tab(v, /^Inbox/)).toHaveFocus();
     expect(tab(v, /^Inbox/)).toHaveAttribute("aria-selected", "true");
     expect(v.getByText("No questions.")).toBeVisible();
@@ -2600,10 +2602,10 @@ describe("watch draft", () => {
     expect(tab(v, "Draft")).toHaveAccessibleName("Draft");
   });
 
-  it("shows the tabs Messages, Runs, Inbox, Activity, Draft and Actions, with Messages selected, and no tab, panel or log named Chat", async () => {
+  it("shows the tabs Messages, Runs, Path, Inbox, Activity, Draft and Actions, with Messages selected, and no tab, panel or log named Chat", async () => {
     const { v } = drafted();
     await v.findByRole("tab", { name: "Draft" });
-    expect(v.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Messages", "Runs", "Inbox", "Activity", "Draft", "Actions"]);
+    expect(v.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Messages", "Runs", "Path", "Inbox", "Activity", "Draft", "Actions"]);
     expect(tab(v, "Messages")).toHaveAttribute("aria-selected", "true");
     expect(v.getByRole("tabpanel", { name: "Messages" })).toBeVisible();
     expect(v.getByRole("log", { name: "Messages" })).toBeVisible();
@@ -2631,13 +2633,15 @@ describe("watch draft", () => {
     expect(client.drafts.get).not.toHaveBeenCalled();
   });
 
-  it("moves between Messages, Runs, Inbox, Activity and Actions with the arrow keys in a watch without an issue", async ({ signal }) => {
+  it("moves between Messages, Runs, Path, Inbox, Activity and Actions with the arrow keys in a watch without an issue", async ({ signal }) => {
     const user = setupUser(signal);
     const v = view(fakeClient({ getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], usage: null, runs: [started] }) }), "/wt/watches/w1");
     await v.findByRole("log", { name: "Messages" });
     await user.click(tab(v, "Messages"));
     await user.keyboard("{ArrowRight}");
     expect(tab(v, "Runs")).toHaveFocus();
+    await user.keyboard("{ArrowRight}");
+    expect(tab(v, "Path")).toHaveFocus();
     await user.keyboard("{ArrowRight}");
     expect(tab(v, /^Inbox/)).toHaveFocus();
     await user.keyboard("{ArrowRight}");

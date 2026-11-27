@@ -1,0 +1,126 @@
+import { act, cleanup, render, waitFor, within } from "@testing-library/react";
+import type { WatchPath } from "@watchtower/contract";
+import { afterEach, describe, expect, it } from "vitest";
+import { WatchPathView } from "./WatchPath.tsx";
+import { run, watch } from "../test/fixtures.ts";
+import { changes, fakeClient, view } from "../test/render.tsx";
+
+afterEach(cleanup);
+
+const from = "2026-10-20T00:00:00.000Z";
+const t = (h: number) => new Date(Date.parse(from) + h * 3_600_000).toISOString();
+const closed = "https://github.com/buzdyk/watchtower/pull/11";
+const merged = "https://github.com/buzdyk/watchtower/pull/12";
+
+// A merged watch: its issue, a PR that closed with no merge, a PR that merged, and a dev run that waits twice.
+const path: WatchPath = {
+  from,
+  to: t(10),
+  issue: {
+    key: "WT-12",
+    spans: [
+      { state: "Todo", startedAt: t(-2), endedAt: t(1) },
+      { state: "In Progress", startedAt: t(1), endedAt: t(6) },
+      { state: "Done", startedAt: t(6), endedAt: null },
+    ],
+  },
+  prs: [
+    {
+      url: closed,
+      spans: [
+        { state: "PrOpen", startedAt: t(2), endedAt: t(3) },
+        { state: "PrClosed", startedAt: t(3), endedAt: null },
+      ],
+    },
+    {
+      url: merged,
+      spans: [
+        { state: "PrOpen", startedAt: t(4), endedAt: t(6) },
+        { state: "PrMerged", startedAt: t(6), endedAt: null },
+      ],
+    },
+  ],
+  runs: [
+    {
+      id: "r1",
+      kind: "dev",
+      partial: false,
+      spans: [
+        { state: "Queued", startedAt: t(0), endedAt: t(1) },
+        { state: "Running", startedAt: t(1), endedAt: t(2) },
+        { state: "Waiting", startedAt: t(2), endedAt: t(4) },
+        { state: "Queued", startedAt: t(4), endedAt: t(4) },
+        { state: "Running", startedAt: t(4), endedAt: t(5) },
+        { state: "Waiting", startedAt: t(5), endedAt: t(7) },
+        { state: "Queued", startedAt: t(7), endedAt: t(7) },
+        { state: "Running", startedAt: t(7), endedAt: t(8) },
+        { state: "Done", startedAt: t(8), endedAt: null },
+      ],
+    },
+    { id: "r0", kind: "scoping", partial: true, spans: [{ state: "Done", startedAt: t(1), endedAt: null }] },
+  ],
+};
+
+const withRuns = () => ({ ...watch(), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], usage: null, runs: [run()] });
+
+const bars = (v: ReturnType<typeof within>, lane: string) =>
+  within(v.getByRole("list", { name: lane })).getAllByRole("listitem");
+
+describe("the Path of a watch", () => {
+  it("has a lane for the issue, each PR and each run, with the state and the time on each bar", () => {
+    const v = within(render(<WatchPathView path={path} now={Date.parse(t(20))} />).container);
+    expect(bars(v, "Issue WT-12").map((b) => b.textContent)).toEqual(["Todo 3h 0m", "In Progress 5h 0m", "Done 4h 0m"]);
+    expect(bars(v, "PR #11").map((b) => b.textContent)).toEqual(["PrOpen 1h 0m", "PrClosed 7h 0m"]);
+    expect(bars(v, "PR #12").map((b) => b.textContent)).toEqual(["PrOpen 2h 0m", "PrMerged 4h 0m"]);
+    const dev = bars(v, "dev run");
+    expect(dev.map((b) => b.querySelector(".path-state")!.textContent)).toEqual([
+      "Queued",
+      "Running",
+      "Waiting",
+      "Queued",
+      "Running",
+      "Waiting",
+      "Queued",
+      "Running",
+      "Done",
+    ]);
+    expect(dev.filter((b) => b.textContent!.startsWith("Waiting")).map((b) => b.textContent)).toEqual(["Waiting 2h 0m", "Waiting 2h 0m"]);
+  });
+
+  it("gives each bar a width in proportion to its time, from the start of the watch to its end", () => {
+    const v = within(render(<WatchPathView path={path} now={Date.parse(t(20))} />).container);
+    const [todo, doing, done] = bars(v, "Issue WT-12");
+    // The span before the start of the watch starts at the left edge.
+    expect(todo).toHaveStyle({ left: "0%", width: "10%" });
+    expect(doing).toHaveStyle({ left: "10%", width: "50%" });
+    // A span with no end goes to the doneAt of the watch.
+    expect(done).toHaveStyle({ left: "60%", width: "40%" });
+    expect(done).toHaveClass("path-success");
+    expect(bars(v, "PR #11")[1]).toHaveClass("path-danger");
+  });
+
+  it("marks a run from before the turn log as partial", () => {
+    const v = within(render(<WatchPathView path={path} now={Date.parse(t(20))} />).container);
+    const lanes = v.getAllByRole("listitem").filter((li) => li.classList.contains("path-lane"));
+    expect(lanes.map((l) => l.querySelector(".path-label")!.textContent)).toEqual([
+      "Issue WT-12",
+      "PR #11",
+      "PR #12",
+      "dev run",
+      "scoping run partial",
+    ]);
+  });
+
+  it("opens the Path tab of the watch page from #path, and loads again on a change of the watch", async () => {
+    const client = fakeClient({ getWatch: async () => withRuns(), path: async () => path });
+    const v = view(client, "/wt/watches/w1#path");
+    const tab = await v.findByRole("tab", { name: "Path" });
+    expect(tab).toHaveAttribute("aria-selected", "true");
+    const panel = v.getByRole("tabpanel", { name: "Path" });
+    expect(await within(panel).findByRole("list", { name: "PR #12" })).toBeInTheDocument();
+    expect(client.watches.path).toHaveBeenCalledWith("w1");
+    const calls = client.watches.path.mock.calls.length;
+    await act(async () => changes.change("run_turns"));
+    await waitFor(() => expect(client.watches.path.mock.calls.length).toBeGreaterThan(calls));
+  });
+});
