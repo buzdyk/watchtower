@@ -283,6 +283,41 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
     expect(close.match(/record_extraction/g)).toHaveLength(1);
   });
 
+  // WT-1046: each B and N item of every pass goes into the round with post_finding before its fix or settlement.
+  for (const { shape } of SHAPES) {
+    it(`let the ${shape.proof} ${shape.review} shape post each B and N item of every pass before its fix, and keep P and E items out`, () => {
+      const prompt = handoffPrompt(42, shape).replace(/\s+/g, " ");
+      const step = (n: number) => prompt.slice(prompt.indexOf(`## ${n}. `), prompt.indexOf(`## ${n + 1}. `));
+      const opens = shape.review === "full" ? `${step(1)} ${step(2)}` : step(1);
+      // Step 1: the B and N items, and a stale record as an N or a B finding, not a P item.
+      expect(opens).toContain("Only B and N findings go to `post_finding`, which rejects other labels.");
+      expect(opens).toContain(
+        'A stale or wrong record or doc (lens §3.10, §3.14 "Stale") is an N finding, or a B finding when it contradicts an accepted record. It is not a prose item.',
+      );
+      // Step 3: the re-grill posts its B and N items on the same round, before the fix, and fixes the items in the diff.
+      const three = step(3);
+      const poster = { full: "You, the main agent, post", light: "The agent posts", skim: "Post" }[shape.review];
+      const post = three.indexOf(`${poster} each B and N item`);
+      expect(post).toBeGreaterThan(-1);
+      expect(three).toContain("with `post_finding` on the same round, with the next free label (B3, N2), before its fix or settlement");
+      const fix = three.indexOf("each B item in the diff");
+      expect(fix).toBeGreaterThan(post);
+      // An N item of the re-grill gets the fix bar of step 2: the other N items go to step 4.
+      expect(three.slice(fix)).toMatch(
+        /^each B item in the diff and each N item in the diff that meets the fix bar of step 4, and answers? it as in step 2\./,
+      );
+      expect(three).toContain("Step 4 settles the other N items, the items outside the diff, and the prose items (P) and extractions (E)");
+      // Step 4: the B and N items of its re-grill go into the report, with an answer, so the round still closes.
+      const four = step(4);
+      expect(four).toContain("Post each B and N item that this re-grill finds, in the diff or outside it, with `post_finding` on the same round");
+      expect(four).toContain('answer it with `answer_finding` `answer` and "left for the report", so the round still closes');
+      expect(four).toContain("Prose items (P) and extractions (E) of this re-grill stay out of the round: a prose item is an edit, and an extraction gets `record_extraction`.");
+      expect(four).not.toContain("A non-blocking item that the re-grill finds");
+      // P and E items of step 1 stay out of the store: an edit and an extraction.
+      expect(opens).toContain("a prose item as an edit, an extraction with `record_extraction`.");
+    });
+  }
+
   it("let output proof take no screenshots, and let shots proof pick the kind as /proof-pr does", () => {
     expect(BLOCKS.outputProof).toContain("`/proof-pr {{pr}} output`");
     expect(BLOCKS.outputProof).toContain("It takes no screenshots and no video");
