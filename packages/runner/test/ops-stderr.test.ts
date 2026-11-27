@@ -71,7 +71,7 @@ describe("the parsed git reads of an action", () => {
   });
 
   it("the conflicts read with a warning: conflicts has each path, and the warning is in the output", async () => {
-    const { call } = await opsSetup("pull", { ahead: 1, behind: 2, conflicts: ["docs/x.md", "docs/y.md"], warnings: { [CONFLICTS]: WARNING } });
+    const { call } = await opsSetup("pull", { ahead: 1, behind: 2, conflicts: ["docs/x.md", "docs/y.md"], checkConflicts: [], warnings: { [CONFLICTS]: WARNING } });
     const res = await call(OP_EXECUTE);
     expect(res.json).toMatchObject({ conflicts: ["docs/x.md", "docs/y.md"], aborted: true });
     expect(res.json.outputTail).toContain(`$ ${CONFLICTS}\n${WARNING}`);

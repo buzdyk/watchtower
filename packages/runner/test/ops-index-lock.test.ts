@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { indexLockBlockers, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH } from "../src/ops-tools.ts";
 import { createOps, type Exec, FETCH_STEP, FF_MERGE_STEP, INDEX_LOCK_READ, type IndexLock, KILL_GRACE_MS, LOCK_SCAN_MS, type LockCleanup, MERGE_STEP, spawnExec } from "../src/ops.ts";
 import { releaseItem } from "./fakes.ts";
-import { ADDED, type ExecState, fakeExec, isRead, LOCK_PATH, opsSetup, stubDocker } from "./ops-fakes.ts";
+import { ADDED, type ExecState, fakeExec, isRead, LOCK_PATH, MERGE_TREE, opsSetup, stubDocker } from "./ops-fakes.ts";
 
 // A git that got SIGKILL leaves the index lock, and the merge of the next pull fails on it with exit 128. A pull and a
 // release refuse on the lock, and the blocker line tells a stale lock from the lock of a git that runs.
@@ -563,8 +563,8 @@ describe("the removal of the index lock after a merge step that timed out", () =
         expect(existsSync(LOCK_FILE(cwd))).toBe(true);
         expect(json.outputTail).toContain("Unable to create");
         if (local) {
-          // MERGE_HEAD stays after the failed abort, so the restore does not run.
-          expect(json).toMatchObject({ aborted: false });
+          // MERGE_HEAD stays after the failed abort and the failed git reset --merge, so the restore does not run.
+          expect(json).toMatchObject({ aborted: false, resetMerge: false });
           expect(json).not.toHaveProperty("restoredFiles");
         } else {
           // No merge is in progress after --ff-only: no abort runs, and each restore fails on the lock.
@@ -606,6 +606,9 @@ describe("the removal of the index lock after a merge step that timed out", () =
 
 // A checkout with a local commit, whose merge of origin/main holds the index lock: a merge driver of the repo that
 // sleeps. The rest of the commands run the real git.
+// The result of the check of git merge-tree with no conflict.
+const CLEAN_CHECK = { exitCode: 0, output: `${"f".repeat(40)}\0` };
+
 async function slowMerge() {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "ops-")));
   const origin = join(dir, "origin");
@@ -638,6 +641,8 @@ describe.runIf(process.platform === "linux")("the removal of the lock after a re
   it("removes the lock of a git that got SIGKILL, then restores the tracked file, and leaves HEAD", async () => {
     const { cwd, g, ours, lockFile } = await slowMerge();
     const killed: Exec = async (file, args, options) => {
+      // The check of git merge-tree would run the slow driver too: it finds no conflict, and the merge fails all the same.
+      if ([file, ...args].join(" ") === MERGE_TREE) return CLEAN_CHECK;
       if ([file, ...args].join(" ") !== MERGE_STEP) return spawnExec(file, args, options);
       const child = spawn(file, args, { cwd: options.cwd, env: options.env, detached: true, stdio: "ignore" });
       children.push(child);
@@ -664,6 +669,8 @@ describe.runIf(process.platform === "linux")("the removal of the lock after a re
   it("keeps a lock of another git after a merge step that exited on the SIGTERM of its timeout", async () => {
     const { cwd, g, ours, lockFile } = await slowMerge();
     const timedOut: Exec = async (file, args, options) => {
+      // The check of git merge-tree would run the slow driver too: it finds no conflict, and the merge fails all the same.
+      if ([file, ...args].join(" ") === MERGE_TREE) return CLEAN_CHECK;
       if ([file, ...args].join(" ") !== MERGE_STEP) return spawnExec(file, args, options);
       const result = await spawnExec(file, args, { ...options, timeout: 500 });
       expect(result).toMatchObject({ exitCode: 124, killed: false, pid: expect.any(Number) });
