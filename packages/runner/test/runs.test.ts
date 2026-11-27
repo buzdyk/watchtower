@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
-import { ApiRequestError, ApiTimeoutError, DRAIN_MS, drainedError, type HandoffAfterDev, type InProgressWatch, type MergeMain, type ReplyRound, type ReplyRoundStatus, RELEASE_TEST_BRANCH, Run, RUN_IS_NOT_RUNNING, RUN_IS_STOPPED, UnreadableBodyError, UnreadableRunError, type WaitingChecks, type Wakeup } from "@watchtower/contract";
+import { ApiRequestError, ApiTimeoutError, DRAIN_MS, drainedError, type HandoffAfterDev, type InProgressWatch, type MergeMain, type ReplyRound, type ReplyRoundStatus, RELEASE_TEST_BRANCH, REVIEW_RANGE_COMMITS_MAX, Run, RUN_IS_NOT_RUNNING, RUN_IS_STOPPED, UnreadableBodyError, UnreadableRunError, type WaitingChecks, type Wakeup } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { describe, expect, it, vi } from "vitest";
 import { createCheckout } from "../src/checkout.ts";
@@ -5261,23 +5261,51 @@ describe("handoff runs", () => {
     expect(lines.filter((l) => l.includes("The handoff reads the branch against"))).toEqual([]);
   });
 
-  it("read the branch against its base when the run does not follow a merge run, or the merge was clean, or the watch asks for a full handoff (#510 B1)", async () => {
+  // A handoff run after a closed round gets the range of the commits after it, also after a dev run (WT-1022).
+  it("after a Fix here, an answer run or a failed merge run with a closed round, record the range of the commits after the round, and start the prompt with it (WT-1022)", async () => {
     const covers = "c".repeat(40);
-    for (const [name, runs, own, fullHandoff] of [
-      ["after a dev run", [run({ id: "run3", kind: "merge", status: "done" }), run({ id: "run4", kind: "dev", status: "done" })], ["d".repeat(40)], false],
-      ["after a failed merge run", [run({ id: "run3", kind: "merge", status: "failed" })], ["d".repeat(40)], false],
-      ["after a clean merge", [run({ id: "run3", kind: "merge", status: "done" })], [], false],
-      ["with fullHandoff", [run({ id: "run3", kind: "merge", status: "done" })], ["d".repeat(40)], true],
+    const fix = "d".repeat(40);
+    for (const [name, runs] of [
+      ["after a dev run (Fix here)", [run({ id: "run1", kind: "dev", status: "done" }), run({ id: "run2", kind: "handoff", status: "done" }), run({ id: "run4", kind: "dev", status: "done" })]],
+      ["after an answer run", [run({ id: "run1", kind: "dev", status: "done" }), run({ id: "run2", kind: "handoff", status: "done" }), run({ id: "run4", kind: "answer", status: "done" })]],
+      ["after a failed merge run", [run({ id: "run1", kind: "dev", status: "done" }), run({ id: "run3", kind: "merge", status: "failed" })]],
     ] as const) {
       const { fake, runner, calls, github, runUpdates } = setup({ queue: [handoffRun({ id: "run9" })], found: inReview });
-      fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl, fullHandoff, runs: [...runs, handoffRun({ id: "run9", status: "running" })] }));
+      fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl, runs: [...runs, handoffRun({ id: "run9", status: "running" })] }));
       fake.reviews.list.mockResolvedValue([{ ...review(), coversSha: covers }]);
-      github.head.mockResolvedValue("d".repeat(40));
-      github.ownCommits.mockResolvedValue([...own]);
+      github.head.mockResolvedValue(fix);
+      github.ownCommits.mockResolvedValue([fix]);
+      await runner.claim();
+      await runner.idle();
+      const range = { from: covers, to: fix, commits: [fix], files: null };
+      expect([name, runUpdates()[0]]).toEqual([name, ["run9", { handoffShape: expect.objectContaining({ range }), runner: RUNNER_ID }]]);
+      expect(github.ownCommits).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", from: covers, to: fix, base: "main" });
+      expect(calls[0]!.prompt).toContain("This handoff run comes after a closed review round.");
+      expect(calls[0]!.prompt.indexOf("## The range of this review")).toBeLessThan(calls[0]!.prompt.indexOf("## 0. Merge the base"));
+    }
+  });
+
+  it("read the branch against its base with no closed round, no commit with changes of its own after it, more than 50, or a full handoff (#510 B1, WT-1022)", async () => {
+    const covers = "c".repeat(40);
+    const own = (n: number) => Array.from({ length: n }, (_, i) => i.toString(16).padStart(40, "d"));
+    for (const [name, rounds, commits, fullHandoff] of [
+      ["no round", [], own(1), false],
+      ["an open round", [{ ...review(), coversSha: null }], own(1), false],
+      ["a clean merge", [{ ...review(), coversSha: covers }], [], false],
+      ["more than 50 commits", [{ ...review(), coversSha: covers }], own(REVIEW_RANGE_COMMITS_MAX + 1), false],
+      ["with fullHandoff", [{ ...review(), coversSha: covers }], own(1), true],
+    ] as const) {
+      const { fake, runner, calls, github, runUpdates } = setup({ queue: [handoffRun({ id: "run9" })], found: inReview });
+      const runs = [run({ id: "run1", kind: "dev", status: "done" }), run({ id: "run3", kind: "merge", status: "done" }), handoffRun({ id: "run9", status: "running" })];
+      fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl, fullHandoff, runs }));
+      fake.reviews.list.mockResolvedValue([...rounds]);
+      github.head.mockResolvedValue("e".repeat(40));
+      github.ownCommits.mockResolvedValue([...commits]);
       await runner.claim();
       await runner.idle();
       const shape = (runUpdates()[0]![1] as { handoffShape: object }).handoffShape;
       expect([name, "range" in shape, calls[0]!.prompt.includes("## The range of this review")]).toEqual([name, false, false]);
+      if (fullHandoff) expect(fake.reviews.list).not.toHaveBeenCalled();
     }
   });
 

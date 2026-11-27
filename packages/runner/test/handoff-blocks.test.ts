@@ -289,6 +289,41 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
     expect(BLOCKS.shotsProof).toContain("`/proof-pr {{pr}}`");
   });
 
+  // The proof of a shape with a range (WT-1022): the output proof adds a section to the proof document of the earlier
+  // round and keeps its shots, and the shots proof stays as it is.
+  it("give a shape with a range the range block first, the range output proof for output, and the shots proof for shots", () => {
+    const range = { from: "a".repeat(40), to: "b".repeat(40), commits: ["b".repeat(40)], files: ["a.ts"] };
+    const output = handoffBlocks(42, { proof: "output", review: "skim", range, maxRounds: 2 });
+    expect(output[0]).toContain("This handoff run comes after a closed review round.");
+    expect(output[0]).toContain(`The newest review round of the PR covers \`${range.from}\`.`);
+    expect(output[0]).toContain(`- \`${range.commits[0]}\``);
+    expect(output.slice(1)).toEqual(
+      [BLOCKS.mergeBase, BLOCKS.skimReview, BLOCKS.outstanding, BLOCKS.rangeOutputProof, BLOCKS.close].map((b) => fillBlock(b, 42, 2)),
+    );
+    const shots = handoffBlocks(42, { proof: "shots", review: "full", range, maxRounds: 2 });
+    expect(shots.slice(1)).toEqual([BLOCKS.mergeBase, BLOCKS.fullReview, BLOCKS.outstanding, BLOCKS.shotsProof, BLOCKS.close].map((b) => fillBlock(b, 42, 2)));
+    // With no range, the output proof writes the proof document, as before.
+    expect(handoffBlocks(42, { proof: "output", review: "skim", maxRounds: 2 })).toContain(fillBlock(BLOCKS.outputProof, 42, 2));
+    const prompt = handoffPrompt(42, { proof: "output", review: "skim", range, maxRounds: 2 });
+    expect(steps(prompt).map((s) => s.slice(3, 5))).toEqual(["0.", "1.", "2.", "3.", "4.", "5.", "6."]);
+    expect(handoffSkills({ proof: "output", review: "skim", range })).toEqual(["proof-pr"]);
+  });
+
+  it("let the range output proof add a section to the proof document, set the sha in the Walkthrough, and take no shots", () => {
+    const flat = BLOCKS.rangeOutputProof.replace(/\n\s*/g, " ");
+    expect(BLOCKS.rangeOutputProof).toMatch(/^## 5\. Proof\n/);
+    expect(flat).toContain("this step does not write the proof document again");
+    expect(flat).toContain("at least the tests of the changes of the range");
+    expect(flat).toContain("It takes no screenshots and no video, and it starts no stack in a browser.");
+    expect(flat).toContain("add the section `## Output after <short sha>`");
+    expect(flat).toContain("Keep the shots and the other sections as they are.");
+    expect(flat).toContain("`save_issue_document`, with the `id` of the document");
+    expect(flat).toContain("In `## Walkthrough` of the PR body, set the head sha to the sha of this proof, with `update_pr`.");
+    // The defects of the proof count as in the output proof with no range.
+    expect(flat).toContain("step 6 records them as `proofDefects`");
+    expect(BLOCKS.rangeOutputProof).not.toContain("shotOnlyDefects");
+  });
+
   it("write the GitHub actions of the steps with the runner tools", () => {
     const prompt = handoffPrompt(42, { proof: "shots", review: "full", maxRounds: 2 });
     expect(prompt).not.toMatch(/gh api -X PATCH|gh pr ready|git push/);

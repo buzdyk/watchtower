@@ -131,7 +131,7 @@ export function smallBranch(files: HandoffFile[], maxLines: number): boolean {
 }
 
 // The shape of the rules of ADR 0031 in their order. answer: the Jev answer, null with no token or a failed call.
-// small: the size rule passes. reviewPaths: the matched full review paths (rule 4). range: the range after a merge run.
+// small: the size rule passes. reviewPaths: the matched full review paths (rule 4). range: the range after a closed round.
 // mergeOnly: each commit of the range is a merge of the base, so the merge rule (skim) replaces rule 3 and the size
 // rule. With no answer, only a merge-only range that the pick read gets rule 4 or the merge rule: else the safe shape.
 // maxRounds: the maxHandoffRounds of the settings, and each shape records it.
@@ -212,7 +212,7 @@ export type HandoffShapeInput = {
   base: string;
   title: string;
   description: string;
-  // The range of a handoff run after a merge run. With a range, the pick reads only the own changes of its commits, and
+  // The range of a handoff run after a closed review round. With a range, the pick reads only the own changes of its commits, and
   // the shape records the files that it read.
   range?: RangeInput;
 };
@@ -286,7 +286,7 @@ export function createHandoffShape({
     if (!jev) return noAnswer();
     let answer: HandoffAnswer;
     try {
-      answer = await jev.handoff({ title, description, files, ...(range ? { afterMerge: true } : {}) }, signal);
+      answer = await jev.handoff({ title, description, files, ...(range ? { range: merges ? "merge" : "round" } : {}) }, signal);
     } catch (err) {
       if (signal?.aborted) throw err;
       log(`run ${runId}: jev handoff: ${message(err)}. The handoff gets the ${merges ? "shots proof" : "safe shape"}.`);
