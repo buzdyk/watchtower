@@ -5849,4 +5849,22 @@ describe("watch review", () => {
     await act(async () => changes.change("findings"));
     expect(await v.findByRole("tab", { name: /^Review\s*1\s*open blocking$/ })).toBeInTheDocument();
   });
+
+  it("keeps the rounds and shows no failed mark when a reload fails after a list loaded", async ({ signal }) => {
+    const user = setupUser(signal);
+    let fail = false;
+    const { client, v } = reviews(async () => {
+      if (fail) throw new Error("api down");
+      return [review({ findings: [finding()] })];
+    });
+    expect(await v.findByRole("tab", { name: /^Review\s*1\s*open blocking$/ })).toBeInTheDocument();
+    fail = true;
+    await act(async () => changes.change("findings"));
+    await waitFor(() => expect(client.reviews.list).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    expect(v.getByRole("tab", { name: /^Review\s*1\s*open blocking$/ })).toBeInTheDocument();
+    expect(v.queryByRole("tab", { name: /could not load/ })).not.toBeInTheDocument();
+    await openReview(user, v);
+    expect(panel(v).getByRole("article", { name: "Round 1" })).toBeInTheDocument();
+  });
 });
