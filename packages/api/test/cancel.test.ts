@@ -75,8 +75,8 @@ describe("POST /runs/:id/cancel", () => {
     const { client, db } = await setup();
     const { run } = await client.watches.create({ issue: "WT-1" });
     await client.runs.startNow(run.id);
-    await db.update(runs).set({ heldBy: ["WT-2"] }).where(eq(runs.id, run.id));
-    expect(await client.runs.cancel(run.id)).toMatchObject({ forcedAt: null, heldBy: [] });
+    await db.update(runs).set({ heldBy: ["WT-2"], heldByPaths: [{ issue: "WT-3", paths: ["docs/"] }] }).where(eq(runs.id, run.id));
+    expect(await client.runs.cancel(run.id)).toMatchObject({ forcedAt: null, heldBy: [], heldByPaths: [] });
   });
 
   it("returns 409 with the status when a claim came first, with no write", async () => {
