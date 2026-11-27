@@ -42,7 +42,7 @@ The routes that take a team are the routes of `TeamCalls` in `packages/runner/sr
 
 The lists also take the team of the token (WT-1018): `GET /watches`, `/chats`, `/questions`, `/extractions`, `/sightings`, `/sightings/hints/pending`, `/in-progress`, `/done`, `/feed`, `/asks`, `/issues`, `/issues/titles`, `/reviews`, `/metrics/prs` and `/metrics/jev`. With a team token, a list with no `team` query gives only the rows of the team of the token, and `?team=` of another team gives 403. `GET /metrics/*` with no team gives the metrics of the team of the token. The global token still needs a team there (400). `GET /sightings/hints/pending` gives only the sightings of the issues of the team. `GET /reviews` gives only the review rounds whose reviewer run is of a watch or a chat of the team. `GET /issues/:key` gives 403 for a key of another team.
 
-`GET /runners` gives a team token the whole `RunnerState` only of its team, and only `{ team }` (`RunnerTeam`) of each other team with a runner report. The runner reads only the team keys from it, for `record_extraction`. `isRunnerState` of the contract tells the two apart.
+`GET /runners` gives a team token the whole `RunnerState` only of its team, and only `{ team }` (`RunnerTeam`) of each other team with a runner report. The runner reads only the team keys from it, for `record_extraction`. `isRunnerState` of the contract tells the two apart. A runner with a team token and a contract from before this change cannot parse this `GET /runners`. Until that runner updates, `record_extraction` offers only the team of the runner.
 
 `GET /events` stays open to a team token: the stream has only the names of the tables that changed, and no rows. The runner reads it.
 
