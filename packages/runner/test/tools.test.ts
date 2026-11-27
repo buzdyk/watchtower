@@ -786,6 +786,16 @@ describe("issue tools", () => {
       expect(toolset.pr()).toEqual({ url: opened });
     });
 
+    it("writes the PR when the watch that it read holds the PR with the same number of another repo", async () => {
+      const { fake, call, toolset } = issueSetup();
+      const otherRepo = "https://github.com/acme/other/pull/9";
+      fake.watches.get.mockResolvedValue(watchWithRuns({ id: "w1", prUrl: otherRepo }));
+      const res = await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+      expect(res.isError).toBeUndefined();
+      expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl: opened, expectedPrUrl: otherRepo });
+      expect(toolset.pr()).toEqual({ url: opened });
+    });
+
     it("holds the PR when the watch gives a new URL of the same PR", async () => {
       const { fake, github, call, toolset } = issueSetup();
       const renamed = "https://github.com/buzdyk/tower/pull/9";

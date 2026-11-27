@@ -1,5 +1,5 @@
 import { tool, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
-import { GitHubPrUrl, samePr, type Client, type Finding, type Question } from "@watchtower/contract";
+import { GitHubPrUrl, type Client, type Finding, type Question } from "@watchtower/contract";
 import { z } from "zod";
 import type { GitHubPort } from "./github.ts";
 import { LinearLastingError, type LinearPort } from "./linear.ts";
@@ -153,9 +153,10 @@ export function createIssueTools(
           // write to the watch must not give the run a new PR. A new URL of the PR of the watch (a moved repo) keeps
           // the URL and time of the watch. A PR that the user opened gives its open time on GitHub. The write sends the
           // URL that it read as expectedPrUrl (WT-934). A stored URL that is not a GitHub PR URL is no valid
-          // precondition, so that write sends none. samePrOfRepo checks the PR that the write gives.
+          // precondition, so that write sends none. samePrOfRepo checks the PR that the read gives and the PR that the
+          // write gives: the same number in another repo is another PR.
           const current = (await client.watches.get(r.watchId)).prUrl;
-          if (!current || !samePr(current, prUrl)) {
+          if (!current || !(await ctx.samePrOfRepo(prUrl, current))) {
             const set = await client.watches.setPr(r.watchId, {
               prUrl,
               ...(createdAt && { openedAt: createdAt }),

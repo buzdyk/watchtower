@@ -3097,7 +3097,7 @@ describe("dev runs", () => {
   });
 
   it("open_pr keeps the URL and time of the watch when gh gives its PR with a new URL after a move of the repo", async () => {
-    const { fake, runner, runUpdates } = setup({
+    const { fake, runner, github, runUpdates } = setup({
       script: async function* ({ call }) {
         yield init("sdk-1");
         await call("open_pr", { title: "Store the runs", body: "Adds a table." });
@@ -3105,6 +3105,8 @@ describe("dev runs", () => {
       },
     });
     fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl: "https://github.com/greg/old-name/pull/9" }));
+    // GitHub gives the repo greg/old-name its current name buzdyk/watchtower.
+    github.repoInfo.mockResolvedValue({ fullName: "buzdyk/watchtower", gitHubName: "buzdyk/watchtower", defaultBranch: "main" });
     await runner.claim();
     await runner.idle();
     expect(fake.watches.setPr).not.toHaveBeenCalled();
