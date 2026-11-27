@@ -25,6 +25,7 @@ export async function insertMessage(
     runId: string | null;
     text: string;
     subagent?: MessageSubagent | null;
+    note?: boolean;
     actor?: Actor | null;
     via?: Via;
   },
@@ -44,9 +45,9 @@ export async function insertMessage(
 }
 
 // A row without a subagent ID, for example from before the subagent columns, has no subagent.
-// Message does not show the actor and the via.
+// Message does not show the actor, the via and the note.
 function toMessage(row: Row<typeof messages>): Message {
-  const { subagentId, subagentLabel, actor: _actor, via: _via, ...rest } = row;
+  const { subagentId, subagentLabel, actor: _actor, via: _via, note: _note, ...rest } = row;
   return { ...rest, subagent: subagentId ? { id: subagentId, label: subagentLabel || "Subagent" } : null };
 }
 

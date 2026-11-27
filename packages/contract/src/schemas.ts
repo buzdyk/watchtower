@@ -66,9 +66,11 @@ export const CreateMessage = z.object({
   text: z.string().trim().min(1),
 });
 
-// The text of the agent in a run. A subagent message has its subagent.
+// The text of the agent in a run. A subagent message has its subagent. note: a line of the runner, not a reply of the
+// agent. The reply of an exchange leaves it out.
 export const CreateAgentMessage = CreateMessage.extend({
   subagent: MessageSubagent.nullable().default(null),
+  note: z.boolean().default(false),
 });
 
 // --- Activity ----------------------------------------------------------------

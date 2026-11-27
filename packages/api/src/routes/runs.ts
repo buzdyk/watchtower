@@ -961,8 +961,8 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
       const input = await readBody(c, CreateAgentMessage);
       const row = await db.write(async (tx) => {
         const run = await requireRun(tx, c.req.param("id"));
-        const { text, subagent } = input;
-        return insertMessage(tx, { ...ownerOf(run), author: "agent", runId: run.id, text, subagent });
+        const { text, subagent, note } = input;
+        return insertMessage(tx, { ...ownerOf(run), author: "agent", runId: run.id, text, subagent, note });
       });
       return c.json(row satisfies Message, 201);
     })

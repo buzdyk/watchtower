@@ -261,7 +261,7 @@ describe("the supervisor", () => {
     expect(s.fake.runs.update).toHaveBeenCalledWith("ops1", { sdkSessionId: "sdk-ops" });
     // op_execute drains before each restart (WT-997). The fake has no live lease, so no drain ran.
     expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", { status: "done", summary: "The stack is up.\n\nNo drain ran. The restart ran at once. The timeline of the run says why.", opsFollowUp: null, error: null, runner: SUPERVISOR_ID });
-    expect(s.fake.runs.addMessage).toHaveBeenLastCalledWith("ops1", { text: "The stack is up.\n\nNo drain ran. The restart ran at once. The timeline of the run says why." }, { timeoutMs: POST_TIMEOUT_MS });
+    expect(s.fake.runs.addMessage).toHaveBeenLastCalledWith("ops1", { text: "The stack is up.\n\nNo drain ran. The restart ran at once. The timeline of the run says why.", note: true }, { timeoutMs: POST_TIMEOUT_MS });
     expect(s.exec.lines().filter((l) => !isRead(l))).toEqual(["make up"]);
     // The supervisor does not end the watch of an ops run: the api ends it with the run (WT-556).
     expect(s.fake.watches.done).not.toHaveBeenCalled();
@@ -483,7 +483,7 @@ describe("the supervisor", () => {
       expect(end.status).toBe("failed");
       expect(end.summary).toContain(line);
       expect(end.summary).not.toContain("could not record");
-      expect(s.fake.runs.addMessage).toHaveBeenCalledWith("ops1", { text: expect.stringContaining(line) }, expect.anything());
+      expect(s.fake.runs.addMessage).toHaveBeenCalledWith("ops1", { text: expect.stringContaining(line), note: true }, expect.anything());
     });
 
     it("ends the run failed with no report when op_finish done cannot read the sha of HEAD", async () => {
@@ -548,7 +548,7 @@ describe("the supervisor", () => {
         expect(end.summary.startsWith("Released.\n\n")).toBe(true);
         expect(end.summary.endsWith(`\n\n${line}\n\n${notDone}`)).toBe(true);
         expect(end.error).toBe(end.summary);
-        expect(s.fake.runs.addMessage).toHaveBeenCalledWith("ops1", { text: end.summary }, expect.anything());
+        expect(s.fake.runs.addMessage).toHaveBeenCalledWith("ops1", { text: end.summary, note: true }, expect.anything());
       });
     }
 
@@ -2601,7 +2601,7 @@ describe("the runner action of a project", () => {
       expect(refused!.error).toBe(true);
       expect(refused!.text).toMatch(/Nothing ran\.$/);
       expect(s.exec.lines()).toEqual([]);
-      expect(s.fake.runs.addMessage).not.toHaveBeenCalledWith("ops1", { text: executeNote("runner", 0, "NS") });
+      expect(s.fake.runs.addMessage).not.toHaveBeenCalledWith("ops1", { text: executeNote("runner", 0, "NS"), note: true });
     });
   }
 
@@ -2620,7 +2620,7 @@ describe("the runner action of a project", () => {
     expect(refused!.error).toBe(true);
     expect(refused!.text).toBe("watchtower install <contract> && watchtower runner does not run: the supervisor cannot read the contract version of the api: HTTP 500. Nothing ran.");
     expect(s.exec.lines()).toEqual([]);
-    expect(s.fake.runs.addMessage).not.toHaveBeenCalledWith("ops1", { text: executeNote("runner", 0, "NS") });
+    expect(s.fake.runs.addMessage).not.toHaveBeenCalledWith("ops1", { text: executeNote("runner", 0, "NS"), note: true });
   });
 
   // An op that started before WT-997 waits on its go-on question. The answer go-on runs the steps with no drain.
@@ -2650,7 +2650,7 @@ describe("the runner action of a project", () => {
     // The resumed run ends, and the supervisor stops to start again, as after a claimed run.
     expect(await s.supervisor.serve(new AbortController().signal)).toBe("restart");
     expect(s.exec.lines()).toEqual(steps);
-    expect(s.fake.runs.addMessage).toHaveBeenCalledWith("ops1", { text: executeNote("runner", 0, "NS") });
+    expect(s.fake.runs.addMessage).toHaveBeenCalledWith("ops1", { text: executeNote("runner", 0, "NS"), note: true });
     expect(statusUpdates(s).at(-1)).toEqual(["ops1", expect.objectContaining({ status: "done" })]);
     expect(s.log).toHaveBeenCalledWith(SUPERVISOR_RESTARTS);
   });
@@ -2775,7 +2775,7 @@ describe("the runner action of a project", () => {
     await tickAndWait(s.supervisor);
     const summary = "The runner runs on the new package.\n\nNo drain ran. The restart ran at once. The timeline of the run says why.\n\n" + PROJECT_RESTART_LINE;
     expect(statusUpdates(s).at(-1)).toEqual(["ops1", { status: "done", summary, opsFollowUp: null, error: null, runner: SUPERVISOR_ID }]);
-    expect(s.fake.runs.addMessage).toHaveBeenCalledWith("ops1", { text: summary }, { timeoutMs: POST_TIMEOUT_MS });
+    expect(s.fake.runs.addMessage).toHaveBeenCalledWith("ops1", { text: summary, note: true }, { timeoutMs: POST_TIMEOUT_MS });
   });
 
   for (const status of ["done", "failed"] as const) {

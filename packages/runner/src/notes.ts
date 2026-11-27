@@ -45,7 +45,7 @@ export function createNotes({ client, log }: { client: Client; log: (message: st
   // Posts the note in the messages of the watch. A failed post logs, and the turn goes on.
   // True when the post succeeds.
   async function postNote(runId: string, text: string): Promise<boolean> {
-    return retryPost((o) => client.runs.addMessage(runId, { text }, o)).then(
+    return retryPost((o) => client.runs.addMessage(runId, { text, note: true }, o)).then(
       () => true,
       (err) => (log(`note ${runId}: ${err}`), false),
     );

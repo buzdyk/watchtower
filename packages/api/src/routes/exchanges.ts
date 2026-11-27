@@ -185,10 +185,19 @@ async function closeExchange(tx: Store, runId: string, status: "waiting" | "done
   const tools = acts.filter((a) => a.kind === "tool");
   const edited = new Set<string>();
   for (const a of tools) if (a.status === "ok" && a.tool !== null && EDITS.has(a.tool) && a.summary) edited.add(a.summary);
+  // The reply: the messages of the main agent. A note of the runner is not a reply.
   const replies = await tx
     .select({ text: messages.text })
     .from(messages)
-    .where(and(messagesOf({ id: runId, watchId: row.watchId, chatId: row.chatId }), eq(messages.author, "agent"), isNull(messages.subagentId), gt(messages.seq, row.messageSeq)))
+    .where(
+      and(
+        messagesOf({ id: runId, watchId: row.watchId, chatId: row.chatId }),
+        eq(messages.author, "agent"),
+        isNull(messages.subagentId),
+        eq(messages.note, false),
+        gt(messages.seq, row.messageSeq),
+      ),
+    )
     .orderBy(asc(messages.seq));
   const asked = await first(
     tx

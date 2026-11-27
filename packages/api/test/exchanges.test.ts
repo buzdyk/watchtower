@@ -250,6 +250,18 @@ describe("the exchanges of a run", () => {
     expect(exchange!.facts).toMatchObject({ subagents: 2, toolCalls: 1, trail: ["[Explore] Read src/a.ts"] });
   });
 
+  it("a note of the runner is not in replyText", async () => {
+    const { client } = await setup();
+    const run = await claimed(client);
+    const note = await client.runs.addMessage(run.id, { text: "Your message waits: the run is running.", note: true });
+    // Message does not show the note.
+    expect(note).not.toHaveProperty("note");
+    await client.runs.addMessage(run.id, { text: "Done." });
+    await client.runs.update(run.id, { status: "waiting", runner: RUNNER });
+    const [exchange] = await client.runs.exchanges(run.id);
+    expect(exchange!.replyText).toBe("Done.");
+  });
+
   it("a question of the turn that is open at the end makes the end question; a question of an earlier turn does not", async () => {
     const { client, db } = await setup();
     const run = await claimed(client);

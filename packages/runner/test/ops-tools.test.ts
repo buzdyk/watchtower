@@ -2293,7 +2293,7 @@ describe("op_execute once", () => {
   it("posts the note of the command before it runs, and refuses in a later turn that finds the note", async () => {
     const { call, fake, exec, make } = await opsSetup("up");
     await call(OP_EXECUTE);
-    expect(fake.runs.addMessage).toHaveBeenCalledWith("ops1", { text: "The supervisor runs `make up`." });
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("ops1", { text: "The supervisor runs `make up`.", note: true });
     const makeUp = exec.calls.findIndex((c) => c.line === "make up");
     expect(fake.runs.addMessage.mock.invocationCallOrder[0]).toBeLessThan(exec.exec.mock.invocationCallOrder[makeUp]!);
     expect(executeNote("pull")).toBe("The supervisor runs `git fetch origin main && git merge --ff-only origin/main && make install`.");

@@ -331,10 +331,10 @@ export function createAgentTurn({
     // True when the user stopped the run: in the turn, or after the query ended. The end of the turn then writes
     // nothing to the run and does not move its issue: the api failed the run.
     const stoppedByUser = () => abortController.signal.reason === STOPPED_BY_USER || userStop?.reason === STOPPED_BY_USER;
-    // A message of the end of the turn. A run that the user stopped gets none.
+    // A note of the runner at the end of the turn. A run that the user stopped gets none.
     const endMessage = async (text: string) => {
       if (stoppedByUser()) return;
-      await retryPost((o) => client.runs.addMessage(r.id, { text }, o)).catch((err) => log(`message ${r.id}: ${err}`));
+      await retryPost((o) => client.runs.addMessage(r.id, { text, note: true }, o)).catch((err) => log(`message ${r.id}: ${err}`));
     };
     // runPr catches its errors.
     const pr = onPr ? await runPr(r, cwd) : undefined;

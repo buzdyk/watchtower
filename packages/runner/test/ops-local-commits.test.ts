@@ -54,7 +54,7 @@ describe("the steps of a checkout with local commits", () => {
     expect(executeNote("pull", 2)).toBe("The supervisor runs `git fetch origin main && git merge --no-edit origin/main && git push origin main && make install`.");
     const { call, fake, exec, make } = await setup("pull", { ahead: 2, behind: 1 });
     await call(OP_EXECUTE);
-    expect(fake.runs.addMessage).toHaveBeenCalledWith("ops1", { text: executeNote("pull", 2) });
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("ops1", { text: executeNote("pull", 2), note: true });
     fake.watches.messages.mockResolvedValue([message({ author: "agent", runId: "ops1", text: executeNote("pull", 2) })]);
     expect((await callTool(make(), OP_EXECUTE)).error).toBe(true);
     expect(exec.lines().filter((l) => l === PUSH_STEP)).toHaveLength(1);

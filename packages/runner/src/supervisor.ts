@@ -747,7 +747,7 @@ export function createSupervisor({
       const status = finished.status === "done" && report?.notDone ? "failed" : finished.status;
       const lines = [finished.summary, report?.line ?? null, status !== finished.status ? RELEASE_NOT_DONE : null, restartLine()];
       const summary = lines.filter((l) => l !== null).join("\n\n");
-      await retryPost((o) => client.runs.addMessage(r.id, { text: summary }, o)).catch((err) => log(`message ${r.id}: ${err}`));
+      await retryPost((o) => client.runs.addMessage(r.id, { text: summary, note: true }, o)).catch((err) => log(`message ${r.id}: ${err}`));
       await client.runs.update(r.id, {
         status,
         summary,

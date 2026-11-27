@@ -2798,7 +2798,7 @@ describe("dev runs", () => {
       expect(stopOutput).toMatchObject({ continue: false, stopReason: "Stopped for a drain of the runner." });
       expect(fake.runs.addMessage).toHaveBeenCalledWith(
         "run1",
-        { text: `The agent stopped at a safe point for a drain of the runner. Note: ${NOTE}` },
+        { text: `The agent stopped at a safe point for a drain of the runner. Note: ${NOTE}`, note: true },
         { timeoutMs: POST_TIMEOUT_MS },
       );
       expect(fake.runs.interrupt).toHaveBeenCalledExactlyOnceWith(
@@ -2884,7 +2884,7 @@ describe("dev runs", () => {
       await runner.claim();
       await runner.idle();
       expect(fake.runs.interrupt).not.toHaveBeenCalled();
-      expect(fake.runs.addMessage).not.toHaveBeenCalledWith("run1", { text: expect.stringContaining("drain") }, expect.anything());
+      expect(fake.runs.addMessage).not.toHaveBeenCalledWith("run1", { text: expect.stringContaining("drain"), note: true }, expect.anything());
       expect(linear.setStatus).toHaveBeenLastCalledWith("WT-12", "Scoping");
       expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
     });
@@ -3742,7 +3742,7 @@ describe("dev runs", () => {
     await runner.idle();
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR.", runner: RUNNER_ID }]);
     expect(fake.runs.addMessage).toHaveBeenCalledTimes(1);
-    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: Error: overloaded [redacted]." }, { timeoutMs: POST_TIMEOUT_MS });
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: Error: overloaded [redacted].", note: true }, { timeoutMs: POST_TIMEOUT_MS });
     expect(logs).toEqual(["turn of run run1: Error: overloaded [redacted]. The run stays failed with its earlier error."]);
   });
 
@@ -3769,7 +3769,7 @@ describe("dev runs", () => {
     await runner.poll();
     await runner.idle();
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR.", runner: RUNNER_ID }]);
-    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: Error: overloaded." }, { timeoutMs: POST_TIMEOUT_MS });
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: Error: overloaded.", note: true }, { timeoutMs: POST_TIMEOUT_MS });
     expect(logs).toEqual(["turn of run run1: Error: overloaded. The run stays failed with its earlier error."]);
   });
 
@@ -3794,7 +3794,7 @@ describe("dev runs", () => {
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR.", runner: RUNNER_ID }]);
     expect(fake.runs.addMessage.mock.calls).toEqual([
       ["run1", { text: "Because X.", subagent: null }, { timeoutMs: POST_TIMEOUT_MS }],
-      ["run1", { text: "The turn of the agent failed: Error: overloaded [redacted]." }, { timeoutMs: POST_TIMEOUT_MS }],
+      ["run1", { text: "The turn of the agent failed: Error: overloaded [redacted].", note: true }, { timeoutMs: POST_TIMEOUT_MS }],
     ]);
   });
 
@@ -3903,7 +3903,7 @@ describe("dev runs", () => {
     // The user sees in the messages that the run stays failed, and why.
     expect(fake.runs.addMessage).toHaveBeenCalledWith(
       "run1",
-      { text: expect.stringContaining("The agent ended without a PR") },
+      { text: expect.stringContaining("The agent ended without a PR"), note: true },
       { timeoutMs: POST_TIMEOUT_MS },
     );
   });
@@ -3968,7 +3968,7 @@ describe("dev runs", () => {
     await s.runner.idle();
     const error = "The agent ended, and the runner could not read the PR of the run: api down";
     expect(s.runUpdates().at(-1)).toEqual(["run1", { status: "failed", error, runner: RUNNER_ID }]);
-    expect(fake.runs.addMessage.mock.calls).toEqual([["run1", { text: `The agent could not reply: ${error}.` }, { timeoutMs: POST_TIMEOUT_MS }]]);
+    expect(fake.runs.addMessage.mock.calls).toEqual([["run1", { text: `The agent could not reply: ${error}.`, note: true }, { timeoutMs: POST_TIMEOUT_MS }]]);
     expect(s.linear.setStatus).not.toHaveBeenCalled();
     expect(fake.runs.create).not.toHaveBeenCalled();
   });
@@ -3991,7 +3991,7 @@ describe("dev runs", () => {
     await runner.poll();
     await runner.idle();
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "Error: overloaded", runner: RUNNER_ID }]);
-    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: Error: overloaded." }, { timeoutMs: POST_TIMEOUT_MS });
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: Error: overloaded.", note: true }, { timeoutMs: POST_TIMEOUT_MS });
     expect(linear.setStatus).not.toHaveBeenCalled();
   });
 
@@ -4017,7 +4017,7 @@ describe("dev runs", () => {
     await s.runner.idle();
     const error = "The agent ended, and the runner could not read the PR of the run: api down";
     expect(s.runUpdates().at(-1)).toEqual(["run1", { status: "failed", error, runner: RUNNER_ID }]);
-    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: `The agent could not reply: ${error}.` }, { timeoutMs: POST_TIMEOUT_MS });
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: `The agent could not reply: ${error}.`, note: true }, { timeoutMs: POST_TIMEOUT_MS });
     expect(s.linear.setStatus).not.toHaveBeenCalled();
   });
 
@@ -4155,7 +4155,7 @@ describe("dev runs", () => {
     const error = "The branch has no commits ahead of origin/main. Commit the change, then call open_pr again.";
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error, runner: RUNNER_ID }]);
     expect(fake.runs.addMessage.mock.calls).toEqual([
-      ["run1", { text: `The agent could not reply: ${error.replace(/\.$/, "")}.` }, { timeoutMs: POST_TIMEOUT_MS }],
+      ["run1", { text: `The agent could not reply: ${error.replace(/\.$/, "")}.`, note: true }, { timeoutMs: POST_TIMEOUT_MS }],
     ]);
     expect(logs).toEqual([`turn of run run1: ${error.replace(/\.$/, "")}. The run stays failed.`]);
   });
@@ -4182,7 +4182,7 @@ describe("dev runs", () => {
     expect(linear.saveDocument).toHaveBeenCalledTimes(1);
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error, runner: RUNNER_ID }]);
     expect(fake.runs.addMessage.mock.calls).toEqual([
-      ["run1", { text: `The agent could not reply: ${error.replace(/\.$/, "")}.` }, { timeoutMs: POST_TIMEOUT_MS }],
+      ["run1", { text: `The agent could not reply: ${error.replace(/\.$/, "")}.`, note: true }, { timeoutMs: POST_TIMEOUT_MS }],
     ]);
     expect(linear.setStatus).not.toHaveBeenCalled();
   });
@@ -5887,7 +5887,7 @@ describe("handoff runs", () => {
     await runner.idle();
     expect(calls).toHaveLength(0);
     expect(fake.wakeups.ack).toHaveBeenCalled();
-    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: greg/wt-12 has no open PR." }, { timeoutMs: POST_TIMEOUT_MS });
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: greg/wt-12 has no open PR.", note: true }, { timeoutMs: POST_TIMEOUT_MS });
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
   });
 
@@ -5902,6 +5902,7 @@ describe("handoff runs", () => {
     expect(calls).toHaveLength(0);
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", {
       text: "The agent could not reply: greg/wt-12 has no open PR. It still waits for your answer.",
+      note: true,
     }, { timeoutMs: POST_TIMEOUT_MS });
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "waiting", runner: RUNNER_ID }]);
   });
@@ -5926,7 +5927,7 @@ describe("handoff runs", () => {
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: greg/wt-12 has no open PR." }, { timeoutMs: POST_TIMEOUT_MS });
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: greg/wt-12 has no open PR.", note: true }, { timeoutMs: POST_TIMEOUT_MS });
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "git push failed: rejected", runner: RUNNER_ID }]);
   });
 
@@ -6304,7 +6305,7 @@ describe("answer runs", () => {
     await runner.idle();
     const error = "The last save_replies call failed: the watch is done";
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error, runner: RUNNER_ID }]);
-    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: `The agent could not reply: ${error}.` }, { timeoutMs: POST_TIMEOUT_MS });
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: `The agent could not reply: ${error}.`, note: true }, { timeoutMs: POST_TIMEOUT_MS });
   });
 
   it("leave a failed answer run failed, with its earlier error, after a chat turn with no save_replies call", async () => {
@@ -10110,7 +10111,7 @@ describe("chats", () => {
     expect(stopOutput).toMatchObject({ continue: false, stopReason: "Stopped for a drain of the runner." });
     expect(fake.runs.addMessage).toHaveBeenCalledWith(
       "run1",
-      { text: `The agent stopped at a safe point for a drain of the runner. Note: ${NOTE}` },
+      { text: `The agent stopped at a safe point for a drain of the runner. Note: ${NOTE}`, note: true },
       { timeoutMs: POST_TIMEOUT_MS },
     );
     expect(fake.runs.interrupt).toHaveBeenCalledExactlyOnceWith(
@@ -10272,7 +10273,7 @@ describe("chats", () => {
     const { fake, runner, stored } = setup({ queue: [chat()], env, script });
     await runner.claim();
     await runner.idle();
-    expect(notes(fake)).toEqual([["run1", { text: linearNote(status) }, { timeoutMs: POST_TIMEOUT_MS }]]);
+    expect(notes(fake)).toEqual([["run1", { text: linearNote(status), note: true }, { timeoutMs: POST_TIMEOUT_MS }]]);
     // The poll reads the run for its kind, and the resume reads it again.
     const read = stored({ kind: "chat", issue: null, status: "done", worktree: null });
     fake.runs.get.mockResolvedValueOnce(read).mockResolvedValueOnce(read);
@@ -10306,7 +10307,7 @@ describe("chats", () => {
     const { fake, runner, stored } = setup({ queue: [chat()], env, script });
     await runner.claim();
     await runner.idle();
-    expect(notes(fake)).toEqual([["run1", { text: linearNote("needs-auth") }, { timeoutMs: POST_TIMEOUT_MS }]]);
+    expect(notes(fake)).toEqual([["run1", { text: linearNote("needs-auth"), note: true }, { timeoutMs: POST_TIMEOUT_MS }]]);
     // The poll reads the run for its kind, and the resume reads it again.
     const read = stored({ kind: "chat", issue: null, status: "done", worktree: null });
     fake.runs.get.mockResolvedValueOnce(read).mockResolvedValueOnce(read);
@@ -10331,7 +10332,7 @@ describe("chats", () => {
     fake.chats.messages.mockResolvedValue([message({ id: "m0", author: "agent", runId: "run1", text: "The linear MCP server is up." })]);
     await runner.claim();
     await runner.idle();
-    expect(notes(fake)).toEqual([["run1", { text: linearNote("failed") }, { timeoutMs: POST_TIMEOUT_MS }]]);
+    expect(notes(fake)).toEqual([["run1", { text: linearNote("failed"), note: true }, { timeoutMs: POST_TIMEOUT_MS }]]);
   });
 
   it("posts the Linear note when a message of the person in the run has the text of the note", async () => {
@@ -10344,7 +10345,7 @@ describe("chats", () => {
     fake.chats.messages.mockResolvedValue([message({ id: "m0", author: "user", runId: "run1", text: linearNote("failed")! })]);
     await runner.claim();
     await runner.idle();
-    expect(notes(fake)).toEqual([["run1", { text: linearNote("failed") }, { timeoutMs: POST_TIMEOUT_MS }]]);
+    expect(notes(fake)).toEqual([["run1", { text: linearNote("failed"), note: true }, { timeoutMs: POST_TIMEOUT_MS }]]);
   });
 
   it("ends a chat turn done when the read of the messages for a note fails", async () => {
