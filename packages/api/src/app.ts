@@ -41,7 +41,8 @@ import { writerHeaders } from "./writer.ts";
 
 // Without a token, the API accepts every request that has no team token. Access is then limited by who can reach it.
 // activityRetentionDays: the API lists an activity row for this many days. The next activity that comes
-// in after that deletes the row.
+// in after that deletes the row. The next take of the lease that writes a row of runner_lease_log deletes the rows
+// of the log of the team that are older.
 // changes: the feed of GET /events. eventPingMs: the interval of its ping event.
 // extractionAuto: the API does the action of the answer of each hint for EXTRACTION_QUESTION (WATCHTOWER_EXTRACTION_AUTO).
 // runnerPackageDir: the directory of the runner package of GET /runner-package, of its bin of GET /runner-bin and of the
@@ -108,7 +109,7 @@ export function createApp({ db: store, changes, token, activityRetentionDays, ev
   app.route("/checkout", checkoutRoutes(db));
   app.route("/disk", diskRoutes(db));
   app.route("/stacks", stackRoutes(db));
-  app.route("/runner", runnerRoutes(db));
+  app.route("/runner", runnerRoutes(db, { activityRetentionDays }));
   app.route("/runner/chat-titles", chatTitleRoutes(db));
   app.route("/runners", runnersRoutes(db));
   app.route("/runner-package", runnerPackageRoutes({ contract: CONTRACT_VERSION, dir: runnerPackageDir }));

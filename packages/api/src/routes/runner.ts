@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { and, asc, desc, eq, isNotNull, type SQL, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull, lt, type SQL, sql } from "drizzle-orm";
 import {
   DRAIN_MS,
   EndDrainQuery,
@@ -20,6 +20,7 @@ import {
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { runnerLeaseLog, runnerReport } from "../db/schema.ts";
 import { HttpError, readBody, teamOf, teamQuery, validate } from "../http.ts";
+import { ACTIVITY_RETENTION_DAYS, cutoff } from "./activity.ts";
 import { activeOpsRun } from "./runs.ts";
 
 type LeaseRow = { leaseRunner: string | null; leasePid: number | null; leaseExpiresAt: string | null };
@@ -131,7 +132,13 @@ export function runnersRoutes(db: Api) {
 // report of the team replaces it.
 // The runner lease of the team is on the same row: one runner process of each team works at a time (WT-436,
 // ADR 0033).
-export function runnerRoutes(db: Api) {
+// activityRetentionDays: a take that writes a row of runner_lease_log deletes the rows of the team that are older than
+// this many days, in the same write, as insertActivity does for the activity. The row of the take is new, so it stays.
+export type RunnerRouteOptions = {
+  activityRetentionDays?: number;
+};
+
+export function runnerRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_DAYS }: RunnerRouteOptions = {}) {
   const state = async (team: Team): Promise<RunnerState> =>
     stateOf(team, await first(db.select().from(runnerReport).where(eq(runnerReport.team, team)).limit(1)));
 
@@ -227,7 +234,12 @@ export function runnerRoutes(db: Api) {
                 .returning(leaseColumns),
             );
             if (taken) {
-              if (log) await tx.insert(runnerLeaseLog).values(log);
+              if (log) {
+                await tx.insert(runnerLeaseLog).values(log);
+                await tx
+                  .delete(runnerLeaseLog)
+                  .where(and(eq(runnerLeaseLog.team, team), lt(runnerLeaseLog.at, cutoff(activityRetentionDays, at.getTime()))));
+              }
               return { taken, holder: undefined };
             }
             return {
