@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { Link, Navigate, useParams } from "react-router";
+import { Link, Navigate, useLocation, useParams } from "react-router";
 import {
   ApiRequestError,
   CreateMessage,
@@ -30,6 +30,7 @@ import { FailedMark } from "../components/FailedMark.tsx";
 import { IssueHeader } from "../components/IssueHeader.tsx";
 import { UsageLine } from "../components/UsageLine.tsx";
 import { MergeVerdict } from "../components/MergeVerdict.tsx";
+import { LivePath } from "../components/WatchPath.tsx";
 import { PrMergedBadge } from "../components/PrMergedBadge.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { CopyButton, CopyValue } from "../components/CopyButton.tsx";
@@ -140,7 +141,7 @@ function MovedChat({ id }: { id: string }) {
   );
 }
 
-type Tab = "messages" | "runs" | "review" | "inbox" | "checks" | "searches" | "activity" | "draft" | "actions";
+type Tab = "messages" | "runs" | "path" | "review" | "inbox" | "checks" | "searches" | "activity" | "draft" | "actions";
 
 function WatchChat({ watchId }: { watchId: string }) {
   const team = useTeam();
@@ -182,6 +183,7 @@ function WatchChat({ watchId }: { watchId: string }) {
   const documents = useLive(() => client.watches.documents(watchId), topicsOf("documents"));
   const activity = useLive(() => client.watches.activity(watchId), topicsOf("activity"));
   const rounds = useLive(() => client.watches.replyRounds(watchId), topicsOf("replyRounds"));
+  const path = useLive(() => client.watches.path(watchId), topicsOf("path"));
   // The review rounds of the PR of the watch, newest first. A watch with no PR reads none. The key drops the rounds of
   // an old PR.
   const pr = state.data?.watch.prUrl ? prOf(state.data.watch.prUrl) : null;
@@ -190,7 +192,9 @@ function WatchChat({ watchId }: { watchId: string }) {
     topicsOf("reviews"),
     pr ? `${pr.repo}#${pr.pr}` : "",
   );
-  const [tab, setTab] = useState<Tab>("messages");
+  // #path in the URL opens the Path tab.
+  const { hash } = useLocation();
+  const [tab, setTab] = useState<Tab>(hash === "#path" ? "path" : "messages");
   // True when the draft could not load and no earlier load gave a draft.
   const [draftFailed, setDraftFailed] = useState(false);
   // The question that the user answered last. Its row gets the focus.
@@ -241,6 +245,15 @@ function WatchChat({ watchId }: { watchId: string }) {
           Runs
           {/* With no rounds, the runs look the same as runs with no reply round. */}
           {!rounds.data && rounds.error && <FailedMark />}
+        </>
+      ),
+    },
+    {
+      key: "path",
+      label: (
+        <>
+          Path
+          {!path.data && path.error && <FailedMark />}
         </>
       ),
     },
@@ -534,6 +547,10 @@ function WatchChat({ watchId }: { watchId: string }) {
             onStopped={runStopped}
           />
         )}
+      </div>
+      <div id={`${id}-path`} role="tabpanel" aria-labelledby={`${id}-path-tab`} hidden={tab !== "path"}>
+        <LoadState state={path} />
+        {path.data && <LivePath path={path.data} />}
       </div>
       {pr && (
         <div id={`${id}-review`} role="tabpanel" aria-labelledby={`${id}-review-tab`} hidden={tab !== "review"}>

@@ -1560,7 +1560,8 @@ export const MergedWatch = z.object({ prUrl: SetWatchPr.shape.prUrl, mergedAt: T
 
 // A PR of a watch in its PR log: one row for each PR that the watch had, with the time that it opened, merged and
 // closed with no merge. closedAt is the time of the runner check that saw the close, not the time of the close.
-// closedAt goes back to null when the PR opens again. The runner reports the close or merge of a done watch only
+// closedAt goes back to null when the PR opens again. The runner checks only the PR of the watch: a null mergedAt or
+// closedAt of a PR that a later PR replaced is not known. The runner reports the close or merge of a done watch only
 // while the watch has waiting release checks: a null mergedAt or closedAt of a done watch with no waiting release
 // checks is not known.
 export const WatchPr = z.object({
@@ -1568,6 +1569,24 @@ export const WatchPr = z.object({
   openedAt: Timestamp,
   mergedAt: Timestamp.nullable(),
   closedAt: Timestamp.nullable(),
+});
+
+// A time that an issue, a PR or a run of the Path of a watch spent in one state. state: the Linear name of an issue
+// status, or the name of the state in processMap.json for a PR or a run (PrOpen, Queued, ...). endedAt: null for the
+// current state.
+export const PathSpan = z.object({ state: z.string().min(1), startedAt: Timestamp, endedAt: Timestamp.nullable() });
+
+// The response of GET /watches/:id/path, each lane oldest first. from, to: the createdAt and doneAt of the watch.
+// issue: null with no issue; its spans end after from and start before to, null while the sync did not read them.
+// prs: the PR log in the order of openedAt. A replaced PR with no merge and no close is Unknown from the openedAt of the
+// next PR when it is later, else from its own openedAt. runs: in the order of createdAt. partial: a claimed run with no
+// turn log (a run from before WT-953), so its lane has only its current status.
+export const WatchPath = z.object({
+  from: Timestamp,
+  to: Timestamp.nullable(),
+  issue: z.object({ key: IssueKey, spans: z.array(PathSpan).nullable() }).nullable(),
+  prs: z.array(z.object({ url: SetWatchPr.shape.prUrl, spans: z.array(PathSpan) })),
+  runs: z.array(z.object({ id: Id, kind: RunKind.nullable(), spans: z.array(PathSpan), partial: z.boolean() })),
 });
 
 // The body of POST /watches/:id/pr-state: the runner saw the PR at prUrl closed with no merge, or open again after a
@@ -3494,6 +3513,8 @@ export type MergeDecision = z.infer<typeof MergeDecision>;
 export type PutMergeVerdict = z.input<typeof PutMergeVerdict>;
 export type MergedWatch = z.input<typeof MergedWatch>;
 export type WatchPr = z.infer<typeof WatchPr>;
+export type PathSpan = z.infer<typeof PathSpan>;
+export type WatchPath = z.infer<typeof WatchPath>;
 export type PrStateKind = z.infer<typeof PrStateKind>;
 export type SetWatchPrState = z.input<typeof SetWatchPrState>;
 export type MergedWatchResult = z.infer<typeof MergedWatchResult>;

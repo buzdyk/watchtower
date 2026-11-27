@@ -86,6 +86,8 @@ export function fakeClient(overrides: {
   messages?: WebClient["watches"]["messages"];
   addMessage?: WebClient["watches"]["addMessage"];
   activity?: WebClient["watches"]["activity"];
+  // The Path of a watch. Defaults to the Path of an open watch on WT-12 with no state, PR or run.
+  path?: WebClient["watches"]["path"];
   extractions?: () => Promise<Extraction[]>;
   // The extractions of all the watches. The list with a status gives the ones with that status, in one page.
   allExtractions?: () => Promise<Extraction[]>;
@@ -275,6 +277,10 @@ export function fakeClient(overrides: {
       ),
       activity: vi.fn<WebClient["watches"]["activity"]>(overrides.activity ?? (() => Promise.resolve([]))),
       replyRounds: vi.fn<WebClient["watches"]["replyRounds"]>(overrides.replyRounds ?? (() => Promise.resolve([]))),
+      path: vi.fn<WebClient["watches"]["path"]>(
+        overrides.path ??
+          (() => Promise.resolve({ from: "2026-10-20T09:00:00.000Z", to: null, issue: { key: "WT-12", spans: [] }, prs: [], runs: [] })),
+      ),
     },
     replies: {
       update: vi.fn<WebClient["replies"]["update"]>(overrides.updateReply ?? (() => Promise.reject(new Error("not stubbed")))),

@@ -158,6 +158,13 @@ const states: Record<State, Overrides> = {
     // The Markdown of a check result, a reply and a draft doc go below the headings above them.
     checks: async () => [check({ status: "passed", doneAt: "2026-10-21T10:00:00.000Z", resultBody: "# Seen\n\nThe list shows." })],
     documents: async () => [runDocument()],
+    path: async () => ({
+      from: "2026-10-20T09:00:00.000Z",
+      to: null,
+      issue: { key: "WT-12", spans: [{ state: "In Progress", startedAt: "2026-10-20T08:00:00.000Z", endedAt: null }] },
+      prs: [{ url: "https://github.com/buzdyk/watchtower/pull/12", spans: [{ state: "PrOpen", startedAt: "2026-10-20T09:30:00.000Z", endedAt: null }] }],
+      runs: [{ id: "r1", kind: "dev", partial: true, spans: [{ state: "Running", startedAt: "2026-10-20T09:10:00.000Z", endedAt: null }] }],
+    }),
     replyRounds: async () => [replyRound({ replies: [{ ...replyRound().replies[0]!, body: "# Plan\n\nFixed." }] })],
     getDraft: async () => draft({ docs: [draftDoc()] }),
     issues: async () => [issue({ key: "WT-12" })],
@@ -253,6 +260,7 @@ const states: Record<State, Overrides> = {
     asks: down,
     checks: down,
     documents: down,
+    path: down,
     replyRounds: down,
     getDraft: down,
     issues: down,
@@ -380,6 +388,11 @@ const tabs: Record<string, Record<State, (panel: HTMLElement) => Promise<unknown
     data: (p) => within(p).findByRole("region", { name: /^Replies/ }),
     error: (p) => within(p).findAllByRole("alert"),
   },
+  Path: {
+    empty: (p) => within(p).findByText("No states"),
+    data: (p) => within(p).findByRole("list", { name: "dev run" }),
+    error: (p) => within(p).findAllByRole("alert"),
+  },
   Inbox: {
     empty: (p) => within(p).findByText("No asks yet."),
     data: (p) => within(p).findAllByRole("article"),
@@ -415,9 +428,9 @@ const tabs: Record<string, Record<State, (panel: HTMLElement) => Promise<unknown
 // The tabs of the watch page in each state. The data state has each tab. A watch with no items has no Checks
 // and no Searches tab. A watch that does not load has no Draft tab, and a Checks tab with the error.
 const tabsOf: Record<State, string[]> = {
-  empty: ["Messages", "Runs", "Inbox", "Activity", "Draft", "Actions"],
+  empty: ["Messages", "Runs", "Path", "Inbox", "Activity", "Draft", "Actions"],
   data: Object.keys(tabs),
-  error: ["Messages", "Runs", "Inbox", "Checks", "Activity", "Actions"],
+  error: ["Messages", "Runs", "Path", "Inbox", "Checks", "Activity", "Actions"],
 };
 
 // A .stack has no gap, so each of its items is a row: the item has the padding and the rule of a row, or holds an

@@ -28,6 +28,9 @@ export const READS = {
   ],
   watch: ["watches", "runs", "run_stacks", "run_usage", "suggestions", "searches", "messages", "wakeups", "issues", "issue_blockers"],
   messages: ["messages"],
+  // GET /watches/:id/path: the watch, the spansReadAt of its issue and the status spans, the PR log, the runs and their
+  // turns.
+  path: ["watches", "issues", "issue_status_spans", "watch_prs", "runs", "run_turns"],
   // An extraction and an ask give the chat that Chat started about it (startedChatId).
   extractions: ["extractions", "extraction_hints", "wakeups", "chats"],
   allExtractions: ["extractions", "extraction_hints", "wakeups", "chats"],

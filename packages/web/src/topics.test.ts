@@ -85,4 +85,10 @@ describe("READS", () => {
   it("gives releases and runs for the releases", () => {
     expect(READS.releases).toEqual(["releases", "runs"]);
   });
+
+  // GET /watches/:id/path reads the watch, the spansReadAt of its issue and the status spans, the PR log, the runs and
+  // their turns.
+  it("gives the tables of the Path of a watch", () => {
+    expect(READS.path).toEqual(["watches", "issues", "issue_status_spans", "watch_prs", "runs", "run_turns"]);
+  });
 });

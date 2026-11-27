@@ -439,7 +439,7 @@ describe("process page", () => {
       expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Watch", "Stage", "Issue", "Newest run", "PR", "Marks"]);
       const [, first, second] = within(table).getAllByRole("row");
       expect(within(first!).getAllByRole("cell").map((c) => c.textContent)).toEqual([
-        "WT-12 Sync the issues",
+        "WT-12 Sync the issues Path",
         "Dev",
         "In Progress",
         "dev · done · 5m 0s ",
@@ -447,7 +447,7 @@ describe("process page", () => {
         "PR with no handoff",
       ]);
       expect(within(first!).getByRole("link", { name: "WT-12" })).toHaveAttribute("href", "/wt/watches/w1");
-      expect(within(second!).getAllByRole("cell").map((c) => c.textContent)).toEqual(["Check check run", "Scoping", "No issue", "check · running · 2m 0s ", "None", "None"]);
+      expect(within(second!).getAllByRole("cell").map((c) => c.textContent)).toEqual(["Check check run Path", "Scoping", "No issue", "check · running · 2m 0s ", "None", "None"]);
       expect(within(second!).getByRole("img", { name: /^Healthy, last heartbeat/ })).toBeInTheDocument();
       expect(within(liveWork(v)).getByRole("link", { name: "2 open sightings" })).toHaveAttribute("href", "/wt/inbox/routing");
     });
