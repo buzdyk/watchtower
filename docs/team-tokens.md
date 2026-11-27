@@ -20,7 +20,7 @@ The api stores only the sha256 of the whole token, in `team_tokens.token_hash`. 
 | `DELETE /team-tokens/:id` | | 200 `TeamToken` with `revokedAt`. A second DELETE gives the same row. 404 for an unknown ID |
 | `GET /token` | | 200 `TokenSelf`: the team of the token of the request |
 
-The client calls are `teamTokens.create`, `teamTokens.list`, `teamTokens.revoke` and `token.self`.
+The client calls are `teamTokens.list` and `token.self` of `createClient`, and `create` and `revoke` of `createTokenWriter`. Only the web app uses `createTokenWriter`: the runner builds the tools of the runs from `createClient`, so a run cannot make or revoke a team token.
 
 ## Auth
 
@@ -32,6 +32,8 @@ The client calls are `teamTokens.create`, `teamTokens.list`, `teamTokens.revoke`
 | A team token on a route of the list below (`?team=` or the team in the body), with another team | 403 `the token is for team <T>` |
 | A team token on such a route with no team | the team of the token |
 | A team token on `/team-tokens` | 403: only the global token makes and revokes tokens |
+| `POST` or `DELETE /team-tokens` with `X-Watchtower-Actor`, with or without `X-Watchtower-On-Behalf` ([ADR 0040](adrs/0040-the-overseer-marks-its-writes.md)) | 403 `only a person makes and revokes tokens` |
+| `GET /team-tokens` with the headers of the overseer | 200, as with no headers |
 | `GET /token` with a team token | `{ team, repo }` of the token |
 | `GET /token` with the global token | `{ team: null, repo: null }` |
 | `GET /health` | no token |

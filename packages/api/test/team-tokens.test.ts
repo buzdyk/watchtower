@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { readTeamToken } from "@watchtower/contract";
+import { createTokenWriter, readTeamToken } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { teamTokens } from "../src/db/schema.ts";
-import { agentRun, questionInput, setup } from "./helpers.ts";
+import { agentRun, questionInput, setup, TOKEN } from "./helpers.ts";
 
 // A store and a token of team NS, made with the global token.
 async function withToken(options: Parameters<typeof setup>[0] = {}) {
@@ -195,12 +195,18 @@ describe("team tokens", () => {
     expect((await call("GET", "/health", undefined, null)).status).toBe(200);
   });
 
-  it("has the client calls", async () => {
-    const { client } = await setup();
-    const made = await client.teamTokens.create({ team: "NS" });
+  it("has the client calls: the list in createClient, the make and the revoke in createTokenWriter", async () => {
+    const { app, client } = await setup();
+    const writer = createTokenWriter({
+      baseUrl: "http://watchtower.test",
+      token: TOKEN,
+      fetch: (input, init) => Promise.resolve(app.request(input instanceof Request ? input : String(input), init)),
+    });
+    const made = await writer.create({ team: "NS" });
     expect(readTeamToken(made.token)).toEqual({ team: "NS" });
     expect(await client.teamTokens.list()).toEqual([{ ...made, token: undefined }].map(({ token: _, ...t }) => t));
-    expect((await client.teamTokens.revoke(made.id)).revokedAt).not.toBeNull();
+    expect((await writer.revoke(made.id)).revokedAt).not.toBeNull();
+    expect(Object.keys(client.teamTokens)).toEqual(["list"]);
     expect(await client.token.self()).toEqual({ team: null });
   });
 });
