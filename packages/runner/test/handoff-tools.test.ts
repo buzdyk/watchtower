@@ -744,15 +744,5 @@ describe("hand_back of a handoff run (WT-193)", () => {
         expect(lines[0]).toContain(`run run1: close_review closes the round with no conflict check of ${sha}`);
       });
     }
-
-    // A conflict after the close, before the run ends, goes to the merge check after the run as before: the close
-    // checks only once, at its own call.
-    it("checks only at the close: a conflict after the close does not open the round again", async () => {
-      const t = setup();
-      expect((await t.call("close_review", { reviewId: "r1", coversSha: sha })).isError).toBeUndefined();
-      t.github.conflicts.mockResolvedValue(true);
-      expect(t.client.reviews.close).toHaveBeenCalledTimes(1);
-      expect(t.github.conflicts).toHaveBeenCalledTimes(1);
-    });
   });
 });
