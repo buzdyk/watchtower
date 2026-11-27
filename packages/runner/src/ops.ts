@@ -1271,7 +1271,8 @@ export function createOps({
   // timedOut is true. The command stays in the session of the supervisor (inSession), so the SIGKILL of make
   // supervisor-stop reaches it. An abort of the signal kills it as the timeout does: SIGTERM to the command and to its
   // child processes, SIGKILL KILL_GRACE_MS later. The result settles after the kill, so op_resolve removes the scratch
-  // worktree only after the command stopped. A signal that aborted before the call starts no command.
+  // worktree only after the command stopped. A signal that aborted before the call starts no command. A process that
+  // left the tree of the command before the kill does not stop: see the limit of inSession in StreamsOptions.
   async function runTest(path: string, [file, ...args]: TestCommand, { timeout, signal }: { timeout: number; signal: AbortSignal }): Promise<TestPhaseRun> {
     const result = await exec(file, args, { cwd: path, env: sessionEnv(env, "merge"), timeout, signal, inSession: true });
     // spawnExec gives killed only after a timeout.
@@ -1610,6 +1611,12 @@ export type StreamsResult = ExecResult & { stdout: string; stderr: string; timed
 // processes, SIGKILL killGrace later. The result settles when the command exits, with exit code 127 and the abort
 // line: a command that does not exit on the SIGKILL gives it killGrace after the SIGKILL. A signal that aborted before
 // the call starts no command.
+// Limit: the kill reaches only the processes that are in the tree of the command in /proc (the children files of
+// /proc/<pid>/task/*) at the SIGTERM. A process that left the tree before the SIGTERM does not get the kill: for
+// example a process that a script starts with & before the script exits. Its new parent is not the command. It runs
+// until the SIGKILL of the session of the caller, and that SIGKILL can come after the caller removed the cwd of the
+// command. A process that starts its own session (setsid) also stays out of the SIGKILL of the session. A cgroup or a
+// subreaper would close this gap. The test tools of the repo start no such process.
 export type StreamsOptions = Parameters<Exec>[2] & { killGrace?: number; inSession?: boolean };
 
 // spawnExec, with timedOut. Its timeout kills the command as the timeout of spawnExec does.
