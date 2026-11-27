@@ -23,12 +23,16 @@ export function createFetchQueue(github: GitHubPort) {
     }, signal);
   }
 
-  // The port with push and pushHead in the queue: a push writes refs/remotes/origin/<branch>. With the signal of a
-  // turn, each function checks it when it starts: a push that waits in the queue at the abort makes no call (WT-711).
+  // The port with fetch, push and pushHead in the queue: a fetch writes refs/remotes/origin/*, and a push writes
+  // refs/remotes/origin/<branch>. With the signal of a turn, each function checks it when it starts: a push that waits
+  // in the queue at the abort makes no call (WT-711). An abort of the signal of a fetch while it waits rejects at once.
+  // A caller in the queue (inFetchQueue, fetchOrigin) fetches with the raw port: a fetch of this port in the queue
+  // waits for its own entry.
   function queued(port: GitHubPort, signal?: AbortSignal): GitHubPort {
     const checked = guarded(port, signal);
     return {
       ...checked,
+      fetch: (input) => inFetchQueue(() => checked.fetch(input), input.signal),
       push: (input) => inFetchQueue(() => checked.push(input)),
       pushHead: (input) => inFetchQueue(() => checked.pushHead(input)),
     };
