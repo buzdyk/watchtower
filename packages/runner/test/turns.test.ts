@@ -204,10 +204,11 @@ describe("createTurns", () => {
       expect(order).toEqual(["killRun run1", write]);
     });
 
-    it("does not sweep when the user stopped the run: halt already killed its processes", async () => {
-      const { turns, processes } = swept({ outcome: "failed", error: STOPPED_BY_USER, stoppedByUser: true });
+    it("sweeps once when the user stopped the run: the kills of halt can still go on, and the sweep writes no status", async () => {
+      const { turns, processes, order } = swept({ outcome: "failed", error: STOPPED_BY_USER, stoppedByUser: true });
       await expect(turns.run(working(), "go", "/repo")).resolves.toBe("failed");
-      expect(processes.killRun).not.toHaveBeenCalled();
+      expect(processes.killRun).toHaveBeenCalledOnce();
+      expect(order).toEqual(["killRun run1"]);
     });
 
     it("does not sweep when the lease lapsed during the turn: another runner can hold the run", async () => {

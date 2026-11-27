@@ -135,7 +135,7 @@ export function createTurns({
     }
     const { outcome, error, usageLimit, prUrl, handedBack, stoppedBeforeStart, stoppedByUser, drained, leaseLapsed, closeQuestions } = ended;
     // No status and no interrupt: the api failed the run at the stop, and each such write gets 409 RUN_IS_STOPPED.
-    // halt already killed the processes of the run.
+    // afterStop kills the processes of the run before it reads the commits.
     if (stoppedByUser || userStop?.reason === STOPPED_BY_USER) return afterStop(r);
     // No process of the run outlives its turn: a waiting run can wait for days. After a lapse of the lease, another
     // runner can hold the run: only the end of a later turn of the run on this host kills the leftovers.
@@ -245,7 +245,11 @@ export function createTurns({
 
   // The turn found the stop of the run: the stop closed the open exchange with commits null. The runner of the turn
   // reads them as at the end of a turn, and sends them when it has a list. A failed send logs one line. The run failed.
+  // The kills of halt can still go on when the turn ends: the sweep kills the processes of the run before the read of
+  // git, so that no commit ends after the read. Not halt: halt waits for this task. The sweep comes also after a lapse
+  // of the lease: no runner starts a turn of a stopped run, so each process of the run is of the stopped turn.
   async function afterStop(r: Working): Promise<Outcome> {
+    await sweep(r.id);
     const commits = await exchangeCommits(r);
     if (commits !== null) {
       await client.runs.exchangeCommits(r.id, { runner, commits }).catch((err) => log(`run ${r.id}: the commits of the stopped exchange: ${message(err)}`));

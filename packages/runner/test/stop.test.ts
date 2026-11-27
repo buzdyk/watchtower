@@ -91,7 +91,8 @@ describe("stop of a run", () => {
       queue: [run({ kind: "dev" })],
       script: untilAborted(events, started),
     });
-    const killed = [[41, 42], [43, 44]];
+    // The kills: the first kill of halt, the sweep of the end of the turn, and the second kill of halt.
+    const killed = [[41, 42], [], [43, 44]];
     processes.killRun.mockImplementation(async () => {
       events.push("kill");
       return { killed: killed.shift()!, left: [], children: [] };
@@ -104,8 +105,8 @@ describe("stop of a run", () => {
     await runner.poll();
     await runner.idle();
     expect((calls[0]!.options as Options).abortController!.signal.reason).toBe(STOPPED_BY_USER);
-    expect(events).toEqual(["kill", "turn ended", "kill"]);
-    expect(processes.killRun.mock.calls).toEqual([["run1"], ["run1"]]);
+    expect(events).toEqual(["kill", "turn ended", "kill", "kill"]);
+    expect(processes.killRun.mock.calls).toEqual([["run1"], ["run1"], ["run1"]]);
     expect(statusWrites()).toEqual([]);
     expect(fake.runs.interrupt).not.toHaveBeenCalled();
     expect(fake.wakeups.ack.mock.calls).toEqual([["stop-run1"]]);
@@ -137,6 +138,23 @@ describe("stop of a run", () => {
       expect(github.exchangeCommits).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", from: HEAD });
       expect(fake.runs.exchangeCommits).toHaveBeenCalledExactlyOnceWith("run1", { runner: TEST_LEASE.runner, commits: [commit] });
       expect(statusWrites()).toEqual([]);
+    });
+
+    it("the read of git comes after the end of a kill of the processes of the run: no commit ends after the read", async () => {
+      const events: string[] = [];
+      const { fake } = await stopTurn(({ github, processes }) => {
+        github.exchangeHead.mockResolvedValue(HEAD);
+        github.exchangeCommits.mockImplementation(async () => (events.push("git read"), [commit]));
+        processes.killRun.mockImplementation(async () => {
+          events.push("kill start");
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          events.push("kill end");
+          return { killed: [], left: [], children: [] };
+        });
+      });
+      expect(events.indexOf("kill end")).toBeGreaterThanOrEqual(0);
+      expect(events.indexOf("kill end")).toBeLessThan(events.indexOf("git read"));
+      expect(fake.runs.exchangeCommits).toHaveBeenCalledExactlyOnceWith("run1", { runner: TEST_LEASE.runner, commits: [commit] });
     });
 
     it("a stop of a turn with no HEAD of the exchange sends nothing: the commits are not known", async () => {
@@ -542,13 +560,17 @@ describe("stop of a run", () => {
   it("counts a process once when the first kill leaves it in its exit and the second kill kills it again", async () => {
     const started = deferred();
     const { fake, runner, processes, lines } = setup({ queue: [run({ kind: "dev" })], script: untilAborted([], started) });
-    processes.killRun.mockResolvedValueOnce({ killed: [42], left: [42], children: [] }).mockResolvedValueOnce({ killed: [42], left: [], children: [] });
+    // The kills: the first kill of halt, the sweep of the end of the turn, and the second kill of halt.
+    processes.killRun
+      .mockResolvedValueOnce({ killed: [42], left: [42], children: [] })
+      .mockResolvedValueOnce({ killed: [], left: [], children: [] })
+      .mockResolvedValueOnce({ killed: [42], left: [], children: [] });
     await runner.claim();
     await started.promise;
     fake.wakeups.pending.mockResolvedValueOnce([stoppedWakeup()]);
     await runner.poll();
     await runner.idle();
-    expect(processes.killRun).toHaveBeenCalledTimes(2);
+    expect(processes.killRun).toHaveBeenCalledTimes(3);
     expect(lines).toContain("stop run run1: the user stopped the run. The runner killed 1 processes of the run.");
     expect(fake.wakeups.ack.mock.calls).toEqual([["stop-run1"]]);
   });
@@ -579,7 +601,8 @@ describe("stop of a run", () => {
       await vi.advanceTimersByTimeAsync(1_000);
       gate.resolve();
       await runner.idle();
-      expect(processes.killRun.mock.calls).toEqual([["run1"], ["run1"]]);
+      // The first kill of halt, the sweep of the end of the turn, and the second kill of halt.
+      expect(processes.killRun.mock.calls).toEqual([["run1"], ["run1"], ["run1"]]);
       expect(fake.wakeups.ack.mock.calls).toEqual([["stop-run1"]]);
     } finally {
       vi.useRealTimers();
@@ -632,14 +655,14 @@ describe("stop of a run", () => {
       await vi.advanceTimersByTimeAsync(1_000);
       await runner.idle();
       expect((calls[0]!.options as Options).abortController!.signal.reason).toBe(STOPPED_BY_USER);
-      expect(processes.killRun.mock.calls).toEqual([["run1"], ["run1"]]);
+      expect(processes.killRun.mock.calls).toEqual([["run1"], ["run1"], ["run1"]]);
       expect(statusWrites()).toEqual([]);
       expect(fake.runs.interrupt).not.toHaveBeenCalled();
       expect(fake.wakeups.ack).not.toHaveBeenCalled();
       fake.wakeups.pending.mockResolvedValueOnce([stoppedWakeup()]);
       await runner.poll();
       await runner.idle();
-      expect(processes.killRun).toHaveBeenCalledTimes(3);
+      expect(processes.killRun).toHaveBeenCalledTimes(4);
       expect(fake.wakeups.ack.mock.calls).toEqual([["stop-run1"]]);
     } finally {
       vi.useRealTimers();
