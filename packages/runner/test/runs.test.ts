@@ -566,6 +566,44 @@ describe("claim", () => {
       expect(calls).toHaveLength(1);
       expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: "failed" }));
     });
+
+    // The PR check of the claim comes before the worktree (WT-970).
+    const other = "https://github.com/buzdyk/watchtower/pull/11";
+    it.each([
+      ["the PR of the watch merged", prUrl, { state: "MERGED", mergedAt: "2026-11-27T10:00:00.000Z" }, null, `${prUrl} is merged. A ${kind} run needs an open PR.`],
+      ["the PR of the watch closed", prUrl, { state: "CLOSED", mergedAt: null }, null, `${prUrl} is closed. A ${kind} run needs an open PR.`],
+      ["the watch has no PR", null, { state: "OPEN", mergedAt: null }, null, "greg/wt-12-store-the-runs has no open PR."],
+      ["the read of the state fails", prUrl, new Error("gh pr view failed: HTTP 502"), null, "greg/wt-12-store-the-runs has no open PR."],
+      ["the branch has another open PR", prUrl, { state: "OPEN", mergedAt: null }, other, `The open PR of greg/wt-12-store-the-runs changed from ${prUrl} to ${other}.`],
+    ] as const)("fails when %s, with no worktree, no fetch and no turn", async (_name, watchPr, state, open, error) => {
+      const lines: string[] = [];
+      const { fake, runner, calls, worktrees, github, runUpdates } = setup({ queue: [run({ kind })], found: issue({ status: "In Review" }), log: (l) => lines.push(l) });
+      fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl: watchPr }));
+      github.findOpenPr.mockResolvedValueOnce(open && { url: open, base: "main", createdAt: PR_OPENED_AT });
+      if (state instanceof Error) github.prState.mockRejectedValue(state);
+      else github.prState.mockResolvedValue({ ...state, base: "main" });
+      await runner.claim();
+      await runner.idle();
+      expect(calls).toEqual([]);
+      expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
+      expect(github.fetch).not.toHaveBeenCalled();
+      expect(github.findOpenPr).toHaveBeenCalledWith({ cwd: "/repo", branch: "greg/wt-12-store-the-runs" });
+      if (watchPr && !open) expect(github.prState).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl });
+      else expect(github.prState).not.toHaveBeenCalled();
+      if (state instanceof Error) expect(lines.filter((l) => l.includes(state.message))).toHaveLength(1);
+      expect(runUpdates()).toEqual([["run1", { status: "failed", error, runner: RUNNER_ID }]]);
+    });
+
+    it("makes the worktree, fetches and starts the turn when the open PR is the PR of the watch", async () => {
+      const { fake, runner, calls, worktrees, github } = setup({ queue: [run({ kind })], found: issue({ status: "In Review" }) });
+      fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
+      await runner.claim();
+      await runner.idle();
+      expect(github.prState).not.toHaveBeenCalled();
+      expect(github.findOpenPr.mock.invocationCallOrder[0]).toBeLessThan(worktrees.ensureWorktree.mock.invocationCallOrder[0]!);
+      expect(github.fetch).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", signal: expect.any(AbortSignal) });
+      expect(calls).toHaveLength(1);
+    });
   });
 
   it.each(["Backlog", "Scoping", "Todo", "In Progress", "In Review"])("starts a scoping run on an open issue in %s", async (status) => {
@@ -5244,7 +5282,9 @@ describe("handoff runs", () => {
     await runner.claim();
     await runner.idle();
     expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true, signal: expect.any(AbortSignal), onStep: expect.any(Function) });
-    expect(github.findOpenPr).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" });
+    // The PR check reads GitHub from the root checkout, before the worktree (WT-970).
+    expect(github.findOpenPr).toHaveBeenCalledWith({ cwd: "/repo", branch: "greg/wt-12-store-the-runs" });
+    expect(github.findOpenPr.mock.invocationCallOrder[0]).toBeLessThan(worktrees.ensureWorktree.mock.invocationCallOrder[0]!);
     expect(calls[0]!.prompt).toBe(SAFE_PROMPT);
     expect(calls[0]!.options.cwd).toBe("/repo/.worktrees/wt-12");
     // A subagent of the handoff runs in the foreground, so the end of the main turn does not cancel it.
@@ -5933,14 +5973,42 @@ describe("handoff runs", () => {
     expect(calls[0]!.options.allowedTools).toContain("mcp__watchtower__update_pr");
   });
 
-  it("fail a resume of a handoff run whose branch has no open PR any more, and start no agent", async () => {
+  it("fail a resume of a handoff run whose PR merged, name the state, and start no agent", async () => {
     const { runner, calls, github, runUpdates } = resumeHandoff({});
     github.findOpenPr.mockResolvedValueOnce(null);
+    github.prState.mockResolvedValue({ state: "MERGED", mergedAt: "2026-11-27T10:00:00.000Z", base: "main" });
     await runner.poll();
     await runner.idle();
     expect(github.findOpenPr).toHaveBeenCalledWith({ cwd: "/wt", branch: "greg/wt-12" });
+    expect(github.prState).toHaveBeenCalledWith({ cwd: "/wt", url: prUrl });
     expect(calls).toHaveLength(0);
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "greg/wt-12 has no open PR.", closeQuestions: `The run failed: ${prUrl} is no longer open. No run reads this answer.`, runner: RUNNER_ID, commits: null }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: `${prUrl} is merged. A handoff run needs an open PR.`, closeQuestions: `The run failed: ${prUrl} is merged. No run reads this answer.`, runner: RUNNER_ID, commits: null }]);
+  });
+
+  it("fail a resume of a handoff run whose PR closed, name the state, and start no agent", async () => {
+    const { runner, calls, github, runUpdates } = resumeHandoff({});
+    github.findOpenPr.mockResolvedValueOnce(null);
+    github.prState.mockResolvedValue({ state: "CLOSED", mergedAt: null, base: "main" });
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: `${prUrl} is closed. A handoff run needs an open PR.`, closeQuestions: `The run failed: ${prUrl} is closed. No run reads this answer.`, runner: RUNNER_ID, commits: null }]);
+  });
+
+  // gh gives no state: the error names the branch, and the answer names the PR of the watch, as before WT-970.
+  it("fail a resume of a handoff run with the error of the branch when the read of the state of the PR fails, and log one line", async () => {
+    const lines: string[] = [];
+    const s = setup({ queue: [], script: async function* () { yield result(); }, log: (l) => lines.push(l) });
+    s.fake.runs.get.mockResolvedValue(s.stored({ kind: "handoff", branch: "greg/wt-12", worktree: "/wt" }));
+    s.fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
+    s.fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
+    s.github.findOpenPr.mockResolvedValueOnce(null);
+    s.github.prState.mockRejectedValue(new Error("gh pr view failed: HTTP 502"));
+    await s.runner.poll();
+    await s.runner.idle();
+    expect(s.calls).toHaveLength(0);
+    expect(s.runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "greg/wt-12 has no open PR.", closeQuestions: `The run failed: ${prUrl} is no longer open. No run reads this answer.`, runner: RUNNER_ID, commits: null }]);
+    expect(lines.filter((l) => l.includes("gh pr view failed: HTTP 502"))).toHaveLength(1);
   });
 
   it("send the error of the PR check as the answer to the open questions when the watch has no PR", async () => {
@@ -5999,17 +6067,19 @@ describe("handoff runs", () => {
   it("leave a done handoff run done after a chat message when its PR merged, and tell the user in the messages", async () => {
     const { fake, runner, calls, github, runUpdates } = resumeHandoff({ status: "done" }, "chat-reply");
     github.findOpenPr.mockResolvedValueOnce(null);
+    github.prState.mockResolvedValue({ state: "MERGED", mergedAt: "2026-11-27T10:00:00.000Z", base: "main" });
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(0);
     expect(fake.wakeups.ack).toHaveBeenCalled();
-    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: greg/wt-12 has no open PR.", note: true }, { timeoutMs: POST_TIMEOUT_MS });
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: `The agent could not reply: ${prUrl} is merged. A handoff run needs an open PR.`, note: true }, { timeoutMs: POST_TIMEOUT_MS });
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null }]);
   });
 
   it("keep a waiting handoff run waiting after a chat message when its PR merged", async () => {
     const { fake, runner, calls, github, runUpdates } = resumeHandoff({ status: "waiting" }, "chat-reply");
     github.findOpenPr.mockResolvedValueOnce(null);
+    github.prState.mockResolvedValue({ state: "MERGED", mergedAt: "2026-11-27T10:00:00.000Z", base: "main" });
     fake.questions.list.mockImplementation(async (params) =>
       params?.status === "open" ? [question({ status: "open", answer: null })] : [],
     );
@@ -6017,7 +6087,7 @@ describe("handoff runs", () => {
     await runner.idle();
     expect(calls).toHaveLength(0);
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", {
-      text: "The agent could not reply: greg/wt-12 has no open PR. It still waits for your answer.",
+      text: `The agent could not reply: ${prUrl} is merged. A handoff run needs an open PR. It still waits for your answer.`,
       note: true,
     }, { timeoutMs: POST_TIMEOUT_MS });
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "waiting", runner: RUNNER_ID, commits: null }]);
@@ -6040,10 +6110,11 @@ describe("handoff runs", () => {
       "chat-reply",
     );
     github.findOpenPr.mockResolvedValueOnce(null);
+    github.prState.mockResolvedValue({ state: "MERGED", mergedAt: "2026-11-27T10:00:00.000Z", base: "main" });
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: greg/wt-12 has no open PR.", note: true }, { timeoutMs: POST_TIMEOUT_MS });
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: `The agent could not reply: ${prUrl} is merged. A handoff run needs an open PR.`, note: true }, { timeoutMs: POST_TIMEOUT_MS });
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "git push failed: rejected", runner: RUNNER_ID, commits: null }]);
   });
 
@@ -6099,7 +6170,9 @@ describe("answer runs", () => {
     await runner.claim();
     await runner.idle();
     expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true, signal: expect.any(AbortSignal), onStep: expect.any(Function) });
-    expect(github.findOpenPr).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" });
+    // The PR check reads GitHub from the root checkout, before the worktree (WT-970).
+    expect(github.findOpenPr).toHaveBeenCalledWith({ cwd: "/repo", branch: "greg/wt-12-store-the-runs" });
+    expect(github.findOpenPr.mock.invocationCallOrder[0]).toBeLessThan(worktrees.ensureWorktree.mock.invocationCallOrder[0]!);
     expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo", signal: expect.any(AbortSignal) }], [{ cwd: "/repo/.worktrees/wt-12", signal: expect.any(AbortSignal) }]]);
     expect(github.fetch.mock.invocationCallOrder[1]).toBeLessThan(fake.runs.update.mock.invocationCallOrder[0]!);
     expect(calls[0]!.prompt).toBe("/wt:answer-pr 9");
@@ -6598,15 +6671,16 @@ describe("merge runs", () => {
     expect(calls[0]!.prompt).toContain("Merge origin/main into the branch of PR #9.");
   });
 
-  it("fail when the open PR of the branch is not the PR of the watch, and fetch nothing in the worktree and start no agent", async () => {
-    const { fake, runner, calls, github, runUpdates } = setup({ queue: [mergeRun()], found: inReview });
+  it("fail when the open PR of the branch is not the PR of the watch, and make no worktree, fetch nothing and start no agent", async () => {
+    const { fake, runner, calls, github, worktrees, runUpdates } = setup({ queue: [mergeRun()], found: inReview });
     fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
     github.findOpenPr.mockResolvedValueOnce({ url: "https://github.com/buzdyk/watchtower/pull/11", base: "main", createdAt: PR_OPENED_AT });
     await runner.claim();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    // Only the fetch in the root before make worktree.
-    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo", signal: expect.any(AbortSignal) }]]);
+    // The PR check comes before make worktree and its fetch in the root (WT-970).
+    expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
+    expect(github.fetch).not.toHaveBeenCalled();
     expect(fake.watches.setPr).not.toHaveBeenCalled();
     expect(runUpdates()).toEqual([
       [
@@ -6620,26 +6694,28 @@ describe("merge runs", () => {
     ]);
   });
 
-  it("fail when the branch has no open PR, and fetch nothing in the worktree and start no agent", async () => {
-    const { runner, calls, github, runUpdates } = setup({ queue: [mergeRun()], found: inReview });
+  it("fail when the branch has no open PR, and make no worktree, fetch nothing and start no agent", async () => {
+    const { runner, calls, github, worktrees, runUpdates } = setup({ queue: [mergeRun()], found: inReview });
     github.findOpenPr.mockResolvedValueOnce(null);
     await runner.claim();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    // Only the fetch in the root before make worktree.
-    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo", signal: expect.any(AbortSignal) }]]);
+    // The PR check comes before make worktree and its fetch in the root (WT-970).
+    expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
+    expect(github.fetch).not.toHaveBeenCalled();
     expect(runUpdates()).toEqual([["run1", { status: "failed", error: "greg/wt-12-store-the-runs has no open PR.", runner: RUNNER_ID }]]);
   });
 
-  it("fail a merge run on a PR whose base is not main, before the fetch in the worktree and the agent", async () => {
-    const { fake, runner, calls, github, runUpdates } = setup({ queue: [mergeRun()], found: inReview });
+  it("fail a merge run on a PR whose base is not main, before the worktree, the fetch and the agent", async () => {
+    const { fake, runner, calls, github, worktrees, runUpdates } = setup({ queue: [mergeRun()], found: inReview });
     fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
     github.findOpenPr.mockResolvedValueOnce({ url: prUrl, base: "greg/wt-11", createdAt: PR_OPENED_AT });
     await runner.claim();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    // Only the fetch in the root before make worktree.
-    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo", signal: expect.any(AbortSignal) }]]);
+    // The PR check comes before make worktree and its fetch in the root (WT-970).
+    expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
+    expect(github.fetch).not.toHaveBeenCalled();
     expect(runUpdates()).toEqual([
       [
         "run1",
@@ -6690,16 +6766,17 @@ describe("merge runs", () => {
     expect(runUpdates()).toEqual([["run1", { status: "failed", error: "The merge run has no issue.", runner: RUNNER_ID }]]);
   });
 
-  it("fail a resume of a merge run whose branch has no open PR any more, and start no agent", async () => {
+  it("fail a resume of a merge run whose PR merged, name the state, and start no agent", async () => {
     const { fake, runner, calls, github, stored, runUpdates } = setup();
     fake.runs.get.mockResolvedValue(stored({ kind: "merge", branch: "greg/wt-12-store-the-runs", worktree: "/repo/.worktrees/wt-12" }));
     fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
     fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
     github.findOpenPr.mockResolvedValueOnce(null);
+    github.prState.mockResolvedValue({ state: "MERGED", mergedAt: "2026-11-27T10:00:00.000Z", base: "main" });
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "greg/wt-12-store-the-runs has no open PR.", closeQuestions: `The run failed: ${prUrl} is no longer open. No run reads this answer.`, runner: RUNNER_ID, commits: null }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: `${prUrl} is merged. A merge run needs an open PR.`, closeQuestions: `The run failed: ${prUrl} is merged. No run reads this answer.`, runner: RUNNER_ID, commits: null }]);
   });
 
   it("fail a resume of a merge run whose PR now has another base, and start no agent", async () => {
