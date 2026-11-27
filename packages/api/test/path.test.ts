@@ -1,7 +1,8 @@
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { ApiRequestError } from "@watchtower/contract";
+import { ApiRequestError, type RunStatus } from "@watchtower/contract";
 import { runs, runTurns, watches } from "../src/db/schema.ts";
+import { runSpans } from "../src/routes/path.ts";
 import { agentRun, issueInput, setup } from "./helpers.ts";
 
 // The Path of a watch (GET /watches/:id/path): one test for each row of the Contract table of WT-1051.
@@ -137,10 +138,10 @@ describe("GET /watches/:id/path", () => {
     ]);
   });
 
-  it("gives a run with no turns one span of its current status from its statusAt, and partial", async () => {
+  it("gives a claimed run with no turns one span of its current status from its statusAt, and partial", async () => {
     const { client, db, run, watchId } = await withWatch();
     await db.delete(runTurns).where(eq(runTurns.runId, run.id));
-    await db.update(runs).set({ status: "done", statusAt: t(5) }).where(eq(runs.id, run.id));
+    await db.update(runs).set({ status: "done", statusAt: t(5), claimedAt: t(4) }).where(eq(runs.id, run.id));
     expect((await client.watches.path(watchId)).runs).toEqual([
       { id: run.id, kind: run.kind, partial: true, spans: [{ state: "Done", startedAt: t(5), endedAt: null }] },
     ]);
@@ -151,6 +152,23 @@ describe("GET /watches/:id/path", () => {
     const { watch, run } = await s.client.watches.create({ issue: "WT-1" });
     expect((await s.client.watches.path(watch.id)).runs).toEqual([
       { id: run.id, kind: run.kind, partial: false, spans: [{ state: "Queued", startedAt: run.createdAt, endedAt: null }] },
+    ]);
+  });
+
+  it("gives a run canceled before a claim Queued from its createdAt to its statusAt, then Failed, not partial", async () => {
+    const s = await setup();
+    const { watch, run } = await s.client.watches.create({ issue: "WT-1" });
+    const canceled = await s.client.runs.cancel(run.id);
+    expect((await s.client.watches.path(watch.id)).runs).toEqual([
+      {
+        id: run.id,
+        kind: run.kind,
+        partial: false,
+        spans: [
+          { state: "Queued", startedAt: run.createdAt, endedAt: canceled.statusAt },
+          { state: "Failed", startedAt: canceled.statusAt, endedAt: null },
+        ],
+      },
     ]);
   });
 
@@ -170,5 +188,28 @@ describe("GET /watches/:id/path", () => {
     const error = await client.watches.path("nope").catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ApiRequestError);
     expect((error as ApiRequestError).status).toBe(404);
+  });
+});
+
+// The spans of a run from its turns, with no store.
+describe("runSpans", () => {
+  const t = (h: number) => new Date(Date.parse("2026-10-10T00:00:00.000Z") + h * 3_600_000).toISOString();
+  const row = (status: RunStatus, statusAt: string) => ({ status, createdAt: t(0), statusAt, claimedAt: t(0) });
+
+  it("keeps one open Waiting span for a waiting run with a statusAt after the end of its waiting turn", () => {
+    const turns = [{ queuedAt: t(0), startedAt: t(1), endedAt: t(2), endStatus: "waiting" as const }];
+    expect(runSpans(row("waiting", t(3)), turns).spans).toEqual([
+      { state: "Queued", startedAt: t(0), endedAt: t(1) },
+      { state: "Running", startedAt: t(1), endedAt: t(2) },
+      { state: "Waiting", startedAt: t(2), endedAt: null },
+    ]);
+  });
+
+  it("keeps an open Running span, and no Failed span, for a failed run with a statusAt before the start of its open turn", () => {
+    const turns = [{ queuedAt: t(1), startedAt: t(2), endedAt: null, endStatus: null }];
+    expect(runSpans(row("failed", t(1)), turns).spans).toEqual([
+      { state: "Queued", startedAt: t(1), endedAt: t(2) },
+      { state: "Running", startedAt: t(2), endedAt: null },
+    ]);
   });
 });

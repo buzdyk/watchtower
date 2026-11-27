@@ -34,18 +34,24 @@ export function prSpans(pr: Pr): PathSpan[] {
 }
 
 type Turn = { queuedAt: string; startedAt: string; endedAt: string | null; endStatus: RunStatus | null };
-type RunRow = { status: RunStatus; createdAt: string; statusAt: string };
+type RunRow = { status: RunStatus; createdAt: string; statusAt: string; claimedAt: string | null };
 
-// Each turn: Queued from queuedAt to startedAt, Running to endedAt, then its end status to the queuedAt of the next
-// turn, or open after the last turn. When the run left the end status of its last turn with no new turn, for example a
-// stop of a waiting run or a send back to the queue, the end status ends at the statusAt of the run, and the current
-// status follows from there. A run with no turns: a queued run that no runner claimed yet is Queued from its
-// createdAt. Any other run is from before the turn log (WT-953): one span of its current status from its statusAt, and
-// partial.
+// Each turn: Queued from queuedAt to startedAt, Running to endedAt, then its end status to the queuedAt of the next turn,
+// or open after the last turn. A run that left the end status of its last turn with no new turn has its current status
+// from its statusAt. A run with no turns and no claim is Queued from its createdAt, then in its current status from its
+// statusAt, for example after a cancel. A run with no turns and a claim is from before the turn log (WT-953): one span
+// of its current status from its statusAt, and partial.
 export function runSpans(run: RunRow, turns: Turn[]): { spans: PathSpan[]; partial: boolean } {
   if (turns.length === 0) {
+    if (run.claimedAt !== null) return { spans: [{ state: RUN_STATES[run.status], startedAt: run.statusAt, endedAt: null }], partial: true };
     if (run.status === "queued") return { spans: [{ state: "Queued", startedAt: run.createdAt, endedAt: null }], partial: false };
-    return { spans: [{ state: RUN_STATES[run.status], startedAt: run.statusAt, endedAt: null }], partial: true };
+    return {
+      spans: [
+        { state: "Queued", startedAt: run.createdAt, endedAt: run.statusAt },
+        { state: RUN_STATES[run.status], startedAt: run.statusAt, endedAt: null },
+      ],
+      partial: false,
+    };
   }
   const spans: PathSpan[] = [];
   turns.forEach((turn, i) => {
@@ -88,7 +94,14 @@ export async function watchPath(store: Reader, id: string): Promise<WatchPath> {
     .where(eq(watchPrs.watchId, watch.id))
     .orderBy(asc(watchPrs.openedAt), asc(watchPrs.seq));
   const runRows = await store
-    .select({ id: runs.id, kind: runs.kind, status: runs.status, createdAt: runs.createdAt, statusAt: runs.statusAt })
+    .select({
+      id: runs.id,
+      kind: runs.kind,
+      status: runs.status,
+      createdAt: runs.createdAt,
+      statusAt: runs.statusAt,
+      claimedAt: runs.claimedAt,
+    })
     .from(runs)
     .where(eq(runs.watchId, watch.id))
     .orderBy(asc(runs.createdAt), asc(runs.seq));
