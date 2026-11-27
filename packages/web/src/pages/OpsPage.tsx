@@ -178,6 +178,8 @@ function OpsTeam({ team }: { team: string }) {
   const supervisorUp = report != null && now - Date.parse(report.reportedAt) <= SUPERVISOR_STALE_MS;
   const active = data ? Object.values(data.last).some((run) => run !== null && ACTIVE.includes(run.status)) : false;
   const disabled = !supervisorUp || active || sending;
+  // The supervisor line warns only after a load: before it, the page has no report to judge.
+  const down = data != null && !supervisorUp;
   // A start can fail after the api made the op, for example when the response does not arrive. The error goes when a
   // load shows an op of that action that the api made after the op that the row showed at the press. The check
   // compares two server times: the browser clock can run behind or ahead of the server clock.
@@ -200,11 +202,13 @@ function OpsTeam({ team }: { team: string }) {
           {data ? "Could not refresh. Showing the last data." : `Could not load: ${state.error.message}`}
         </p>
       )}
-      {data && !supervisorUp && (
-        <p className="checkout-state checkout-warn ops-supervisor">
-          {/* A report can be old because the api does not answer. Then the page does not blame the supervisor. */}
-          <span role="status">
-            {state.error ? (
+      {/* The status stays in the page while the supervisor is up, empty, so a screen reader reads a warning that comes
+          later. */}
+      <p className={down ? "checkout-state checkout-warn ops-supervisor" : "ops-supervisor-none"}>
+        {/* A report can be old because the api does not answer. Then the page does not blame the supervisor. */}
+        <span role="status">
+          {down &&
+            (state.error ? (
               "The buttons stay off until the supervisor report refreshes."
             ) : team === MAIN_TEAM ? (
               <>
@@ -213,18 +217,17 @@ function OpsTeam({ team }: { team: string }) {
             ) : (
               // The supervisor of another team starts with its devcontainer (ADR 0033).
               `Supervisor of ${team} not running: start its devcontainer again.`
-            )}
-          </span>
-          {report && (
-            <>
-              {" "}
-              Last report{" "}
-              <Time at={report.reportedAt} />
-              .
-            </>
-          )}
-        </p>
-      )}
+            ))}
+        </span>
+        {down && report && (
+          <>
+            {" "}
+            Last report{" "}
+            <Time at={report.reportedAt} />
+            .
+          </>
+        )}
+      </p>
       {/* The Runners tab has the row with the states of the runner, so the line does not show there. */}
       {tab !== "runners" && <RunnerWarning team={team} to={runnersLink} onSee={() => selectTab("runners")} />}
       {error && (
