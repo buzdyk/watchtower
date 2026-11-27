@@ -300,10 +300,13 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
       const post = three.indexOf(`${poster} each B and N item`);
       expect(post).toBeGreaterThan(-1);
       expect(three).toContain("with `post_finding` on the same round, with the next free label (B3, N2), before its fix or settlement");
-      const fix = three.indexOf("each B and N item in the diff");
+      const fix = three.indexOf("each B item in the diff");
       expect(fix).toBeGreaterThan(post);
-      expect(three.slice(fix)).toMatch(/^each B and N item in the diff, and answers? it as in step 2\./);
-      expect(three).toContain("Step 4 settles the items outside the diff, and the prose items (P) and extractions (E)");
+      // An N item of the re-grill gets the fix bar of step 2: the other N items go to step 4.
+      expect(three.slice(fix)).toMatch(
+        /^each B item in the diff and each N item in the diff that meets the fix bar of step 4, and answers? it as in step 2\./,
+      );
+      expect(three).toContain("Step 4 settles the other N items, the items outside the diff, and the prose items (P) and extractions (E)");
       // Step 4: the B and N items of its re-grill go into the report, with an answer, so the round still closes.
       const four = step(4);
       expect(four).toContain("Post each B and N item that this re-grill finds, in the diff or outside it, with `post_finding` on the same round");
