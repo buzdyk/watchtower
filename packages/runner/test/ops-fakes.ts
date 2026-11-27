@@ -155,7 +155,7 @@ export function fakeExec(over: Partial<ExecState> = {}) {
     const lockFile = join(cwd, ".git", "index.lock");
     const merge = line === "git merge --ff-only origin/main" || line === "git merge --no-edit origin/main";
     // git cannot take the lock of the index, so the merge does not start.
-    if ((merge || line === "git merge --abort" || line === RESET_MERGE || line.startsWith(`${RESTORE} `)) && existsSync(lockFile)) {
+    if ((merge || line === REFRESH || line === "git merge --abort" || line === RESET_MERGE || line.startsWith(`${RESTORE} `)) && existsSync(lockFile)) {
       return { exitCode: 128, output: `fatal: Unable to create '${lockFile}': File exists.\n` };
     }
     if (failed && merge) {
