@@ -592,7 +592,7 @@ export function createOpsTools({
         try {
           executed = contract !== null ? await ops.executeProjectRunner(contract, beforeRestart) : await ops.execute(action, releaseRow?.prevSha ?? null, ahead, beforeRestart);
         } catch (err) {
-          // The rejection goes to the agent as before. The line of a failed release names it.
+          // The agent gets the rejection. The line of a failed release names it.
           executeError = (err as Error).message;
           throw err;
         }
@@ -805,11 +805,9 @@ export function createOpsTools({
   }
 
   // The failed step of a failed release (ADR 0023): the step that did not exit 0. op_health: each step exited 0, and
-  // the health was not healthy. op_finish: each step exited 0, the health was healthy or not read, and the turn
-  // ended with no op_finish. op_execute: this turn has no result of the steps, and op_execute failed in this turn, or
-  // an earlier turn of the run or a supervisor before a restart ran them. Null when op_execute did not run. ran: with no result of the steps, whether
-  // a turn of this run ran op_execute. When the messages of the watch cannot be read, the step and ran are null, and
-  // error has the reason.
+  // the health was not healthy. op_finish: each step exited 0, and the turn ended with no op_finish. op_execute: this
+  // turn has no result of the steps, and op_execute failed in this turn or ran in an earlier turn. Null when op_execute
+  // did not run. ran: whether a turn of this run ran op_execute. Null with error when the messages cannot be read.
   async function failedStepOf(): Promise<{ step: string | null; ran: boolean | null; error?: string }> {
     if (executed) {
       if (executed.exitCode !== 0) return { step: executed.failedStep, ran: true };

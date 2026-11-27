@@ -2120,6 +2120,9 @@ describe("the first line of the summary of a failed release", () => {
       noted && !failed && [file, ...args].join(" ") === "git rev-parse HEAD" ? ((failed = true), { exitCode: 128, output: "fatal: bad HEAD\n" }) : run(file, args, options),
     );
     await expect(call(OP_EXECUTE)).rejects.toThrow("fatal: bad HEAD");
+    // The watch has the note of op_execute: the line names this turn, not an earlier turn.
+    const note = fake.runs.addMessage.mock.calls[0]![1].text;
+    fake.watches.messages.mockResolvedValue([message({ watchId: "wops", runId: "ops1", author: "agent", text: note })]);
     const line = "Failed at op_execute: op_execute failed in this turn: git rev-parse HEAD exited with 128: fatal: bad HEAD. Next: fix the cause, then start a new release.";
     // The turn ends with no op_finish: the supervisor gives the same line.
     expect((await tools.failedRelease()).first).toBe(line);
