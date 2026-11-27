@@ -1345,6 +1345,14 @@ rm "$repo/.worktrees/gone/.git" && git -C "$repo" worktree prune
 out=$(mw NAME=gone 2>&1); rc=$?
 check "a worktree whose .git is gone, no marker: exit not 0, a message with the path, no WORKTREE=, the dir stays" \
   '[ $rc -ne 0 ] && [[ $out == *"scripts/worktree: .worktrees/gone is not a worktree: git commands in it use the main checkout. Remove .worktrees/gone by hand, or use another NAME."* ]] && [[ $out != *WORKTREE=* ]] && [ "$(cat "$repo/.worktrees/gone/work.txt" 2>/dev/null)" = work ] && [ ! -e "$making/gone" ]'
+# A worktree whose .git is gone, and git still lists it (no prune), with no marker: the same
+# failure.
+mw NAME=gone2 >/dev/null 2>&1
+echo work >"$repo/.worktrees/gone2/work.txt"
+rm "$repo/.worktrees/gone2/.git"
+out=$(mw NAME=gone2 2>&1); rc=$?
+check "a worktree whose .git is gone, no prune, no marker: exit not 0, a message with the path, no WORKTREE=, the dir stays" \
+  '[ $rc -ne 0 ] && [[ $out == *"scripts/worktree: .worktrees/gone2 is not a worktree: git commands in it use the main checkout. Remove .worktrees/gone2 by hand, or use another NAME."* ]] && [[ $out != *WORKTREE=* ]] && [ "$(cat "$repo/.worktrees/gone2/work.txt" 2>/dev/null)" = work ] && [ ! -e "$making/gone2" ]'
 mw NAME=q/x >/dev/null 2>&1
 git -C "$repo" worktree remove --force "$repo/.worktrees/q/x" && rmdir "$repo/.worktrees/q"
 out=$(mw NAME=q BRANCH=q-top 2>&1); rc=$?

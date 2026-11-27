@@ -41,10 +41,11 @@
 #
 # An existing ready .worktrees/$NAME is not changed: the script exits 0, or 1 when the bin check
 # fails. The script uses an existing .worktrees/$NAME only when git worktree list --porcelain lists
-# it. Any other existing .worktrees/$NAME, e.g. a plain dir or only the parent of the worktree
-# .worktrees/$NAME/x, makes the run fail with the path, and the run does not change it: git
-# commands in it use the main checkout. When $BRANCH is checked out in a ready worktree under .worktrees/, the script uses that
-# worktree and does not change it: git allows one worktree for each branch. When $BRANCH is
+# it and it has its .git. Any other existing .worktrees/$NAME, e.g. a plain dir, a worktree whose
+# .git is gone, or only the parent of the worktree .worktrees/$NAME/x, makes the run fail with the
+# path, and the run does not change it: git commands in it use the main checkout. When $BRANCH is
+# checked out in a ready worktree under .worktrees/, the script uses that worktree and does not
+# change it: git allows one worktree for each branch. When $BRANCH is
 # checked out in the primary checkout or in a worktree outside .worktrees/, the script fails. A
 # run that fails, or that gets SIGTERM, SIGINT or SIGHUP, removes the worktree that it added, the
 # branch that it made and the making marker, so the next run starts again. The branch stays, with
@@ -212,8 +213,8 @@ registered() {
 }
 # This run holds the lock of $NAME: no other make makes $WT now, so a marker is of a cut make.
 # The removal is only for a worktree. On a $WT that is only the parent of worktrees, the marker is
-# stale, and goes. The check after this block then fails the run. Any other $WT can hold files that git does not know, e.g. a cut undo removed
-# its .git: the run fails, and the marker stays.
+# stale, and goes. The check after this block then fails the run. Any other $WT can hold files
+# that git does not know, e.g. a cut undo removed its .git: the run fails, and the marker stays.
 if [[ -e "$WT" && -f "$marker" ]]; then
   if registered "$WT"; then
     [[ -n "$locking" ]] || no_flock "$WT" "$marker"
@@ -224,9 +225,10 @@ if [[ -e "$WT" && -f "$marker" ]]; then
     fail "$WT has a making marker ($marker), and it is not a worktree: git commands in it use the main checkout. Remove $WT by hand, then run make worktree again."
   fi
 fi
-# Only a registered $WT is used. Git commands in any other $WT use the main checkout: the run
-# fails and does not change it.
-if [[ -e "$WT" ]] && ! registered "$WT"; then
+# Only a registered $WT with its .git is used. Git commands in any other $WT use the main
+# checkout: the run fails and does not change it. Git lists a worktree whose .git is gone until a
+# git worktree prune.
+if [[ -e "$WT" ]] && { ! registered "$WT" || [[ ! -e "$WT/.git" ]]; }; then
   inner=$(worktrees_under "$WT")
   [[ -z "$inner" ]] ||
     fail "$WT is not a worktree: git commands in it use the main checkout. It is only the parent of other worktrees: ${inner//$'\n'/, }. Use another NAME."
