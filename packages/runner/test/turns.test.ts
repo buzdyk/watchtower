@@ -87,7 +87,7 @@ describe("createTurns", () => {
     expect(turns.isActive("run1")).toBe(false);
   });
 
-  // The commits of the exchange that the end of the turn closes (WT-1027): a list, [] for none, or null when they are
+  // The commits of the exchange that the end of the turn closes: a list, [] for none, or null when they are
   // not known. The end and the interrupt always send the key.
   describe("the commits of the exchange", () => {
     const HEAD = "a".repeat(40);

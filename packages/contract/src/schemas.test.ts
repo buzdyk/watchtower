@@ -1364,7 +1364,7 @@ describe("the starter in the body of POST /watches and POST /chats", () => {
   });
 });
 
-// The commits of an exchange have a not-known state, null (WT-1027): [] is no commits.
+// The commits of an exchange have a not-known state, null: [] is no commits.
 describe("the commits of an exchange", () => {
   const commit = { sha: "c".repeat(40), subject: "Store the runs", files: ["src/a.ts"], added: 3, removed: 1 };
   const facts = { toolCalls: 0, toolErrors: 0, denied: 0, filesEdited: [], subagents: 0, durationMs: 0, trail: [] };

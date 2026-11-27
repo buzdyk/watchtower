@@ -113,7 +113,7 @@ describe("stop of a run", () => {
     expect(lines).toContain("stop run run1: the user stopped the run. The runner killed 4 processes of the run.");
   });
 
-  // The stop closed the exchange of the turn with commits null (WT-1027): the runner of the turn reads them, and sends them.
+  // The stop closed the exchange of the turn with commits null: the runner of the turn reads them, and sends them.
   describe("the commits of the stopped exchange", () => {
     const HEAD = "a".repeat(40);
     const commit = { sha: "c".repeat(40), subject: "Store the runs", files: ["src/a.ts"], added: 3, removed: 1 };

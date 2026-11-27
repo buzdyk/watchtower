@@ -612,7 +612,7 @@ describe("the exchanges of a run", () => {
     expect(await client.runs.exchanges(run.id)).toMatchObject([{ watchId: null, chatId: chat.id, input: "start", inputText: "Look into the logs" }]);
   });
 
-  // The commits have a not-known state, null (WT-1027): [] is no commits.
+  // The commits have a not-known state, null: [] is no commits.
   describe("commits that are not known", () => {
     const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
     async function expect409(promise: Promise<unknown>, message: string) {
@@ -659,7 +659,6 @@ describe("the exchanges of a run", () => {
       const exchange = await client.runs.exchangeCommits(run.id, { runner: RUNNER, commits });
       expect(exchange).toMatchObject({ runId: run.id, seq: 1, end: "failed", endedAt: stopped.statusAt, facts: { commits } });
       expect(await commitsOf(client, run.id)).toEqual([commits]);
-      // A second PUT gets 409: the exchange has commits.
       await expect409(client.runs.exchangeCommits(run.id, { runner: RUNNER, commits: [] }), "the exchange has commits");
       expect(await commitsOf(client, run.id)).toEqual([commits]);
     });

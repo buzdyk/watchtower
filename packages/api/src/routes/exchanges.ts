@@ -156,9 +156,8 @@ export async function dropGivenBackExchange(tx: Store, wakeup: { id: string; run
 }
 
 // The options of the end of an exchange. commits: the commits of the worktree in the exchange, oldest first. null or
-// no key: not known, for example a write of the heartbeat check, or a stop (stopRun). stopped:
-// a stop of the user, or the interrupt limit, ended the turn: the end is failed. kept: a chat turn ended in the status
-// of its chatBefore.
+// no key: not known. stopped: a stop of the user, or the interrupt limit, ended the turn: the end is failed. kept: a
+// chat turn ended in the status of its chatBefore.
 export type ExchangeEndOptions = { commits?: ExchangeCommit[] | null; stopped?: boolean; kept?: boolean };
 
 // A change of status of the run. queued drops the open exchange: the agent of the run did not work yet. interrupted
