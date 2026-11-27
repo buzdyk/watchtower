@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, type Client, RUN_IS_STOPPED, STOPPED_BY_USER } from "@watchtower/contract";
-import type { createAgentTurn, TurnEnd } from "../src/agent-turn.ts";
+import type { createAgentTurn, TurnEnd, TurnOptions } from "../src/agent-turn.ts";
 import type { GitHubPort } from "../src/github.ts";
 import { LEASE_LAPSED } from "../src/lease.ts";
 import type { LinearPort } from "../src/linear.ts";
@@ -136,21 +136,32 @@ describe("createTurns", () => {
       });
     });
 
-    it("sends the commits with PUT after a stop that the turn finds: stoppedByUser, or 409 RUN_IS_STOPPED on its end or interrupt", async () => {
+    it("sends the commits with PUT after a stop that the turn finds: stoppedByUser, or 409 RUN_IS_STOPPED on its end, interrupt or put back", async () => {
       const stopped = () => Promise.reject(new ApiRequestError(409, { error: RUN_IS_STOPPED }));
-      const ends = [
-        (t: ReturnType<typeof turnsOf>) => t.agentTurn.turn.mockResolvedValueOnce({ outcome: "failed", error: STOPPED_BY_USER, stoppedByUser: true } as never),
-        (t: ReturnType<typeof turnsOf>) => t.client.runs.update.mockImplementationOnce(stopped),
-        (t: ReturnType<typeof turnsOf>) => {
-          t.agentTurn.turn.mockResolvedValueOnce({ outcome: "interrupted", error: "boom" } as never);
-          t.client.runs.interrupt.mockImplementationOnce(stopped);
-        },
+      type End = [(t: ReturnType<typeof turnsOf>) => void, TurnOptions?];
+      const ends: End[] = [
+        [(t) => t.agentTurn.turn.mockResolvedValueOnce({ outcome: "failed", error: STOPPED_BY_USER, stoppedByUser: true } as never)],
+        [(t) => t.client.runs.update.mockImplementationOnce(stopped)],
+        [
+          (t) => {
+            t.agentTurn.turn.mockResolvedValueOnce({ outcome: "interrupted", error: "boom" } as never);
+            t.client.runs.interrupt.mockImplementationOnce(stopped);
+          },
+        ],
+        // A stop before the turn started: the put back of the waiting run gets the 409.
+        [
+          (t) => {
+            t.agentTurn.turn.mockResolvedValueOnce({ outcome: "interrupted", error: null, stoppedBeforeStart: true } as never);
+            t.client.runs.update.mockImplementationOnce(stopped);
+          },
+          { before: { status: "waiting", error: null } },
+        ],
       ];
-      for (const end of ends) {
+      for (const [end, options] of ends) {
         const t = turnsOf();
         t.github.exchangeCommits.mockResolvedValue([commit]);
         end(t);
-        await expect(t.turns.run(inWorktree(HEAD), "go", "/wt")).resolves.toBe("failed");
+        await expect(t.turns.run(inWorktree(HEAD), "go", "/wt", options)).resolves.toBe("failed");
         expect(t.client.runs.exchangeCommits).toHaveBeenCalledExactlyOnceWith("run1", { runner: "runner-1", commits: [commit] });
         expect(t.lines).toEqual([]);
       }
