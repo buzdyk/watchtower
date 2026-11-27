@@ -154,7 +154,7 @@ export function createClaim({
   }) => Promise<string>;
   // The make targets of the target repo. The prompt of a dev run names make install only for a repo that has it.
   targets: () => Promise<MakeTargets>;
-  watchPr: (watchId: string, cwd: string, branch: string) => Promise<OpenPr>;
+  watchPr: (watchId: string, cwd: string, branch: string, kind: RunKind) => Promise<OpenPr>;
   mergeBaseError: (open: { url: string; base: string }) => string | null;
   // Picks the shape of a handoff run (ADR 0031).
   handoffShape: ReturnType<typeof createHandoffShape>;
@@ -318,8 +318,10 @@ export function createClaim({
       if (r.kind === "handoff") {
         // The run works on the PR of the watch, in the worktree of the issue. The issue stays in its status.
         // The runner fetches origin for it: step 0 of its steps compares origin/main with origin/<base>.
+        // The PR check reads GitHub from the root checkout, before the worktree: a PR that merged or closed gets no
+        // worktree, no fetch and no turn (WT-970).
+        const { url: prUrl, base } = await step("the read of the PR", watchPr(r.watchId!, root, branch, r.kind));
         const cwd = await worktreeOf({ key: issue.key, branch: branch });
-        const { url: prUrl, base } = await step("the read of the PR", watchPr(r.watchId!, cwd, branch));
         await fetched(cwd);
         // The pick and the turn read the files of HEAD (ADR 0031), so the branch moves to origin/<branch> first, also
         // for a run with a stored shape, as for an answer run (ADR 0025).
@@ -414,8 +416,9 @@ export function createClaim({
         // run does (ADR 0025). The runner fetches origin for it and moves the branch to origin/<branch>, so that
         // /answer-pr pins the head of the PR. A branch that is only ahead keeps its commits: the fix commits of an
         // earlier round that the user did not send. The issue keeps its status.
+        // The PR check comes before the worktree, as for a handoff run.
+        const { url: prUrl } = await step("the read of the PR", watchPr(r.watchId!, root, branch, r.kind));
         const cwd = await worktreeOf({ key: issue.key, branch: branch });
-        const { url: prUrl } = await step("the read of the PR", watchPr(r.watchId!, cwd, branch));
         await fetched(cwd);
         await step("the fast-forward of the branch", fastForward(cwd, branch));
         const prompt = withUserMessage(answerPrompt(prNumber(prUrl)), r.prompt);
@@ -425,10 +428,11 @@ export function createClaim({
       if (r.kind === "merge") {
         // The run merges the base into the PR of the watch, in the worktree of the issue (ADR 0013).
         // The agent has no token, so the runner fetches the base for it. The issue stays in its status.
-        const cwd = await worktreeOf({ key: issue.key, branch: branch });
-        const open = await step("the read of the PR", watchPr(r.watchId!, cwd, branch));
+        // The PR check and the check of the base come before the worktree, as for a handoff run.
+        const open = await step("the read of the PR", watchPr(r.watchId!, root, branch, r.kind));
         const baseError = mergeBaseError(open);
         if (baseError) throw new Error(baseError);
+        const cwd = await worktreeOf({ key: issue.key, branch: branch });
         const prUrl = open.url;
         await fetched(cwd);
         // The turn merges the base onto HEAD and pushes the branch, so the branch moves to origin/<branch> first, as

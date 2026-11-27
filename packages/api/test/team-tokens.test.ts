@@ -232,6 +232,11 @@ describe("team tokens", () => {
     expect(ids(await call("GET", "/reviews?repo=o/r&pr=8", undefined, token))).toEqual([]);
     expect(ids(await call("GET", "/reviews", undefined, token))).toEqual([r2.id, r1.id]);
     expect(ids(await call("GET", "/reviews?team=WT"))).toEqual([r3.id, r2.id]);
+    // The path filter keeps the team filter.
+    for (const r of [r1, r2, r3]) await client.reviews.addFinding(r.id, { ...findingInput("B1"), severity: "blocking", path: "src/a.ts" });
+    expect(ids(await call("GET", "/reviews?repo=o/r&path=src/a.ts", undefined, token))).toEqual([r2.id, r1.id]);
+    expect(ids(await call("GET", "/reviews?repo=o/r&path=src/a.ts&team=WT"))).toEqual([r3.id, r2.id]);
+    expect(ids(await call("GET", "/reviews?repo=o/r&path=src/a.ts"))).toEqual([r3.id, r2.id, r1.id]);
   });
 
   it("gives an issue of the token team, and 403 for a key of another team", async () => {

@@ -861,9 +861,10 @@ export function createAgentTurn({
   // The watch takes the time that the PR opened on GitHub, not the time of the run.
   // After a rename or a move of the repo, gh gives the PR a new URL. The run works on that URL, and the watch
   // keeps its URL and the time of the open: GitHub redirects the old URL. A failed read of the repo name throws.
-  async function watchPr(watchId: string, cwd: string, branch: string): Promise<OpenPr> {
+  // kind: the kind of the run, for the error of a PR that merged or closed.
+  async function watchPr(watchId: string, cwd: string, branch: string, kind: RunKind): Promise<OpenPr> {
     const open = await github.findOpenPr({ cwd, branch });
-    if (!open) throw new NoOpenPrError(`${branch} has no open PR.`);
+    if (!open) throw await noOpenPr(watchId, cwd, branch, kind);
     const { prUrl } = await client.watches.get(watchId);
     if (!prUrl) {
       await client.watches.setPr(watchId, { prUrl: open.url, openedAt: open.createdAt });
@@ -871,6 +872,31 @@ export function createAgentTurn({
     }
     if (!(await samePrOfRepo(open.url, prUrl))) throw new Error(`The open PR of ${branch} changed from ${prUrl} to ${open.url}.`);
     return open;
+  }
+
+  // The error of a branch with no open PR. When the PR of the watch merged or closed, the error names the PR and its state
+  // (WT-970). With no PR of the watch, an OPEN state, or a failed read of the watch or of the state, it names the branch.
+  // A failed read logs one line.
+  async function noOpenPr(watchId: string, cwd: string, branch: string, kind: RunKind): Promise<NoOpenPrError> {
+    const fallback = `${branch} has no open PR.`;
+    let prUrl: string | null;
+    try {
+      prUrl = (await client.watches.get(watchId)).prUrl;
+    } catch (err) {
+      log(`watch ${watchId}: ${fallback} The read of the watch failed: ${masked(message(err), env)}`);
+      return new NoOpenPrError(fallback, null, null);
+    }
+    if (!prUrl) return new NoOpenPrError(fallback, null, null);
+    try {
+      const { state } = await github.prState({ cwd, url: prUrl });
+      if (state === "MERGED" || state === "CLOSED") {
+        const closed = state === "MERGED" ? "merged" : "closed";
+        return new NoOpenPrError(`${prUrl} is ${closed}. A ${kind} run needs an open PR.`, prUrl, closed);
+      }
+    } catch (err) {
+      log(`watch ${watchId}: ${fallback} The read of the state of ${prUrl} failed: ${masked(message(err), env)}`);
+    }
+    return new NoOpenPrError(fallback, prUrl, null);
   }
 
   // The error of a merge run on a PR whose base is not prBase, else null. A stacked PR has the branch of
@@ -884,24 +910,28 @@ export function createAgentTurn({
   // resume the PR of the watch, checked again. Else the reason that the run fails. On a resume, a merge run
   // also needs the base prBase: the user can retarget the PR while the run waits.
   // closed: the PR of the watch when the branch has no open PR, else null. A failed read of the watch gives null.
-  async function runPr(r: Working, cwd: string): Promise<{ url: string } | { error: string; closed: string | null }> {
+  // state: merged or closed when the read of the state of that PR gave it, else null.
+  async function runPr(
+    r: Working,
+    cwd: string,
+  ): Promise<{ url: string } | { error: string; closed: string | null; state: "merged" | "closed" | null }> {
     if (r.checkedPr) return { url: r.checkedPr };
-    if (!r.branch) return { error: `A ${r.kind} run has no branch.`, closed: null };
+    if (!r.branch) return { error: `A ${r.kind} run has no branch.`, closed: null, state: null };
     try {
-      const open = await watchPr(r.watchId!, cwd, r.branch);
+      const open = await watchPr(r.watchId!, cwd, r.branch, r.kind!);
       const error = r.kind === "merge" ? mergeBaseError(open) : null;
-      return error ? { error, closed: null } : { url: open.url };
+      return error ? { error, closed: null, state: null } : { url: open.url };
     } catch (err) {
-      const closed =
-        err instanceof NoOpenPrError ? await client.watches.get(r.watchId!).then((w) => w.prUrl, () => null) : null;
-      return { error: message(err), closed };
+      return err instanceof NoOpenPrError
+        ? { error: message(err), closed: err.prUrl, state: err.state }
+        : { error: message(err), closed: null, state: null };
     }
   }
 
-  // The answer to the open questions of a run that the PR check fails: it names the PR of the run. With no PR of the
-  // watch, the error of the check names what failed.
-  function prRefusal({ error, closed }: { error: string; closed: string | null }): string {
-    const why = closed ? `${closed} is no longer open.` : /[.!?]$/.test(error) ? error : `${error}.`;
+  // The answer to the open questions of a run that the PR check fails: it names the PR of the run, and its state when the
+  // runner read it. With no PR of the watch, the error of the check names what failed.
+  function prRefusal({ error, closed, state }: { error: string; closed: string | null; state: "merged" | "closed" | null }): string {
+    const why = closed ? `${closed} is ${state ?? "no longer open"}.` : /[.!?]$/.test(error) ? error : `${error}.`;
     return `The run failed: ${why} No run reads this answer.`;
   }
 
@@ -979,5 +1009,14 @@ export function createAgentTurn({
 // The reason that a turn ends before its agent starts. Its message is the error of the run.
 class TurnError extends Error {}
 
-// The branch of a run has no open PR: the PR of the run merged or closed, or the branch never had one.
-class NoOpenPrError extends Error {}
+// The branch of a run has no open PR: the PR of the run merged or closed, or the branch never had one. prUrl: the PR of
+// the watch, when the runner read it. state: merged or closed, when the runner read it.
+class NoOpenPrError extends Error {
+  constructor(
+    msg: string,
+    readonly prUrl: string | null,
+    readonly state: "merged" | "closed" | null,
+  ) {
+    super(msg);
+  }
+}
