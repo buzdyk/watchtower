@@ -171,6 +171,7 @@ The claim, the change to running, the end of a turn and its interrupt carry the 
 The user can stop a running, waiting or interrupted run that is not an ops run (`POST /runs/:id/stop`). In one write, the api fails the run with `Stopped by the user.` (`Stopped by the overseer.` for a stop of the overseer, ADR 0040), sets `stoppedAt`, acks each pending wakeup of the run except `file-extraction` and `send-replies`, and adds one `run-stopped` wakeup. Each wakeup that the stop acks gets `delivered: false`, because no agent got it: the message of a `chat-reply` goes to a later run of the watch. While a publish of the draft of the run waits for the runner (a pending `scoping-complete` wakeup of the run), the stop gets 409 `a publish of the draft waits for the runner`, and the run does not change. `stoppedAt` is a lock: these writes get 409 `the run is stopped`, also with the runner of the turn:
 
 - a PATCH of the run with a status or an error
+- an interrupt of the run
 - a heartbeat
 - a publish of the draft of the run
 - a question of the run

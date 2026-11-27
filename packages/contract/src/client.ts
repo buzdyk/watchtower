@@ -528,7 +528,8 @@ export function createClient(options: ClientOptions) {
       // question of the run, from watchtower, with no wakeup. With resumeAt, the turn ended at a Claude usage limit:
       // the wakeup is usage-limit, due at resumeAt, and the run does not fail. With drained, the agent stopped at a
       // safe point for a drain: the wakeup is drained, and the run does not fail.
-      // 409 when the run is not running, or, with a runner, when the turn of the run is of another runner.
+      // 409 RUN_IS_STOPPED when the user stopped the run. 409 when the run is not running, or, with a runner, when
+      // the turn of the run is of another runner.
       // UnreadableRunError when the run of a 2xx does not parse: the api did the interrupt.
       interrupt: async (runId: string, reason: string, more: Omit<s.InterruptRun, "reason"> = {}, options?: RequestOptions): Promise<s.Run> =>
         readRunOrThrow(await request("POST", `/runs/${id(runId)}/interrupt`, { reason, ...more } satisfies s.InterruptRun, options)),

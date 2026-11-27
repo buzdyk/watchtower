@@ -832,11 +832,13 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
     // With resumeAt, the turn ended at a Claude usage limit: the wakeup is usage-limit, due at resumeAt, and the
     // limit does not count it. With drained, the agent stopped the turn at a safe point for a drain (drain_stop): the
     // wakeup is drained, and the limit does not count it. With a runner, 409 RUN_TURN_OF_OTHER_RUNNER when the turn is
-    // of another runner.
+    // of another runner. A stopped run gets 409 RUN_IS_STOPPED before the other checks, as in PATCH: the runner of the
+    // turn then knows the stop, and sends the commits of the exchange with PUT.
     .post("/:id/interrupt", async (c) => {
       const { reason, resumeAt, runner, drained, commits, putBack } = await readBody(c, InterruptRun);
       const row = await db.write(async (tx) => {
         const run = await requireRun(tx, c.req.param("id"));
+        requireNotStopped(run);
         if (run.status !== "running") throw conflict(`only a running run can be interrupted; the run is ${run.status}`);
         requireTurnRunner(run, runner);
         // A put back drops the exchange that the change to running opened, as in PATCH. An exchange that the turn
