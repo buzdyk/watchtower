@@ -81,6 +81,19 @@ describe("watches in progress", () => {
     expect(within(card).getByRole("link", { name: "WT-8" })).toHaveAttribute("href", "/wt/issues/WT-8");
   });
 
+  it("shows the open work that changes the paths of the queued dev run of a watch", async () => {
+    const latestRun = run({ kind: "dev", heldByPaths: [{ issue: "WT-993", paths: ["docs/team-tokens.md"] }] });
+    const v = view(fakeClient({ inProgress: async () => [inProgressWatch({ latestRun })] }), "/watches/dev");
+    const card = await v.findByRole("article");
+    expect(card).toHaveTextContent("Waiting for WT-993 to merge: same paths docs/team-tokens.md");
+    expect(within(card).getByRole("link", { name: "WT-993" })).toHaveAttribute("href", "/wt/issues/WT-993");
+  });
+
+  it("shows no overlap wait for a queued dev run with no heldByPaths", async () => {
+    const v = view(fakeClient({ inProgress: async () => [inProgressWatch({ latestRun: run({ kind: "dev" }) })] }), "/watches/dev");
+    expect(await v.findByRole("article")).not.toHaveTextContent("same paths");
+  });
+
   it("shows the active check run that the queued check run of a watch waits for, with a link to its watch", async () => {
     const release = { id: "rel1", sha: "1a2b3c4".padEnd(40, "0") };
     const waits = run({ kind: "check", issue: null, waitsForCheck: { runId: "r0", watchId: "w0", release } });

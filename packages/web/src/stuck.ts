@@ -35,7 +35,7 @@ export function marksOf(watch: InProgressWatch, now: number | null, machines: Ma
     // The last sign of life of a running run. A run with no claim time has its status time.
     if (run.status === "running" && !healthy(run.lastHeartbeatAt ?? run.claimedAt ?? run.statusAt, now))
       marks.push({ kind: "stale-heartbeat", text: "Stale heartbeat" });
-    if (run.status === "queued" && run.heldBy.length === 0 && run.waitsForCheck === null && since(run.statusAt) > QUEUED_LIMIT_MS)
+    if (run.status === "queued" && run.heldBy.length === 0 && run.heldByPaths.length === 0 && run.waitsForCheck === null && since(run.statusAt) > QUEUED_LIMIT_MS)
       marks.push({ kind: "waits-long", text: "Waits long" });
     if (run.status === "waiting" && since(run.statusAt) > WAITING_LIMIT_MS) marks.push({ kind: "waits-long", text: "Waits long" });
   }

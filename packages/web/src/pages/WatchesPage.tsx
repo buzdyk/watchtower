@@ -25,7 +25,7 @@ import { type Live, useLive, useNow } from "../useLive.ts";
 import { useOpenWatches } from "../openWatches.tsx";
 import { topicsOf } from "../topics.ts";
 import { doneStillUp, OPS_ACTIONS, stacksAreOld } from "./OpsPage.tsx";
-import { HeldBy, RunHeartbeat, WaitsForCheck, WaitsForPrs } from "./RunCard.tsx";
+import { HeldBy, HeldByPaths, RunHeartbeat, WaitsForCheck, WaitsForPrs } from "./RunCard.tsx";
 import { STAGES, type Stage, stageOf } from "../stages.ts";
 import { watchPath } from "../owner.ts";
 import { teamPath, useTeam } from "../team.tsx";
@@ -436,6 +436,7 @@ function InProgressCard({ watch }: { watch: InProgressWatch }) {
       </div>
       {run?.status === "failed" && run.error && <p className="run-error">{run.error}</p>}
       {run && <HeldBy run={run} />}
+      {run && <HeldByPaths run={run} />}
       {run && <WaitsForPrs run={run} />}
       {run && <WaitsForCheck run={run} />}
     </article>

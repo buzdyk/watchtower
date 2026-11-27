@@ -65,6 +65,7 @@ export function RunCard({ run, onStopped, prUrl = null }: RunCardProps) {
       <UsageLine usage={run.usage} label="Tokens" />
       <HandoffShapeLine run={run} prUrl={prUrl} />
       <HeldBy run={run} />
+      <HeldByPaths run={run} />
       <WaitsForPrs run={run} />
       <WaitsForCheck run={run} />
       <RunStackLine run={run} />
@@ -486,9 +487,46 @@ export function HeldBy({ run }: { run: Run }) {
   );
 }
 
+// The open work of the team that changes the paths of a queued dev run (ADR 0042): "Waiting for WT-993 to merge: same
+// paths docs/team-tokens.md". The runner claims the run when no open work changes its paths. A forced run does not
+// wait for it. Null for a run that is not held for an overlap.
+export function HeldByPaths({ run }: { run: Run }) {
+  if (!isHeldByPaths(run)) return null;
+  return (
+    <p className="run-held">
+      <HeldByPathsText run={run} />
+    </p>
+  );
+}
+
+const isHeldByPaths = (run: Run) => run.status === "queued" && !run.forcedAt && run.heldByPaths.length > 0;
+
+// The paths that the line shows for one issue.
+const SHOWN_PATHS = 3;
+
+function HeldByPathsText({ run }: { run: Run }) {
+  return (
+    <>
+      Waiting for{" "}
+      {run.heldByPaths.map(({ issue, paths }, i) => (
+        <span key={issue}>
+          {i > 0 && "; "}
+          <IssueLink issue={issue} /> to merge: same paths {pathsText(paths)}
+        </span>
+      ))}
+    </>
+  );
+}
+
+// The first three paths, then "and N more".
+function pathsText(paths: string[]): string {
+  const shown = paths.slice(0, SHOWN_PATHS).join(", ");
+  return paths.length > SHOWN_PATHS ? `${shown} and ${paths.length - SHOWN_PATHS} more` : shown;
+}
+
 // Why a queued dev run waits at the limit of the open PRs of its team (max_open_prs), from the report of the runner of
 // the team while it holds the lease: "3 open PRs, the limit is 3". A forced run does not wait for the limit, and a
-// held run shows its blockers. The runner claims the run when the count goes under the limit.
+// held run shows its blockers or the open work that changes its paths. The runner claims the run when the count goes under the limit.
 export function WaitsForPrs({ run }: { run: Run }) {
   const open = usePrLimitWait(run);
   if (!open) return null;
@@ -498,7 +536,8 @@ export function WaitsForPrs({ run }: { run: Run }) {
 // The open PRs of the team of a queued dev run that waits at the limit, or null when the run does not wait for it.
 function usePrLimitWait(run: Run | undefined): OpenPrs | null {
   const teams = useOpenPrs();
-  if (!run || run.status !== "queued" || run.kind !== "dev" || run.forcedAt || run.heldBy.length > 0 || !run.issue) return null;
+  if (!run || run.status !== "queued" || run.kind !== "dev" || run.forcedAt || run.heldBy.length > 0 || run.heldByPaths.length > 0 || !run.issue)
+    return null;
   const team = teamOfIssue(run.issue);
   const open = teams.find((t) => t.team === team)?.open;
   return open && atPrLimit(open) ? open : null;
@@ -690,6 +729,10 @@ export function AgentWorking({ run, withWaiting = false, children }: { run: Run 
     run.status === "queued" && run.waitsForCheck ? (
       <span className="working-text copy-row">
         Queued. <WaitsForCheckText wait={run.waitsForCheck} />
+      </span>
+    ) : isHeldByPaths(run) ? (
+      <span className="working-text">
+        Queued. <HeldByPathsText run={run} />
       </span>
     ) : prLimit ? (
       <span className="working-text">Queued. {prLimitText(prLimit)}</span>
