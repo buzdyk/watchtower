@@ -25,6 +25,8 @@ The bundle of `WT` of the worktree stack comes from the primary api. The command
 
 When an entry of `node_modules/.bin` at the root of the worktree or in a `packages/*` is not an executable file, the command lists it and fails. This check also applies to an existing worktree. Without it, a command in the worktree runs the bin of another checkout on PATH. To fix it, run `pnpm install --frozen-lockfile` in the worktree again.
 
+An existing `.worktrees/<name>` that git does not list as a worktree, e.g. a plain dir or only the parent of `.worktrees/<name>/x`, makes the command fail with its path. Git commands in it use the main checkout. The command does not change it: remove it by hand, or use another name.
+
 ## The stack of a worktree
 
 `make up` in the worktree runs beside the primary stack, with no runner. `make up WORKTREE_RUNNER=1` or `make runner` starts one. That runner uses the api of the worktree, also when the shell has another `WATCHTOWER_API_URL`. `make up WORKTREE_RUNNER=1` also starts a supervisor when none runs: see [supervisor.md](supervisor.md). Each worktree has its own database: see [stack.md](stack.md). A runner in a worktree does not sweep: it stops no stack and removes no worktree. See [The sweep of the runner](#the-sweep-of-the-runner). A runner in a worktree publishes no release: see [The publish check](runner.md#the-publish-check).

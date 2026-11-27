@@ -21,6 +21,9 @@ When the Makefile does not read for a reason other than no file, for example a d
 ```
 make worktree   required. cwd: the main checkout. Env in: NAME, BRANCH, BASE, WORKTREE_SKIP_FETCH=1 (optional: do not fetch).
                 Makes .worktrees/$NAME, or uses an existing ready worktree of BRANCH in .worktrees/. Exit 0 on an existing ready worktree.
+                It uses an existing .worktrees/$NAME only when git worktree list --porcelain lists it. Any other existing
+                .worktrees/$NAME, e.g. a plain dir or only the parent of .worktrees/$NAME/x, makes it fail with the path, and it
+                changes nothing in that dir: git commands in it use the main checkout.
                 On a failure or a SIGTERM, it removes the worktree that it added and the branch that it made. A SIGKILL can cut that
                 undo. A worktree that a cut make left has a making marker (<git common dir>/watchtower-worktree-making/<key>, where
                 <key> is the path under .worktrees/ with each '/' as ':', e.g. pre:x for .worktrees/pre/x). The next make worktree
@@ -29,8 +32,10 @@ make worktree   required. cwd: the main checkout. Env in: NAME, BRANCH, BASE, WO
                 holds a flock on <git common dir>/watchtower-worktree-making/<key>@lock to its exit, so a SIGKILL frees it. A
                 second make worktree of the same NAME, or of the BRANCH of a worktree that a make worktree makes now, fails and
                 changes nothing. With no flock on the host, a worktree with a making marker makes make worktree fail with the path:
-                remove it by hand. When .worktrees/$NAME has a making marker, is not a worktree and has no worktree in it, make
-                worktree fails with the path, and the marker stays: remove .worktrees/$NAME by hand.
+                remove it by hand. When .worktrees/$NAME has a making marker and is only the parent of worktrees, the marker goes
+                (with no flock, it stays), and make worktree fails as above. When .worktrees/$NAME has a making marker, is not a
+                worktree and has no worktree in it, make worktree fails with the path, and the marker stays: remove
+                .worktrees/$NAME by hand.
                 stdout: the last WORKTREE=<absolute path> line names the worktree. With no such line, the runner uses .worktrees/$NAME.
                 stderr: WARN: lines are logged, and the run starts.
                 Non-zero exit: the run fails with stderr. A stack repo writes COMPOSE_PROJECT_NAME, one for each worktree, to the .env of the worktree.
