@@ -557,8 +557,15 @@ export function createPoll({
       // The directory of the turn, for the command on the run card that resumes the session in a terminal. Only
       // the run card reads it, so a failed write does not stop the turn. The sweep can clear the cwd after the read of
       // r (WT-700), so a worktree that liveWorktree made again gets the write also when r.cwd is the same path.
-      if (r.cwd !== cwd || live?.made) {
-        await client.runs.update(r.id, { cwd }).catch((err: unknown) => log(`run ${r.id}: set cwd: ${message(err)}`));
+      // An open exchange with no HEAD gets the HEAD of the live worktree: the read before the change to running found
+      // no worktree when the sweep removed it.
+      const lateHead = exchangeHead === null && worktree ? await github.exchangeHead({ cwd: worktree }) : null;
+      const setCwd = r.cwd !== cwd || live?.made;
+      if (setCwd || lateHead) {
+        const updated = await client.runs
+          .update(r.id, { ...(setCwd ? { cwd } : {}), ...(lateHead ? { head: lateHead } : {}) })
+          .catch((err: unknown) => log(`run ${r.id}: set ${setCwd ? "cwd" : "head"}: ${message(err)}`));
+        if (lateHead) exchangeHead = updated?.exchangeHead ?? null;
       }
       // The agent of a dev run or a merge run has no GitHub token (ADR 0012, ADR 0013), so the runner
       // fetches origin before each resume of these runs. The first turn gets fresh refs from the fetch of

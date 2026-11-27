@@ -347,6 +347,25 @@ describe("claim", () => {
       expect(runUpdates().at(-1)).toEqual(["run1", expect.objectContaining({ commits })]);
     });
 
+    it("a resume whose worktree the sweep removed sends the HEAD of the worktree that make worktree made again", async () => {
+      const { fake, runner, github, worktrees, runUpdates, stored } = setup({ queue: [] });
+      const gone = "/repo/.worktrees/wt-12";
+      const again = "/repo/.worktrees/wt-12-again";
+      fake.runs.get.mockResolvedValue(stored({ kind: "dev", status: "interrupted", branch: "greg/wt-12", worktree: gone, cwd: gone }));
+      worktrees.present.mockResolvedValue(false);
+      worktrees.ensureWorktree.mockResolvedValue(again);
+      // The read before the change to running finds no worktree: the open exchange has no HEAD.
+      github.exchangeHead.mockImplementation(async ({ cwd }) => (cwd === again ? HEAD : null));
+      fake.runs.update.mockImplementation(async (id: string, set: unknown) => run({ id, exchangeHead: (set as { head?: string }).head ?? null }));
+      github.exchangeCommits.mockResolvedValue(commits);
+      fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "runner-restarted", refId: "run1" })]);
+      await runner.poll();
+      await runner.idle();
+      expect(runUpdates()).toContainEqual(["run1", { cwd: again, head: HEAD }]);
+      expect(github.exchangeCommits).toHaveBeenCalledWith({ cwd: again, from: HEAD });
+      expect(runUpdates().at(-1)).toEqual(["run1", expect.objectContaining({ commits })]);
+    });
+
     it("a run with no commits, or a failed read of them, sends no commits", async () => {
       const logs: string[] = [];
       const { runner, github, runUpdates } = setup({ log: (line) => logs.push(line) });
