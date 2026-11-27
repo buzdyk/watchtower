@@ -44,13 +44,14 @@ The api does not check the team of a route with the team in its path (`/teams/:t
 
 ## The team of a row
 
-A route that reads or changes a row by its ID checks the team of the row against a team token (WT-1017), for example `PATCH /runs/:id`, `POST /wakeups/:id/ack`, `POST /questions/:id/answer` and `/drafts/:root/...`. The routes by ID are the routes of `/runs`, `/watches`, `/chats`, `/questions`, `/wakeups`, `/reviews`, `/findings`, `/reply-rounds`, `/replies`, `/asks`, `/checks`, `/extractions`, `/sightings`, `/releases` and `/drafts`. A create with a run ID in its body (`POST /questions`, `/questions/decisions`, `/asks`, `/checks`, `/extractions`, `/searches` and `/reviews`) checks the team of the run. `rowTeams` of `packages/api/src/row-team.ts` gives the team of a row:
+A route that reads or changes a row by its ID checks the team of the row against a team token (WT-1017), for example `PATCH /runs/:id`, `POST /wakeups/:id/ack`, `POST /questions/:id/answer` and `/drafts/:root/...`. The routes by ID are the routes of `/runs`, `/watches`, `/chats`, `/questions`, `/wakeups`, `/reviews`, `/findings`, `/reply-rounds`, `/replies`, `/asks`, `/checks`, `/extractions`, `/sightings`, `/releases` and `/drafts`. The check reads the path that the router matches (`c.req.path`), and decodes the ID as the route does. A write with a run ID in its body checks the team of the run: `POST /questions`, `/questions/decisions`, `/asks`, `/checks`, `/extractions`, `/searches` and `/reviews`, the `authorRunId` of `POST /findings/:id/answers`, and each write of `/drafts/:root` with a `runId` (`POST /drafts/:root`, `PUT` and `DELETE /drafts/:root/docs/:ref`, `POST /drafts/:root/docs/:ref/publish` and `POST /drafts/:root/publish/fail`, `/read` and `/done`). `POST /runs` checks the team of the watch of its `watchId`. `rowTeams` of `packages/api/src/row-team.ts` gives the team of a row:
 
 | Row | Team |
 | -- | -- |
 | run | the team of its watch or its chat |
 | watch, chat | its `team` |
-| question, wakeup, ask, check, search, suggestion, release, reply round | the team of its run |
+| question, ask, check, search, suggestion, release, reply round | the team of its run |
+| wakeup | the team of its run. A file-extraction wakeup: the teams of its extraction |
 | reply | the team of its reply round |
 | review | the team of its reviewer run |
 | finding | the team of its review |
@@ -63,7 +64,7 @@ A route that reads or changes a row by its ID checks the team of the row against
 | A route by ID, and the row is of the token team | as before |
 | A route by ID, and the row is of another team | 403 `the token is for team <T>`, no change |
 | A route by ID with an unknown ID | 404, as before |
-| A run ID in the body of a run of another team | 403, no row written |
+| A run ID or a watch ID in the body of a row of another team | 403, no row written |
 | A repeat of a tool call (`toolCallId`) of a row of another team | 403 |
 | The global token | as before |
 
