@@ -56,7 +56,7 @@ op_resolve: {} => {
   status: "resolved" | "asked-stop" | "failed";
   sha?: string;        // the merge commit, when resolved
   files: string[];     // the conflicted files
-  tests?: string[];    // the test commands that the session ran, with their exit codes
+  tests?: string[];    // the runs of the test phase of the supervisor, in order, each with its exit code or its timeout
   reason?: string;     // when failed
 }
 ```
@@ -76,12 +76,33 @@ op_resolve: {} => {
 - The session runs the tests of the conflicted packages and the type check, then commits the merge.
   It starts no stack.
 
+### The test phase
+
+After the check of the commit, the supervisor runs the tests itself in the scratch worktree, with
+the env of the session (no token). Only the exit codes of its own runs decide. The supervisor reads
+no Bash call of the session: a test of the session counts for nothing.
+
+1. `scripts/install-deps`, or `pnpm install --frozen-lockfile` when the repo has no
+   `scripts/install-deps`.
+2. `pnpm --filter @watchtower/<pkg> --fail-if-no-match test`, once for each package of a
+   conflicted file (`packages/<pkg>/...`), in sorted order. A package with no
+   `packages/<pkg>/package.json` in the scratch worktree is not in the phase: the merge deleted it.
+   Without `--fail-if-no-match`, pnpm exits 0 for a filter that matches no package, and a test
+   that did not run counts as a pass.
+3. `pnpm typecheck`.
+
+Each command runs only after the command before it exits 0. The phase has one deadline of 20 minutes
+(`TEST_PHASE_TIMEOUT_MS`). The supervisor kills a command at the deadline, and at a stop of the
+supervisor. The shell tests of a conflicted script or `Makefile`, and the tests of the files of the
+fix outside the conflicted files, are not in the phase: the prompt asks the session to run them.
+
 | Case | Result |
 | -- | -- |
-| The session commits a merge of HEAD and `origin/main`, with a clean tree and tests that pass | `resolved`. During the pause, `op_resolve` moves the checkout to `sha` with `git merge --ff-only`. Then `op_resolve` runs the push, `make install`, the drain of WT-818 and the follow-up, as `op_execute` does. |
+| The session commits a merge of HEAD and `origin/main`, with a clean tree, and each command of the test phase exits 0 | `resolved`. During the pause, `op_resolve` moves the checkout to `sha` with `git merge --ff-only`. Then `op_resolve` runs the push, `make install`, the drain of WT-818 and the follow-up, as `op_execute` does. |
 | The user answers stop | `asked-stop`. The checkout does not move, and the release fails with the reason. |
 | The session ends with no commit | `failed`. The checkout does not move, and the release fails with the reason. |
-| The commit does not have the parents HEAD and `origin/main` of the check, or the tests fail | `failed`. The checkout does not move. |
+| The commit does not have the parents HEAD and `origin/main` of the check | `failed`. The checkout does not move. |
+| A command of the test phase exits with a code other than 0, or the deadline of the phase passes | `failed`. The commands after it do not run. The reason names the command, and the end of its output or the timeout. The checkout does not move. |
 | HEAD, `MERGE_HEAD` or a tracked file of the checkout changed during the session | `failed`, and the checkout does not move to `sha`. The supervisor aborts nothing: it cannot tell whether a person or the session made the change. The summary names the changes for a person. |
 | `origin/main` moved during the session | The push fails. The merge commit stays unpushed, as in ADR 0035, and the next release goes on from it. |
 | Each end | The supervisor removes the scratch worktree and its branch. |
@@ -101,12 +122,19 @@ For `pull`, only the conflict check and the abort change ADR 0035: a pull with a
 the files, and it gets no `op_resolve`. The update of the primary checkout by the runner (ADR 0013)
 does not change. Merge runs and handoff runs change only by the rule for a repeated change.
 
+A turn of the session runs at most 20 minutes (`RESOLVER_TIMEOUT_MS`). The turn, the test phase,
+the merge, the push, `make install`, the drain and the restart step stay within the MCP timeout of an
+ops tool, 90 minutes (`TOOL_TIMEOUT_MS`).
+
 Rejected:
 
 - Tools that edit files for the ops agent, in the checkout: the api and the web app run from the
   checkout, so a half-resolved merge loads into them, as on 2026-11-27.
 - A merge run of the runner: a merge run needs a watch with an issue and the branch of an open PR,
   and a release has neither.
+- A gate that reads the test calls of the session from its Bash lines: a Bash line can hide its exit
+  code in many forms (a pipe, a chain, a background call, a `cd`), and the gate cannot check that the
+  tests of each conflicted package ran.
 
 ## Consequences
 
@@ -119,8 +147,8 @@ Rejected:
   summary names the changed files.
 - `main` on `origin` gets merge commits with conflict fixes that no PR reviewed. The release record
   lists them as commits with no PR (ADR 0023).
-- A release with a conflict waits for the resolver session and its tests. A question of the session
-  makes the release wait for the user.
+- A release with a conflict waits for the resolver session and for the test phase. A question of
+  the session makes the release wait for the user.
 - A change to the tools of the resolver session needs a new ADR, as for the tools of the ops agent.
 
 ## Related
@@ -131,4 +159,4 @@ Rejected:
   [0023](0023-a-release-is-a-fourth-ops-action-that-records-the-sha-and-the-prs.md),
   [0035](0035-pull-and-release-merge-origin-main-into-local-commits-and-push-main.md).
 - Issues: WT-1031 (epic), WT-1034 (ADR), WT-1035 (the check and the abort), WT-1036 (the resolver
-  session).
+  session), WT-1045 (the test phase).

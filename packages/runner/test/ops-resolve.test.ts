@@ -5,15 +5,31 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Question } from "@watchtower/contract";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import type { HookInput } from "@anthropic-ai/claude-agent-sdk";
-import { OP_EXECUTE, OP_FINISH, OP_HEALTH, OP_RESOLVE, type OpsToolContext, RESOLVE_NEXT, RESOLVE_STOP, type ResolveState } from "../src/ops-tools.ts";
+import { OP_EXECUTE, OP_FINISH, OP_HEALTH, OP_RESOLVE, type OpsToolContext, RESOLVE_NEXT, RESOLVE_STOP, type ResolveState, TEST_FAILURE_TAIL } from "../src/ops-tools.ts";
 import { TOOL_TIMEOUT_MS } from "../src/mcp-servers.ts";
 import { DRAIN_MS } from "@watchtower/contract";
-import { createOps, type Exec, INSTALL_TIMEOUT_MS, SCRATCH_GIT_TIMEOUT_MS, MERGE_TIMEOUT_MS, MERGE_STEP, PUSH_STEP, PUSH_TIMEOUT_MS, resolvedStep, scratchName, spawnExec } from "../src/ops.ts";
-import { REPEATED_CHANGE, RESOLVER_TEST_ALONE, mergePrompt, resolverPrompt } from "../src/prompts.ts";
+import {
+  createOps,
+  type Exec,
+  INSTALL_DEPS,
+  INSTALL_TIMEOUT_MS,
+  SCRATCH_GIT_TIMEOUT_MS,
+  MERGE_TIMEOUT_MS,
+  MERGE_STEP,
+  PUSH_STEP,
+  PUSH_TIMEOUT_MS,
+  resolvedStep,
+  scratchName,
+  spawnExec,
+  TEST_PHASE_TIMEOUT_MS,
+  type TestCommand,
+  type TestPhaseRun,
+  conflictedPackages,
+  testPhaseCommands,
+} from "../src/ops.ts";
+import { REPEATED_CHANGE, mergePrompt, resolverPrompt } from "../src/prompts.ts";
 import { BLOCKS } from "../src/handoff/blocks.ts";
-import { testKey } from "../src/test-command.ts";
-import { createResolveSession, RESOLVER_TIMEOUT_MS, type ResolveSession, type ResolveSessionInput, type TestRun, testRun } from "../src/resolver.ts";
+import { createResolveSession, RESOLVER_TIMEOUT_MS, type ResolveSession, type ResolveSessionInput } from "../src/resolver.ts";
 import { assistant, init, question, releaseItem, result } from "./fakes.ts";
 import { callTool, fakeOrigin, HEALTHY, opsSetup, stubDocker } from "./ops-fakes.ts";
 
@@ -21,18 +37,14 @@ import { callTool, fakeOrigin, HEALTHY, opsSetup, stubDocker } from "./ops-fakes
 // scratch worktree commits the merge, and the supervisor fast-forwards the checkout to it. Each row of the contract,
 // on a real git repo with a fake session.
 
-const TESTS: TestRun[] = [
-  { command: "pnpm --filter @watchtower/runner test", exitCode: 0 },
-  { command: "pnpm typecheck", exitCode: 0 },
-];
+// The test phase of the supervisor for a conflict in ops.ts: no conflicted file is under packages/, and the repo has no
+// scripts/install-deps.
+const INSTALL = "pnpm install --frozen-lockfile";
+const TYPECHECK = "pnpm typecheck";
+const PASSED: TestPhaseRun = { exitCode: 0, output: "", timedOut: false };
 
-// The hook input of a Bash call of the session in the scratch worktree /x that exits 0, with the extra fields of the
-// tool response. cwd: the working directory of the Bash call, which carries over from the cd of an earlier call.
-const HOOK_BASE = { session_id: "s", transcript_path: "", cwd: "/x", tool_use_id: "t" };
-const bash = (command: string, response: Record<string, unknown> = {}, cwd = "/x") =>
-  testRun({ ...HOOK_BASE, cwd, hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: { command }, tool_response: { stdout: "", stderr: "", interrupted: false, ...response } } as HookInput, "/x");
-const bashFails = (command: string, error: string, cwd = "/x") =>
-  testRun({ ...HOOK_BASE, cwd, hook_event_name: "PostToolUseFailure", tool_name: "Bash", tool_input: { command }, error } as HookInput, "/x");
+// A run of the test phase in the fake port: the line of the command, its cwd and the options of the run.
+type TestCall = { line: string; cwd: string; timeout: number; signal: AbortSignal };
 
 // A bare origin, the checkout of the supervisor and a second clone that pushes to origin. Each commit has its own
 // minute. The checkout logs MERGE_HEAD after each command of the supervisor, in mergeHeads.
@@ -75,6 +87,12 @@ async function gitRepo() {
   await writeFile(join(checkout, "Makefile"), "install:\n\t@echo installed\nrunner:\n\t@echo runner restarted\n");
   await writeFile(join(checkout, ".gitignore"), "/.worktrees\n");
   await writeFile(join(checkout, "ops.ts"), "export const step = 1;\nexport const abort = \"git merge --abort\";\n");
+  // The manifests of the packages of conflictIn: the test phase runs the tests of a package only when the scratch
+  // worktree has its manifest.
+  for (const p of ["api", "runner"]) {
+    await mkdir(join(checkout, "packages", p), { recursive: true });
+    await writeFile(join(checkout, "packages", p, "package.json"), "{}\n");
+  }
   git(checkout, "add", ".");
   git(checkout, "commit", "-q", "-m", "base");
   git(checkout, "push", "-q", "origin", "main");
@@ -92,8 +110,18 @@ async function gitRepo() {
     return out;
   };
   const { exec } = stubDocker(inner);
-  const ops = createOps({ exec, cwd: checkout, env, origin: fakeOrigin(exec) });
-  return { root, origin, checkout, other, base, env, git, tryGit, commit, ops, mergeHeads, lines };
+  // The test phase runs in a fake port: each run is in testCalls, and testResult gives its result, exit 0 by default.
+  const testCalls: TestCall[] = [];
+  const phase = { testResult: async (_call: TestCall): Promise<TestPhaseRun> => PASSED };
+  const ops = {
+    ...createOps({ exec, cwd: checkout, env, origin: fakeOrigin(exec) }),
+    runTest: async (cwd: string, command: TestCommand, { timeout, signal }: { timeout: number; signal: AbortSignal }) => {
+      const call = { line: command.join(" "), cwd, timeout, signal };
+      testCalls.push(call);
+      return phase.testResult(call);
+    },
+  };
+  return { root, origin, checkout, other, base, env, git, tryGit, commit, ops, mergeHeads, lines, testCalls, phase };
 }
 
 type Repo = Awaited<ReturnType<typeof gitRepo>>;
@@ -108,7 +136,7 @@ async function repeatedChange(o: Repo) {
 }
 
 // What a fake session does in a turn: work in the scratch worktree with real git, then give the end of the turn.
-type Turn = (input: ResolveSessionInput, o: Repo) => Promise<Partial<{ question: string | null; error: string | null; tests: TestRun[] }>>;
+type Turn = (input: ResolveSessionInput, o: Repo) => Promise<Partial<{ question: string | null; error: string | null }>>;
 
 // A session that merges the commit of origin/main, keeps the side of origin/main for each conflict (the rule for a
 // repeated change), and commits the merge.
@@ -120,7 +148,7 @@ const keepOrigin: Turn = async ({ cwd, prompt }, o) => {
     o.git(cwd, "add", f);
   }
   o.git(cwd, "commit", "--no-edit", "-q");
-  return { tests: TESTS };
+  return {};
 };
 
 // The fake session of the turns, in order. Each call records its input.
@@ -133,7 +161,7 @@ function fakeSession(o: Repo, turns: Turn[]) {
     // The checkout never has a merge in progress, also while the session merges in the scratch worktree.
     const end = await turn(input, o);
     if (existsSync(join(o.checkout, ".git", "MERGE_HEAD"))) o.mergeHeads.push(`session turn ${inputs.length}`);
-    return { sessionId: `s${inputs.length}`, question: null, error: null, tests: [], ...end };
+    return { sessionId: `s${inputs.length}`, question: null, error: null, ...end };
   };
   return { session, inputs };
 }
@@ -184,7 +212,7 @@ describe("op_resolve", () => {
       status: "resolved",
       sha,
       files: ["ops.ts"],
-      tests: ["pnpm --filter @watchtower/runner test (exit 0)", "pnpm typecheck (exit 0)"],
+      tests: [`${INSTALL} (exit 0)`, `${TYPECHECK} (exit 0)`],
       exitCode: 0,
       failedStep: null,
       resolvedSha: sha,
@@ -195,6 +223,11 @@ describe("op_resolve", () => {
     expect(o.git(o.origin, "rev-parse", "main")).toBe(sha);
     expect(await readFile(join(o.checkout, "ops.ts"), "utf8")).toBe("export const step = 2; // #580\nexport const abort = \"git merge --abort\";\n");
     expect(o.lines).toEqual(expect.arrayContaining([resolvedStep(sha), PUSH_STEP, "make install"]));
+    // The supervisor ran the test phase in the scratch worktree, with no conflicted file under packages/: only the
+    // install and the type check, the first with the whole deadline of the phase.
+    expect(o.testCalls.map((c) => c.line)).toEqual([INSTALL, TYPECHECK]);
+    for (const c of o.testCalls) expect(c.cwd).toBe(s.scratch);
+    expect(o.testCalls[0]!.timeout).toBe(TEST_PHASE_TIMEOUT_MS);
     expect(o.lines).not.toContain(MERGE_STEP);
     expect(o.mergeHeads).toEqual([]);
     expect(o.git(o.checkout, "status", "--porcelain")).toBe("");
@@ -227,7 +260,7 @@ describe("op_resolve", () => {
       r.git(cwd, "checkout", "--theirs", "ops.ts");
       r.git(cwd, "add", "ops.ts");
       r.git(cwd, "commit", "--no-edit", "-q");
-      return { tests: TESTS };
+      return {};
     };
     const first = await release(o, [asks, answered], resolves);
     await first.call(OP_EXECUTE);
@@ -273,7 +306,7 @@ describe("op_resolve", () => {
   });
 
   const FAILS: [string, Turn, RegExp][] = [
-    ["the session ends with no commit", async () => ({ tests: TESTS }), /The session ended with no commit\./],
+    ["the session ends with no commit", async () => ({}), /The session ended with no commit\./],
     [
       "the session ends with a merge in progress",
       async ({ cwd, prompt }, o) => {
@@ -287,73 +320,25 @@ describe("op_resolve", () => {
       async ({ cwd }, o) => {
         await writeFile(join(cwd, "ops.ts"), "export const step = 3;\n");
         o.git(cwd, "commit", "-q", "-am", "not a merge");
-        return { tests: TESTS };
+        return {};
       },
       /does not have the parents/,
-    ],
-    [
-      "the tests fail",
-      async (input, o) => {
-        await keepOrigin(input, o);
-        return { tests: [{ command: "pnpm typecheck", exitCode: 2 }, ...TESTS.slice(0, 1)] };
-      },
-      /The tests fail: pnpm typecheck \(exit 2\)\./,
-    ],
-    [
-      "the only run of the runner tests is piped, so its exit code is not known",
-      async (input, o) => {
-        await keepOrigin(input, o);
-        return { tests: [bash("pnpm --filter @watchtower/runner test 2>&1 | tail -40")!, TESTS[1]!] };
-      },
-      /The exit code of pnpm --filter @watchtower\/runner test 2>&1 \| tail -40 \(exit unknown\) is not known: a test counts only when it runs alone/,
-    ],
-    [
-      "the runner tests fail in their directory and the api tests pass in theirs, with the same command",
-      async (input, o) => {
-        await keepOrigin(input, o);
-        return { tests: [bashFails("cd packages/runner && pnpm test", "Exit code 1")!, bash("cd packages/api && pnpm test")!] };
-      },
-      /The tests fail: cd packages\/runner && pnpm test \(exit 1\)\./,
-    ],
-    [
-      "the runner tests fail and the api tests pass with the same line, in the directory of an earlier cd of Bash",
-      async (input, o) => {
-        await keepOrigin(input, o);
-        return { tests: [bashFails("pnpm test", "Exit code 1", "/x/packages/runner")!, bash("pnpm test", {}, "/x/packages/api")!] };
-      },
-      /The tests fail: pnpm test \(in packages\/runner, exit 1\)\./,
-    ],
-    [
-      "the runner tests fail and the api tests pass with the same line, each with env -C",
-      async (input, o) => {
-        await keepOrigin(input, o);
-        return { tests: [bashFails("env -C packages/runner pnpm test", "Exit code 1")!, bash("env -C packages/api pnpm test")!] };
-      },
-      /The tests fail: env -C packages\/runner pnpm test \(exit 1\)\./,
     ],
     [
       "the session writes a tracked file of the checkout",
       async (input, o) => {
         await keepOrigin(input, o);
         await writeFile(join(o.checkout, "Makefile"), "install:\n\t@echo changed\n");
-        return { tests: TESTS };
+        return {};
       },
       /The checkout changed during the resolver session.*These tracked files changed: Makefile\./,
-    ],
-    [
-      "the session runs no tests",
-      async (input, o) => {
-        await keepOrigin(input, o);
-        return { tests: [] };
-      },
-      /ran no tests/,
     ],
     [
       "the tree is not clean after the commit",
       async (input, o) => {
         await keepOrigin(input, o);
         await writeFile(join(input.cwd, "left.txt"), "x\n");
-        return { tests: TESTS };
+        return {};
       },
       /The scratch worktree has changes after the commit [0-9a-f]{40}: left\.txt\./,
     ],
@@ -384,45 +369,6 @@ describe("op_resolve", () => {
     });
   }
 
-  it("the last run of a test counts: a test that failed and then passed does not fail the release", async () => {
-    const o = await gitRepo();
-    await repeatedChange(o);
-    const s = await release(o, [
-      async (input, r) => {
-        await keepOrigin(input, r);
-        return { tests: [{ command: "pnpm typecheck", exitCode: 2 }, ...TESTS] };
-      },
-    ]);
-    await s.call(OP_EXECUTE);
-    expect((await s.call(OP_RESOLVE)).json).toMatchObject({ status: "resolved", exitCode: 0 });
-  });
-
-  it("a run alone after a piped run of the same test counts as its last run", async () => {
-    const o = await gitRepo();
-    await repeatedChange(o);
-    const s = await release(o, [
-      async (input, r) => {
-        await keepOrigin(input, r);
-        return { tests: [bash("pnpm --filter @watchtower/runner test 2>&1 | tail -40")!, ...TESTS] };
-      },
-    ]);
-    await s.call(OP_EXECUTE);
-    expect((await s.call(OP_RESOLVE)).json).toMatchObject({ status: "resolved", exitCode: 0, tests: ["pnpm --filter @watchtower/runner test (exit 0)", "pnpm typecheck (exit 0)"] });
-  });
-
-  it("a test with cd from the scratch worktree and the same test from its directory with no cd are one test: the last run counts", async () => {
-    const o = await gitRepo();
-    await repeatedChange(o);
-    const s = await release(o, [
-      async (input, r) => {
-        await keepOrigin(input, r);
-        return { tests: [bashFails("cd packages/runner && pnpm test", "Exit code 1")!, bash("pnpm test", {}, "/x/packages/runner")!, TESTS[1]!] };
-      },
-    ]);
-    await s.call(OP_EXECUTE);
-    expect((await s.call(OP_RESOLVE)).json).toMatchObject({ status: "resolved", exitCode: 0, tests: ["pnpm test (in packages/runner, exit 0)", "pnpm typecheck (exit 0)"] });
-  });
-
   it("main moved during the session: failed, the checkout does not move to the commit, and nothing is aborted", async () => {
     const o = await gitRepo();
     await repeatedChange(o);
@@ -432,7 +378,7 @@ describe("op_resolve", () => {
         await keepOrigin(input, r);
         // A write of the session outside the scratch worktree, or of a person, in the checkout.
         moved = await r.commit(r.checkout, "late.txt", "late\n");
-        return { tests: TESTS };
+        return {};
       },
     ]);
     await s.call(OP_EXECUTE);
@@ -453,7 +399,7 @@ describe("op_resolve", () => {
         await keepOrigin(input, r);
         await r.commit(r.other, "new.txt", "new\n");
         r.git(r.other, "push", "-q", "origin", "main");
-        return { tests: TESTS };
+        return {};
       },
     ]);
     await s.call(OP_EXECUTE);
@@ -473,6 +419,314 @@ describe("op_resolve", () => {
   });
 });
 
+// A conflict in each of files: origin/main and the local commit on main write each file with other text. Gives the
+// commit of origin/main.
+async function conflictIn(o: Repo, files: string[]) {
+  for (const [cwd, text] of [[o.other, "origin\n"], [o.checkout, "local\n"]] as const) {
+    for (const f of files) {
+      await mkdir(join(cwd, f, ".."), { recursive: true });
+      await writeFile(join(cwd, f), text);
+      o.git(cwd, "add", f);
+    }
+    o.git(cwd, "commit", "-q", "-m", text.trim());
+  }
+  o.git(o.other, "push", "-q", "origin", "main");
+}
+
+describe("the test phase of op_resolve (WT-1045)", () => {
+  // Each row: the release, the result of op_resolve, and the checkout that did not move when it failed.
+  async function phase(o: Repo, context: Partial<OpsToolContext> = {}) {
+    const s = await release(o, [keepOrigin], new Map(), context);
+    await s.call(OP_EXECUTE);
+    const local = o.git(o.checkout, "rev-parse", "HEAD");
+    const originMain = o.git(o.origin, "rev-parse", "main");
+    const res = await s.call(OP_RESOLVE);
+    const unmoved = () => {
+      expect(o.git(o.checkout, "rev-parse", "HEAD")).toBe(local);
+      expect(o.git(o.origin, "rev-parse", "main")).toBe(originMain);
+      expect(o.lines.some((l) => l.startsWith("git merge --ff-only "))).toBe(false);
+      expect(existsSync(s.scratch)).toBe(false);
+      expect(s.branchGone()).toBe(true);
+    };
+    return { s, res, unmoved };
+  }
+
+  it("each command exits 0: the tests of each conflicted package run in sorted order, then the type check, then the checkout check and the fast-forward", async () => {
+    const o = await gitRepo();
+    await conflictIn(o, ["packages/runner/src/a.ts", "packages/api/src/b.ts", "packages/runner/test/c.ts", "Makefile.inc"]);
+    const checkoutChanges = vi.fn(o.ops.checkoutChanges);
+    const { res } = await phase(o, { ops: { ...o.ops, services: async () => HEALTHY, checkoutChanges } });
+    const lines = [INSTALL, "pnpm --filter @watchtower/api --fail-if-no-match test", "pnpm --filter @watchtower/runner --fail-if-no-match test", TYPECHECK];
+    expect(o.testCalls.map((c) => c.line)).toEqual(lines);
+    expect(res.json).toMatchObject({ status: "resolved", exitCode: 0, failedStep: null, tests: lines.map((l) => `${l} (exit 0)`) });
+    // The checkout check runs after the phase.
+    expect(checkoutChanges).toHaveBeenCalledTimes(1);
+    expect(o.git(o.origin, "rev-parse", "main")).toBe(res.json.sha);
+  });
+
+  // A command of the phase runs the code of the commit of the session, and can write outside the scratch worktree: the
+  // checkout check comes after the phase.
+  it("the type check writes a tracked file of the checkout: failed, and the checkout does not move", async () => {
+    const o = await gitRepo();
+    await repeatedChange(o);
+    o.phase.testResult = async (c) => {
+      if (c.line === TYPECHECK) await writeFile(join(o.checkout, "Makefile"), "install:\n\t@echo changed by the type check\n");
+      return PASSED;
+    };
+    const { res, unmoved } = await phase(o);
+    expect(o.testCalls.map((c) => c.line)).toEqual([INSTALL, TYPECHECK]);
+    expect(res.json).toMatchObject({ status: "failed", tests: [`${INSTALL} (exit 0)`, `${TYPECHECK} (exit 0)`] });
+    expect(res.json.reason).toMatch(/The checkout changed during the resolver session.*These tracked files changed: Makefile\./);
+    unmoved();
+  });
+
+  it("no conflicted file under packages/: only the install and the type check run", async () => {
+    const o = await gitRepo();
+    await repeatedChange(o);
+    const { res } = await phase(o);
+    expect(o.testCalls.map((c) => c.line)).toEqual([INSTALL, TYPECHECK]);
+    expect(res.json).toMatchObject({ status: "resolved", tests: [`${INSTALL} (exit 0)`, `${TYPECHECK} (exit 0)`] });
+  });
+
+  it("a command exits with a code other than 0: failed, the commands after it do not run, the reason names the command and the end of its output, and the checkout does not move", async () => {
+    const o = await gitRepo();
+    await conflictIn(o, ["packages/runner/src/a.ts", "packages/api/src/b.ts"]);
+    const output = `${"x".repeat(5000)}\nFAIL test/a.test.ts > a > fails\nTests  1 failed | 99 passed\n`;
+    o.phase.testResult = async (c) => (c.line === "pnpm --filter @watchtower/api --fail-if-no-match test" ? { exitCode: 1, output, timedOut: false } : PASSED);
+    const { s, res, unmoved } = await phase(o);
+    expect(o.testCalls.map((c) => c.line)).toEqual([INSTALL, "pnpm --filter @watchtower/api --fail-if-no-match test"]);
+    expect(res.json).toMatchObject({ status: "failed", tests: [`${INSTALL} (exit 0)`, "pnpm --filter @watchtower/api --fail-if-no-match test (exit 1)"] });
+    const reason = res.json.reason as string;
+    expect(reason).toContain("`pnpm --filter @watchtower/api --fail-if-no-match test` exited with 1 in the scratch worktree, so the supervisor does not take the commit");
+    expect(reason).toContain("The checkout did not move.");
+    expect(reason).toContain("Tests  1 failed | 99 passed");
+    expect(reason).not.toContain("x".repeat(TEST_FAILURE_TAIL));
+    unmoved();
+    await s.call(OP_FINISH, { status: "failed", summary: "The tests failed." });
+    expect(s.tools.finished()!.release).toMatchObject({ status: "failed", failedStep: OP_RESOLVE });
+  });
+
+  it("the phase deadline passes: the command is killed, failed, the reason gives the timeout, and the checkout does not move", async () => {
+    const o = await gitRepo();
+    await repeatedChange(o);
+    let clock!: { at: number };
+    // The install takes 15 of the 20 minutes: the type check gets the 5 minutes left, and passes them.
+    o.phase.testResult = async (c) => {
+      if (c.line === INSTALL) {
+        clock.at += 15 * 60_000;
+        return PASSED;
+      }
+      return { exitCode: 124, output: "pnpm typecheck timed out after 300 s\n", timedOut: true };
+    };
+    const s = await release(o, [keepOrigin]);
+    clock = s.clock;
+    await s.call(OP_EXECUTE);
+    const local = o.git(o.checkout, "rev-parse", "HEAD");
+    const res = await s.call(OP_RESOLVE);
+    expect(o.testCalls.map((c) => [c.line, c.timeout])).toEqual([
+      [INSTALL, TEST_PHASE_TIMEOUT_MS],
+      [TYPECHECK, 5 * 60_000],
+    ]);
+    expect(res.json).toMatchObject({ status: "failed", tests: [`${INSTALL} (exit 0)`, `${TYPECHECK} (timed out after 20 min)`] });
+    expect(res.json.reason).toBe("The test phase ran longer than 20 min, so the supervisor killed `pnpm typecheck`. The checkout did not move.");
+    expect(o.git(o.checkout, "rev-parse", "HEAD")).toBe(local);
+    expect(existsSync(s.scratch)).toBe(false);
+  });
+
+  // The line of a timeout gives the deadline of the phase, not the time that was left for the command.
+  it("the type check times out with 6 s of the phase left: its line gives the deadline of the phase", async () => {
+    const o = await gitRepo();
+    await repeatedChange(o);
+    let clock!: { at: number };
+    o.phase.testResult = async (c) => {
+      if (c.line === INSTALL) {
+        clock.at += TEST_PHASE_TIMEOUT_MS - 6_000;
+        return PASSED;
+      }
+      return { exitCode: 124, output: "pnpm typecheck timed out after 6 s\n", timedOut: true };
+    };
+    const s = await release(o, [keepOrigin]);
+    clock = s.clock;
+    await s.call(OP_EXECUTE);
+    const res = await s.call(OP_RESOLVE);
+    expect(o.testCalls.map((c) => [c.line, c.timeout])).toEqual([
+      [INSTALL, TEST_PHASE_TIMEOUT_MS],
+      [TYPECHECK, 6_000],
+    ]);
+    expect((res.json.tests as string[])[1]).toBe("pnpm typecheck (timed out after 20 min)");
+  });
+
+  // A timeout of 0 is no timeout: the command after the deadline still gets one.
+  it("the install uses the whole phase and passes: the type check gets a timeout of 1 ms", async () => {
+    const o = await gitRepo();
+    await repeatedChange(o);
+    let clock!: { at: number };
+    o.phase.testResult = async (c) => {
+      if (c.line === INSTALL) {
+        clock.at += TEST_PHASE_TIMEOUT_MS;
+        return PASSED;
+      }
+      return { exitCode: 124, output: "pnpm typecheck timed out after 0.001 s\n", timedOut: true };
+    };
+    const s = await release(o, [keepOrigin]);
+    clock = s.clock;
+    await s.call(OP_EXECUTE);
+    const res = await s.call(OP_RESOLVE);
+    expect(o.testCalls.map((c) => [c.line, c.timeout])).toEqual([
+      [INSTALL, TEST_PHASE_TIMEOUT_MS],
+      [TYPECHECK, 1],
+    ]);
+    expect(res.json).toMatchObject({ status: "failed", tests: [`${INSTALL} (exit 0)`, `${TYPECHECK} (timed out after 20 min)`] });
+  });
+
+  it("the supervisor stops during the phase: the command is killed, failed with the stop line, and the checkout does not move", async () => {
+    const o = await gitRepo();
+    await repeatedChange(o);
+    const controller = new AbortController();
+    o.phase.testResult = async (c) => {
+      expect(c.signal).toBe(controller.signal);
+      controller.abort();
+      return { exitCode: 127, output: "The operation was aborted\n", timedOut: false };
+    };
+    const { res, unmoved } = await phase(o, { signal: controller.signal });
+    expect(o.testCalls.map((c) => c.line)).toEqual([INSTALL]);
+    expect(res.json).toMatchObject({ status: "failed", reason: "The supervisor stopped, so it stopped `pnpm install --frozen-lockfile` of the test phase. The checkout did not move." });
+    expect(res.json.tests).toBeUndefined();
+    unmoved();
+  });
+
+  it("the supervisor stops before the phase: no command starts, failed with the stop line, and the checkout does not move", async () => {
+    const o = await gitRepo();
+    await repeatedChange(o);
+    const controller = new AbortController();
+    // The stop comes after the check of the commit, before the first command of the phase.
+    const testPhase = async (path: string, files: string[]) => {
+      const commands = await o.ops.testPhase(path, files);
+      controller.abort();
+      return commands;
+    };
+    const { res, unmoved } = await phase(o, { signal: controller.signal, ops: { ...o.ops, services: async () => HEALTHY, testPhase } });
+    expect(o.testCalls).toEqual([]);
+    expect(res.json).toMatchObject({ status: "failed", reason: "The supervisor stopped before `pnpm install --frozen-lockfile` of the test phase, so it did not run. The checkout did not move." });
+    expect(res.json.tests).toBeUndefined();
+    unmoved();
+  });
+
+  it("the session runs no tests: the release resolves with the runs of the supervisor only", async () => {
+    const o = await gitRepo();
+    await repeatedChange(o);
+    // The fake session runs no test. The session end has no tests: the supervisor reads none of its Bash calls.
+    const { res } = await phase(o);
+    expect(res.json).toMatchObject({ status: "resolved", exitCode: 0, tests: [`${INSTALL} (exit 0)`, `${TYPECHECK} (exit 0)`] });
+  });
+
+  it("the session that asks first: the phase runs only in the turn of the answer, after the commit", async () => {
+    const o = await gitRepo();
+    await repeatedChange(o);
+    const s = await release(o, [async () => ({ question: "q7" })]);
+    await s.call(OP_EXECUTE);
+    expect((await s.call(OP_RESOLVE)).json).toMatchObject({ waiting: true });
+    expect(o.testCalls).toEqual([]);
+  });
+});
+
+describe("the commands of the test phase", () => {
+  it("are the install, the tests of each package of a conflicted file in sorted order, each with --fail-if-no-match, and the type check", () => {
+    const packages = conflictedPackages(["packages/web/src/a.tsx", "packages/api/x.ts", "packages/web/b.ts", "Makefile", "packages/README.md", "docs/adrs/x.md"]);
+    expect(packages).toEqual(["api", "web"]);
+    expect(testPhaseCommands(packages, false)).toEqual([
+      ["pnpm", "install", "--frozen-lockfile"],
+      ["pnpm", "--filter", "@watchtower/api", "--fail-if-no-match", "test"],
+      ["pnpm", "--filter", "@watchtower/web", "--fail-if-no-match", "test"],
+      ["pnpm", "typecheck"],
+    ]);
+    expect(testPhaseCommands([], true)).toEqual([[INSTALL_DEPS], ["pnpm", "typecheck"]]);
+  });
+
+  // pnpm exits 0 for a filter that matches no package: a deleted package is not in the phase.
+  it("leave out a conflicted package with no package.json in the scratch worktree", async () => {
+    const root = await mkdtemp(join(tmpdir(), "ops-phase-"));
+    onTestFinished(() => rm(root, { recursive: true, force: true }));
+    const ops = createOps({ exec: spawnExec, cwd: root, env: process.env });
+    const files = ["packages/gone/x.ts"];
+    expect(await ops.testPhase(root, files)).toEqual([["pnpm", "install", "--frozen-lockfile"], ["pnpm", "typecheck"]]);
+    await mkdir(join(root, "packages", "gone"), { recursive: true });
+    await writeFile(join(root, "packages", "gone", "package.json"), "{}\n");
+    expect(await ops.testPhase(root, files)).toEqual([
+      ["pnpm", "install", "--frozen-lockfile"],
+      ["pnpm", "--filter", "@watchtower/gone", "--fail-if-no-match", "test"],
+      ["pnpm", "typecheck"],
+    ]);
+  });
+
+  it("install with scripts/install-deps when the scratch worktree has it", async () => {
+    const root = await mkdtemp(join(tmpdir(), "ops-phase-"));
+    onTestFinished(() => rm(root, { recursive: true, force: true }));
+    const ops = createOps({ exec: spawnExec, cwd: root, env: process.env });
+    expect((await ops.testPhase(root, ["ops.ts"]))[0]).toEqual(["pnpm", "install", "--frozen-lockfile"]);
+    await mkdir(join(root, "scripts"));
+    await writeFile(join(root, INSTALL_DEPS), "#!/bin/sh\necho installed in \"$PWD\"\n", { mode: 0o755 });
+    const commands = await ops.testPhase(root, ["ops.ts"]);
+    expect(commands[0]).toEqual([INSTALL_DEPS]);
+    // The relative path runs in the scratch worktree.
+    const run = await ops.runTest(root, commands[0]!, { timeout: 10_000, signal: new AbortController().signal });
+    expect(run).toMatchObject({ exitCode: 0, timedOut: false });
+    expect(run.output).toContain(`installed in ${root}`);
+  });
+});
+
+describe("runTest of the ops port", () => {
+  async function scratch() {
+    const root = await mkdtemp(join(tmpdir(), "ops-run-test-"));
+    onTestFinished(() => rm(root, { recursive: true, force: true }));
+    return root;
+  }
+
+  it("kills a command that runs longer than its timeout, and the run gives the timeout", async () => {
+    const root = await scratch();
+    const ops = createOps({ exec: spawnExec, cwd: root, env: process.env });
+    const started = Date.now();
+    const run = await ops.runTest(root, ["sh", "-c", "echo $$ > pid; exec sleep 30"], { timeout: 300, signal: new AbortController().signal });
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(run).toMatchObject({ exitCode: 124, timedOut: true });
+    expect(run.output).toContain("timed out after 0.3 s");
+    const pid = Number((await readFile(join(root, "pid"), "utf8")).trim());
+    expect(() => process.kill(pid, 0)).toThrow();
+  });
+
+  // The result settles only after the kill: op_resolve then removes the scratch worktree of a command that stopped.
+  it("kills the command on an abort of the signal", async () => {
+    const root = await scratch();
+    const ops = createOps({ exec: spawnExec, cwd: root, env: process.env });
+    const controller = new AbortController();
+    // The command does not exit on SIGTERM: only the SIGKILL after KILL_GRACE_MS stops it.
+    const run = ops.runTest(root, ["sh", "-c", 'trap "" TERM; echo $$ > pid; exec sleep 30'], { timeout: 60_000, signal: controller.signal });
+    await vi.waitFor(() => expect(existsSync(join(root, "pid"))).toBe(true));
+    const pid = Number((await readFile(join(root, "pid"), "utf8")).trim());
+    controller.abort();
+    expect(await run).toMatchObject({ exitCode: 127, timedOut: false });
+    expect(() => process.kill(pid, 0)).toThrow();
+  });
+
+  it("starts no command when the signal aborted before the call", async () => {
+    const root = await scratch();
+    const ops = createOps({ exec: spawnExec, cwd: root, env: process.env });
+    const controller = new AbortController();
+    controller.abort();
+    const run = await ops.runTest(root, ["sh", "-c", "echo started > started"], { timeout: 60_000, signal: controller.signal });
+    expect(run).toMatchObject({ exitCode: 127, timedOut: false });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(existsSync(join(root, "started"))).toBe(false);
+  });
+
+  it("runs in the scratch worktree with the env of the resolver session: no token", async () => {
+    const root = await scratch();
+    const ops = createOps({ exec: spawnExec, cwd: "/", env: { PATH: process.env.PATH, GH_TOKEN: "gh-secret", WATCHTOWER_TOKEN: "wt-secret" } });
+    const run = await ops.runTest(root, ["sh", "-c", 'echo "$PWD ${GH_TOKEN:-none} ${WATCHTOWER_TOKEN:-none} $WATCHTOWER_RUN"'], { timeout: 10_000, signal: new AbortController().signal });
+    expect(run).toEqual({ exitCode: 0, output: `${root} none none 1\n`, timedOut: false });
+  });
+});
+
 describe("op_resolve at the edges", () => {
   it("a session that leaves a merge in progress in the checkout: failed, and HEAD does not move", async () => {
     const o = await gitRepo();
@@ -481,7 +735,7 @@ describe("op_resolve at the edges", () => {
       async (input, r) => {
         await keepOrigin(input, r);
         r.tryGit(r.checkout, "merge", "--no-edit", "origin/main");
-        return { tests: TESTS };
+        return {};
       },
     ]);
     await s.call(OP_EXECUTE);
@@ -638,125 +892,17 @@ describe("op_resolve at the edges", () => {
     expect(existsSync(s.scratch)).toBe(false);
   });
 
-  it("the turn of the resolver session, the steps after it, the drain and a restart stay within the MCP timeout of an ops tool", () => {
+  it("the turn of the resolver session, the test phase, the steps after it, the drain and a restart stay within the MCP timeout of an ops tool", () => {
     // The restart step after the drain (make runner or make up) has no timeout in STEP_TIMEOUTS: this is its allowance,
     // as in makefile-timeouts.test.ts.
     const RESTART_STEP_MS = 5 * 60_000;
-    expect(RESOLVER_TIMEOUT_MS + MERGE_TIMEOUT_MS + PUSH_TIMEOUT_MS + INSTALL_TIMEOUT_MS + DRAIN_MS + RESTART_STEP_MS).toBeLessThanOrEqual(TOOL_TIMEOUT_MS);
+    expect(RESOLVER_TIMEOUT_MS + TEST_PHASE_TIMEOUT_MS + MERGE_TIMEOUT_MS + PUSH_TIMEOUT_MS + INSTALL_TIMEOUT_MS + DRAIN_MS + RESTART_STEP_MS).toBeLessThanOrEqual(TOOL_TIMEOUT_MS);
+    expect([TOOL_TIMEOUT_MS, RESOLVER_TIMEOUT_MS, TEST_PHASE_TIMEOUT_MS]).toEqual([90 * 60_000, 20 * 60_000, 20 * 60_000]);
   });
 });
 
 describe("the resolver session", () => {
-  it("knows the exit code only of a Bash line that is one test command, and records no run for a line with no test command", () => {
-    // One test command, also after cd <dir> && and with a redirection of its output.
-    expect(bash("cd packages/runner && pnpm test")).toEqual({ command: "cd packages/runner && pnpm test", exitCode: 0 });
-    expect(bash("CI=1 pnpm --filter @watchtower/runner exec vitest run test/a.test.ts > out.txt 2>&1")?.exitCode).toBe(0);
-    expect(bash("pnpm typecheck", { interrupted: true })?.exitCode).toBe(130);
-    // A pipe, a chain or a background part: the exit of the line is not the exit of the test.
-    for (const line of [
-      "pnpm --filter @watchtower/runner test 2>&1 | tail -40",
-      "pnpm typecheck || true",
-      "pnpm test; echo done",
-      "pnpm test && echo ok",
-      "pnpm test &",
-      "cd packages/runner && pnpm test | tail",
-      "(pnpm test)",
-    ]) {
-      expect(bash(line), line).toEqual({ command: line, exitCode: null });
-      expect(bashFails(line, "Exit code 1"), line).toEqual({ command: line, exitCode: null });
-    }
-    // A call in the background.
-    expect(bash("pnpm test", { backgroundTaskId: "b1" })).toEqual({ command: "pnpm test", exitCode: null });
-    // A wrapper (env, timeout, time) before the test, and a newline or a ; at the end of the line.
-    for (const line of ["timeout 900 pnpm test", "env CI=1 pnpm test", "env -u HOME CI=1 pnpm test", "timeout -k 5 10m pnpm typecheck", "time pnpm test", "pnpm test\n", "pnpm test\n  \n", "pnpm test;"]) {
-      expect(bash(line), line).toEqual({ command: line, exitCode: 0 });
-      expect(bashFails(line, "Exit code 1"), line).toEqual({ command: line, exitCode: 1 });
-    }
-    // Lines that only name a test.
-    for (const line of ["npx prettier --check test/a.ts", "pnpm --filter @watchtower/test-utils build", "echo 'run pnpm test later'", "git status", "cat test/make.sh"]) {
-      expect(bash(line), line).toBeNull();
-    }
-  });
-
-  it("counts a test word only as the command of pnpm, npm or yarn, after run or exec, or as the program of npx, and not a call for the version or the help", () => {
-    for (const line of [
-      "pnpm test",
-      "pnpm typecheck",
-      "pnpm --filter @watchtower/runner test",
-      "pnpm --filter @watchtower/runner exec vitest run test/x.test.ts",
-      "pnpm -F @watchtower/api test",
-      "pnpm -C packages/runner exec tsc --noEmit",
-      "pnpm -r test",
-      "npx vitest run",
-      "npx tsc --noEmit",
-      "pnpm run test:unit",
-      "npm test",
-      "npm run typecheck",
-      "npm -w packages/api test",
-      "yarn test",
-      "yarn workspace @watchtower/api test",
-      "bash test/make.sh",
-      "make test",
-    ]) {
-      expect(bash(line), line).toEqual({ command: line, exitCode: 0 });
-    }
-    for (const line of ["pnpm add -D vitest", "pnpm why vitest", "pnpm install vitest", "npm install --save-dev typescript tsc", "npx tsc --version", "npx vitest --help", "pnpm exec tsc -v", "pnpm test --help", "pnpm --filter test build"]) {
-      expect(bash(line), line).toBeNull();
-    }
-  });
-
-  it("records each Bash test command with its exit code, not other commands, and no exit code for a background command", () => {
-    const base = { session_id: "s", transcript_path: "", cwd: "/x", tool_use_id: "t" };
-    expect(testRun({ ...base, hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: { command: "pnpm --filter @watchtower/runner test" }, tool_response: { stdout: "", stderr: "", interrupted: false } }, "/x")).toEqual({
-      command: "pnpm --filter @watchtower/runner test",
-      exitCode: 0,
-    });
-    expect(testRun({ ...base, hook_event_name: "PostToolUseFailure", tool_name: "Bash", tool_input: { command: "pnpm typecheck" }, error: "Exit code 2\nsrc/a.ts(1,1): error" }, "/x")).toEqual({ command: "pnpm typecheck", exitCode: 2 });
-    expect(testRun({ ...base, hook_event_name: "PostToolUseFailure", tool_name: "Bash", tool_input: { command: "WATCHTOWER_RUN=1 bash test/make.sh" }, error: "failed" }, "/x")).toEqual({
-      command: "WATCHTOWER_RUN=1 bash test/make.sh",
-      exitCode: 1,
-    });
-    expect(testRun({ ...base, hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: { command: "git status" }, tool_response: {} }, "/x")).toBeNull();
-    expect(testRun({ ...base, hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: { command: "pnpm typecheck" }, tool_response: { backgroundTaskId: "b1" } }, "/x")).toEqual({ command: "pnpm typecheck", exitCode: null });
-    expect(testRun({ ...base, hook_event_name: "PostToolUse", tool_name: "Read", tool_input: { command: "pnpm test" }, tool_response: {} }, "/x")).toBeNull();
-  });
-
-  it("keys a test by the directory of the Bash call, each cd before it and each -C of env", () => {
-    // The directory of the Bash call and the cd of the line give one directory.
-    expect(testKey("pnpm test", "packages/runner")).toBe("cd packages/runner && pnpm test");
-    expect(testKey("cd packages/runner && pnpm test")).toBe("cd packages/runner && pnpm test");
-    expect(testKey("cd ../api && pnpm test", "packages/runner")).toBe("cd packages/api && pnpm test");
-    expect(testKey("cd /w/packages/api && pnpm test", "packages/runner")).toBe("cd /w/packages/api && pnpm test");
-    expect(testKey("pushd packages/runner && pnpm test")).toBe("cd packages/runner && pnpm test");
-    expect(testKey("pnpm test", "packages/api")).not.toBe(testKey("pnpm test", "packages/runner"));
-    // Each form of the -C option of env.
-    for (const line of ["env -C packages/runner pnpm test", "env -Cpackages/runner pnpm test", "env --chdir=packages/runner pnpm test", "env --chdir packages/runner pnpm test", "env -u HOME -C packages/runner CI=1 pnpm test"]) {
-      expect(testKey(line), line).toBe("cd packages/runner && pnpm test");
-    }
-    expect(testKey("env -C runner pnpm test", "packages")).toBe("cd packages/runner && pnpm test");
-    // An option of the program that changes its directory stays in the key.
-    for (const [a, b] of [
-      ["pnpm -C packages/runner test", "pnpm -C packages/api test"],
-      ["pnpm --dir packages/runner test", "pnpm --dir packages/api test"],
-      ["pnpm --dir=packages/runner test", "pnpm --dir=packages/api test"],
-      ["npm --prefix packages/runner test", "npm --prefix packages/api test"],
-      ["yarn --cwd packages/runner test", "yarn --cwd packages/api test"],
-      ["make -C packages/runner test", "make -C packages/api test"],
-    ]) {
-      expect(testKey(a!), a).not.toBeNull();
-      expect(testKey(a!), a).not.toBe(testKey(b!));
-    }
-  });
-
-  it("records the directory of the Bash call relative to the scratch worktree, and an absolute directory outside it", () => {
-    expect(bash("pnpm test", {}, "/x/packages/runner")).toEqual({ command: "pnpm test", exitCode: 0, dir: "packages/runner" });
-    expect(bashFails("pnpm test", "Exit code 1", "/x/packages/runner/")).toEqual({ command: "pnpm test", exitCode: 1, dir: "packages/runner" });
-    expect(bash("pnpm test", {}, "/x")).toEqual({ command: "pnpm test", exitCode: 0 });
-    expect(bash("pnpm test", {}, "/y/packages/runner")).toEqual({ command: "pnpm test", exitCode: 0, dir: "/y/packages/runner" });
-    expect(bash("pnpm test", {}, "/x2")).toEqual({ command: "pnpm test", exitCode: 0, dir: "/x2" });
-  });
-
-  it("asks on the ops run with no token in its env, and gives the session, the question and the tests", async () => {
+  it("asks on the ops run with no token in its env, and gives the session and the question", async () => {
     const { fakeClient } = await import("./fakes.ts");
     const { fake, client } = fakeClient();
     fake.questions.create.mockResolvedValue(question({ id: "q9", runId: "ops1", status: "open", answer: null }) as Question);
@@ -765,11 +911,6 @@ describe("the resolver session", () => {
       seen = params;
       return (async function* () {
         yield init("sess1");
-        const hooks = params.options.hooks!;
-        const input = { session_id: "sess1", transcript_path: "", cwd: "/w", tool_use_id: "t1" };
-        // The directory of the call is the cwd before it runs (PreToolUse): the cwd after it can differ.
-        for (const m of hooks.PreToolUse!.filter((m) => m.matcher === "Bash")) for (const h of m.hooks) await h({ ...input, cwd: "/w/packages/runner", hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "pnpm typecheck" } }, "t1", { signal: new AbortController().signal });
-        for (const m of hooks.PostToolUseFailure!) for (const h of m.hooks) await h({ ...input, cwd: "/w/packages/api", hook_event_name: "PostToolUseFailure", tool_name: "Bash", tool_input: { command: "pnpm typecheck" }, error: "Exit code 1" }, "t1", { signal: new AbortController().signal });
         const server = params.options.mcpServers!.watchtower as unknown as { instance: { _registeredTools: Record<string, { handler: (a: unknown, e: unknown) => Promise<unknown> }> } };
         const ask = server.instance._registeredTools.ask_question!;
         await ask.handler({ question: "Keep #580?", options: [{ key: "go", label: "Go" }, { key: RESOLVE_STOP, label: "Stop" }], recommendation: "go" }, {});
@@ -779,7 +920,7 @@ describe("the resolver session", () => {
     }) as unknown as import("../src/runner.ts").QueryFn;
     const session = createResolveSession({ query, client, env: { PATH: "/usr/bin", GH_TOKEN: "gh-secret", WATCHTOWER_TOKEN: "wt-secret", HOME: "/home/x" } });
     const end = await session({ runId: "ops1", cwd: "/w", prompt: { head: "a".repeat(40), origin: "b".repeat(40), files: ["ops.ts"], branch: "release-merge-ops1" }, resume: null, signal: new AbortController().signal });
-    expect(end).toEqual({ sessionId: "sess1", question: "q9", error: null, tests: [{ command: "pnpm typecheck", exitCode: 1, dir: "packages/runner" }] });
+    expect(end).toEqual({ sessionId: "sess1", question: "q9", error: null });
     expect(fake.questions.create).toHaveBeenCalledWith(expect.objectContaining({ runId: "ops1", question: "Keep #580?" }));
     const options = seen!.options;
     expect(options.cwd).toBe("/w");
@@ -788,6 +929,10 @@ describe("the resolver session", () => {
     expect(options.tools).toEqual(["Read", "Glob", "Grep", "Edit", "Write", "Bash"]);
     expect(options.allowedTools).toContain("mcp__watchtower__ask_question");
     expect(options.allowedTools).not.toContain("mcp__watchtower__push_branch");
+    // No hook reads the Bash calls of the session: only the runs of the supervisor count.
+    expect(Object.keys(options.hooks!).toSorted()).toEqual(["PostToolUse", "PreToolUse"]);
+    expect(options.hooks!.PreToolUse!.map((m) => m.matcher)).toEqual([undefined]);
+    expect(options.hooks!.PostToolUse!.map((m) => m.matcher)).toEqual(["mcp__watchtower__ask_question"]);
     // The gate of an agent run denies a push.
     const gate = options.hooks!.PreToolUse!.flatMap((m) => m.hooks);
     const push = { session_id: "sess1", transcript_path: "", cwd: "/w", hook_event_name: "PreToolUse" as const, tool_name: "Bash", tool_input: { command: "git push origin HEAD:main" }, tool_use_id: "t2" };
@@ -813,6 +958,7 @@ describe("the rule for a repeated change", () => {
     expect(prompt).toContain(REPEATED_CHANGE);
     expect(prompt).toContain("Do not fetch");
     expect(prompt).toContain(`"${RESOLVE_STOP}"`);
-    expect(prompt).toContain(RESOLVER_TEST_ALONE);
+    expect(prompt).toContain("After your commit, the supervisor runs the tests of each conflicted package and the type check in this worktree.");
+    expect(prompt).not.toContain("alone in its Bash call");
   });
 });
