@@ -2180,7 +2180,8 @@ export const HealthQuery = z.object({ since: Timestamp.optional() });
 
 // The live state of the runner of a team (WT-957). slots: maxRuns and forced of the last runner report, else null, the
 // running and the queued runs by kind, and oldestQueuedAt: the oldest statusAt of a queued run that is not ops, that no
-// blocker holds and that waits for no check run, else null. failedLastHour: one group for each error, IDs, SHAs and
+// blocker holds, that no overlap of paths holds unless it is forced (ADR 0042), and that waits for no check run, else
+// null. failedLastHour: one group for each error, IDs, SHAs and
 // numbers as a placeholder, newest first. restarts and heartbeatGaps: since the start, newest first. A gap with to
 // null is open: the last heartbeat is more than HEARTBEAT_GAP_MS ago. It comes first, and it can start before since.
 export const Health = z.object({
