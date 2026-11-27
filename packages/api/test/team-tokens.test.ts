@@ -234,6 +234,22 @@ describe("team tokens", () => {
     expect(await keys()).toEqual([]);
   });
 
+  it("sets only the blockers of the issues of the team of the token on PUT /issues/blockers", async () => {
+    const { call, token } = await withToken();
+    await call("PUT", "/issues", [issueInput({ key: "WT-1" }), issueInput({ key: "NS-1", team: "NS" })]);
+    const blocker = (key: string) => ({ key, status: "In Progress", closedAt: null });
+    const own = { issue: "NS-1", blocker: blocker("WT-1") };
+    const blocked = async (key: string) => (await call("GET", `/issues/${key}`)).body.blockers.map((b: { key: string }) => b.key);
+    expect(await call("PUT", "/issues/blockers", [own, { issue: "WT-1", blocker: blocker("NS-1") }], token)).toEqual(forTeam("NS"));
+    expect([await blocked("NS-1"), await blocked("WT-1")]).toEqual([[], []]);
+    // A blocker of another team passes.
+    expect((await call("PUT", "/issues/blockers", [own], token)).status).toBe(200);
+    expect(await blocked("NS-1")).toEqual(["WT-1"]);
+    // The global token as before.
+    expect((await call("PUT", "/issues/blockers?team=WT", [{ issue: "WT-1", blocker: blocker("NS-1") }])).status).toBe(200);
+    expect(await blocked("WT-1")).toEqual(["NS-1"]);
+  });
+
   it("gives 403 to a team token on the writes of the bundle store, and serves its reads", async () => {
     const { call, token } = await withToken();
     expect((await call("POST", "/bundles", { name: "wt" })).status).toBe(201);

@@ -210,10 +210,12 @@ export function issueRoutes(db: Api) {
     // Replaces the stored "blocks" relations, so a relation that is not in the input goes. The runner sends its team
     // (ADR 0033): the call replaces only the relations whose blocked issue is of the team. A relation of the input to
     // an issue of another team is written too. Only the difference with the stored rows is written: a set with no
-    // change writes no row, so GET /events sends no change of issue_blockers.
+    // change writes no row, so GET /events sends no change of issue_blockers. A team token sets only the relations
+    // whose blocked issue is of its team: 403 for a blocked issue of another team, before any write.
     .put("/blockers", async (c) => {
       const team = teamOf(c);
       const input = await readBody(c, SetIssueBlockers);
+      for (const { issue } of input) tokenTeamOf(c, teamOfKey(issue));
       // A relation that comes twice is stored once, with its first value.
       const wanted = new Map<string, typeof issueBlockers.$inferInsert>();
       for (const { issue, blocker } of input) {
