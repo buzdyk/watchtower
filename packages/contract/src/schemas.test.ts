@@ -562,6 +562,12 @@ describe("the status spans of an issue", () => {
     expect(IssueStatusSpan.safeParse({ status: "Todo", endedAt: null }).success).toBe(false);
   });
 
+  it("parses a span with a null status, and rejects an empty status", () => {
+    const span = { status: null, startedAt: "2026-10-19T10:00:00.000Z", endedAt: null };
+    expect(IssueStatusSpan.parse(span)).toEqual(span);
+    expect(IssueStatusSpan.safeParse({ ...span, status: "" }).success).toBe(false);
+  });
+
   it("keeps statusSpans of an upsert absent when it is absent, and parses the spans when they are given", () => {
     expect(UpsertIssue.parse(issue).statusSpans).toBeUndefined();
     const statusSpans = [

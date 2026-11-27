@@ -312,6 +312,13 @@ describe("listStatusSpans", () => {
     expect(res!.statusSpans).toEqual([{ status: "Backlog", startedAt: "2026-10-01T00:00:00.000Z", endedAt: null }]);
   });
 
+  it("gives a null status for a span with no state", async () => {
+    const node = { startedAt: "2026-10-01T00:00:00Z", endedAt: null, state: null };
+    stubSeq({ data: { issues: { nodes: [issue("WT-5", history([node]))] } } });
+    const [res] = await createLinear("lin_api_test").listStatusSpans({ team: "WT", keys: ["WT-5"] });
+    expect(res!.statusSpans).toEqual([{ status: null, startedAt: "2026-10-01T00:00:00.000Z", endedAt: null }]);
+  });
+
   it("reads the next pages of an issue with more than 50 spans", async () => {
     const requests = stubSeq(
       { data: { issues: { nodes: [issue("WT-5", history([span("Todo", "2026-10-01T00:00:00Z", "2026-10-02T00:00:00Z")], { hasNextPage: true, endCursor: "s1" }))] } } },

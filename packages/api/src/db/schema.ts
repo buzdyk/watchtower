@@ -806,7 +806,7 @@ export const issueStatusSpans = pgTable(
       .notNull()
       .references(() => issues.key, { onDelete: "cascade" }),
     n: integer("n").notNull(),
-    status: text("status").notNull(),
+    status: text("status"),
     startedAt: timestamptz("started_at").notNull(),
     endedAt: timestamptz("ended_at"),
   },

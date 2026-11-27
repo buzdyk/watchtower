@@ -250,7 +250,7 @@ type MoreSpansData = { issue: { stateHistory: SpanConnection } | null };
 export const toSpans = (nodes: SpanNode[]): IssueStatusSpan[] =>
   nodes
     .map((n) => ({
-      status: n.state?.name ?? "",
+      status: n.state?.name ?? null,
       startedAt: new Date(n.startedAt).toISOString(),
       endedAt: n.endedAt ? new Date(n.endedAt).toISOString() : null,
     }))

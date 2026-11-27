@@ -3,7 +3,7 @@ ALTER TABLE "issues" ADD COLUMN "spans_read_at" timestamp with time zone;
 CREATE TABLE "issue_status_spans" (
 	"issue" text NOT NULL,
 	"n" integer NOT NULL,
-	"status" text NOT NULL,
+	"status" text,
 	"started_at" timestamp with time zone NOT NULL,
 	"ended_at" timestamp with time zone,
 	CONSTRAINT "issue_status_spans_issue_n_pk" PRIMARY KEY("issue","n")

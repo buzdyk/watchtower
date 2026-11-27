@@ -1873,8 +1873,8 @@ export const isClosed = (issue: Pick<Issue, "status" | "closedAt">) =>
 // A time that the issue spent in one Linear status: the stateHistory of the issue in Linear. endedAt: null for the
 // current status.
 export const IssueStatusSpan = z.object({
-  // The name of the workflow state, for example "In Progress".
-  status: z.string(),
+  // The name of the Linear state, for example "In Progress". Null when Linear gives no state.
+  status: z.string().min(1).nullable(),
   startedAt: Timestamp,
   endedAt: Timestamp.nullable(),
 });

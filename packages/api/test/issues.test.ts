@@ -751,7 +751,7 @@ describe("the status spans of an issue", () => {
   // The stored spans of each key, oldest first.
   async function spansOf(db: Store) {
     const rows = await db.select().from(issueStatusSpans).orderBy(asc(issueStatusSpans.issue), asc(issueStatusSpans.n));
-    const byIssue: Record<string, { status: string; startedAt: string; endedAt: string | null }[]> = {};
+    const byIssue: Record<string, { status: string | null; startedAt: string; endedAt: string | null }[]> = {};
     for (const { issue, status, startedAt, endedAt } of rows) (byIssue[issue] ??= []).push({ status, startedAt, endedAt });
     return byIssue;
   }
@@ -841,6 +841,15 @@ describe("the status spans of an issue", () => {
       issueInput({ key: "WT-2", updatedAt: "2026-10-03T00:00:00.000Z" }),
     ]);
     expect((await client.issues.cursor({ team: "WT" })).noSpans).toEqual(["WT-1"]);
+  });
+
+  it("stores a span with a null status, and keeps it on an upsert with no statusSpans", async () => {
+    const { client, db } = await setup();
+    const span = { status: null, startedAt: "2026-10-01T00:00:00.000Z", endedAt: null };
+    await client.issues.upsert([issueInput({ key: "WT-1", statusSpans: [span] })]);
+    expect(await spansOf(db)).toEqual({ "WT-1": [span] });
+    await client.issues.upsert([issueInput({ key: "WT-1", title: "Changed", updatedAt: "2026-10-03T00:00:00.000Z" })]);
+    expect(await spansOf(db)).toEqual({ "WT-1": [span] });
   });
 
   it("rejects a span with no startedAt, before any write", async () => {
