@@ -54,7 +54,8 @@ answered, the two probabilities `pOutput` and `pLight`, the thresholds `outputTh
 removed lines of the code files and of the test files that the pick read. With no Jev answer,
 all nine are null, apart from a shape with a range that the pick read: it has `reviewPaths`,
 `codeLines` and `testLines` (see the range section). It also holds `maxRounds`, the `maxHandoffRounds` of the settings at the
-pick, also with no Jev answer. `Run.handoffShape` stores the shape. It is null for a run that is
+pick, also with no Jev answer. A `skim` of the size rule with no range also holds `head`, the HEAD
+that the pick read. No other shape has `head`. `Run.handoffShape` stores the shape. It is null for a run that is
 not a handoff run, and null until the runner picks the shape. A stored shape with a Jev answer
 and no threshold keys reads 0.8 for each threshold. A stored shape with a Jev answer and no
 `skimMaxLines` key reads 50. A stored shape with no `reviewPaths` key reads null, and a stored
@@ -133,12 +134,14 @@ A resume of the same handoff run keeps the shape that it stored. The runner does
 
 A run with a stored shape and no Agent SDK session went back to the queue before its agent
 started. Its agent did not run on the stored shape. When the stored shape has a range, the claim
-compares `range.to` with HEAD after the fast-forward. When they are not equal, or the runner
-cannot read HEAD, the claim picks again with the rules of a first claim, and writes the new
-shape. The new shape replaces the stored shape, and the runner logs one line with the old `to`,
-the new HEAD and the new shape. A push after the first pick thus gets a review, and the
-`skim` of the merge rule or the size rule applies only to the commits that it read. A stored
-shape with no range reads the whole branch at HEAD, so the claim keeps it. `PATCH /runs/:id`
+compares `range.to` with HEAD after the fast-forward. A `skim` of the size rule with no range
+has `head`, the HEAD at the pick, and the claim compares `head` with HEAD. When they are not
+equal, when the `skim` has no `head`, or when the runner cannot read HEAD, the claim picks again
+with the rules of a first claim, and writes the new shape. The new shape replaces the stored
+shape, and the runner logs one line with the old `to` or `head`, the new HEAD and the new shape.
+A push after the first pick thus gets a review, and the `skim` of the merge rule or the size
+rule applies only to the lines that it read. Another stored shape with no range reads the whole
+branch at HEAD, so the claim keeps it. `PATCH /runs/:id`
 replaces the stored shape only on a run with no `sdkSessionId`. On a run with an
 `sdkSessionId`, another shape gets 409 `HANDOFF_SHAPE_IS_SET`.
 
