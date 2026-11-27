@@ -142,8 +142,8 @@ export type OpsToolset = {
   // runner in a project: true when watchtower install of op_execute in this process exited 0.
   installed: () => boolean;
   // release: the failed report and its summary lines when a turn ends with no op_finish. release is null when the
-  // sha of HEAD cannot be read.
-  failedRelease: () => Promise<{ release: PutRelease | null; lines: string[] }>;
+  // sha of HEAD cannot be read. first: the first line of the summary, with the cause and the next step (WT-1037).
+  failedRelease: () => Promise<{ release: PutRelease | null; first: string; lines: string[] }>;
   // The change to the code that the supervisor loads, by the steps of this run, by an earlier turn of the run, or by
   // an earlier run whose make install did not succeed. Files that git cannot read count as a change.
   supervisorChange: () => SupervisorChange;
@@ -727,6 +727,8 @@ export function createOpsTools({
       const end = status === "done" && release?.put === null ? "failed" : status;
       const lines = [summary, ...facts(end, followUp), ...(release !== undefined ? releaseFacts(release) : [])];
       if (end !== status) lines.push(NO_SHA_FAILED);
+      // The line of a failed release comes first, so that the Ops page shows it (WT-1037).
+      if (end === "failed" && release !== undefined) lines.unshift(failedLine(release.put));
       finished = { status: end, summary: mask(lines.join("\n\n")), followUp, ...(release !== undefined ? { release: release.put } : {}) };
       return ok({ status: end, followUp, result: "The run ends now." });
     },
@@ -805,6 +807,48 @@ export function createOpsTools({
     } catch (err) {
       return { step: null, error: sentence(`The release has no failed step: the supervisor cannot tell whether op_execute ran: ${(err as Error).message}`) };
     }
+  }
+
+  // The first line of the summary of a failed release: the failed step, the cause and the next step (WT-1037). The
+  // Ops page shows this line, and the watch shows the whole summary. With no failed step, the line names no next step:
+  // the cause is on the watch. A null put has no sha of HEAD, so it has no failed step. noFinish: the turn ended with no
+  // op_finish.
+  function failedLine(put: PutRelease | null, noFinish = false): string {
+    const step = put?.failedStep ?? null;
+    const { cause, next } = put ? failedCause(step, noFinish) : { cause: "the supervisor cannot read the sha of HEAD", next: null };
+    const text = clause(cause);
+    return step ? `Failed at ${step}: ${text}. Next: ${clause(next ?? NEW_RELEASE)}.` : `Failed: ${text}. Open the watch for the cause.`;
+  }
+
+  // The cause and the next step of a failed release, from the result of the steps and the health. A null next step
+  // is NEW_RELEASE.
+  function failedCause(failedStep: string | null, noFinish: boolean): { cause: string; next: string | null } {
+    if (!executed && failedStep === "op_execute") return { cause: "a restart of the supervisor lost the result of the steps", next: "read the checkout and the stack, then start a new release" };
+    if (!executed) return { cause: lastCheck?.blockers.length ? "op_check found a blocker, so the release did not run" : "op_execute did not run", next: null };
+    if (executed.stopped) {
+      const next = executed.followUp ? `start the follow-up ${executed.followUp} with its button on the Ops page` : null;
+      return { cause: "a person stopped the drain", next };
+    }
+    const code = executed.exitCode;
+    const step = executed.failedStep;
+    if (code !== 0) {
+      const exited = code === 124 ? "the step timed out" : `the step exited with ${code}`;
+      if (executed.mergeNotRun) return { cause: "git cannot read MERGE_HEAD, so the merge did not run", next: null };
+      if (step === MERGE_STEP && executed.aborted !== undefined) {
+        const conflicts = executed.conflicts?.length ? `the merge of origin/main has a conflict in ${executed.conflicts.join(", ")}` : "the merge of origin/main stopped with a merge in progress";
+        if (!executed.aborted) return { cause: `${conflicts}, and git merge --abort failed`, next: "a person ends the merge in the checkout, then starts a new release" };
+        const resolve = !executed.conflicts || executed.conflicts.length > 0;
+        return { cause: conflicts, next: resolve ? "a person merges origin/main into main, resolves the conflict and pushes main, then starts a new release" : null };
+      }
+      if (isMerge(step) && executed.mergeRefused) {
+        return { cause: "git refused the merge: a local change or an untracked file blocks it", next: "a person commits, stashes or removes it, then starts a new release" };
+      }
+      if (isMerge(step)) return { cause: exited, next: "read the output on the watch, then start a new release" };
+      if (step === PUSH_STEP) return { cause: code === 124 ? "the push of main timed out" : "the push of main failed", next: "start a new release: it merges and pushes again" };
+      return { cause: exited, next: "fix the cause in the output on the watch, then start a new release" };
+    }
+    if (lastHealth && lastHealth.healthy !== true) return { cause: lastHealth.problem ?? "the stack is not healthy", next: "fix the stack, then start a new release" };
+    return { cause: noFinish ? "the ops agent ended the turn with no op_finish" : "the ops agent ended the release failed after each step exited 0", next: null };
   }
 
   function releaseFacts({ put, errors }: ReleaseEnd): string[] {
@@ -1049,7 +1093,7 @@ export function createOpsTools({
     installed,
     failedRelease: async () => {
       const end = await releaseEnd("failed");
-      return { release: end.put, lines: end.errors.map(mask) };
+      return { release: end.put, first: mask(failedLine(end.put, true)), lines: end.errors.map(mask) };
     },
     supervisorChange: () => change()?.state ?? null,
     supervisorLines,
@@ -1081,6 +1125,16 @@ const FOLLOW_UP_WHY: Record<OpsFollowUp, string> = {
   up: "The pull changed the dependencies or the image of the stack. They take effect after up.",
   runner: "The pull changed the runner. The change and the new dependencies of the runner take effect after runner.",
 };
+
+// The next step of a failed release when the cause needs no other step.
+const NEW_RELEASE = "start a new release";
+
+// A cause or a next step as a part of a line after a colon: one line, with no end period, and with a small first
+// letter for a word, not for a name such as watchtower-api or MERGE_HEAD.
+function clause(text: string): string {
+  const one = text.replace(/\s+/g, " ").trim().replace(/\.+$/, "");
+  return /^[A-Z][a-z]/.test(one) ? one[0]!.toLowerCase() + one.slice(1) : one;
+}
 
 function block(title: string, text: string): string {
   return `${title}:\n\`\`\`\n${text.replaceAll("```", "'''")}\n\`\`\``;

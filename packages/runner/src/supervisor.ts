@@ -778,6 +778,8 @@ export function createSupervisor({
     if (r.opsAction === "release") {
       try {
         const end = await tools.failedRelease();
+        // The line of the failed release comes first, so that the Ops page shows it (WT-1037).
+        lines.unshift(end.first);
         lines.push(...end.lines);
         // The run ends failed here, so notDone changes nothing: only the line counts.
         const report = end.release ? await reportRelease(r.id, end.release) : null;

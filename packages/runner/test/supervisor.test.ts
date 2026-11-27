@@ -2067,6 +2067,9 @@ describe("the restart of the supervisor after a run that changed it", () => {
     await tickAndWait(s.supervisor);
     expect(s.fake.releases.finish).toHaveBeenCalledWith("ops1", expect.objectContaining({ status: "failed", failedStep: "op_finish" }), { timeoutMs: POST_TIMEOUT_MS });
     expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed" }));
+    // The line of the failed release comes first, for the Ops page (WT-1037).
+    const { summary } = s.fake.runs.update.mock.calls.at(-1)![1] as { summary: string };
+    expect(summary).toMatch(new RegExp(`^Failed at op_finish: the ops agent ended the turn with no op_finish\\. Next: start a new release\\.\n\nerror_max_turns\\. ${NO_FINISH}`));
     expect(s.supervisor.restarting()).toBe(true);
   });
 

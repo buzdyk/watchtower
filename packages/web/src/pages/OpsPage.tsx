@@ -733,16 +733,10 @@ function ReleaseLine({ release }: { release: ReleaseListItem }) {
         )}
         {release.status === "done" && <PublishMeta release={release} date={false} />}
         <Time id={`${id}-date`} at={release.startedAt} />
-        {release.status === "done" ? (
-          <span>No PRs</span>
-        ) : (
-          <span className="run-error">
-            {release.failedStep ? `Failed step: ${release.failedStep}` : "No step recorded"}
-          </span>
-        )}
+        {release.status === "done" && <span>No PRs</span>}
         <WatchIconLink to={runPath(release.runId)} label="Open the watch" size={14} />
       </p>
-      <ReleaseSummary summary={release.summary} />
+      {release.status === "failed" ? <p className="run-error">{failedLine(release)}</p> : <ReleaseSummary summary={release.summary} />}
     </article>
   );
 }
@@ -778,11 +772,7 @@ function ReleaseRow({ release, op }: { release: ReleaseListItem; op: Run | null 
       </p>
       {release.status === "running" && <ReleaseState op={op} runId={release.runId} />}
       {release.status === "done" && <ReleasePublish release={release} />}
-      {release.failedStep && <p className="run-error">Failed step: {release.failedStep}</p>}
-      {/* The failed step is null when op_execute did not run, or when a restart lost its result (ADR 0023). */}
-      {release.status === "failed" && !release.failedStep && (
-        <p className="run-error">No failed step recorded. Open the watch for the cause.</p>
-      )}
+      {release.status === "failed" && <p className="run-error">{failedLine(release)}</p>}
       {/* prsError: the supervisor could not read the PR list. A release with no sha ended with no report of the
           supervisor. A first release has no previous SHA, so it has no PR list (ADR 0023). A release with commits and no
           PRs shows only its commits, so that it does not look empty. */}
@@ -830,9 +820,20 @@ function ReleaseRow({ release, op }: { release: ReleaseListItem; op: Run | null 
           </ul>
         </>
       )}
-      <ReleaseSummary summary={release.summary} />
+      {/* A failed release shows its line, not its summary: the watch shows the whole summary (WT-1037). */}
+      {release.status !== "failed" && <ReleaseSummary summary={release.summary} />}
     </article>
   );
+}
+
+// The line of a failed release (WT-1037): the failed step, the cause and the next step. The supervisor writes it as the
+// first line of the summary. A summary with no such line, for example of a release before WT-1037, gives no cause.
+// The failed step is null when op_execute did not run, or when a restart lost its result (ADR 0023).
+function failedLine({ failedStep, summary }: Pick<ReleaseListItem, "failedStep" | "summary">): string {
+  const first = summary?.split("\n", 1)[0] ?? "";
+  const start = failedStep ? `Failed at ${failedStep}: ` : "Failed: ";
+  if (first.startsWith(start)) return first;
+  return `${start}no cause recorded. Open the watch for the cause.`;
 }
 
 // The summary of the run of a release, closed at first. A release with no summary has no toggle: its run runs, or

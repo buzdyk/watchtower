@@ -2035,6 +2035,75 @@ async function gitRepo(current?: string) {
 const commitOf = (sha: string, subject: string) => ({ sha, subject, url: `https://github.com/o/r/commit/${sha}` });
 const prOf = (number: number, title: string) => ({ number, title, url: `https://github.com/o/r/pull/${number}` });
 
+// The Ops page shows the first line of the summary of a failed release: the failed step, the cause and the next step
+// (WT-1037). The agent summary and the output come after it.
+describe("the first line of the summary of a failed release", () => {
+  const paragraphs = (summary: string) => summary.split("\n\n");
+  const failed = async (over: Partial<ExecState>, health = false) => {
+    const { call, tools } = await opsSetup("release", over);
+    await call(OP_EXECUTE);
+    if (health) await call(OP_HEALTH);
+    await call(OP_FINISH, { status: "failed", summary: "The release failed." });
+    return tools.finished()!.summary;
+  };
+
+  it("a conflict of the merge step: names the files, and says that a person resolves the conflict", async () => {
+    const summary = await failed({ ahead: 1, behind: 2, conflicts: ["packages/api/src/app.ts", "docs/x.md"] });
+    const [first, second] = paragraphs(summary);
+    expect(first).toBe(
+      "Failed at git merge --no-edit origin/main: the merge of origin/main has a conflict in packages/api/src/app.ts, docs/x.md. Next: a person merges origin/main into main, resolves the conflict and pushes main, then starts a new release.",
+    );
+    expect(second).toBe("The release failed.");
+    expect(summary.indexOf("The end of the output:")).toBeGreaterThan(first!.length);
+  });
+
+  it("a failed fast-forward: gives the exit code, and the output on the watch", async () => {
+    const summary = await failed({ fail: { "git merge --ff-only origin/main": { exitCode: 128, output: "fatal: Not possible to fast-forward\n" } } });
+    expect(paragraphs(summary)[0]).toBe("Failed at git merge --ff-only origin/main: the step exited with 128. Next: read the output on the watch, then start a new release.");
+    expect(summary).toContain("fatal: Not possible to fast-forward");
+  });
+
+  for (const [why, result, cause] of [
+    ["fails", { exitCode: 1, output: " ! [rejected]        main -> main (fetch first)\n" }, "the push of main failed"],
+    ["times out", { exitCode: 124, output: "git push origin main timed out after 120 s\n" }, "the push of main timed out"],
+  ] as const) {
+    it(`a push that ${why}: says that a new release merges and pushes again`, async () => {
+      const summary = await failed({ ahead: 1, behind: 2, fail: { "git push origin main": result } });
+      expect(paragraphs(summary)[0]).toBe(`Failed at git push origin main: ${cause}. Next: start a new release: it merges and pushes again.`);
+    });
+  }
+
+  it("a failed health check: gives the problem of op_health", async () => {
+    const services = HEALTHY.map((x) => (x.name === "watchtower-api" ? { ...x, state: "exited", health: null } : x));
+    const summary = await failed({ services }, true);
+    expect(paragraphs(summary)[0]).toBe("Failed at op_health: watchtower-api is exited. Next: fix the stack, then start a new release.");
+  });
+
+  it("a failed make install: gives the exit code and the next step", async () => {
+    const summary = await failed({ fail: { "make install": { exitCode: 2, output: "boom\n" } } });
+    expect(paragraphs(summary)[0]).toBe("Failed at make install: the step exited with 2. Next: fix the cause in the output on the watch, then start a new release.");
+  });
+
+  it("a release with no failed step: names no next step, and sends the user to the watch", async () => {
+    const { call, tools } = await opsSetup("release");
+    await call(OP_FINISH, { status: "failed", summary: "The checkout is not ready." });
+    expect(tools.finished()!.release).toMatchObject({ failedStep: null });
+    expect(paragraphs(tools.finished()!.summary)[0]).toBe("Failed: op_execute did not run. Open the watch for the cause.");
+  });
+
+  it("a done release and a failed pull have no such line", async () => {
+    const done = await opsSetup("release");
+    await done.call(OP_EXECUTE);
+    await done.call(OP_HEALTH);
+    await done.call(OP_FINISH, { status: "done", summary: "Released." });
+    expect(paragraphs(done.tools.finished()!.summary)[0]).toBe("Released.");
+    const pull = await opsSetup("pull", { fail: { "make install": { exitCode: 2, output: "boom\n" } } });
+    await pull.call(OP_EXECUTE);
+    await pull.call(OP_FINISH, { status: "failed", summary: "The pull failed." });
+    expect(paragraphs(pull.tools.finished()!.summary)[0]).toBe("The pull failed.");
+  });
+});
+
 describe("mergedPrs: the main line of a release in a git repo", () => {
   it("lists a PR merge in prs with the first line of its body as the title, and not the commits of its PR branch", async () => {
     const { git, commit, merge, ops } = await gitRepo();
