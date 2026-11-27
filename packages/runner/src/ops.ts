@@ -738,12 +738,14 @@ export function createOps({
       // A merge driver of .gitattributes runs in the check too, so the check has the timeout of the merge step.
       const read = await exec("git", MERGE_TREE_READ, { ...options, whole: true, timeout: MERGE_TIMEOUT_MS });
       const parsed = read.exitCode === 0 || read.exitCode === 1 ? parseMergeTree(stdoutOf(read)) : null;
+      // A warning of git on stderr goes in the output, as in warned.
+      const stderr = read.stderr ? `${read.stderr}${read.stderr.endsWith("\n") ? "" : "\n"}` : "";
       if (parsed && read.exitCode === 0) {
-        output += `$ ${line}\n`;
+        output += `$ ${line}\n${stderr}`;
         return { exitCode: 0, result: { conflicts: [] } };
       }
       if (parsed && parsed.conflicts.length) {
-        output += `$ ${line}\n${parsed.messages}${line} exited with 1: a conflict in ${parsed.conflicts.join(", ")}, so ${MERGE_STEP} did not run.\n`;
+        output += `$ ${line}\n${stderr}${parsed.messages}${line} exited with 1: a conflict in ${parsed.conflicts.join(", ")}, so ${MERGE_STEP} did not run.\n`;
         return { exitCode: 1, result: { conflicts: parsed.conflicts } };
       }
       const exitCode = read.exitCode === 0 ? 1 : read.exitCode;
