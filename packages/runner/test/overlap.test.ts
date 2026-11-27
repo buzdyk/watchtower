@@ -173,6 +173,18 @@ describe("parsePaths", () => {
     expect(parsePaths("## Scope\n* **Paths:** `./docs/a.md`, `docs/a.md`")).toEqual(["docs/a.md"]);
     expect(parsePaths("### Scope\n- Paths: docs/team\\_tokens.md, packages/api/test/")).toEqual(["docs/team_tokens.md", "packages/api/test/"]);
   });
+
+  it("reads no heading and no Paths: line in a fenced code block", () => {
+    for (const fence of ["```", "~~~", "````"]) {
+      // A # line in a fence does not end the Scope section, and a Paths: line in a fence is not the line.
+      const text = ["## Scope", "", fence + "sh", "# make up", "Paths: `not/this/`", fence, "", "Paths: `docs/a.md`"].join("\n");
+      expect(parsePaths(text)).toEqual(["docs/a.md"]);
+      // A ## Scope heading in a fence does not start the section.
+      expect(parsePaths([fence, "## Scope", "Paths: `docs/a.md`", fence].join("\n"))).toBeNull();
+    }
+    // A shorter mark, or a mark of the other character, does not close the fence.
+    expect(parsePaths(["## Scope", "````", "```", "~~~", "Paths: `not/this/`", "````", "Paths: `docs/a.md`"].join("\n"))).toEqual(["docs/a.md"]);
+  });
 });
 
 describe("overlaps", () => {

@@ -7,10 +7,24 @@
 
 // The paths of the first Paths: line in the Scope section of the description, in their order, each once. A path in
 // backticks is as it is. A line with no backticks is split at the commas. A leading ./ goes. Null when the section
-// has no Paths: line, or the line has no path.
+// has no Paths: line, or the line has no path. A line in a fenced code block (``` or ~~~) is no heading and no Paths:
+// line.
 export function parsePaths(description: string): string[] | null {
   let inScope = false;
+  // The mark of the open fence: its character and its length. Null outside a fence.
+  let fence: { char: string; length: number } | null = null;
   for (const line of description.split("\n")) {
+    const mark = /^\s{0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (fence) {
+      // A closing fence has the same character, at least the same length, and nothing after it.
+      if (mark && mark[0] === fence.char && mark.length >= fence.length && line.trim() === mark) fence = null;
+      continue;
+    }
+    // An opening fence of backticks has no backtick after the mark: such a line is inline code.
+    if (mark && !(mark[0] === "`" && line.slice(line.indexOf(mark) + mark.length).includes("`"))) {
+      fence = { char: mark[0]!, length: mark.length };
+      continue;
+    }
     const heading = /^\s{0,3}#{1,6}\s+(.*?)[\s#]*$/.exec(line);
     if (heading) {
       inScope = /^scope$/i.test(heading[1]!.trim());
