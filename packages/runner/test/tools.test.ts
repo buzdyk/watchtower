@@ -477,7 +477,11 @@ describe("watchtower tools", () => {
     expect(fake.reviews.list).toHaveBeenLastCalledWith({ repo, path: ["src/a.ts", "src/b.ts"], limit: 20 });
     expect((await call("list_reviews", { repo, pr: 7, paths: ["src/a.ts"] })).isError).toBeUndefined();
     expect(fake.reviews.list).toHaveBeenLastCalledWith({ repo, pr: 7, path: ["src/a.ts"], limit: 20 });
-    expect(fake.reviews.list).toHaveBeenCalledTimes(3);
+    // 20 paths: the most that a call takes.
+    const twenty = Array.from({ length: 20 }, (_, i) => `f${i}.ts`);
+    expect((await call("list_reviews", { repo, paths: twenty })).isError).toBeUndefined();
+    expect(fake.reviews.list).toHaveBeenLastCalledWith({ repo, path: twenty, limit: 20 });
+    expect(fake.reviews.list).toHaveBeenCalledTimes(4);
 
     const neither = await call("list_reviews", { repo });
     expect(neither.isError).toBe(true);
@@ -485,7 +489,7 @@ describe("watchtower tools", () => {
     for (const bad of [{ pr: 7 }, { repo: "no-owner", pr: 7 }, { repo, paths: [] }, { repo, paths: Array.from({ length: 21 }, (_, i) => `f${i}.ts`) }]) {
       expect((await call("list_reviews", bad)).isError, JSON.stringify(bad)).toBe(true);
     }
-    expect(fake.reviews.list).toHaveBeenCalledTimes(3);
+    expect(fake.reviews.list).toHaveBeenCalledTimes(4);
   });
 
   it("list_reviews asks the API for the newest 20 rounds and gives at most 20, with their findings", async () => {
