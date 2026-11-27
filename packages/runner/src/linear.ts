@@ -741,7 +741,7 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
       if (!data) throw new Error("Linear sent no relations.");
       const { nodes, pageInfo } = data.issueRelations;
       const blockings = nodes.flatMap((n) => toBlocking(n, teams) ?? []);
-      return { blockings, next: pageInfo.hasNextPage ? pageInfo.endCursor : null };
+      return { blockings, next: nextPage(pageInfo, "the relations") };
     },
 
     async getIssue(key) {
@@ -806,7 +806,7 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
         if (!data?.issue) throw new Error(`Linear sent no issue ${key}.`);
         const page: CommentsData["issue"] & {} = data.issue;
         comments.push(...page.comments.nodes.map(({ body, createdAt }) => ({ body, createdAt })));
-        after = page.comments.pageInfo.hasNextPage ? page.comments.pageInfo.endCursor : null;
+        after = nextPage(page.comments.pageInfo, `the comments of ${key}`);
       } while (after);
       return comments;
     },
@@ -866,8 +866,7 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
           if (type !== "blocks" || from.trashed || !BlockerKey.safeParse(from.identifier).success) continue;
           found.push({ key: from.identifier, status: from.state?.name ?? "", closedAt: from.completedAt ?? from.canceledAt ?? null });
         }
-        const next: { hasNextPage: boolean; endCursor: string | null } = data.issue.inverseRelations.pageInfo;
-        after = next.hasNextPage ? next.endCursor : null;
+        after = nextPage(data.issue.inverseRelations.pageInfo, `the blockers of ${key}`);
       } while (after);
       return found;
     },
@@ -882,8 +881,10 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
         return data.issue;
       };
       let blocked = await page(null);
-      while (blocked.inverseRelations.pageInfo.hasNextPage) {
-        blocked = await page(blocked.inverseRelations.pageInfo.endCursor);
+      let after = nextPage(blocked.inverseRelations.pageInfo, `the blockers of ${key}`);
+      while (after) {
+        blocked = await page(after);
+        after = nextPage(blocked.inverseRelations.pageInfo, `the blockers of ${key}`);
       }
       let updatedAt = blocked.updatedAt;
       for (const blocker of blockers.filter((b) => !have.has(b))) {
