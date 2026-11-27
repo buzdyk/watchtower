@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { ApiRequestError, DRAIN_MS, drainedError, OpsAction, RunnerDrain } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
-import { DRAIN, drainEndLine, executeNote, GO_ON, NOT_IN_LOOP, NOT_INSTALLED, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP, SUPERVISOR_RESTART } from "../src/ops-tools.ts";
+import { DRAIN, drainEndLine, executeNote, GO_ON, NOT_IN_LOOP, NOT_INSTALLED, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OP_RESOLVE, OPS_TOOLS, STOP, SUPERVISOR_RESTART } from "../src/ops-tools.ts";
 import { changesSupervisor, commandEnv, composeJson, createOps, type Exec, FETCH_TIMEOUT_MS, githubRepo, INSTALL_TIMEOUT_MS, EXEC_OUTPUT_MAX, KILL_GRACE_MS, MERGE_TIMEOUT_MS, OPS_COMMANDS, MAIN_LINE_FORMAT, OUTPUT_TAIL, parseComposePs, parseMainLine, parseStatus, pullFollowUp, spawnExec, spawnStreams, STEP_TIMEOUTS } from "../src/ops.ts";
 import { readOrigin } from "../src/repos.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
@@ -37,11 +37,11 @@ const FETCH = "git fetch origin main";
 const fetches = (action: OpsAction) => (action === "pull" || action === "release" ? [FETCH] : []);
 
 describe("the ops tools", () => {
-  it("are only op_check, op_execute, op_health, ask_question and op_finish", async () => {
+  it("are only op_check, op_execute, op_resolve, op_health, ask_question and op_finish (ADR 0041)", async () => {
     for (const action of OpsAction.options) {
       const { tools } = await opsSetup(action);
-      expect(tools.tools.map((t) => t.name)).toEqual([OP_CHECK, OP_EXECUTE, OP_HEALTH, ASK_QUESTION, OP_FINISH]);
-      expect([...OPS_TOOLS]).toEqual([OP_CHECK, OP_EXECUTE, OP_HEALTH, ASK_QUESTION, OP_FINISH]);
+      expect(tools.tools.map((t) => t.name)).toEqual([OP_CHECK, OP_EXECUTE, OP_RESOLVE, OP_HEALTH, ASK_QUESTION, OP_FINISH]);
+      expect([...OPS_TOOLS]).toEqual([OP_CHECK, OP_EXECUTE, OP_RESOLVE, OP_HEALTH, ASK_QUESTION, OP_FINISH]);
     }
   });
 

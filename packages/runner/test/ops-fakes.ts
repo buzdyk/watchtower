@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import type { OpsAction, RunStackService } from "@watchtower/contract";
 import { vi } from "vitest";
 import { createOpsTools, type OpsToolContext, type OpsToolset } from "../src/ops-tools.ts";
-import { CHANGED_READ, CONFLICTS_READ, createOps, INDEX_LOCK_READ, MERGE_TREE_READ, REFRESH as REFRESH_ARGS, RESET_MERGE as RESET_MERGE_ARGS, RESTORE as RESTORE_ARGS, type Exec, type ExecResult, FILES_READ, MERGE_BASE_READ, SERVICES, spawnExec, STATUS_READ, UNTRACKED_READ } from "../src/ops.ts";
+import { CHANGED_READ, CONFLICTS_READ, createOps, INDEX_LOCK_READ, MERGE_TREE_READ, ORIGIN_READ, REFRESH as REFRESH_ARGS, RESET_MERGE as RESET_MERGE_ARGS, RESTORE as RESTORE_ARGS, type Exec, type ExecResult, FILES_READ, MERGE_BASE_READ, SERVICES, spawnExec, STATUS_READ, UNTRACKED_READ } from "../src/ops.ts";
 import { readOrigin } from "../src/repos.ts";
 import { fakeClient, run } from "./fakes.ts";
 
@@ -34,6 +34,9 @@ export const RESET_MERGE = `git ${RESET_MERGE_ARGS.join(" ")}`;
 // The read of the path of the index lock. The fake gives .git/index.lock, as git does in a checkout that is not a
 // worktree.
 export const LOCK_PATH = `git ${INDEX_LOCK_READ.join(" ")}`;
+// The read of the sha of origin/main before the check of a release with local commits (ADR 0041). The fake gives b…b,
+// the head of a fast-forward.
+export const ORIGIN = `git ${ORIGIN_READ.join(" ")}`;
 
 export const HEALTHY: RunStackService[] = SERVICES.map((name) => ({
   name,
@@ -173,6 +176,7 @@ export function fakeExec(over: Partial<ExecState> = {}) {
     if (line === "git rev-list --left-right --count HEAD...origin/main") return out(`${state.ahead}\t${state.behind}\n`);
     if (line === "git rev-parse HEAD") return out(`${state.head}\n`);
     if (line === LOCK_PATH) return out(".git/index.lock\n");
+    if (line === ORIGIN) return out(`${"b".repeat(40)}\n`);
     if (line === "git fetch origin main") {
       Object.assign(state, state.fetched);
       return out("");
@@ -280,6 +284,7 @@ export const READS = [
   MERGE_BASE,
   LOCK_PATH,
   MERGE_TREE,
+  ORIGIN,
 ];
 // The pause and the unpause of the watchers around the merge step.
 export const isPause = (line: string) => /^docker compose (-p \S+ )?(pause|unpause) /.test(line);

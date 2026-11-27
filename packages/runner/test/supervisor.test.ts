@@ -21,9 +21,10 @@ import {
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { z } from "zod";
 import { describe, expect, it, vi } from "vitest";
-import { createOpsTools, executeNote, GO_ON, PROJECT_RESTART_LINE, PROJECT_RESTART_SAME_LINE, NOT_IN_LOOP, NOT_INSTALLED, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP, SUPERVISOR_RESTART, type OpsToolset } from "../src/ops-tools.ts";
+import { RESOLVE_NEXT, RESOLVE_STOP, OP_RESOLVE, createOpsTools, executeNote, GO_ON, PROJECT_RESTART_LINE, PROJECT_RESTART_SAME_LINE, NOT_IN_LOOP, NOT_INSTALLED, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP, SUPERVISOR_RESTART, type OpsToolset } from "../src/ops-tools.ts";
 import { OPS_TOOL_NAMES } from "../src/mcp-servers.ts";
-import { createOps } from "../src/ops.ts";
+import { createOps, type OpsPort } from "../src/ops.ts";
+import type { ResolveSession } from "../src/resolver.ts";
 import { noAnswer, POST_TIMEOUT_MS, POST_WAITS_MS, retryPost } from "../src/post.ts";
 import { OPS_RESTART_PROMPT, opsPrompt } from "../src/prompts.ts";
 import type { QueryFn } from "../src/runner.ts";
@@ -106,6 +107,9 @@ async function setup(
     // The DIGEST of the package of the runner that runs, as ops.runnerPackageDigest gives it, or a function that gives
     // it at each read.
     runnerDigest?: string | null | (() => string | null);
+    // The resolver session of op_resolve, and the parts of the ops port that replace those of createOps.
+    resolveSession?: ResolveSession;
+    ops?: Partial<OpsPort>;
   } = {},
 ) {
   const { fake, client, lease } = fakeClient();
@@ -121,6 +125,7 @@ async function setup(
       ...(over.runnerDigest !== undefined
         ? { runnerPackageDigest: async () => (typeof over.runnerDigest === "function" ? over.runnerDigest() : (over.runnerDigest ?? null)) }
         : {}),
+      ...over.ops,
     },
     cwd,
     team: over.team ?? "WT",
@@ -136,6 +141,7 @@ async function setup(
     ...(over.heartbeatMs ? { heartbeatMs: over.heartbeatMs } : {}),
     ...(over.pollMs ? { pollMs: over.pollMs } : {}),
     ...(over.packageDigest !== undefined ? { packageDigest: over.packageDigest } : {}),
+    ...(over.resolveSession ? { resolveSession: over.resolveSession } : {}),
   });
   return { fake, client, lease, exec, cwd, supervisor, calls: q.calls, log };
 }
@@ -200,6 +206,99 @@ async function askThenAnswer(action: "runner" | "up", key: string, second: Turn)
   await tickAndWait(s.supervisor);
   return s;
 }
+
+describe("the supervisor and op_resolve (ADR 0041)", () => {
+  it("a question of the resolver session ends the turn, the run waits, and the answer stop ends the release failed at op_resolve", async () => {
+    const removed: string[] = [];
+    const sessions: string[] = [];
+    const s = await setup(
+      [
+        async function* ({ call }) {
+          yield init("sdk-ops");
+          expect((await call(OP_EXECUTE)).json).toMatchObject({ failedStep: "git merge --no-edit origin/main", conflictCheck: { conflicts: ["ops.ts"] }, next: RESOLVE_NEXT });
+          expect((await call(OP_RESOLVE)).json).toMatchObject({ waiting: true, questionId: "q7" });
+          yield result();
+        },
+        async function* ({ call, prompt }) {
+          expect(prompt).toContain("Your question has an answer.");
+          expect((await call(OP_RESOLVE)).json).toMatchObject({ status: "asked-stop", files: ["ops.ts"] });
+          await call(OP_FINISH, { status: "failed", summary: "The user stopped the release." });
+          yield result();
+        },
+      ],
+      {
+        exec: { ahead: 1, behind: 1, checkConflicts: ["ops.ts"] },
+        resolveSession: async ({ runId }) => {
+          sessions.push(runId);
+          return { sessionId: "sr1", question: "q7", error: null, tests: [] };
+        },
+        ops: {
+          addScratch: async (runId) => `/scratch/${runId}`,
+          removeScratch: async (runId) => {
+            removed.push(runId);
+            return [];
+          },
+        },
+      },
+    );
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
+    await tickAndWait(s.supervisor);
+    expect(sessions).toEqual(["ops1"]);
+    // The PostToolUse hook of op_resolve ends the turn after the question, as for ask_question.
+    expect(s.calls[0]!.options.hooks!.PostToolUse!.map((m) => m.matcher)).toContain(`mcp__watchtower__${OP_RESOLVE}`);
+    expect(s.fake.runs.update.mock.calls.filter(([id, u]) => id === "ops1" && "status" in (u as object))).toEqual([["ops1", { status: "waiting", runner: SUPERVISOR_ID }]]);
+    expect(removed).toEqual([]);
+    const stop = question({ id: "q7", runId: "ops1", issue: null, status: "answered", answer: { optionKey: RESOLVE_STOP, text: null, answeredBy: "greg", answeredAt: "2026-10-28T10:00:00.000Z", via: null } });
+    s.fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", runId: "ops1", refId: "q7" })]);
+    s.fake.questions.list.mockImplementation(async (params) => (params?.status === "open" ? [] : [stop]));
+    s.fake.questions.get.mockResolvedValue(stop);
+    s.fake.runs.get.mockResolvedValue(opsRun({ opsAction: "release", status: "waiting", sdkSessionId: "sdk-ops" }));
+    await tickAndWait(s.supervisor);
+    expect(sessions).toEqual(["ops1"]);
+    expect(removed).toEqual(["ops1"]);
+    expect(s.exec.lines().filter((l) => !isRead(l) && l !== "git fetch origin main")).toEqual([]);
+    expect(s.fake.releases.finish).toHaveBeenCalledWith("ops1", expect.objectContaining({ status: "failed", failedStep: OP_RESOLVE }), { timeoutMs: POST_TIMEOUT_MS });
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed", summary: expect.stringContaining("The user stopped the resolver session of the conflict in ops.ts") }));
+  });
+
+  it("a run that ends with no op_resolve after its question removes the scratch worktree", async () => {
+    const removed: string[] = [];
+    const s = await setup(
+      [
+        async function* ({ call }) {
+          yield init("sdk-ops");
+          await call(OP_EXECUTE);
+          await call(OP_RESOLVE);
+          yield result();
+        },
+        async function* ({ call }) {
+          await call(OP_FINISH, { status: "failed", summary: "Stopped." });
+          yield result();
+        },
+      ],
+      {
+        exec: { ahead: 1, behind: 1, checkConflicts: ["ops.ts"] },
+        resolveSession: async () => ({ sessionId: "sr1", question: "q7", error: null, tests: [] }),
+        ops: {
+          addScratch: async (runId) => `/scratch/${runId}`,
+          removeScratch: async (runId) => {
+            removed.push(runId);
+            return [];
+          },
+        },
+      },
+    );
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
+    await tickAndWait(s.supervisor);
+    const answer = question({ id: "q7", runId: "ops1", issue: null, status: "answered" });
+    s.fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", runId: "ops1", refId: "q7" })]);
+    s.fake.questions.list.mockImplementation(async (params) => (params?.status === "open" ? [] : [answer]));
+    s.fake.questions.get.mockResolvedValue(answer);
+    s.fake.runs.get.mockResolvedValue(opsRun({ opsAction: "release", status: "waiting", sdkSessionId: "sdk-ops" }));
+    await tickAndWait(s.supervisor);
+    await vi.waitFor(() => expect(removed).toEqual(["ops1"]));
+  });
+});
 
 describe("the supervisor", () => {
   it("claims only ops runs, and starts the agent with only the ops tools", async () => {

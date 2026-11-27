@@ -27,6 +27,10 @@ export const FETCH_STEP = "git fetch origin main";
 export const FF_MERGE_STEP = "git merge --ff-only origin/main";
 export const MERGE_STEP = "git merge --no-edit origin/main";
 export const PUSH_STEP = "git push origin main";
+// The fast-forward of the checkout to the merge commit of the resolver session of op_resolve (ADR 0041). The sha comes
+// from git, not from the agent: the supervisor reads it in the scratch worktree and checks it.
+export const resolvedStep = (sha: string) => `git merge --ff-only ${sha}`;
+export const isResolvedStep = (step: string | null) => step !== null && /^git merge --ff-only [0-9a-f]{40,64}$/.test(step);
 
 const step = (line: string) => line.split(" ") as unknown as Step;
 
@@ -160,9 +164,12 @@ export const CONFLICTS_READ = [...FILES_READ, "--diff-filter=U"];
 // The read of the paths that origin/main adds to HEAD, before the merge step: a failed merge can write them as
 // untracked files. With --no-renames, the new path of a renamed file is an added path too.
 export const ADDED_READ = [...FILES_READ, "--diff-filter=A", "HEAD", "origin/main"];
+// The same read for the commit that the merge step moves HEAD to: origin/main, or the merge commit of op_resolve.
+const addedRead = (target: string) => [...FILES_READ, "--diff-filter=A", "HEAD", target];
 // The read of each path that the merge changes, before the merge step: the tracked files that a failed merge can leave
 // changed.
 export const CHANGED_READ = [...FILES_READ, "HEAD", "origin/main"];
+const changedRead = (target: string) => [...FILES_READ, "HEAD", target];
 // The restore of the paths that follow it to HEAD, in the index and in the work tree. A path that is in the index and
 // not in HEAD goes from both.
 // The paths are literal, not patterns: a path "a[b].ts" does not also match "ab.ts".
@@ -185,6 +192,15 @@ export const MERGE_TREE_READ = ["merge-tree", "--write-tree", "--name-only", "-z
 export const REFRESH = ["update-index", "--refresh"];
 // The fallback when git merge --abort fails.
 export const RESET_MERGE = ["reset", "--merge"];
+// The read of the sha of origin/main just before the check of git merge-tree: op_resolve merges this commit.
+export const ORIGIN_READ = ["rev-parse", "--verify", "origin/main^{commit}"];
+// The scratch worktree of the resolver session of op_resolve, in the .worktrees directory of the checkout, and its
+// branch (ADR 0041). Each ops run has its own.
+export const scratchName = (runId: string) => `release-merge-${runId}`;
+// The read of the parents of a commit: the commit, then each parent.
+const PARENTS_READ = ["rev-list", "--parents", "-n", "1"];
+// The read of the changes of the scratch worktree: tracked and untracked files, not the ignored ones.
+const CLEAN_READ = [...NO_QUOTES, "status", "--porcelain", "-z"];
 // The read of MERGE_HEAD: exit 0 when a merge is in progress, 1 when it is not.
 const MERGE_HEAD_READ = ["rev-parse", "-q", "--verify", "MERGE_HEAD"];
 // The read of the full sha of HEAD.
@@ -236,6 +252,10 @@ export type LockCleanup =
 // cannot do the check.
 export type ConflictCheck = { conflicts: string[] } | { error: string };
 
+// The commits of a check of git merge-tree that found a conflict: HEAD and origin/main as the check read them. A
+// resolver session merges origin into head (ADR 0041).
+export type ConflictRefs = { head: string; origin: string };
+
 export type ExecuteResult = {
   exitCode: number;
   outputTail: string;
@@ -269,6 +289,12 @@ export type ExecuteResult = {
   // conflict or an error, no pause and no merge step ran, the merge step failed, and nothing in the checkout changed.
   // None when the check did not run: no local commits, or a step before it failed.
   conflictCheck?: ConflictCheck;
+  // release with a conflict in conflictCheck: the commits of the check, for op_resolve. None when git cannot read
+  // origin/main before the check.
+  conflictRefs?: ConflictRefs;
+  // release of op_resolve: the merge commit of the resolver session. The steps start with the fast-forward of the
+  // checkout to it (resolvedStep), with no fetch and no check.
+  resolvedSha?: string;
   // pull and release: true when git cannot read MERGE_HEAD before the merge step. Then the merge did not run, the
   // merge step failed with the exit code of the read, and the output has the read.
   mergeNotRun?: true;
@@ -538,8 +564,13 @@ export function createOps({
   // origin/main into them and push main (ADR 0035).
   // beforeRestart: runs just before the step that restarts the runner, with that step. A release calls it only before
   // its follow-up, after the pull and make install. When it gives false, the steps end there (BeforeRestart).
-  async function execute(action: OpsAction, prevSha: string | null = null, ahead = 0, beforeRestart?: BeforeRestart): Promise<ExecuteResult> {
+  // resolved: release only, the merge commit of the resolver session of op_resolve (ADR 0041). The steps are then the
+  // fast-forward to it, the push and make install, then the follow-up: no fetch, and no check of git merge-tree.
+  async function execute(action: OpsAction, prevSha: string | null = null, ahead = 0, beforeRestart?: BeforeRestart, resolved?: string): Promise<ExecuteResult> {
     const pulls = action === "pull" || action === "release";
+    if (resolved !== undefined && (action !== "release" || !FULL_SHA.test(resolved))) throw new Error(`the supervisor fast-forwards only a release to a full sha, not ${JSON.stringify(resolved)}`);
+    // The commit that the merge step moves HEAD to.
+    const target = resolved ?? "origin/main";
     let output = "";
     // A parsed git read that exits 0 with a warning on stderr: its command line and the warning go in the output.
     // line: the command line after "git".
@@ -561,6 +592,8 @@ export function createOps({
     let stopped: Pick<ExecuteResult, "conflicts" | "aborted" | "resetMerge"> = {};
     // The read of git merge-tree before the merge step. Null when it did not run.
     let conflictCheck: ConflictCheck | null = null;
+    // The commits of a check with a conflict. Null when there is no conflict, or git cannot read origin/main.
+    let conflictRefs: ConflictRefs | null = null;
     // True when MERGE_HEAD did not exist before the merge step. Only then is a merge in progress after a failed merge
     // the merge of this run, which the supervisor aborts. A merge of a person stays.
     let mergeOfRun = false;
@@ -607,11 +640,13 @@ export function createOps({
           mergeOfRun = read.exitCode === 1;
           // The check runs before the pause, while the api and the web app still run. With a conflict or an error,
           // the merge step fails and does not run, so nothing touches the work tree (ADR 0041).
+          const originSha = action === "release" ? await originHead() : null;
           const check = await checkMerge();
           conflictCheck = check.result;
+          if (before !== null && originSha !== null && "conflicts" in check.result && check.result.conflicts.length) conflictRefs = { head: before, origin: originSha };
           if (check.exitCode !== 0) return { exitCode: check.exitCode, output: "", step };
         }
-        const merging = pulls && (step === FF_MERGE_STEP || step === MERGE_STEP);
+        const merging = pulls && (step === FF_MERGE_STEP || step === MERGE_STEP || (resolved !== undefined && step === resolvedStep(resolved)));
         // The watchers pause for the merge step and its cleanup. The reads of the paths come after the pause, just
         // before the merge, so that the cleanup sees the changes of a person up to the merge.
         const paused = merging ? await pause() : null;
@@ -625,7 +660,7 @@ export function createOps({
         }
         let result: ExecResult;
         try {
-          result = await exec(file, args, { ...options, env, timeout: STEP_TIMEOUTS[step] });
+          result = await exec(file, args, { ...options, env, timeout: STEP_TIMEOUTS[step] ?? (merging ? MERGE_TIMEOUT_MS : undefined) });
           output += `$ ${step}\n${result.output}`;
           if (merging) {
             merged = result.exitCode === 0;
@@ -658,7 +693,8 @@ export function createOps({
       }
       return { exitCode: 0, output: "", step: null };
     };
-    let end = await steps(pulls ? actionSteps(action, ahead) : OPS_COMMANDS[action]);
+    const first: readonly Step[] = resolved !== undefined ? [step(resolvedStep(resolved)), step(PUSH_STEP), ["make", "install"]] : pulls ? actionSteps(action, ahead) : OPS_COMMANDS[action];
+    let end = await steps(first);
     const { changedFiles: mergeFiles, ...facts } = {
       ...(await pulled()),
       ...(pulls ? { localCommits: ahead, ...(lockCleanup ? { lockCleanup } : {}), ...stopped, ...cleaned, ...restored } : {}),
@@ -666,6 +702,8 @@ export function createOps({
       ...(unpausedEarly ? { unpausedEarly: true as const } : {}),
       ...(mergeNotRun ? { mergeNotRun } : {}),
       ...(conflictCheck ? { conflictCheck } : {}),
+      ...(conflictRefs ? { conflictRefs } : {}),
+      ...(resolved !== undefined ? { resolvedSha: resolved } : {}),
       ...(mergeRefused ? { mergeRefused: true as const } : {}),
     };
     const release = action === "release" ? await sinceRelease() : {};
@@ -730,6 +768,15 @@ export function createOps({
       }
     }
 
+    // The full sha of origin/main, or null when git cannot read it: the read goes in the output, and the check runs.
+    async function originHead(): Promise<string | null> {
+      const read = await exec("git", ORIGIN_READ, options);
+      const sha = stdoutOf(read).trim();
+      if (read.exitCode === 0 && FULL_SHA.test(sha)) return sha;
+      output += `$ git ${ORIGIN_READ.join(" ")}\n${read.output}git exited with ${read.exitCode}, so op_resolve cannot resolve a conflict of this check.\n`;
+      return null;
+    }
+
     // Runs git merge-tree for the merge of origin/main into HEAD. exitCode: 0 with no conflict. With a conflict, 1,
     // and result has the files. With an error, the exit code of git, or 1 when git exits 1 with no tree, and result has
     // the output. The command goes in the output, with the files and the messages of a conflict.
@@ -778,12 +825,13 @@ export function createOps({
     // The paths that origin/main adds to HEAD, and the ones of them and of their directories that exist in the work
     // tree now. Null when git cannot read them: the read goes in the output, and the merge runs all the same.
     async function addedPaths(): Promise<Added | null> {
-      const read = await exec("git", ADDED_READ, { ...options, whole: true });
+      const args = addedRead(target);
+      const read = await exec("git", args, { ...options, whole: true });
       if (read.exitCode !== 0) {
-        output += `$ git ${ADDED_READ.join(" ")}\n${read.output}git exited with ${read.exitCode}, so no cleanup runs after a failed merge.\n`;
+        output += `$ git ${args.join(" ")}\n${read.output}git exited with ${read.exitCode}, so no cleanup runs after a failed merge.\n`;
         return null;
       }
-      warned(ADDED_READ.join(" "))(read);
+      warned(args.join(" "))(read);
       const paths = nulList(stdoutOf(read));
       const existed = new Set<string>();
       for (const path of paths) {
@@ -930,7 +978,7 @@ export function createOps({
     // them: the read goes in the output, and the merge runs all the same.
     async function touchedPaths(): Promise<Touched | null> {
       const reads: string[] = [];
-      for (const args of [CHANGED_READ, STATUS_READ]) {
+      for (const args of [changedRead(target), STATUS_READ]) {
         const read = await exec("git", args, { ...options, whole: true });
         if (read.exitCode !== 0) {
           output += `$ git ${args.join(" ")}\n${read.output}git exited with ${read.exitCode}, so no restore of tracked files runs after a failed merge.\n`;
@@ -1107,10 +1155,90 @@ export function createOps({
     throw new Error(`git ${MERGE_BASE_READ.join(" ")} exited with ${read.exitCode}: ${tail(read.output.trim(), 500) || "no output"}`);
   }
 
+  // The path of the scratch worktree of op_resolve for the run.
+  const scratchPath = (runId: string) => join(cwd, ".worktrees", scratchName(runId));
+
+  // Makes the scratch worktree of op_resolve at head, on its own branch (ADR 0041). A scratch worktree of an earlier
+  // try of the run goes first. Throws with the output when git fails. Gives the path.
+  async function addScratch(runId: string, head: string): Promise<string> {
+    await removeScratch(runId);
+    const path = scratchPath(runId);
+    const read = await exec("git", ["worktree", "add", "-q", "-b", scratchName(runId), path, head], options);
+    if (read.exitCode !== 0) throw new Error(`git worktree add exited with ${read.exitCode}: ${tail(read.output.trim(), 500) || "no output"}`);
+    return path;
+  }
+
+  // Removes the scratch worktree of op_resolve and its branch. Each command runs, also after a failure of the one
+  // before it. Gives the errors, empty when each part is gone.
+  async function removeScratch(runId: string): Promise<string[]> {
+    const path = scratchPath(runId);
+    const errors: string[] = [];
+    if (await lstat(path).then(() => true, () => false)) {
+      const removed = await run("git", "worktree", "remove", "--force", "--force", path);
+      // A directory that git does not know as a worktree, for example after a failed git worktree add, goes too.
+      if (removed.exitCode !== 0) await rm(path, { recursive: true, force: true }).catch((err: Error) => errors.push(`cannot remove ${path}: ${err.message}`));
+    }
+    await run("git", "worktree", "prune");
+    const branch = await run("git", "rev-parse", "-q", "--verify", `refs/heads/${scratchName(runId)}`);
+    if (branch.exitCode === 0) {
+      const deleted = await run("git", "branch", "-D", scratchName(runId));
+      if (deleted.exitCode !== 0) errors.push(`git branch -D ${scratchName(runId)} exited with ${deleted.exitCode}: ${tail(deleted.output.trim(), 500)}`);
+    }
+    return errors;
+  }
+
+  // The check of the commit of the resolver session in the scratch worktree at path (ADR 0041): a merge commit of
+  // head and origin, in this order, with no merge in progress and a clean tree. Gives the sha, or the reason when the
+  // check fails. sha in a reason: the commit that the session made.
+  async function checkResolved(path: string, { head, origin: originSha }: ConflictRefs): Promise<{ sha: string } | { reason: string }> {
+    const at = { ...options, cwd: path };
+    const read = async (args: string[]) => {
+      const result = await exec("git", args, { ...at, whole: true });
+      if (result.exitCode !== 0) throw new Error(`git ${args.join(" ")} exited with ${result.exitCode}: ${tail(result.output.trim(), 500) || "no output"}`);
+      return stdoutOf(result);
+    };
+    try {
+      const sha = (await read(HEAD_READ)).trim();
+      const inProgress = await exec("git", MERGE_HEAD_READ, at);
+      if (inProgress.exitCode === 0) return { reason: "The session ended with a merge in progress and no merge commit." };
+      if (sha === head) return { reason: "The session ended with no commit." };
+      const parents = (await read([...PARENTS_READ, sha])).trim().split(" ").slice(1);
+      if (parents.length !== 2 || parents[0] !== head || parents[1] !== originSha) {
+        return { reason: `The commit ${sha} of the session does not have the parents ${head} (HEAD) and ${originSha} (origin/main): it has ${parents.join(", ") || "none"}.` };
+      }
+      const dirty = parseStatus(await read(CLEAN_READ));
+      if (dirty.length) return { reason: `The scratch worktree has changes after the commit ${sha}: ${dirty.join(", ")}.` };
+      return { sha };
+    } catch (err) {
+      return { reason: sentenceOf(`git cannot read the commit of the session: ${(err as Error).message}`) };
+    }
+  }
+
+  // The changes to the checkout since the check of op_execute (ADR 0041): HEAD that is not head, MERGE_HEAD, or a
+  // changed tracked file. op_execute ran only on a checkout with no merge in progress and no changed tracked files.
+  // Empty when nothing changed. A read that fails is a change: the state of the checkout is not known.
+  async function checkoutChanges(head: string): Promise<string[]> {
+    const out: string[] = [];
+    const now = await git(...HEAD_READ).catch((err: Error) => err);
+    if (now instanceof Error) out.push(sentenceOf(`git cannot read HEAD: ${now.message}`));
+    else if (now !== head) out.push(`HEAD moved from ${head} to ${now}.`);
+    const merging = await mergeHead().catch((err: Error) => err);
+    if (merging instanceof Error) out.push(sentenceOf(merging.message));
+    else if (merging) out.push("A merge is in progress (MERGE_HEAD).");
+    const changed = await gitOutput(STATUS_READ, true).then(parseStatus, (err: Error) => err);
+    if (changed instanceof Error) out.push(sentenceOf(changed.message));
+    else if (changed.length) out.push(`These tracked files changed: ${changed.join(", ")}.`);
+    return out;
+  }
+
   return {
     fetch,
     checkout,
     pullCheckout,
+    addScratch,
+    removeScratch,
+    checkResolved,
+    checkoutChanges,
     services,
     runnerPid,
     runnerPackageDigest,
@@ -1197,6 +1325,9 @@ export type MainLine = { prs: Omit<ReleasePr, "issue">[]; commits: ReleaseCommit
 
 // A full sha of git, as the Sha of the contract.
 const FULL_SHA = /^[0-9a-f]{40}$/;
+
+// The text as one sentence: with a period at the end, but not a second one after the period of git output.
+const sentenceOf = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
 
 // The format of the git log of mergedPrs: the sha, the parents, the subject and the body of each commit.
 export const MAIN_LINE_FORMAT = "--format=%H%x1f%P%x1f%s%x1f%b%x1e";

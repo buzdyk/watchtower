@@ -778,7 +778,7 @@ describe("ops prompts", () => {
       expect(prompt).toContain(
         "When aborted is true, the supervisor aborted the merge, so HEAD did not move. When aborted is false, say that the merge stays in progress and that a person ends it.",
       );
-      expect(prompt).toContain("Do not resolve a conflict: a person does.");
+      expect(prompt).toContain("Do not resolve a conflict yourself: you have no tools that edit files.");
       expect(prompt).not.toContain("When op_execute gives conflicts, list the files. The supervisor aborted the merge");
     }
   });
