@@ -460,6 +460,19 @@ describe("the exchanges of a run", () => {
     expect(whole).toBe(`Bash ${"y".repeat(TRAIL_LINE - "Bash ".length)}`);
   });
 
+  it("the cut of a line of the trail does not keep half of a character", async () => {
+    const { client } = await setup();
+    const run = await claimed(client);
+    // The emoji is code units 198 and 199 of the line: the cut at 199 units comes between its two halves.
+    const before = "x".repeat(TRAIL_LINE - 2 - "Bash ".length);
+    await client.runs.addActivity(run.id, tool({ summary: `${before}😀${"z".repeat(5)}` }));
+    await client.runs.update(run.id, { status: "done", runner: RUNNER });
+    const [exchange] = await client.runs.exchanges(run.id);
+    const [cut] = exchange!.facts.trail;
+    expect(cut).toBe(`Bash ${before}…`);
+    expect(cut).not.toMatch(/[\uD800-\uDFFF]/);
+  });
+
   it("a run with a worktree keeps the HEAD of the open exchange, and its end gets the commits", async () => {
     const { client, db } = await setup();
     const run = await claimed(client);

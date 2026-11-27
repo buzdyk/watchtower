@@ -169,12 +169,13 @@ export async function endExchange(tx: Store, runId: string, status: RunStatus, a
 }
 
 // The line of a tool activity in the trail. A failed call, an error or a denied call, gets " ✗". A line longer than
-// TRAIL_LINE ends in "…" at TRAIL_LINE characters.
+// TRAIL_LINE ends in "…" at TRAIL_LINE characters. The cut drops a high surrogate at its end, so that it does not keep
+// half of a character: Postgres does not accept a lone surrogate in the facts.
 function trailLine(a: { tool: string | null; status: string | null; summary: string; agentId: string | null; agentType: string | null }) {
   const agent = a.agentId === null ? "" : `[${a.agentType || "subagent"}] `;
   const mark = a.status === "error" || a.status === "denied" ? " ✗" : "";
   const line = `${agent}${a.tool}${mark}${a.summary ? ` ${a.summary}` : ""}`;
-  return line.length > TRAIL_LINE ? `${line.slice(0, TRAIL_LINE - 1)}…` : line;
+  return line.length > TRAIL_LINE ? `${line.slice(0, TRAIL_LINE - 1).replace(/[\uD800-\uDBFF]$/, "")}…` : line;
 }
 
 // The first TRAIL_HEAD and the last TRAIL_TAIL lines, with one line for the lines between them.
