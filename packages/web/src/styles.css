@@ -3235,7 +3235,6 @@ html:has(.bundle-save-bar) {
   font-size: var(--text-xs);
   paint-order: stroke;
   stroke: var(--gray-2);
-  stroke-width: 4px;
 }
 
 .process-chip {

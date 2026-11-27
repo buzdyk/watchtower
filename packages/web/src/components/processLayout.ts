@@ -49,12 +49,12 @@ const MARGIN = 6;
 
 // The label font size (--text-xs, 12px at 16px) and the estimate of its box: a width per character in em, and a line
 // height. A measure of the labels in Chromium with Inter gives 0.45 to 0.61 em per character: the widest label is
-// less than 1px wider than its estimate, inside the halo of 2px.
+// less than 1px wider than its estimate, inside the halo of the label.
 const LABEL_FONT = 12;
 const LABEL_EM = 0.6;
 const LABEL_LINE = 1.25;
-// The space between a label and its arrow, and the space that a label keeps clear around it: the halo of the label
-// (a stroke of 4px) covers 2px around the text.
+// The space between a label and its arrow, and the space that a label keeps clear around it at a root font size of
+// 16px. The halo of the label is a stroke of 2 * LABEL_PAD * k, so it covers LABEL_PAD * k around the text.
 const LABEL_GAP = 3;
 export const LABEL_PAD = 2;
 // The space that a label keeps from a node, so that it reads as the label of an arrow, not of the node.
