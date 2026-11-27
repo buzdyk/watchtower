@@ -131,6 +131,7 @@ describe("the Path of a watch", () => {
     // Its floor of width sits against the right edge of the lane, not past it.
     expect(merge!.style.right).toBe("0px");
     expect(merge!.style.left).toBe("");
+    expect(merge!.style.width).toBe("0%");
     // A span with no end measures to the merge, not to the doneAt or now.
     expect(bars(v, "Issue WT-12")[2]).toHaveAttribute("title", `Done · 6h 0m · ${formatDate(t(6))} to ${formatDate(t(12))}`);
   });

@@ -106,7 +106,7 @@ export function WatchPathView({ path, now }: { path: WatchPath; now: number }) {
                       <li
                         key={`${span.state}-${span.startedAt}-${i}`}
                         className={`path-bar path-${ROLES[span.state] ?? "neutral"}`}
-                        style={timeless ? { right: 0 } : { left: `${pct(from)}%`, width: `${pct(to) - pct(from)}%` }}
+                        style={timeless ? { right: 0, width: "0%" } : { left: `${pct(from)}%`, width: `${pct(to) - pct(from)}%` }}
                         title={title}
                       >
                         <span className="path-state">{span.state}</span>
