@@ -1724,7 +1724,7 @@ describe("claim", () => {
         expect(s.fake.runs.update).toHaveBeenCalledWith("run1", expect.objectContaining({ status: "running", wakeupId: "w1" }));
         await s.poll();
         expect(s.gaveUp()).toBe(true);
-        const back = { status: "failed", error: "The agent ended without a PR.", runner: RUNNER_ID };
+        const back = { status: "failed", error: "The agent ended without a PR.", runner: RUNNER_ID, putBack: true };
         const backAt = s.fake.runs.update.mock.calls.findIndex(([id, body]) => id === "run1" && JSON.stringify(body) === JSON.stringify(back));
         const ackedAt = s.fake.wakeups.ack.mock.calls.findIndex(([id, body]) => id === "w1" && body?.delivered === false);
         expect(backAt).toBeGreaterThanOrEqual(0);
@@ -1817,7 +1817,7 @@ describe("claim", () => {
         expect(fake.runs.addMessage).toHaveBeenCalledTimes(1);
         // A poll that still lists the acked wakeup skips it.
         await poll();
-        const back = () => fake.runs.update.mock.calls.filter(([, body]) => JSON.stringify(body) === JSON.stringify({ status: "waiting", error: null, runner: RUNNER_ID }));
+        const back = () => fake.runs.update.mock.calls.filter(([, body]) => JSON.stringify(body) === JSON.stringify({ status: "waiting", error: null, runner: RUNNER_ID, putBack: true }));
         expect(back()).toHaveLength(1);
         const backAt = fake.runs.update.mock.calls.findIndex(([, body]) => (body as { status?: string }).status === "waiting");
         expect(fake.runs.update.mock.invocationCallOrder[backAt]!).toBeLessThan(fake.wakeups.ack.mock.invocationCallOrder[0]!);
@@ -1843,7 +1843,7 @@ describe("claim", () => {
         await s.throws(5);
         await s.poll();
         expect(s.gaveUp()).toBe(true);
-        const back = { status: "waiting", error: null, runner: RUNNER_ID };
+        const back = { status: "waiting", error: null, runner: RUNNER_ID, putBack: true };
         const backAt = s.fake.runs.update.mock.calls.findIndex(([id, body]) => id === "run1" && JSON.stringify(body) === JSON.stringify(back));
         const ackedAt = s.fake.wakeups.ack.mock.calls.findIndex(([id, body]) => id === "w1" && body?.delivered === false);
         expect(backAt).toBeGreaterThanOrEqual(0);
@@ -1872,7 +1872,7 @@ describe("claim", () => {
         expect(s.notes()).toEqual([]);
         await s.poll();
         expect(s.gaveUp()).toBe(true);
-        expect(s.fake.runs.update).toHaveBeenCalledWith("run1", { status: "waiting", error: null, runner: RUNNER_ID });
+        expect(s.fake.runs.update).toHaveBeenCalledWith("run1", { status: "waiting", error: null, runner: RUNNER_ID, putBack: true });
       });
 
       // A chat-reply w1 on a waiting run whose change to running succeeds, and whose resume then throws: make worktree
@@ -1938,7 +1938,7 @@ describe("claim", () => {
         await s.poll();
         expect(s.notes()).toEqual(["Your message did not reach the agent: No message m1 in watch w1."]);
         const backAt = s.fake.runs.update.mock.calls.findIndex(
-          ([id, body]) => id === "run1" && JSON.stringify(body) === JSON.stringify({ status: "waiting", error: null, runner: RUNNER_ID }),
+          ([id, body]) => id === "run1" && JSON.stringify(body) === JSON.stringify({ status: "waiting", error: null, runner: RUNNER_ID, putBack: true }),
         );
         const ackedAt = s.fake.wakeups.ack.mock.calls.findIndex(([id, body]) => id === "w1" && body?.delivered === false);
         expect(backAt).toBeGreaterThanOrEqual(0);
