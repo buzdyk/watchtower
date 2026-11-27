@@ -5651,6 +5651,28 @@ describe("handoff runs", () => {
     expect(runUpdates()).toContainEqual(["run1", { handoffOutcome: outcome, runner: RUNNER_ID }]);
   });
 
+  // WT-1043: the turn gives the log of the runner to the toolset, so a failed conflict check of close_review logs.
+  it("log a failed conflict check of close_review in the log of the runner, and close the round", async () => {
+    const lines: string[] = [];
+    const sha = "b".repeat(40);
+    const t = setup({
+      queue: [handoffRun()],
+      found: inReview,
+      log: (line) => lines.push(line),
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        t.github.fetch.mockRejectedValueOnce(new Error("could not read from remote"));
+        await call("close_review", { reviewId: "r1", coversSha: sha });
+        yield result();
+      },
+    });
+    withPr(t.fake);
+    await t.runner.claim();
+    await t.runner.idle();
+    expect(lines).toContainEqual(expect.stringContaining(`run run1: close_review closes the round with no conflict check of ${sha}: could not read from remote`));
+    expect(t.fake.reviews.close).toHaveBeenCalledWith("r1", { coversSha: sha, authorRunId: "run1" });
+  });
+
   it("fail when the branch has no open PR, and start no agent", async () => {
     const { runner, calls, github, runUpdates } = setup({ queue: [handoffRun()], found: inReview });
     github.findOpenPr.mockResolvedValueOnce(null);
