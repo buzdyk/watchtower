@@ -69,7 +69,8 @@ op_resolve: {} => {
   fetch: the fetch step of the merge-base block does not apply to the session. The session
   resolves each conflict with the rules of the merge-base block
   (`packages/runner/src/handoff/merge-base.md`). Where a local commit only repeats a change of a
-  merged PR, the session keeps `origin/main`. The prompt of a merge run has the same rules.
+  merged PR, the session keeps `origin/main`. The merge-base block and the prompt of a merge run
+  get this rule too.
 - The session asks the user with `ask_question` on the ops watch only for a conflict that changes
   behavior. The run is `waiting` until the answer.
 - The session runs the tests of the conflicted packages and the type check, then commits the merge.
