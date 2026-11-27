@@ -50,7 +50,7 @@ export const OPS_TOOLS = [OP_CHECK, OP_EXECUTE, OP_RESOLVE, OP_HEALTH, ASK_QUEST
 
 // The result of op_resolve (ADR 0041). sha: the merge commit, when resolved. files: the files with a conflict. tests:
 // the runs of the test phase of the supervisor, in order: "<command> (exit <n>)" or "<command> (timed out after <m>
-// min)". None when the phase did not start. reason: when failed or asked-stop.
+// min)", with m the deadline of the phase (TEST_PHASE_TIMEOUT_MS). None when the phase did not start. reason: when failed or asked-stop.
 export type ResolveResult = {
   status: "resolved" | "asked-stop" | "failed";
   sha?: string;
@@ -766,7 +766,7 @@ export function createOpsTools({
       const run = await ops.runTest(state.path!, command, { timeout, signal });
       if (signal.aborted) return stopped("failed", `The supervisor stopped, so it stopped \`${line}\` of the test phase. The checkout did not move.`);
       if (run.timedOut) {
-        tests.push(`${line} (timed out after ${minutes(timeout)} min)`);
+        tests.push(`${line} (timed out after ${minutes(TEST_PHASE_TIMEOUT_MS)} min)`);
         return stopped("failed", `The test phase ran longer than ${minutes(TEST_PHASE_TIMEOUT_MS)} min, so the supervisor killed \`${line}\`. The checkout did not move.`);
       }
       tests.push(`${line} (exit ${run.exitCode})`);
