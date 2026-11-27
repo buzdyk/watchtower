@@ -533,6 +533,29 @@ describe("the test phase of op_resolve (WT-1045)", () => {
     expect((res.json.tests as string[])[1]).toBe("pnpm typecheck (timed out after 20 min)");
   });
 
+  // A timeout of 0 is no timeout: the command after the deadline still gets one.
+  it("the install uses the whole phase and passes: the type check gets a timeout of 1 ms", async () => {
+    const o = await gitRepo();
+    await repeatedChange(o);
+    let clock!: { at: number };
+    o.phase.testResult = async (c) => {
+      if (c.line === INSTALL) {
+        clock.at += TEST_PHASE_TIMEOUT_MS;
+        return PASSED;
+      }
+      return { exitCode: 124, output: "pnpm typecheck timed out after 0.001 s\n", timedOut: true };
+    };
+    const s = await release(o, [keepOrigin]);
+    clock = s.clock;
+    await s.call(OP_EXECUTE);
+    const res = await s.call(OP_RESOLVE);
+    expect(o.testCalls.map((c) => [c.line, c.timeout])).toEqual([
+      [INSTALL, TEST_PHASE_TIMEOUT_MS],
+      [TYPECHECK, 1],
+    ]);
+    expect(res.json).toMatchObject({ status: "failed", tests: [`${INSTALL} (exit 0)`, `${TYPECHECK} (timed out after 20 min)`] });
+  });
+
   it("the supervisor stops during the phase: the command is killed, failed with the stop line, and the checkout does not move", async () => {
     const o = await gitRepo();
     await repeatedChange(o);
