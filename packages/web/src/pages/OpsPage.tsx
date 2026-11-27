@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { Rocket } from "lucide-react";
 import { Link, useSearchParams } from "react-router";
 import {
+  failedReleasePrefix,
   type OpsAction,
   type OpsState,
   type Release,
@@ -10,6 +11,7 @@ import {
   type Run,
   type RunnerDrain,
   type Stacks,
+  readFailedReleaseLine,
   SUPERVISOR_STALE_MS,
 } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
@@ -827,13 +829,12 @@ function ReleaseRow({ release, op }: { release: ReleaseListItem; op: Run | null 
 }
 
 // The line of a failed release (WT-1037): the failed step, the cause and the next step. The supervisor writes it as the
-// first line of the summary. A summary with no such line, for example of a release before WT-1037, gives no cause.
-// The failed step is null when op_execute did not run, or when a restart lost its result (ADR 0023).
+// first line of the summary. The line counts also when its step is not failedStep: the api stores no failed step when
+// the report of the release fails. A summary with no such line, for example of a release before WT-1037, gives no cause.
 function failedLine({ failedStep, summary }: Pick<ReleaseListItem, "failedStep" | "summary">): string {
-  const first = summary?.split("\n", 1)[0] ?? "";
-  const start = failedStep ? `Failed at ${failedStep}: ` : "Failed: ";
-  if (first.startsWith(start)) return first;
-  return `${start}no cause recorded. Open the watch for the cause.`;
+  const read = readFailedReleaseLine(summary);
+  if (read) return read.line;
+  return `${failedReleasePrefix(failedStep)}no cause recorded. Open the watch for the cause.`;
 }
 
 // The summary of the run of a release, closed at first. A release with no summary has no toggle: its run runs, or

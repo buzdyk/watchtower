@@ -999,6 +999,14 @@ describe("ops page", () => {
       expect(within(row).queryByText(/make up failed/)).not.toBeInTheDocument();
     });
 
+    // A report of the release that failed: the api stores no failed step, and the summary still has the line.
+    it("a failed release with no failed step and a line with a step shows the line", async () => {
+      const summary = `${LINE}\n\nThe supervisor could not record the release: fetch failed.`;
+      const row = await one(release({ status: "failed", failedStep: null, summary }));
+      expect(within(row).getByText(LINE)).toHaveClass("run-error");
+      expect(within(row).queryByText(/no cause recorded/)).not.toBeInTheDocument();
+    });
+
     it.for([
       ["a done release", release({ prevSha: SHA, summary: "Released a1b2c3d." })],
       ["a running release", release({ status: "running", sha: null, finishedAt: null, summary: "Released a1b2c3d." })],
