@@ -275,6 +275,99 @@ describe("the exchanges of a run", () => {
     expect(await openOf(db, run.id)).toEqual([]);
   });
 
+  it("a give-back ack of the wakeup of the running turn drops its exchange, with or without refused, and the failed end closes none", async () => {
+    for (const refused of [false, true]) {
+      const { client, db } = await setup();
+      const run = await claimed(client);
+      await client.runs.update(run.id, { status: "waiting", runner: RUNNER });
+      await client.watches.addMessage(run.watchId!, { text: "Use Postgres" });
+      const wakeup = await wakeupOf(db, run.id);
+      await client.runs.update(run.id, { status: "running", error: null, wakeupId: wakeup.id, runner: RUNNER, head: HEAD });
+      await client.wakeups.ack(wakeup.id, { delivered: false, ...(refused && { refused: true }) });
+      expect(await openOf(db, run.id), `refused ${refused}`).toEqual([]);
+      expect((await client.runs.get(run.id)).exchangeHead).toBeNull();
+      await client.runs.update(run.id, { status: "failed", error: "The PR check failed.", runner: RUNNER });
+      expect((await client.runs.exchanges(run.id)).map((e) => e.input)).toEqual(["start"]);
+    }
+  });
+
+  it("a refused chat-reply turn and a delivered later turn of the same message give one message exchange, with the end of the later turn", async () => {
+    const { client, db } = await setup();
+    const run = await claimed(client);
+    await client.runs.update(run.id, { status: "waiting", runner: RUNNER });
+    await client.watches.addMessage(run.watchId!, { text: "Use Postgres" });
+    const wakeup = await wakeupOf(db, run.id);
+    const chatBefore = { status: "waiting" as const, error: null };
+    // The runner ends a refused chat turn in the status of its chatBefore.
+    await client.runs.update(run.id, { status: "running", error: null, wakeupId: wakeup.id, runner: RUNNER, chatBefore });
+    await client.wakeups.ack(wakeup.id, { delivered: false });
+    await client.runs.update(run.id, { status: "waiting", runner: RUNNER });
+    // The next message wakes the run for each message that waits: the given back one first.
+    await client.watches.addMessage(run.watchId!, { text: "And port 5432" });
+    const [again] = await pendingOf(db, run.id);
+    expect(again!.refId).toBe(wakeup.refId);
+    const resumed = await client.runs.update(run.id, { status: "running", error: null, wakeupId: again!.id, runner: RUNNER, chatBefore });
+    await client.wakeups.ack(again!.id);
+    await client.runs.addMessage(run.id, { text: "OK." });
+    await client.runs.update(run.id, { status: "waiting", runner: RUNNER });
+    const exchanges = await client.runs.exchanges(run.id);
+    expect(exchanges.filter((e) => e.inputText === "Use Postgres")).toMatchObject([
+      { seq: 2, input: "message", replyText: "OK.", end: "reply", startedAt: resumed.statusAt },
+    ]);
+    expect(exchanges.map((e) => e.input)).toEqual(["start", "message"]);
+  });
+
+  it("a refused question-answered turn, and a refused first turn of a claim, keep their failed exchange", async () => {
+    const first = await setup();
+    const run = await claimed(first.client);
+    await first.client.runs.update(run.id, { status: "failed", error: "The PR check failed.", runner: RUNNER });
+    expect((await first.client.runs.exchanges(run.id)).map((e) => [e.input, e.end])).toEqual([["start", "failed"]]);
+    const { client, db } = await setup();
+    const other = await claimed(client);
+    const question = await client.questions.create(questionInput(other.id));
+    await client.runs.update(other.id, { status: "waiting", runner: RUNNER });
+    await client.questions.answer(question.id, { optionKey: "b" });
+    const wakeup = await wakeupOf(db, other.id);
+    await client.runs.update(other.id, { status: "running", error: null, wakeupId: wakeup.id, runner: RUNNER });
+    await client.wakeups.ack(wakeup.id, { delivered: false, refused: true });
+    expect((await openOf(db, other.id)).map((e) => e.input)).toEqual(["answer"]);
+    await client.runs.update(other.id, { status: "failed", error: "The PR check failed.", runner: RUNNER });
+    expect((await client.runs.exchanges(other.id)).map((e) => [e.input, e.end])).toEqual([
+      ["start", "question"],
+      ["answer", "failed"],
+    ]);
+  });
+
+  it("a give-back ack of a chat-reply wakeup that is not of the running turn changes no exchange", async () => {
+    const { client, db } = await setup();
+    const run = await claimed(client);
+    await client.runs.update(run.id, { status: "waiting", runner: RUNNER });
+    await client.watches.addMessage(run.watchId!, { text: "First" });
+    await client.watches.addMessage(run.watchId!, { text: "Second" });
+    const [first, second] = await pendingOf(db, run.id);
+    // turnWakeupId is another wakeup.
+    await client.runs.update(run.id, { status: "running", error: null, wakeupId: first!.id, runner: RUNNER });
+    await client.wakeups.ack(second!.id, { delivered: false });
+    expect((await openOf(db, run.id)).map((e) => e.inputText)).toEqual(["First"]);
+    // The run is not running: interrupted keeps turnWakeupId.
+    await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER });
+    await client.wakeups.ack(first!.id, { delivered: false });
+    expect((await openOf(db, run.id)).map((e) => e.inputText)).toEqual(["First"]);
+  });
+
+  it("a delivered ack, or a second ack, of the wakeup of the running turn changes no exchange", async () => {
+    const { client, db } = await setup();
+    const run = await claimed(client);
+    await client.runs.update(run.id, { status: "waiting", runner: RUNNER });
+    await client.watches.addMessage(run.watchId!, { text: "Use Postgres" });
+    const wakeup = await wakeupOf(db, run.id);
+    await client.runs.update(run.id, { status: "running", error: null, wakeupId: wakeup.id, runner: RUNNER, head: HEAD });
+    await client.wakeups.ack(wakeup.id);
+    await client.wakeups.ack(wakeup.id, { delivered: false });
+    expect((await openOf(db, run.id)).map((e) => e.inputText)).toEqual(["Use Postgres"]);
+    expect((await client.runs.get(run.id)).exchangeHead).toBe(HEAD);
+  });
+
   it("refuses putBack with a status other than waiting, done or failed, and on a resumeAt or drained interrupt", async () => {
     const { call } = await setup();
     for (const body of [{ putBack: true }, { status: "running", putBack: true }, { status: "queued", putBack: true }]) {
