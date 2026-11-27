@@ -45,10 +45,13 @@
   },
 
   // The Claude login of the host: share ~/.claude (with .credentials.json), writable so that a token refresh lands
-  // on the host too. repos/ (the clone of the runner and its worktrees) is a Docker volume.
+  // on the host too. repos/ (the clone of the runner at WATCHTOWER_REPO and its worktrees) is a Docker volume. So is
+  // ~/.watchtower, the WATCHTOWER_HOME of the runner: with a team token and no WATCHTOWER_REPO, the runner clones the
+  // repo into its repos/<name>. The clones and the worktrees of open watches survive a rebuild.
   "mounts": [
     "source=${localEnv:HOME}/.claude,target=/home/vscode/.claude,type=bind",
-    "source=watchtower-project-repos-${devcontainerId},target=/workspace/repos,type=volume"
+    "source=watchtower-project-repos-${devcontainerId},target=/workspace/repos,type=volume",
+    "source=watchtower-project-home-${devcontainerId},target=/home/vscode/.watchtower,type=volume"
   ],
 
   "postCreateCommand": "bash .devcontainer/post-create.sh"

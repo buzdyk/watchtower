@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs once when the project devcontainer is created: the Claude login, git with GH_TOKEN, and the clone of the
-# runner at WATCHTOWER_REPO. The feature watchtower-runner starts the runner and the supervisor (postStartCommand).
+# runner at WATCHTOWER_REPO. With a team token and no WATCHTOWER_REPO, the clone is the work of the runner at its start.
+# The feature watchtower-runner starts the runner and the supervisor (postStartCommand).
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
