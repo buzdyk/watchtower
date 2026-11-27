@@ -108,6 +108,8 @@ export function fakeClient(overrides: {
   replyRounds?: WebClient["watches"]["replyRounds"];
   updateReply?: WebClient["replies"]["update"];
   sendReplyRound?: WebClient["replyRounds"]["send"];
+  // The review rounds of a PR, newest first. Defaults to none.
+  reviews?: WebClient["reviews"]["list"];
   // The asks of all the watches. The list with a status gives the ones with that status.
   allAsks?: () => Promise<Ask[]>;
   doneAsk?: WebClient["asks"]["done"];
@@ -276,6 +278,9 @@ export function fakeClient(overrides: {
     },
     replies: {
       update: vi.fn<WebClient["replies"]["update"]>(overrides.updateReply ?? (() => Promise.reject(new Error("not stubbed")))),
+    },
+    reviews: {
+      list: vi.fn<WebClient["reviews"]["list"]>(overrides.reviews ?? (() => Promise.resolve([]))),
     },
     replyRounds: {
       send: vi.fn<WebClient["replyRounds"]["send"]>(

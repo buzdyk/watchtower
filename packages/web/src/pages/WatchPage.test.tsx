@@ -5,8 +5,8 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.tsx";
-import { ClientProvider } from "../client.tsx";
-import { activity, ask, check, draft, draftDoc, extraction, issue, message, question, run, runDocument, runnerState, search, usage, watch } from "../test/fixtures.ts";
+import { ClientProvider, type WebClient } from "../client.tsx";
+import { activity, ask, check, draft, draftDoc, extraction, finding, findingAnswer, findingVerdict, issue, message, question, review, run, runDocument, runnerState, search, usage, watch } from "../test/fixtures.ts";
 import { mockClipboard } from "../test/clipboard.ts";
 import { headingFaults, mockOverflow, watchAdditions, watchChanges } from "../test/a11y.ts";
 import { changes, fakeClient, InTeam, reload, renderApp, setupUser, type View, view } from "../test/render.tsx";
@@ -5638,5 +5638,215 @@ describe("watch searches", () => {
     const folded = panel(v).getByRole("article").querySelector("details")!;
     expect(folded).toHaveTextContent("javascript:alert(1)");
     expect(within(folded).queryByRole("link", { hidden: true })).not.toBeInTheDocument();
+  });
+});
+
+describe("watch review", () => {
+  const PR = "https://github.com/buzdyk/watchtower/pull/9";
+  const SHA = "c".repeat(40);
+  const panel = (v: View) => within(v.getByRole("tabpanel", { name: /^Review/ }));
+  // A light review from a sure Jev answer.
+  const shape = {
+    proof: "output" as const,
+    proofReason: "jev" as const,
+    review: "light" as const,
+    reviewReason: "jev" as const,
+    model: "jev-latest@1.14.0",
+    pOutput: 0.9,
+    pLight: 0.9,
+    outputThreshold: 0.8,
+    lightThreshold: 0.8,
+    skimMaxLines: 50,
+    reviewPaths: null,
+    maxRounds: 2,
+    codeLines: null,
+    testLines: null,
+  };
+  const reviewer = run({ id: "r1", kind: "handoff", status: "done", claimedAt: "2026-10-20T09:58:00.000Z", handoffShape: shape });
+
+  function reviews(list: WebClient["reviews"]["list"], runs = [reviewer], prUrl: string | null = PR) {
+    const client = fakeClient({ getWatch: async () => ({ ...withRuns(...runs), prUrl }), reviews: list });
+    const v = view(client, "/wt/watches/w1");
+    return { client, v };
+  }
+  const openReview = async (user: User, v: View) => user.click(await v.findByRole("tab", { name: /^Review/ }));
+
+  it("has no Review tab and reads no rounds on a watch with no PR", async () => {
+    const { client, v } = reviews(async () => [review()], [reviewer], null);
+    await v.findByRole("log", { name: "Messages" });
+    await act(async () => {});
+    expect(v.queryByRole("tab", { name: /^Review/ })).not.toBeInTheDocument();
+    expect(client.reviews.list).not.toHaveBeenCalled();
+  });
+
+  it("has no Review tab when the PR has no round", async () => {
+    const { client, v } = reviews(async () => []);
+    await v.findByRole("log", { name: "Messages" });
+    await waitFor(() => expect(client.reviews.list).toHaveBeenCalledWith({ repo: "buzdyk/watchtower", pr: 9 }));
+    await act(async () => {});
+    expect(v.queryByRole("tab", { name: /^Review/ })).not.toBeInTheDocument();
+  });
+
+  it("shows the tab with the failed mark and the error when the list does not load", async ({ signal }) => {
+    const user = setupUser(signal);
+    const { v } = reviews(async () => {
+      throw new Error("api down");
+    });
+    expect(await v.findByRole("tab", { name: "Review could not load" })).toBeInTheDocument();
+    await openReview(user, v);
+    expect(panel(v).getByRole("alert")).toHaveTextContent("Could not load: api down");
+  });
+
+  it("shows each round newest first, with its reviewer run, shape, head, covers and state", async ({ signal }) => {
+    const user = setupUser(signal);
+    const { v } = reviews(async () => [
+      review({ id: "rv2", headSha: SHA }),
+      review({ id: "rv1", coversSha: "b".repeat(40) }),
+    ]);
+    await openReview(user, v);
+    const [open, closed] = panel(v).getAllByRole("article", { name: /^Round/ });
+    expect(open).toHaveAccessibleName("Round 2");
+    expect(open).toHaveTextContent("Open");
+    expect(open).toHaveTextContent("Shape light");
+    expect(open).toHaveTextContent(`Reviewer handoff ${formatRelative("2026-10-20T09:58:00.000Z", Date.now())}`);
+    expect(within(open!).getByRole("link", { name: "Commit ccccccc" })).toHaveAttribute("href", `https://github.com/buzdyk/watchtower/commit/${SHA}`);
+    expect(open).not.toHaveTextContent("Covers");
+    expect(closed).toHaveAccessibleName("Round 1");
+    expect(closed).toHaveTextContent("Closed");
+    expect(within(closed!).getByRole("link", { name: "Commit bbbbbbb" })).toHaveAttribute("href", `https://github.com/buzdyk/watchtower/commit/${"b".repeat(40)}`);
+  });
+
+  it("shows the shape as unknown when the reviewer run is not on the watch or has no shape", async ({ signal }) => {
+    const user = setupUser(signal);
+    const { v } = reviews(
+      async () => [review({ id: "rv2", reviewerRunId: "r9" }), review({ id: "rv1", reviewerRunId: "r2" })],
+      [reviewer, run({ id: "r2", kind: "handoff", status: "done" })],
+    );
+    await openReview(user, v);
+    const other = await panel(v).findByRole("article", { name: "Round 2" });
+    expect(other).toHaveTextContent("Shape unknown");
+    expect(other).toHaveTextContent("Reviewer run r9");
+    expect(panel(v).getByRole("article", { name: "Round 1" })).toHaveTextContent("Shape unknown");
+  });
+
+  it("shows a finding with its label, severity, place, scenario, fix, pinning test and status", async ({ signal }) => {
+    const user = setupUser(signal);
+    const { v } = reviews(async () => [
+      review({
+        findings: [
+          finding({ pinningTest: "app.test.ts: gives a 409" }),
+          finding({ id: "f2", label: "N1", severity: "non-blocking", status: "accepted", endLine: null, line: 4 }),
+        ],
+      }),
+    ]);
+    await openReview(user, v);
+    const b1 = panel(v).getByRole("article", { name: "B1" });
+    expect(within(b1).getByText("blocking")).toBeInTheDocument();
+    expect(within(b1).getByText("open")).toBeInTheDocument();
+    expect(within(b1).getByRole("region", { name: "Scenario" })).toHaveTextContent("A run with no PR gets a 500.");
+    expect(within(b1).getByRole("region", { name: "Fix" })).toHaveTextContent("Give a 409 with the reason.");
+    expect(b1).toHaveTextContent("Pinning test app.test.ts: gives a 409");
+    expect(within(b1).getByRole("link", { name: "packages/api/src/app.ts:10-12" })).toHaveAttribute(
+      "href",
+      `https://github.com/buzdyk/watchtower/blob/${"a".repeat(40)}/packages/api/src/app.ts#L10-L12`,
+    );
+    const n1 = panel(v).getByRole("article", { name: "N1" });
+    expect(within(n1).getByText("non-blocking")).toBeInTheDocument();
+    expect(within(n1).getByText("accepted")).toBeInTheDocument();
+    expect(n1).not.toHaveTextContent("Pinning test");
+    expect(within(n1).getByRole("link", { name: "packages/api/src/app.ts:4" })).toHaveAttribute(
+      "href",
+      `https://github.com/buzdyk/watchtower/blob/${"a".repeat(40)}/packages/api/src/app.ts#L4`,
+    );
+  });
+
+  it("gives no link to a finding on a line of the base", async ({ signal }) => {
+    const user = setupUser(signal);
+    const { v } = reviews(async () => [review({ findings: [finding({ side: "LEFT" })] })]);
+    await openReview(user, v);
+    const b1 = panel(v).getByRole("article", { name: "B1" });
+    expect(b1).toHaveTextContent("packages/api/src/app.ts:10-12 (base)");
+    expect(within(b1).queryByRole("link", { name: /app\.ts/ })).not.toBeInTheDocument();
+  });
+
+  it("shows the thread of a finding oldest first: a fix, an answer, a filed finding and the verdicts", async ({ signal }) => {
+    const user = setupUser(signal);
+    const fixedIn = "d".repeat(40);
+    const { v } = reviews(async () => [
+      review({
+        findings: [
+          finding({
+            status: "accepted",
+            answers: [
+              findingAnswer({ id: "a1", body: "The route gives a 409 now.", createdAt: "2026-10-20T10:12:00.000Z" }),
+              findingAnswer({
+                id: "a2",
+                triage: "fix",
+                body: "Fixed the route.",
+                fixedIn,
+                pinningTest: "app.test.ts: gives a 409",
+                createdAt: "2026-10-20T10:14:00.000Z",
+              }),
+            ],
+            verdicts: [
+              findingVerdict({ id: "v2", verdict: "accepted", body: "Good.", createdAt: "2026-10-20T10:15:00.000Z" }),
+              findingVerdict({ id: "v1", verdict: "disputed", body: "It still gives a 500.", createdAt: "2026-10-20T10:13:00.000Z" }),
+            ],
+          }),
+          finding({
+            id: "f2",
+            label: "N1",
+            severity: "non-blocking",
+            status: "answered",
+            answers: [findingAnswer({ id: "a3", triage: "file", body: "Out of scope.", linkedIssue: "WT-99" })],
+          }),
+          finding({
+            id: "f3",
+            label: "N2",
+            severity: "non-blocking",
+            status: "answered",
+            answers: [findingAnswer({ id: "a4", triage: "file", body: "Later.", extractionId: "e1", extractionStatus: "unfiled" })],
+          }),
+        ],
+      }),
+    ]);
+    await openReview(user, v);
+    const thread = panel(v).getByRole("list", { name: "Thread of B1" });
+    const posts = within(thread).getAllByRole("region");
+    expect(posts.map((p) => p.getAttribute("aria-label"))).toEqual(["Answer", "Disputed", "Fix", "Accepted"]);
+    expect(posts[0]).toHaveTextContent("The route gives a 409 now.");
+    expect(posts[1]).toHaveTextContent("It still gives a 500.");
+    expect(posts[2]).toHaveTextContent("Fixed the route.");
+    expect(posts[2]).toHaveTextContent("Pinning test app.test.ts: gives a 409");
+    expect(within(posts[2]!).getByRole("link", { name: "Commit ddddddd" })).toHaveAttribute("href", `https://github.com/buzdyk/watchtower/commit/${fixedIn}`);
+    expect(posts[3]).toHaveTextContent("Good.");
+
+    const issueFiled = within(panel(v).getByRole("list", { name: "Thread of N1" })).getByRole("region", { name: "Filed" });
+    expect(issueFiled).toHaveTextContent("Out of scope.");
+    expect(within(issueFiled).getByRole("link", { name: "WT-99" })).toHaveAttribute("href", "/wt/issues/WT-99");
+
+    const extractionFiled = within(panel(v).getByRole("list", { name: "Thread of N2" })).getByRole("region", { name: "Filed" });
+    expect(extractionFiled).toHaveTextContent("Later.");
+    expect(within(extractionFiled).getByText("unfiled")).toBeInTheDocument();
+    await user.click(within(extractionFiled).getByRole("link", { name: "Open the Inbox tab" }));
+    expect(v.getByRole("tab", { name: /^Inbox/ })).toHaveAttribute("aria-selected", "true");
+    expect(v.getByRole("tab", { name: /^Inbox/ })).toHaveFocus();
+  });
+
+  it("counts the open blocking findings of all rounds in the tab title", async () => {
+    const { v } = reviews(async () => [
+      review({ id: "rv2", findings: [finding(), finding({ id: "f2", label: "N1", severity: "non-blocking" })] }),
+      review({ id: "rv1", findings: [finding({ id: "f3" }), finding({ id: "f4", label: "B2", status: "answered" })] }),
+    ]);
+    expect(await v.findByRole("tab", { name: /^Review\s*2\s*open blocking$/ })).toBeInTheDocument();
+  });
+
+  it("shows no count when no blocking finding is open, and loads again on a change of a finding", async () => {
+    let list = [review({ findings: [finding({ status: "accepted" })] })];
+    const { v } = reviews(async () => list);
+    expect(await v.findByRole("tab", { name: "Review" })).toBeInTheDocument();
+    list = [review({ findings: [finding()] })];
+    await act(async () => changes.change("findings"));
+    expect(await v.findByRole("tab", { name: /^Review\s*1\s*open blocking$/ })).toBeInTheDocument();
   });
 });
