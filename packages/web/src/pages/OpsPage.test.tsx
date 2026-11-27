@@ -117,6 +117,24 @@ describe("ops page", () => {
     expect(within(page(v)).getByText(/Supervisor not running/)).toHaveAttribute("role", "status");
   });
 
+  it("keeps the status of the supervisor line in the page, empty, before the first load", async () => {
+    const v = view(fakeClient({ ops: () => new Promise(() => {}) }), COMMANDS);
+    const line = await vi.waitFor(() => {
+      const found = page(v).querySelector("p.ops-supervisor-none");
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    expect(line.querySelector("[role=status]")).toBeEmptyDOMElement();
+    expect(line).toHaveTextContent(/^$/);
+  });
+
+  it("tells to start the devcontainer of another team again when its supervisor does not report", async () => {
+    const v = view(fakeClient({ ops: async () => ops({ supervisor: null }), runners: async () => [runnerState("WT"), runnerState("NS")] }), "/ns/ops?tab=commands");
+    const status = await within(await v.findByRole("region", { name: "Ops" })).findByText("Supervisor of NS not running: start its devcontainer again.");
+    expect(status).toHaveAttribute("role", "status");
+    expect(status.closest("p")).toHaveClass("checkout-state", "checkout-warn", "ops-supervisor");
+  });
+
   it("gives the supervisor line the class that puts space under it, before the cards", async () => {
     // jsdom applies no CSS: the class is the part that a test can see.
     const v = view(fakeClient({ ops: async () => ops({ supervisor: null }) }), COMMANDS);
@@ -149,6 +167,27 @@ describe("ops page", () => {
     await act(() => vi.advanceTimersByTimeAsync(60_000));
     for (const button of await buttons(v)) expect(button).toBeDisabled();
     expect(within(page(v)).getByText(/Supervisor not running/)).toHaveTextContent("Supervisor not running: run make supervisor.");
+  });
+
+  it("puts the warning of a report that grows old in the status that is already there", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const state = ops({ supervisor: { pid: 42, reportedAt: ago(0) } });
+    let load = async () => state;
+    const v = view(fakeClient({ ops: () => load() }), COMMANDS);
+    for (const button of await buttons(v)) expect(button).toBeEnabled();
+    const line = page(v).querySelector("p.ops-supervisor-none");
+    const status = line!.querySelector("[role=status]");
+    expect(status).toBeInTheDocument();
+    expect(status).toBeEmptyDOMElement();
+    expect(line).toHaveTextContent(/^$/);
+    expect(within(page(v)).queryByText(/Last report/)).not.toBeInTheDocument();
+    load = () => new Promise(() => {});
+    await act(() => vi.advanceTimersByTimeAsync(SUPERVISOR_STALE_MS + 1_000));
+    expect(status).toBeInTheDocument();
+    expect(status).toHaveTextContent(/^Supervisor not running: run make supervisor\.$/);
+    expect(line).toHaveClass("checkout-state", "checkout-warn", "ops-supervisor");
+    expect(line).not.toHaveClass("ops-supervisor-none");
+    expect(line).toHaveTextContent(/Last report/);
   });
 
   it.each(["queued", "running", "waiting", "interrupted"] as const)("disables all buttons while an op is %s", async (status) => {

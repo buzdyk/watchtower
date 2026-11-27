@@ -840,7 +840,8 @@ a {
   white-space: nowrap;
 }
 
-/* The empty status of the runner warning line takes no space. */
+/* The empty status of the supervisor line and of the runner warning line takes no space. */
+.ops-supervisor-none,
 .ops-runner-warn-none {
   margin: 0;
 }
