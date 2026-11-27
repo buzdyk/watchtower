@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerPrompt, answersPrompt, checkSystemAppend, handoffPrompt, issuePrompt, mergePrompt, opsPrompt, opsSystemPrompt, prNumber, resumePrompt, skillPrompt, systemAppend, chatPrompt, chatReplyPrompt } from "../src/prompts.ts";
+import { answerPrompt, answersPrompt, checkSystemAppend, handoffPrompt, issuePrompt, mergePrompt, opsPrompt, opsSystemPrompt, prNumber, resolverPrompt, resumePrompt, skillPrompt, systemAppend, chatPrompt, chatReplyPrompt } from "../src/prompts.ts";
 import { fakeClient, issue, question, review, verdictOf, wakeup } from "./fakes.ts";
 
 describe("record_extraction in the prompts", () => {
@@ -769,6 +769,17 @@ describe("review prompt", () => {
 });
 
 describe("ops prompts", () => {
+  it("a release calls op_resolve after a conflict of the check, and a pull does not (ADR 0041)", () => {
+    const release = opsPrompt("release", "WT");
+    expect(release).toContain("When op_execute gives next, its check found a conflict of origin/main and the local commits, and nothing moved. Call op_resolve");
+    expect(release).toContain("When it gives waiting true, the session asked the user, and the run waits: end your turn. When your question has an answer, call op_resolve again.");
+    expect(release).toContain("When op_resolve gives status asked-stop or failed, call op_finish with status failed and the reason. Do not call op_health.");
+    expect(release).toContain("Use status done when op_execute, or op_resolve, gave exit code 0");
+    expect(opsSystemPrompt()).toContain("You have only these tools: op_check, op_execute, op_resolve, op_health, ask_question and op_finish.");
+    expect(opsSystemPrompt()).toContain("op_resolve is only for a release whose op_execute found a conflict.");
+    expect(opsPrompt("pull", "WT")).not.toContain("op_resolve");
+  });
+
   // The refusal of op_finish while op_execute runs is not a reason to end the run failed (WT-800).
   it("system: op_finish that refuses while op_execute runs gets a new call with the status of the result", () => {
     expect(opsSystemPrompt()).toContain(
@@ -794,7 +805,7 @@ describe("ops prompts", () => {
       expect(prompt).toContain(
         "When aborted is true, the supervisor aborted the merge, so HEAD did not move. When aborted is false, say that the merge stays in progress and that a person ends it.",
       );
-      expect(prompt).toContain("Do not resolve a conflict: a person does.");
+      expect(prompt).toContain("Do not resolve a conflict yourself: you have no tools that edit files.");
       expect(prompt).not.toContain("When op_execute gives conflicts, list the files. The supervisor aborted the merge");
     }
   });
@@ -880,5 +891,12 @@ describe("the rule of no load in the prompts", () => {
     expect(runs.handoff).toMatch(subagent);
     expect(runs.answer).toMatch(subagent);
     for (const append of [runs["skim handoff"], runs.merge, runs.dev]) expect(append).not.toContain("Tell each subagent that runs tests");
+  });
+});
+
+describe("the resolver prompt (ADR 0041)", () => {
+  it("names the Bash timeout of a test call, so a long suite does not go to the background with no known exit code", () => {
+    const prompt = resolverPrompt({ head: "a".repeat(40), origin: "b".repeat(40), files: ["ops.ts"], branch: "release-merge-ops1" });
+    expect(prompt).toContain("Set the timeout of each test call to 600000 ms, the maximum of Bash");
   });
 });
