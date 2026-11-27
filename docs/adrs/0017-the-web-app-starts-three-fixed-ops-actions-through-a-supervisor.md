@@ -6,7 +6,7 @@
 
 [ADR 0035](0035-pull-and-release-merge-origin-main-into-local-commits-and-push-main.md) changes the pull for a checkout with commits that `origin/main` does not have: the pull merges `origin/main` into them with `git merge --no-edit`, pushes `main`, then runs `make install`. `op_execute` does not refuse such a checkout. A merge in progress after a failed merge gets `git merge --abort`. The supervisor also restores the tracked files of a failed merge, and pauses `watchtower-api` and `watchtower-web` for the merge step.
 
-[ADR 0041](0041-a-release-resolves-a-conflict-of-local-commits-in-a-scratch-worktree.md) gives the ops agent a new fixed tool, `op_resolve`: on a conflict of a release, the supervisor starts a resolver session with the tools of a merge run ([ADR 0013](0013-merge-runs-and-the-update-of-the-primary-checkout.md)) in a scratch worktree. The ops agent keeps no Bash, `Read`, `Edit` or `Write`.
+[ADR 0041](0041-a-release-resolves-a-conflict-of-local-commits-in-a-scratch-worktree.md) gives the ops agent a new fixed tool, `op_resolve`: on a conflict of a release, the supervisor starts a resolver session with the tools of a merge run ([ADR 0013](0013-merge-runs-and-the-update-of-the-primary-checkout.md)) in a scratch worktree. The ops agent still has no Bash, `Read`, `Edit` or `Write`.
 
 [ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves the runner settings to the store. A change of the settings needs no `runner` action.
 

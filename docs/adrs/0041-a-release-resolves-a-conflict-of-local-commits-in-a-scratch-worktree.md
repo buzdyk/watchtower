@@ -12,10 +12,9 @@ conflict, the supervisor runs `git merge --abort`, and a person resolves the con
 agent has only fixed tools and no tools that edit files
 ([ADR 0017](0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md)).
 
-On 2026-11-27, a release failed at the merge step: a local commit conflicted with PR #580. Then
-`git merge --abort` failed on a stale index entry, and the checkout stayed half merged. The api runs
-from the checkout, so it loaded the new contract. The runner kept the old code and claimed no run
-(`olderContract`). A person ended the merge by hand.
+When `git merge --abort` fails, for example on a stale index entry as on 2026-11-27, the checkout
+stays half merged. The api runs from the checkout and loads the new contract. The runner keeps the
+old code and claims no run (`olderContract`). A person must end the merge by hand.
 
 ## Decision
 
@@ -38,7 +37,8 @@ A `pull` with a conflict fails at the merge step, with the files. It gets no res
 ### The abort of a failed merge
 
 When a merge in the checkout fails all the same and a merge is in progress, the supervisor runs
-`git update-index --refresh`, then `git merge --abort`. When the abort fails, it runs
+`git update-index --refresh`, then `git merge --abort`. With a conflicted file, the refresh exits 1.
+Its exit code goes in the output and does not stop the abort. When the abort fails, it runs
 `git reset --merge`, and `resetMerge` is `true` when that command exits 0. The output has each
 command. The rule of ADR 0035 stays: the supervisor aborts only a merge that the run started.
 
@@ -65,7 +65,8 @@ op_resolve: {} => {
 - The session has the tools of a merge run
   ([ADR 0013](0013-merge-runs-and-the-update-of-the-primary-checkout.md)) other than `push_branch`:
   the supervisor pushes `main`. The session gets no token.
-- The session merges `origin/main` and resolves each conflict with the rules of the merge-base block
+- The session merges the commit of `origin/main` that the check of `op_execute` saw, and it does not
+  fetch: the fetch step of the merge-base block does not apply to the session. The session resolves each conflict with the rules of the merge-base block
   (`packages/runner/src/handoff/merge-base.md`). Where a local commit only repeats a change of a
   merged PR, the session keeps `origin/main`. The prompt of a merge run has the same rules.
 - The session asks the user with `ask_question` on the ops watch only for a conflict that changes
@@ -75,18 +76,27 @@ op_resolve: {} => {
 
 | Case | Result |
 | -- | -- |
-| The session commits a merge of HEAD and `origin/main`, with a clean tree and tests that pass | `resolved`. During the pause, the supervisor moves the checkout to `sha` with `git merge --ff-only`. Then the push, `make install` and the follow-up run. |
+| The session commits a merge of HEAD and `origin/main`, with a clean tree and tests that pass | `resolved`. During the pause, `op_resolve` moves the checkout to `sha` with `git merge --ff-only`. Then `op_resolve` runs the push, `make install`, the drain of WT-818 and the follow-up, as `op_execute` does. |
 | The user answers stop | `asked-stop`. The checkout does not move, and the release fails with the reason. |
 | The session ends with no commit | `failed`. The checkout does not move, and the release fails with the reason. |
-| The commit does not have the parents HEAD and `origin/main`, or the tests fail | `failed`. The checkout does not move. |
-| `main` moved during the session | The fast-forward fails, and the checkout does not move. |
+| The commit does not have the parents HEAD and `origin/main` of the check, or the tests fail | `failed`. The checkout does not move. |
+| HEAD, `MERGE_HEAD` or a tracked file of the checkout changed during the session | `failed`. The checkout gets the abort above, and does not move to `sha`. |
 | `origin/main` moved during the session | The push fails. The merge commit stays unpushed, as in ADR 0035, and the next release goes on from it. |
 | Each end | The supervisor removes the scratch worktree and its branch. |
 
-The ops agent keeps its fixed tools. It gets `op_resolve`, and no Bash, `Read`, `Edit` or `Write`.
-The checkout moves only by a fast-forward to a commit that the supervisor checked.
+The release record (ADR 0023) takes the failed step of `op_resolve`. A `resolved` release replaces
+the `MERGE_STEP` of `op_execute`: its failed step is the step of `op_resolve` that did not exit 0, or
+null for a `done` release. A release that ends `asked-stop` or `failed` has the failed step
+`op_resolve`.
 
-ADR 0035 does not change for `pull`. The update of the primary checkout by the runner (ADR 0013),
+The Bash of the session has no fence: the scratch worktree shares `.git` with the checkout, and Bash
+can write outside the worktree (ADR 0007). So before the fast-forward, the supervisor checks that
+HEAD, `MERGE_HEAD` and the tracked files of the checkout did not change since the check of
+`op_execute`. The ops agent keeps its fixed tools. It gets `op_resolve`, and no Bash, `Read`, `Edit`
+or `Write`. The supervisor moves the checkout only by a fast-forward to a commit that it checked.
+
+For `pull`, only the conflict check and the abort change ADR 0035: a pull with a conflict fails with
+the files, and it gets no `op_resolve`. The update of the primary checkout by the runner (ADR 0013),
 merge runs and handoff runs do not change.
 
 Rejected:
@@ -110,7 +120,8 @@ Rejected:
 
 ## Related
 
-- ADRs: [0013](0013-merge-runs-and-the-update-of-the-primary-checkout.md),
+- ADRs: [0007](0007-runner-implementation-runs-commit-and-push.md),
+  [0013](0013-merge-runs-and-the-update-of-the-primary-checkout.md),
   [0017](0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md),
   [0023](0023-a-release-is-a-fourth-ops-action-that-records-the-sha-and-the-prs.md),
   [0035](0035-pull-and-release-merge-origin-main-into-local-commits-and-push-main.md).
