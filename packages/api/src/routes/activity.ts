@@ -51,7 +51,8 @@ export async function insertActivity(store: Store, runId: string, input: Activit
 }
 
 // A row of an open exchange stays: the close of the exchange reads it for the facts, also after a long cut. The lists
-// skip it as a row older than the retention limit.
+// skip it as a row older than the retention limit. The rows of an open exchange stay until it closes: a run that stays
+// interrupted keeps them, and each prune scans them again.
 export async function pruneActivity(store: Store, retentionDays: number, nowMs?: number) {
   const openExchange = store
     .select({ id: exchanges.id })

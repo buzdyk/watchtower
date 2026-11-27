@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { ACTIVITY_SUMMARY_MAX, type Client, type CreateActivity, type ExchangeCommit, TRAIL_LINE } from "@watchtower/contract";
-import { exchanges, wakeups } from "../src/db/schema.ts";
+import { activity, exchanges, wakeups } from "../src/db/schema.ts";
 import { pruneActivity } from "../src/routes/activity.ts";
 import { trailOf } from "../src/routes/exchanges.ts";
 import { questionInput, setup } from "./helpers.ts";
@@ -410,6 +410,22 @@ describe("the exchanges of a run", () => {
     const [exchange] = await client.runs.exchanges(run.id);
     expect(exchange!.facts.toolCalls).toBe(2);
     expect(exchange!.facts.trail).toEqual(["Bash before the cut", "Bash after the cut"]);
+  });
+
+  it("a prune deletes the old rows outside an open exchange and keeps the rows of the open exchange", async () => {
+    const { client, db } = await setup();
+    const closed = await claimed(client);
+    await client.runs.addActivity(closed.id, tool());
+    await client.runs.update(closed.id, { status: "done", runner: RUNNER });
+    await client.watches.create({ issue: "WT-2" });
+    const cut = (await client.runs.claim({ runner: RUNNER, team: "WT" }))!;
+    await client.runs.addActivity(cut.id, tool({ summary: "before the cut" }));
+    await client.runs.addActivity(cut.id, tool({ summary: "also before the cut" }));
+    await client.runs.interrupt(cut.id, "Restarted.", { runner: RUNNER });
+    await pruneActivity(db, 1, Date.now() + 2 * 86_400_000);
+    const rowsOf = async (runId: string) => (await db.select().from(activity).where(eq(activity.runId, runId))).length;
+    expect(await rowsOf(closed.id)).toBe(0);
+    expect(await rowsOf(cut.id)).toBe(2);
   });
 
   it("a turn with more tool activity than the trail limit keeps the first 20 and the last 80 lines", async () => {
