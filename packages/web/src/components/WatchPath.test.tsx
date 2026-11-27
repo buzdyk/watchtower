@@ -116,6 +116,8 @@ describe("the Path of a watch", () => {
     const v = within(render(<WatchPathView path={late} now={Date.parse(t(48))} />).container);
     // The time of the watch is an element of its own, so that it does not wrap inside.
     expect(v.getByText("10h 0m")).toBeInTheDocument();
+    // The header is one item of its flex line, so the line puts no gap before the time.
+    expect(v.getByText("10h 0m").parentElement!.parentElement).toHaveClass("card-meta");
     const [, doing, done] = bars(v, "Issue WT-12");
     expect(doing).toHaveStyle({ left: "10%", width: "50%" });
     expect(done).toHaveStyle({ left: "60%", width: "40%" });
