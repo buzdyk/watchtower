@@ -857,7 +857,7 @@ describe("the branch before the pick (WT-833)", () => {
 // The handoff after a merge run (#510 B1) in real git: the round covers the head of the branch, and the merge run
 // merges main into it. A clean merge has no commit with changes of its own. A merge with a conflict fix has one, and
 // the pick reads only its own changes: not the 300 lines of the branch, and not the files that main brought.
-describe("the range of a handoff run after a merge run", () => {
+describe("the range of a handoff run after a closed round", () => {
   const dirs: string[] = [];
   afterEach(() => {
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
