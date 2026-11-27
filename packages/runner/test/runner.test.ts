@@ -5204,6 +5204,30 @@ describe("restarts", () => {
       expect(a.calls).toHaveLength(0);
     });
 
+    // A stop of the runner while the give-back ack waits ends the refused turn interrupted. The interrupt puts the run
+    // back too: else the restart turn continues the exchange of a message that no agent read (WT-1039).
+    it("puts the run back in the interrupt when the runner stops while the give-back ack of a chat-reply wakeup fails", async () => {
+      const { client, fake } = store(stored({ kind: "handoff", status: "waiting", branch: "wt-12" }), [wakeup({ reason: "chat-reply", refId: "m1" })]);
+      fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Fix the sync." })]);
+      const gate = deferred();
+      fake.wakeups.ack.mockImplementationOnce(async () => {
+        await gate.promise;
+        throw new ApiTimeoutError(30_000);
+      });
+      const github = fakeGitHub();
+      github.findOpenPr.mockRejectedValue(new Error("gh is down"));
+      const a = runner(client, async function* () {
+        yield result();
+      }, { github });
+      await a.runner.poll();
+      await vi.waitFor(() => expect(fake.wakeups.ack).toHaveBeenCalled());
+      const stopping = a.runner.stop();
+      gate.resolve();
+      await stopping;
+      expect(a.calls).toHaveLength(0);
+      expect(fake.runs.interrupt).toHaveBeenCalledExactlyOnceWith("run1", STOPPED, expect.objectContaining({ runner: a.id, putBack: true }));
+    });
+
     // The put back is only for a given back chat-reply wakeup: the ack of another wakeup of a refused turn delivers
     // it, and the end closes the exchange of the turn (WT-1039).
     it.each([

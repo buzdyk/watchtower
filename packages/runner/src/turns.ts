@@ -165,11 +165,13 @@ export function createTurns({
       // Another interrupt does not close the exchange: its commits are not read, and not known.
       const commits = !usageLimit && drained === undefined ? await exchangeCommits(r) : null;
       // The interrupt carries this runner: 409 when another runner resumed the run.
+      // A refused turn whose give-back ack failed, and that a stop of the runner ended, is a put back too
+      // (TurnEnd.putBack): the restart turn does not continue the exchange of a message that no agent read.
       const more = {
         ...(usageLimit ? { resumeAt: new Date(usageLimit.resumeAt).toISOString() } : {}),
         ...(drained !== undefined ? { drained: true as const } : {}),
         commits,
-        ...(stoppedBeforeStart && back !== undefined && !usageLimit && drained === undefined ? { putBack: true as const } : {}),
+        ...((putBack || (stoppedBeforeStart && back !== undefined)) && !usageLimit && drained === undefined ? { putBack: true as const } : {}),
         runner: runner,
       };
       // A stop before the turn started interrupts an interrupted run again with its error, as the put back of the

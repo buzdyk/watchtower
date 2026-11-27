@@ -83,7 +83,8 @@ export type TurnEnd = {
   // PATCH /runs/:id). The failed run reads no answer.
   closeQuestions?: string;
   // True when the agent did not start and the ack with delivered false of a chat-reply wakeup failed. The end of the
-  // turn (waiting, done or failed) carries putBack, so the API drops the exchange that the change to running opened.
+  // turn (waiting, done or failed, or the interrupt after a stop of the runner) carries putBack, so the API drops the
+  // exchange that the change to running opened.
   // An ack that landed with a lost response dropped the exchange already: the put back then changes nothing.
   putBack?: boolean;
   // True when the abort deadline of the lease aborted the turn (LEASE_LAPSED), also when the end of the turn drops
