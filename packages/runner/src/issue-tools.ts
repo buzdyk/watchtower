@@ -151,10 +151,8 @@ export function createIssueTools(
           opened = prUrl;
           // The watch holds the PR, and the run keeps the record that it opened it. The watch comes first: a failed
           // write to the watch must not give the run a new PR. A new URL of the PR of the watch (a moved repo) keeps
-          // the URL and time of the watch. A PR that the user opened gives its open time on GitHub. The write sends the
-          // URL that it read as expectedPrUrl (WT-934). A stored URL that is not a GitHub PR URL is no valid
-          // precondition, so that write sends none. samePrOfRepo checks the PR that the read gives and the PR that the
-          // write gives: the same number in another repo is another PR.
+          // the URL and time of the watch. The write sends the URL that it read as expectedPrUrl (WT-934), but not a
+          // stored URL that is not a GitHub PR URL. samePrOfRepo checks the PR of the read and the PR of the write.
           const current = (await client.watches.get(r.watchId)).prUrl;
           if (!current || !(await ctx.samePrOfRepo(prUrl, current))) {
             const set = await client.watches.setPr(r.watchId, {
@@ -164,7 +162,7 @@ export function createIssueTools(
             });
             const stop = "Do not call open_pr again: tell the user which PR the watch must hold.";
             const watchPr = set.prUrl;
-            // A failed read of the repo of the watch URL gets the same instruction: open_pr again opens no other PR.
+            // A failed read of the repo of the watch URL gets the same instruction: a second open_pr gives the same PR.
             const same =
               watchPr !== null &&
               (await ctx.samePrOfRepo(prUrl, watchPr).catch((err: unknown) => {
