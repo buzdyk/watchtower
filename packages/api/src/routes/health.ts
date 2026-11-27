@@ -1,9 +1,9 @@
 import { Hono } from "hono";
 import { and, desc, eq, gte, inArray } from "drizzle-orm";
-import { HEARTBEAT_GAP_MS, type Health, HealthQuery, RunKind, Team } from "@watchtower/contract";
+import { HEARTBEAT_GAP_MS, type Health, HealthQuery, RunKind } from "@watchtower/contract";
 import { type Api, first } from "../db/index.ts";
 import { runnerLeaseLog, runnerReport, runs } from "../db/schema.ts";
-import { validate } from "../http.ts";
+import { pathTeamOf, validate } from "../http.ts";
 import { activeCheckRun, ofTeam } from "./runs.ts";
 
 const HOUR_MS = 60 * 60_000;
@@ -24,7 +24,7 @@ export const errorGroup = (error: string) =>
 // GET /teams/:team/health: the live state of the runner of the team. See Health.
 export function healthRoutes(db: Api) {
   return new Hono().get("/:team/health", async (c) => {
-    const team = validate(Team, c.req.param("team"));
+    const team = pathTeamOf(c);
     const at = Date.now();
     const since = validate(HealthQuery, c.req.query()).since ?? new Date(at - DEFAULT_WINDOW_MS).toISOString();
 

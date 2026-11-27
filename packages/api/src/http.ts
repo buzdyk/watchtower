@@ -1,6 +1,6 @@
 import type { Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
-import { type ApiError, type Team, TeamQuery } from "@watchtower/contract";
+import { type ApiError, Team, TeamQuery } from "@watchtower/contract";
 
 export class HttpError extends Error {
   constructor(
@@ -139,6 +139,10 @@ export function teamQuery(c: Context): Record<string, string> {
 // The team of the query of a route that keeps one state for each team (ADR 0033). 400 for a query with no team, or
 // with a team that is not a team key: a runner of a second team must not act as WT. A team token gives its team.
 export const teamOf = (c: Context) => validate(TeamQuery, teamQuery(c)).team;
+
+// The team in the path of a route of /teams/:team/..., against the team token of the request: 400 for a team that is
+// not a team key, and 403 for another team than the team of the token.
+export const pathTeamOf = (c: Context): Team => tokenTeamOf(c, validate(Team, c.req.param("team")));
 
 // The team of an issue key: the part before the "-".
 export const teamOfKey = (key: string): Team => key.slice(0, key.indexOf("-"));

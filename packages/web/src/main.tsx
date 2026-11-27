@@ -1,7 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router";
-import { createBundleWriter, createClient, createSettingsWriter, isRunnerState } from "@watchtower/contract";
+import { createBundleWriter, createClient, createSettingsWriter, createTokenWriter, isRunnerState } from "@watchtower/contract";
 import { App } from "./App.tsx";
 import { ChangesProvider, pageChanges } from "./changes.tsx";
 import { ClientProvider } from "./client.tsx";
@@ -14,8 +14,8 @@ import "@fontsource-variable/jetbrains-mono/wght-italic.css";
 import "./styles.css";
 
 const api = createClient({ baseUrl: "/_api" });
-// The web app is the only place that writes a bundle or the settings of a team, so its client joins their reads and
-// their writes.
+// The web app is the only place that writes a bundle or the settings of a team, or makes and revokes a team token, so its
+// client joins their reads and their writes.
 const client = {
   ...api,
   runners: { list: async () => (await api.runner.list()).filter(isRunnerState), endDrain: api.runner.endDrain, stopDrain: api.runner.stopDrain },
@@ -27,6 +27,7 @@ const client = {
     version: api.teams.settingsVersion,
     write: createSettingsWriter({ baseUrl: "/_api" }).write,
   },
+  teamTokens: { ...api.teamTokens, ...createTokenWriter({ baseUrl: "/_api" }) },
 };
 // The views load again on the changes of the store, from one stream for all the tabs.
 const changes = pageChanges();

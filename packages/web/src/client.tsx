@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode } from "react";
-import type { BundleWriter, Client, RunnerState, SettingsWriter } from "@watchtower/contract";
+import type { BundleWriter, Client, RunnerState, SettingsWriter, TokenWriter } from "@watchtower/contract";
 
 // The part of the contract client the web app uses. Tests pass a fake with the same shape.
 export type WebClient = {
@@ -37,8 +37,9 @@ export type WebClient = {
     version: Client["teams"]["settingsVersion"];
     write: SettingsWriter["write"];
   };
-  // The team tokens (docs/team-tokens.md). The proxy sends the global token, so the routes work from the web app.
-  teamTokens: Client["teamTokens"];
+  // The team tokens (docs/team-tokens.md): the list, and the make and the revoke of createTokenWriter. The proxy sends
+  // the global token, so the routes work from the web app.
+  teamTokens: Client["teamTokens"] & Pick<TokenWriter, "create" | "revoke">;
   feed: Client["feed"];
   metrics: Pick<Client["metrics"], "prs" | "jev">;
 };

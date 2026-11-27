@@ -662,12 +662,49 @@ describe("Metrics page: group by", () => {
     expect(within(group(v, /claude-sonnet-5-5/)).queryByTitle(new RegExp(OTHER_MODEL_TITLE))).toBeNull();
   });
 
-  it("Rework with bundle + model: no note of the other models, and no mark", async () => {
-    const v = view(fakeClient({ metricsPrs: () => Promise.resolve(MODEL_PRS) }), `${RANGE}&group=model&tab=rework`);
-    const opus = await within(page(v)).findByRole("region", { name: OPUS });
-    expect(table(opus, "Rework of the PRs")).toBeVisible();
+  const REWORK_PRS = "PRs. Extractions: filed / dropped / fixed. Not taken: user / overseer.";
+  const REWORK_HEADS = ["Rounds", "Blocking", "Re-grill", "Proof", "Handoff", "Outcomes", "Hand-backs", "Answer", "Merge", "Extractions", "Questions", "Not taken"];
+
+  it("Rework with bundle: no Models column, no mark and no note of the other models", async () => {
+    const v = view(fakeClient({ metricsPrs: () => Promise.resolve(MODEL_PRS) }), `${RANGE}&tab=rework`);
+    const v1 = await within(page(v)).findByRole("region", { name: /^wt v1/ });
+    expect(within(page(v)).getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["wt v1 · 5 PRs"]);
+    expect(heads(table(v1, REWORK_PRS))).toEqual(["PR", ...REWORK_HEADS]);
     expect(within(page(v)).queryByText(/\+: a run also used another model/)).toBeNull();
     expect(within(page(v)).queryByTitle(new RegExp(OTHER_MODEL_TITLE))).toBeNull();
+  });
+
+  it("Rework with bundle + model: the group headings, and a Models column with the keys of each PR, default, mixed and the mark", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(fakeClient({ metricsPrs: () => Promise.resolve(MODEL_PRS) }), `${RANGE}&tab=rework`);
+    await within(page(v)).findByRole("region", { name: /^wt v1/ });
+    await user.selectOptions(v.getByLabelText("Group by"), "model");
+    expect(within(page(v)).getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
+      "wt v1 · settings v4 · dev claude-sonnet-5-5 default · 1 PR",
+      "wt v1 · settings v2 · scoping default default, dev claude-opus-5-5 high · 2 PRs",
+      "wt v1 · no settings version · scoping default default · 1 PR",
+      "mixed: runs of two or more bundle versions or settings versions · 1 PR",
+    ]);
+    const opus = group(v, OPUS);
+    expect(table(opus, "Rework of the PRs")).toBeVisible();
+    const prs = table(opus, REWORK_PRS);
+    expect(heads(prs)).toEqual(["PR", "Models", ...REWORK_HEADS]);
+    expect(rows(prs).map((r) => r.slice(0, 2))).toEqual([
+      ["WT-7 #7", "scoping default default, dev claude-opus-5-5 high + also used claude-haiku-5-5"],
+      ["WT-5 #5", "scoping default default, dev claude-opus-5-5 high"],
+    ]);
+    // The mark is on the key of WT-7 only, and the note explains it.
+    const mark = within(prs).getByTitle(`${OTHER_MODEL_TITLE}: claude-haiku-5-5`);
+    expect(mark).toHaveAttribute("aria-hidden", "true");
+    expect(mark.closest("tr")).toHaveTextContent(/^WT-7/);
+    expect(within(page(v)).getByText(/\+: a run also used another model, in a subagent or in an internal call of the SDK\./)).toBeInTheDocument();
+    expect(within(group(v, /claude-sonnet-5-5/)).queryByTitle(new RegExp(OTHER_MODEL_TITLE))).toBeNull();
+    // A run with no settings version: model and effort default.
+    expect(rows(table(group(v, /no settings version/), REWORK_PRS))[0]![1]).toBe("scoping default default");
+    // In mixed, each key has its bundle version and its settings version.
+    expect(rows(table(group(v, /^mixed/), REWORK_PRS))[0]![1]).toBe(
+      "wt v1 · settings v2 · dev claude-opus-5-5 high, wt v1 · settings v3 · dev claude-opus-5-5 low",
+    );
   });
 
   it("Cost with bundle + model: the tokens and the dollars by key and by PR", async ({ signal }) => {

@@ -211,6 +211,20 @@ export function createSettingsWriter(options: ClientOptions) {
 
 export type SettingsWriter = ReturnType<typeof createSettingsWriter>;
 
+// The make and the revoke of the team tokens (docs/team-tokens.md). createClient has only the list, so a run cannot
+// make a team token, or revoke one and stop the runner of another team.
+export function createTokenWriter(options: ClientOptions) {
+  const { call, id } = createTransport(options);
+  return {
+    // The answer is the only one with the token: the api keeps only its sha256.
+    create: (input: s.TeamTokenCreate) => call("POST", "/team-tokens", s.TeamTokenCreated, input),
+    // Sets revokedAt. A second revoke gives the same row.
+    revoke: (tokenId: string) => call("DELETE", `/team-tokens/${id(tokenId)}`, s.TeamToken),
+  };
+}
+
+export type TokenWriter = ReturnType<typeof createTokenWriter>;
+
 export function createClient(options: ClientOptions) {
   const { request, call, query, id } = createTransport(options);
 
@@ -787,14 +801,11 @@ export function createClient(options: ClientOptions) {
       published: (root: string, input: s.FinishPublish) =>
         call("POST", `/drafts/${id(root)}/publish/done`, s.ScopingDraft, input),
     },
-    // The team tokens. Only the global token makes, lists and revokes them: a team token gets 403.
+    // The list of the team tokens. Only the global token lists them: a team token gets 403. The make and the revoke
+    // are in createTokenWriter.
     teamTokens: {
-      // The answer is the only one with the token: the api keeps only its sha256.
-      create: (input: s.TeamTokenCreate) => call("POST", "/team-tokens", s.TeamTokenCreated, input),
       // Newest first, with no token.
       list: () => call("GET", "/team-tokens", z.array(s.TeamToken)),
-      // Sets revokedAt. A second revoke gives the same row.
-      revoke: (tokenId: string) => call("DELETE", `/team-tokens/${id(tokenId)}`, s.TeamToken),
     },
     token: {
       // The team of the token of the client. Null for the global token.
