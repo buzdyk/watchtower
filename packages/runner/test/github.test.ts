@@ -251,6 +251,31 @@ describe("createGitHub", () => {
     ]);
   });
 
+  it("gives each path of the commits of an exchange as it is, and names git log in a failure", async () => {
+    const repo = mkdtempSync(join(tmpdir(), "runner-exchange-paths-"));
+    const gitEnv = {
+      ...process.env,
+      GIT_AUTHOR_NAME: "Test",
+      GIT_AUTHOR_EMAIL: "test@example.com",
+      GIT_COMMITTER_NAME: "Test",
+      GIT_COMMITTER_EMAIL: "test@example.com",
+    };
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, env: gitEnv, stdio: "pipe" }).toString().trim();
+    const github = createGitHub({ env: gitEnv });
+    git("init", "--quiet", "--initial-branch=main");
+    git("commit", "--quiet", "--allow-empty", "-m", "first");
+    const start = git("rev-parse", "HEAD");
+    // core.quotePath=false still quotes a path with a quote, a backslash, a tab or a newline.
+    writeFileSync(join(repo, 'q"x.ts'), "q\n");
+    writeFileSync(join(repo, "a b.ts"), "a\nb\n");
+    git("add", ".");
+    git("commit", "--quiet", "-m", "odd paths");
+    expect(await github.exchangeCommits({ cwd: repo, from: start })).toEqual([
+      { sha: git("rev-parse", "HEAD"), subject: "odd paths", files: ["a b.ts", 'q"x.ts'], added: 3, removed: 0 },
+    ]);
+    await expect(github.exchangeCommits({ cwd: repo, from: "f".repeat(40) })).rejects.toThrow(/^git log failed: /);
+  });
+
   it("finds the commits after the round with changes of their own in a real repo: a clean merge of the base has none", async () => {
     const repo = mkdtempSync(join(tmpdir(), "runner-own-commits-"));
     const gitEnv = {

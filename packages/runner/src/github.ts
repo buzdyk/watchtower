@@ -428,22 +428,24 @@ export function createGitHub({
     },
 
     async exchangeCommits({ cwd, from }) {
-      // One record for each commit: RS, the sha, US, the subject, then a line of --numstat for each file. A merge shows
-      // its diff against its first parent. No renames: a renamed file gives its old and its new path.
+      // One record for each commit: RS, the sha, US, the subject, NUL, then a line of --numstat for each file, each
+      // with NUL at its end. -z gives each path as it is, with no quotes. A merge shows its diff against its first
+      // parent. No renames: a renamed file gives its old and its new path.
       const out = await run(
         "git",
-        ["-c", "core.quotePath=false", "log", "--first-parent", "--diff-merges=first-parent", "--no-renames", "--reverse", "--numstat", "--format=%x1e%H%x1f%s", `${from}..HEAD`],
+        ["log", "-z", "--first-parent", "--diff-merges=first-parent", "--no-renames", "--reverse", "--numstat", "--format=%x1e%H%x1f%s", `${from}..HEAD`],
         cwd,
       );
       return out
         .split("\x1e")
         .filter((record) => record.trim() !== "")
         .map((record): ExchangeCommit => {
-          const [top = "", ...lines] = record.split("\n");
+          const [top = "", ...lines] = record.split("\0");
           const [sha = "", subject = ""] = top.split("\x1f");
           const commit: ExchangeCommit = { sha, subject, files: [], added: 0, removed: 0 };
           for (const line of lines) {
-            const [added, removed, ...path] = line.split("\t");
+            // The first line of the files comes after a newline.
+            const [added, removed, ...path] = line.replace(/^\n/, "").split("\t");
             if (path.length === 0) continue;
             commit.files.push(path.join("\t"));
             // A binary file gives - for its counts.
