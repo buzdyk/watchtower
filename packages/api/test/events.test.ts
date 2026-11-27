@@ -347,6 +347,19 @@ describe("POST /watches/:id/full-handoff on GET /events", () => {
   });
 });
 
+describe("POST /watches/:id/pr-state on GET /events", () => {
+  it("sends a watch_prs change for the first close only: an open PR that opens, or a closed PR that closes, sends none", async () => {
+    const { app, db, client } = await setup();
+    const { watch } = await client.watches.create({ issue: "WT-1" });
+    const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
+    await client.watches.setPr(watch.id, { prUrl });
+    const state = (state: "open" | "closed", at: string) => () => client.watches.prState(watch.id, { prUrl, state, at });
+    expect(await topicsOf(app, db, state("open", at))).toEqual(["issue_sync"]);
+    expect(await topicsOf(app, db, state("closed", at))).toEqual(["watch_prs", "issue_sync"]);
+    expect(await topicsOf(app, db, state("closed", "2026-01-02T00:00:00.000Z"))).toEqual(["issue_sync"]);
+  });
+});
+
 // The runner sets the blockers on each Linear sync. A set with no change must send no change, or the web app
 // loads its views again on each sync.
 describe("PUT /issues/blockers on GET /events", () => {

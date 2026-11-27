@@ -1587,4 +1587,30 @@ describe("migrations", { timeout: 60_000 }, () => {
     const facts1 = await rows<{ facts: { commits: unknown } }>(db, sql`SELECT facts FROM exchanges WHERE id = 'none'`);
     expect(facts1[0]!.facts).toHaveProperty("commits", null);
   });
+
+  it("give each watch with a PR one row of the PR log from pr_url, pr_opened_at and pr_merged_at, with closed_at null", async () => {
+    const db = emptyDb();
+    await migrate(db, migrationsUpTo("20261127164500_held_by_paths"), silent);
+    const at = "2026-01-01T00:00:00.000Z";
+    const opened = "2026-01-02T00:00:00.000Z";
+    const merged = "2026-01-03T00:00:00.000Z";
+    const pr = (n: number) => `https://github.com/buzdyk/watchtower/pull/${n}`;
+    await db.execute(
+      sql`INSERT INTO watches (id, issue, team, created_at, pr_url, pr_opened_at, pr_merged_at) VALUES
+            ('open', 'WT-1', 'WT', ${at}, ${pr(1)}, ${opened}, NULL),
+            ('merged', 'WT-2', 'WT', ${at}, ${pr(2)}, ${opened}, ${merged}),
+            ('no-opened', 'WT-3', 'WT', ${at}, ${pr(3)}, NULL, NULL),
+            ('no-pr', 'WT-4', 'WT', ${at}, NULL, NULL, NULL)`,
+    );
+    await migrate(db, migrationsFolder, silent);
+    const log = await rows(
+      db,
+      sql`SELECT watch_id, url, opened_at = ${opened} AS opened, opened_at = ${at} AS created, merged_at = ${merged} AS merged, closed_at FROM watch_prs ORDER BY watch_id`,
+    );
+    expect(log).toEqual([
+      { watch_id: "merged", url: pr(2), opened: true, created: false, merged: true, closed_at: null },
+      { watch_id: "no-opened", url: pr(3), opened: false, created: true, merged: null, closed_at: null },
+      { watch_id: "open", url: pr(1), opened: true, created: false, merged: null, closed_at: null },
+    ]);
+  });
 });

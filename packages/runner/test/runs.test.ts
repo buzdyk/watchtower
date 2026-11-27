@@ -8842,15 +8842,30 @@ describe("watches that the merge of their PR ends", () => {
       expect(fake.watches.dropChecks).not.toHaveBeenCalled();
     });
 
-    it("drop the checks of a done watch whose PR closed", async () => {
+    it("report the close of a done watch whose PR closed to its PR log, then drop its checks", async () => {
       const { fake, runner, github, lines } = poll([waiting()]);
       github.prState.mockResolvedValue({ state: "CLOSED", mergedAt: null, base: "main" });
       fake.watches.dropChecks.mockResolvedValueOnce(dropped("closed"));
       await runner.checkMergedPrs();
       expect(github.prState).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl });
+      expect(fake.watches.prState).toHaveBeenCalledExactlyOnceWith("w5", { prUrl, state: "closed", at: expect.stringMatching(/Z$/) });
+      expect(fake.watches.prState.mock.invocationCallOrder[0]).toBeLessThan(fake.watches.dropChecks.mock.invocationCallOrder[0]!);
       expect(fake.watches.dropChecks).toHaveBeenCalledWith("w5", { prUrl, reason: "closed" });
       expect(fake.watches.merged).not.toHaveBeenCalled();
       expect(lines).toEqual([`merged check watch w5: ${prUrl} closed without a merge, so the runner dropped 1 waiting release check`]);
+    });
+
+    it("keep the checks of a done watch whose PR closed when the report of the close fails, and report again at the next poll", async () => {
+      const { fake, runner, github, lines, later } = poll([waiting()]);
+      github.prState.mockResolvedValue({ state: "CLOSED", mergedAt: null, base: "main" });
+      fake.watches.prState.mockRejectedValueOnce(new Error("down"));
+      await runner.checkMergedPrs();
+      expect(fake.watches.dropChecks).not.toHaveBeenCalled();
+      expect(lines).toEqual([`merged check watch w5: report of ${prUrl} closed: Error: down`]);
+      later();
+      await runner.checkMergedPrs();
+      expect(fake.watches.prState).toHaveBeenCalledTimes(2);
+      expect(fake.watches.dropChecks).toHaveBeenCalledWith("w5", { prUrl, reason: "closed" });
     });
 
     it("drop nothing for an open watch whose PR closed: the user can reopen the PR", async () => {

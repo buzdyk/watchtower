@@ -13,6 +13,7 @@ import {
   PutMergeVerdict,
   SetFullHandoff,
   SetWatchPr,
+  SetWatchPrState,
   StartWatchRun,
   Watch,
   WatchListQuery,
@@ -35,6 +36,7 @@ import {
   type WatchWithRuns,
   TEST_WATCH_FIRST_RUN,
   type Via,
+  type WatchPr,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import {
@@ -51,6 +53,8 @@ import {
   sightings,
   wakeups,
   watchFields,
+  watchPrFields,
+  watchPrs,
   watches,
 } from "../db/schema.ts";
 import { conflict, notFound, now, readBody, teamOfKey, teamQuery, tokenTeamOf, validate } from "../http.ts";
@@ -460,8 +464,10 @@ async function markMerged(store: Store, id: string, prUrl: string, mergedAt: str
   if (watch.doneAt || blocked) {
     if (watch.prMergedAt) return { watch, blocked };
     const [row] = await store.update(watches).set({ prMergedAt }).where(eq(watches.id, watch.id)).returning(watchFields);
+    await logMerge(store, watch.id, watch.prUrl, prMergedAt);
     return { watch: row!, blocked };
   }
+  await logMerge(store, watch.id, watch.prUrl, prMergedAt);
   const at = now();
   const [done] = await store
     .update(watches)
@@ -541,7 +547,45 @@ async function setPr(store: Store, id: string, prUrl: string, openedAt?: string,
     .set({ prUrl, prOpenedAt: openedAt ?? now(), ...merge })
     .where(and(eq(watches.id, watch.id), expectedPrUrl !== undefined ? eq(watches.prUrl, expectedPrUrl) : undefined))
     .returning(watchFields);
-  return row ?? requireWatch(store, id);
+  if (!row) return requireWatch(store, id);
+  await logPr(store, row.id, watch.prUrl, prUrl, row.prOpenedAt!);
+  return row;
+}
+
+// The PR log of the watch (watchPrs) after setPr wrote url in place of previous. A URL with a row keeps its row and
+// its times. When url is a new URL of the same PR as previous (samePr, the rule of setPr), the row of previous gets
+// url and keeps its times. Else url gets a new row with openedAt. Only the row of previous moves: a row of another
+// PR with the same number stays.
+async function logPr(store: Store, watchId: string, previous: string | null, url: string, openedAt: string): Promise<void> {
+  const at = (u: string) => and(eq(watchPrs.watchId, watchId), eq(watchPrs.url, u));
+  if (await first(store.select({ url: watchPrs.url }).from(watchPrs).where(at(url)).limit(1))) return;
+  if (previous && samePr(previous, url)) {
+    const moved = await store.update(watchPrs).set({ url }).where(at(previous)).returning({ url: watchPrs.url });
+    if (moved.length) return;
+  }
+  await store.insert(watchPrs).values({ watchId, url, openedAt });
+}
+
+// The merge of the PR at url in the PR log of the watch. mergedAt keeps its first value.
+async function logMerge(store: Store, watchId: string, url: string, mergedAt: string): Promise<void> {
+  await store
+    .update(watchPrs)
+    .set({ mergedAt })
+    .where(and(eq(watchPrs.watchId, watchId), eq(watchPrs.url, url), isNull(watchPrs.mergedAt)));
+}
+
+// The runner saw the PR at prUrl closed with no merge (closed), or open again after a close (open). closed sets
+// closedAt once: a closed PR keeps the time of the first close. open sets it back to null. A state that the row
+// already has writes nothing. 404 when the PR log of the watch has no row at prUrl.
+async function setPrState(store: Store, id: string, input: SetWatchPrState): Promise<WatchPr> {
+  const watch = await requireWatch(store, id);
+  const where = and(eq(watchPrs.watchId, watch.id), eq(watchPrs.url, input.prUrl));
+  const pr = await first(store.select(watchPrFields).from(watchPrs).where(where).limit(1));
+  if (!pr) throw notFound("PR of the watch");
+  const closedAt = input.state === "closed" ? input.at : null;
+  if ((pr.closedAt === null) === (closedAt === null)) return pr;
+  const [row] = await store.update(watchPrs).set({ closedAt }).where(where).returning(watchPrFields);
+  return row!;
 }
 
 // Sets or clears the fullHandoff flag of the watch (ADR 0031). A done watch takes it too: the flag starts no run.
@@ -692,6 +736,12 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
       const { prUrl, openedAt, expectedPrUrl } = await readBody(c, SetWatchPr);
       const watch = await db.write((tx) => setPr(tx, c.req.param("id"), prUrl, openedAt, expectedPrUrl));
       return c.json(watch satisfies Watch);
+    })
+    // The runner saw the PR of the watch closed with no merge, or open again: see setPrState.
+    .post("/:id/pr-state", async (c) => {
+      const input = await readBody(c, SetWatchPrState);
+      const pr = await db.write((tx) => setPrState(tx, c.req.param("id"), input));
+      return c.json(pr satisfies WatchPr);
     })
     .post("/:id/full-handoff", async (c) => {
       const { fullHandoff } = await readBody(c, SetFullHandoff);
