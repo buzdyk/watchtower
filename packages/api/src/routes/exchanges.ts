@@ -13,7 +13,8 @@ import {
   TRAIL_TAIL,
 } from "@watchtower/contract";
 import { first, type Reader, type Store } from "../db/index.ts";
-import { activity, exchanges, messages, questions, runs } from "../db/schema.ts";
+import { activity, exchanges, messages, questions, type Row, runs } from "../db/schema.ts";
+import { conflict } from "../http.ts";
 
 // The exchanges of the runs (WT-399): one user input and the agent turn that answers it. The turn writes of turns.ts
 // open, drop and close it in the transaction of the change of status. The stop activity does not close it: the runner
@@ -157,10 +158,10 @@ export async function dropGivenBackExchange(tx: Store, wakeup: { id: string; run
   return dropPutBackExchange(tx, run);
 }
 
-// The options of the end of an exchange. commits: the commits of the worktree in the exchange, oldest first. stopped:
-// a stop of the user, or the interrupt limit, ended the turn: the end is failed. kept: a chat turn ended in the status
-// of its chatBefore.
-export type ExchangeEndOptions = { commits?: ExchangeCommit[]; stopped?: boolean; kept?: boolean };
+// The options of the end of an exchange. commits: the commits of the worktree in the exchange, oldest first. null or
+// no key: not known. stopped: a stop of the user, or the interrupt limit, ended the turn: the end is failed. kept: a
+// chat turn ended in the status of its chatBefore.
+export type ExchangeEndOptions = { commits?: ExchangeCommit[] | null; stopped?: boolean; kept?: boolean };
 
 // A change of status of the run. queued drops the open exchange: the agent of the run did not work yet. interrupted
 // ends the running part of the open exchange and keeps it open. waiting, done and failed close it.
@@ -255,7 +256,7 @@ async function closeExchange(
     subagents: acts.filter((a) => a.kind === "subagent-start").length,
     durationMs: row.durationMs + (row.partStartedAt ? ms(row.partStartedAt, at) : 0),
     trail: trailOf(tools.map(trailLine)),
-    commits: options.commits ?? [],
+    commits: options.commits ?? null,
   };
   const end: ExchangeEnd = options.stopped
     ? "failed"
@@ -271,6 +272,43 @@ async function closeExchange(
   return setHead(tx, runId, null);
 }
 
+// The commits of the exchange that the stop of the run closed (stopRun): the runner of the stopped turn reads them
+// after the stop. That exchange ended at the stoppedAt of the run. 409 when the run is not stopped, the stop closed no
+// exchange, or the exchange has commits. The caller checks the runner of the turn.
+export async function putStoppedCommits(tx: Store, run: { id: string; stoppedAt: string | null }, commits: ExchangeCommit[]): Promise<Exchange> {
+  if (run.stoppedAt === null) throw conflict("the run is not stopped");
+  const row = await first(
+    tx
+      .select()
+      .from(exchanges)
+      .where(and(eq(exchanges.runId, run.id), eq(exchanges.endedAt, run.stoppedAt)))
+      .limit(1),
+  );
+  if (!row) throw conflict("the stop of the run closed no exchange");
+  if (row.facts!.commits !== null) throw conflict("the exchange has commits");
+  const [updated] = await tx
+    .update(exchanges)
+    .set({ facts: { ...row.facts!, commits } })
+    .where(eq(exchanges.id, row.id))
+    .returning();
+  return toExchange(updated!);
+}
+
+const toExchange = (r: Row<typeof exchanges>): Exchange => ({
+  id: r.id,
+  runId: r.runId,
+  watchId: r.watchId,
+  chatId: r.chatId,
+  seq: r.n,
+  input: r.input,
+  inputText: r.inputText,
+  replyText: r.replyText ?? "",
+  facts: r.facts!,
+  end: r.end!,
+  startedAt: r.startedAt,
+  endedAt: r.endedAt!,
+});
+
 // The closed exchanges of the run, by seq.
 export async function listExchanges(db: Reader, runId: string): Promise<Exchange[]> {
   const rows = await db
@@ -278,18 +316,5 @@ export async function listExchanges(db: Reader, runId: string): Promise<Exchange
     .from(exchanges)
     .where(and(eq(exchanges.runId, runId), isNotNull(exchanges.endedAt)))
     .orderBy(asc(exchanges.n));
-  return rows.map((r) => ({
-    id: r.id,
-    runId: r.runId,
-    watchId: r.watchId,
-    chatId: r.chatId,
-    seq: r.n,
-    input: r.input,
-    inputText: r.inputText,
-    replyText: r.replyText ?? "",
-    facts: r.facts!,
-    end: r.end!,
-    startedAt: r.startedAt,
-    endedAt: r.endedAt!,
-  }));
+  return rows.map(toExchange);
 }

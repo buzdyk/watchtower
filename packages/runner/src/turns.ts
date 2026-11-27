@@ -1,4 +1,4 @@
-import { type Client, drainedError, type EpicMember, type HandoffAfterDev, type Run, RunKind, samePr, STOPPED_BY_USER, UnreadableBodyError, UnreadableRunError } from "@watchtower/contract";
+import { type Client, drainedError, type EpicMember, type ExchangeCommit, type HandoffAfterDev, type Run, RunKind, samePr, STOPPED_BY_USER, UnreadableBodyError, UnreadableRunError } from "@watchtower/contract";
 import { type createAgentTurn, type Outcome, STOPPED, type TurnEnd, type TurnOptions, type Working } from "./agent-turn.ts";
 import { isStopped, message, rawKind, unreadableLine } from "./errors.ts";
 import type { GitHubPort } from "./github.ts";
@@ -135,8 +135,8 @@ export function createTurns({
     }
     const { outcome, error, usageLimit, prUrl, handedBack, stoppedBeforeStart, stoppedByUser, drained, leaseLapsed, closeQuestions } = ended;
     // No status and no interrupt: the api failed the run at the stop, and each such write gets 409 RUN_IS_STOPPED.
-    // halt already killed the processes of the run.
-    if (stoppedByUser || userStop?.reason === STOPPED_BY_USER) return "failed";
+    // afterStop kills the processes of the run before it reads the commits.
+    if (stoppedByUser || userStop?.reason === STOPPED_BY_USER) return afterStop(r);
     // No process of the run outlives its turn: a waiting run can wait for days. After a lapse of the lease, another
     // runner can hold the run: only the end of a later turn of the run on this host kills the leftovers.
     if (!leaseLapsed) await sweep(r.id);
@@ -152,7 +152,7 @@ export function createTurns({
         if (byUser(err)) stoppedNow = true;
         else log(`put back run ${r.id} after a stop before its turn: ${err}`);
       });
-      return stoppedNow ? "failed" : back.status;
+      return stoppedNow ? afterStop(r) : back.status;
     }
     if (outcome === "interrupted") {
       // The API sets the run interrupted with a runner-restarted wakeup, or failed after too many in a row.
@@ -162,12 +162,13 @@ export function createTurns({
       // The drained interrupt is tried again when the api does not answer: the heartbeat check loses the note.
       if (usageLimit) holdUsage(usageLimit.resumeAt, usageLimit.limit);
       // An interrupt that the limit counts can fail the run: it carries the commits of the exchange that the fail closes.
-      const commits = !usageLimit && drained === undefined ? await exchangeCommits(r) : [];
+      // Another interrupt does not close the exchange: its commits are not read, and not known.
+      const commits = !usageLimit && drained === undefined ? await exchangeCommits(r) : null;
       // The interrupt carries this runner: 409 when another runner resumed the run.
       const more = {
         ...(usageLimit ? { resumeAt: new Date(usageLimit.resumeAt).toISOString() } : {}),
         ...(drained !== undefined ? { drained: true as const } : {}),
-        ...(commits.length > 0 ? { commits } : {}),
+        commits,
         ...(stoppedBeforeStart && back !== undefined && !usageLimit && drained === undefined ? { putBack: true as const } : {}),
         runner: runner,
       };
@@ -189,19 +190,19 @@ export function createTurns({
         else log(`interrupt run ${r.id}: ${err}`);
         return null;
       });
-      return stoppedNow || stored?.status === "failed" ? "failed" : outcome;
+      if (stoppedNow) return afterStop(r);
+      return stored?.status === "failed" ? "failed" : outcome;
     }
     // The end carries this runner: 409 when another runner resumed the run. A handoff run that handed back says so, so
     // the queue of a later handoff does not count it (ADR 0039).
     const handBack = r.kind === "handoff" && handedBack ? { handedBack: true as const } : {};
-    // The commits of the exchange that the end closes. None is the same as no key.
+    // The commits of the exchange that the end closes: null when they are not known.
     const commits = await exchangeCommits(r);
-    const made = commits.length > 0 ? { commits } : {};
     // A failed end with closeQuestions answers the open questions of the run in the same write.
     const update =
       outcome === "failed"
-        ? { status: outcome, error, runner: runner, ...(closeQuestions !== undefined ? { closeQuestions } : {}), ...made }
-        : { status: outcome, runner: runner, ...handBack, ...made };
+        ? { status: outcome, error, runner: runner, ...(closeQuestions !== undefined ? { closeQuestions } : {}), commits }
+        : { status: outcome, runner: runner, ...handBack, commits };
     let stoppedNow = false;
     // The client throws UnreadableRunError and UnreadableBodyError only on a 2xx: the api stored the end, and only its
     // reply is not readable, for example a run with a field value that a newer release of the api added.
@@ -218,7 +219,7 @@ export function createTurns({
         return false;
       },
     );
-    if (stoppedNow) return "failed";
+    if (stoppedNow) return afterStop(r);
     // The end of a merge run also queues the handoff: a merge run queued after the dev run makes its queue get
     // 409 (WT-590).
     const handoffDue = (r.kind === "dev" && !handedBack) || r.kind === "merge";
@@ -229,15 +230,31 @@ export function createTurns({
   }
 
   // The first-parent commits of the worktree of the run since the start of its open exchange (Run.exchangeHead). Empty
-  // for a run with no worktree or no HEAD of the exchange. When git fails, the end logs one line and sends no commits.
-  async function exchangeCommits(r: Working) {
-    if (!r.worktree || !r.exchangeHead) return [];
+  // for a run with no worktree. Null when they are not known: a worktree with no HEAD of the exchange, or a failed read
+  // of git, which logs one line.
+  async function exchangeCommits(r: Working): Promise<ExchangeCommit[] | null> {
+    if (!r.worktree) return [];
+    if (!r.exchangeHead) return null;
     try {
       return await github.exchangeCommits({ cwd: r.worktree, from: r.exchangeHead });
     } catch (err) {
       log(`run ${r.id}: the commits of the exchange: ${message(err)}`);
-      return [];
+      return null;
     }
+  }
+
+  // The turn found the stop of the run: the stop closed the open exchange with commits null. The runner of the turn
+  // reads them as at the end of a turn, and sends them when it has a list. A failed send logs one line. The run failed.
+  // The kills of halt can still go on when the turn ends: the sweep kills the processes of the run before the read of
+  // git, so that no commit ends after the read. Not halt: halt waits for this task. The sweep comes also after a lapse
+  // of the lease: no runner starts a turn of a stopped run, so each process of the run is of the stopped turn.
+  async function afterStop(r: Working): Promise<Outcome> {
+    await sweep(r.id);
+    const commits = await exchangeCommits(r);
+    if (commits !== null) {
+      await client.runs.exchangeCommits(r.id, { runner, commits }).catch((err) => log(`run ${r.id}: the commits of the stopped exchange: ${message(err)}`));
+    }
+    return "failed";
   }
 
   // Kills the processes of the run that the turn left, for example a dev server that the agent started with nohup or
