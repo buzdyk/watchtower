@@ -344,6 +344,22 @@ describe("the exchanges of a run", () => {
     expect(before[0]!.facts.trail).toEqual(["Bash pnpm test"]);
   });
 
+  it("a cut exchange keeps the facts of its first part after a prune while it is open", async () => {
+    const { client, db } = await setup();
+    const run = await claimed(client);
+    await client.runs.addActivity(run.id, tool({ summary: "before the cut" }));
+    await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER });
+    await pruneActivity(db, 1, Date.now() + 2 * 86_400_000);
+    const restart = await wakeupOf(db, run.id);
+    await client.runs.update(run.id, { status: "running", error: null, wakeupId: restart.id, runner: RUNNER });
+    await client.wakeups.ack(restart.id);
+    await client.runs.addActivity(run.id, tool({ summary: "after the cut" }));
+    await client.runs.update(run.id, { status: "done", runner: RUNNER });
+    const [exchange] = await client.runs.exchanges(run.id);
+    expect(exchange!.facts.toolCalls).toBe(2);
+    expect(exchange!.facts.trail).toEqual(["Bash before the cut", "Bash after the cut"]);
+  });
+
   it("a turn with more tool activity than the trail limit keeps the first 20 and the last 80 lines", async () => {
     const { client } = await setup();
     const run = await claimed(client);
