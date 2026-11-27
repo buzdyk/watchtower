@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
 import { Hono } from "hono";
-import { INT4_MAX, missingHoldPaths, NO_SETTINGS_VERSION_ERROR, type SettingsVersion, StoredTeamSettings, Team, type TeamSettings, WriteSettingsVersion } from "@watchtower/contract";
+import { INT4_MAX, missingHoldPaths, NO_SETTINGS_VERSION_ERROR, type SettingsVersion, StoredTeamSettings, type Team, type TeamSettings, WriteSettingsVersion } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { teamSettingsVersions } from "../db/schema.ts";
-import { conflict, forbidden, HttpError, notFound, now, readBody, validate } from "../http.ts";
+import { conflict, forbidden, HttpError, notFound, now, pathTeamOf, readBody, validate } from "../http.ts";
 import { writerOf } from "../writer.ts";
 
 // The runner settings of each team (ADR 0036). The runner client has only the reads.
@@ -110,13 +110,13 @@ export function settingsRoutes(db: Api) {
     new Hono()
       // The current version. 404 when the team has no settings version.
       .get("/:team/settings", async (c) => {
-        const current = await currentVersion(db, validate(Team, c.req.param("team")));
+        const current = await currentVersion(db, pathTeamOf(c));
         if (!current) throw new HttpError(404, { error: NO_SETTINGS_VERSION_ERROR });
         return c.json(current satisfies SettingsVersion);
       })
       // Newest first.
       .get("/:team/settings/versions", async (c) => {
-        const team = validate(Team, c.req.param("team"));
+        const team = pathTeamOf(c);
         const rows = await db
           .select(columns)
           .from(teamSettingsVersions)
@@ -125,13 +125,13 @@ export function settingsRoutes(db: Api) {
         return c.json(rows.map(readVersion) satisfies SettingsVersion[]);
       })
       .get("/:team/settings/versions/:number", async (c) =>
-        c.json((await requireVersion(db, validate(Team, c.req.param("team")), c.req.param("number"))) satisfies SettingsVersion),
+        c.json((await requireVersion(db, pathTeamOf(c), c.req.param("number"))) satisfies SettingsVersion),
       )
       // Only a person writes the settings (ADR 0036, Edit): a request with the headers of the overseer gets 403, also
       // on behalf of the user (ADR 0040).
       .post("/:team/settings/versions", async (c) => {
         if (writerOf(c).marked) throw forbidden("only a person writes the settings");
-        const team = validate(Team, c.req.param("team"));
+        const team = pathTeamOf(c);
         const input = await readBody(c, WriteSettingsVersion);
         const version = await db.write((tx) => writeSettingsVersion(tx, team, input));
         return c.json(version satisfies SettingsVersion, 201);
