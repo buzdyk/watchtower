@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { OPS_TOOLS } from "../src/ops-tools.ts";
 import { searchTools, type SessionState } from "../src/search.ts";
 import { OPS_TOOL_NAMES } from "../src/mcp-servers.ts";
+import { createSamePrOfRepo } from "../src/same-pr.ts";
 import { createToolset } from "../src/tools.ts";
 import { fakeClient, fakeGitHub, fakeLinear, RUN_CREATED_AT, RUNNER_ID } from "./fakes.ts";
 import { opsSetup } from "./ops-fakes.ts";
@@ -42,7 +43,7 @@ describe("bundles and team settings in the runner", () => {
     const { client } = fakeClient();
     const linear = fakeLinear();
     const github = fakeGitHub();
-    const work = { run: { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree: "/repo/.worktrees/wt-12", createdAt: RUN_CREATED_AT, runner: RUNNER_ID }, linear, github, base: async () => "main" };
+    const work = { run: { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree: "/repo/.worktrees/wt-12", createdAt: RUN_CREATED_AT, runner: RUNNER_ID }, linear, github, base: async () => "main", samePrOfRepo: createSamePrOfRepo({ github, cwd: "/repo" }) };
     const handoffs = [undefined, { prUrl: "https://github.com/buzdyk/watchtower/pull/9" }, { prUrl: "https://github.com/buzdyk/watchtower/pull/9", merge: true }, { prUrl: "https://github.com/buzdyk/watchtower/pull/9", answer: true }];
     const names = new Set<string>();
     for (const kind of [null, ...RunKind.options]) {

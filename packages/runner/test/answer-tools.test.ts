@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { prOf } from "../src/pr-url.ts";
+import { createSamePrOfRepo } from "../src/same-pr.ts";
 import { createToolset } from "../src/tools.ts";
 import { fakeClient, fakeGitHub, fakeLinear, RUN_CREATED_AT, RUNNER_ID } from "./fakes.ts";
 
@@ -18,7 +19,7 @@ function setup() {
     runId: "run1",
     issue: "WT-12",
     linear,
-    work: { run: { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree, createdAt: RUN_CREATED_AT, runner: RUNNER_ID }, linear, github, base: async () => "main" },
+    work: { run: { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree, createdAt: RUN_CREATED_AT, runner: RUNNER_ID }, linear, github, base: async () => "main", samePrOfRepo: createSamePrOfRepo({ github, cwd: "/repo" }) },
     handoff: { prUrl, answer: true },
     kind: "answer",
   });
@@ -36,7 +37,7 @@ describe("the description of save_replies", () => {
       runId: "run1",
       issue: "WT-12",
       linear,
-      work: { run: { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree, createdAt: RUN_CREATED_AT, runner: RUNNER_ID }, linear, github: fakeGitHub(), base: async () => "main" },
+      work: { run: { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree, createdAt: RUN_CREATED_AT, runner: RUNNER_ID }, linear, github: fakeGitHub(), base: async () => "main", samePrOfRepo: createSamePrOfRepo({ github: fakeGitHub(), cwd: "/repo" }) },
       handoff: { prUrl, answer: true },
       kind: "answer",
     });

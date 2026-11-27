@@ -5,6 +5,7 @@ import type { GitHubPort } from "./github.ts";
 import { LinearLastingError, type LinearPort } from "./linear.ts";
 import { describeError } from "./post.ts";
 import { prOf } from "./pr-url.ts";
+import type { SamePrOfRepo } from "./same-pr.ts";
 
 // The run of the agent. The runner supplies it. The model never sees it.
 export type RunContext = {
@@ -27,6 +28,8 @@ export type IssueToolContext = {
   github: GitHubPort;
   // The branch that the PR goes into, read at each open_pr.
   base: () => Promise<string>;
+  // True when a PR URL that the watch gives is the PR that open_pr opened, also after a move of the repo.
+  samePrOfRepo: SamePrOfRepo;
   // The documents that the run created. The runner keeps the set for the run, so a save with the id in a later
   // turn, after a record that failed, still records "created". Without it, the set lives for this toolset.
   created?: Set<string>;
@@ -159,7 +162,7 @@ export function createIssueTools(
               ...(createdAt && { openedAt: createdAt }),
               ...((current === null || GitHubPrUrl.safeParse(current).success) && { expectedPrUrl: current }),
             });
-            if (!set.prUrl || !samePr(set.prUrl, prUrl)) {
+            if (!set.prUrl || !(await ctx.samePrOfRepo(prUrl, set.prUrl))) {
               throw new Error(
                 `The watch holds the PR ${set.prUrl ?? "none"}, not the PR ${prUrl} that open_pr opened: another writer set the PR of the watch. Do not call open_pr again: tell the user which PR the watch must hold.`,
               );

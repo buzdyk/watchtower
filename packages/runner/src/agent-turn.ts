@@ -259,6 +259,7 @@ export function createAgentTurn({
       linear,
       github: queued(github, signal),
       base: () => prBaseOf(r),
+      samePrOfRepo,
       created: createdOf(r.id),
     };
   }
