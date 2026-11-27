@@ -1,7 +1,7 @@
 import { ApiRequestError, Finding, Review } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { prTitle } from "../src/issue-tools.ts";
-import { createToolset } from "../src/tools.ts";
+import { createToolset, LIST_REVIEWS_CHARS } from "../src/tools.ts";
 import { BEFORE_RUN, draft, extraction, fakeClient, fakeGitHub, fakeLinear, linearComment, question, RUN_CREATED_AT, RUNNER_ID, watchWithRuns } from "./fakes.ts";
 
 function setup() {
@@ -468,6 +468,104 @@ describe("watchtower tools", () => {
     });
   });
 
+  it("list_reviews lists the rounds of a PR, of paths, or of both, and gives a tool error with neither", async () => {
+    const { fake, call } = setup();
+    const repo = "buzdyk/rental-ledger";
+    expect((await call("list_reviews", { repo, pr: 7 })).isError).toBeUndefined();
+    expect(fake.reviews.list).toHaveBeenLastCalledWith({ repo, pr: 7, limit: 21 });
+    expect((await call("list_reviews", { repo, paths: ["src/a.ts", "src/b.ts"] })).isError).toBeUndefined();
+    expect(fake.reviews.list).toHaveBeenLastCalledWith({ repo, path: ["src/a.ts", "src/b.ts"], limit: 21 });
+    expect((await call("list_reviews", { repo, pr: 7, paths: ["src/a.ts"] })).isError).toBeUndefined();
+    expect(fake.reviews.list).toHaveBeenLastCalledWith({ repo, pr: 7, path: ["src/a.ts"], limit: 21 });
+    // 20 paths: the most that a call takes.
+    const twenty = Array.from({ length: 20 }, (_, i) => `f${i}.ts`);
+    expect((await call("list_reviews", { repo, paths: twenty })).isError).toBeUndefined();
+    expect(fake.reviews.list).toHaveBeenLastCalledWith({ repo, path: twenty, limit: 21 });
+    expect(fake.reviews.list).toHaveBeenCalledTimes(4);
+
+    const neither = await call("list_reviews", { repo });
+    expect(neither.isError).toBe(true);
+    expect(neither.content[0]).toMatchObject({ text: expect.stringContaining("give pr or paths") });
+    for (const bad of [{ pr: 7 }, { repo: "no-owner", pr: 7 }, { repo, paths: [] }, { repo, paths: Array.from({ length: 21 }, (_, i) => `f${i}.ts`) }]) {
+      expect((await call("list_reviews", bad)).isError, JSON.stringify(bad)).toBe(true);
+    }
+    expect(fake.reviews.list).toHaveBeenCalledTimes(4);
+  });
+
+  it("list_reviews asks the API for 21 rounds, gives the newest 20, and says that older rounds exist", async () => {
+    const { fake, call } = setup();
+    const round = await fake.reviews.get();
+    const rounds = Array.from({ length: 25 }, (_, i) => ({ ...round, id: `r${i}` }));
+    fake.reviews.list.mockResolvedValueOnce(rounds);
+    const res = await call("list_reviews", { repo: "buzdyk/rental-ledger", pr: 7 });
+    expect(fake.reviews.list).toHaveBeenCalledWith({ repo: "buzdyk/rental-ledger", pr: 7, limit: 21 });
+    const listed = JSON.parse(res.content[0]!.type === "text" ? res.content[0]!.text : "");
+    expect(listed.rounds.map((r: { id: string }) => r.id)).toEqual(rounds.slice(0, 20).map((r) => r.id));
+    expect(listed.rounds[0].findings).toEqual(JSON.parse(JSON.stringify(round.findings)));
+    expect(listed.rounds[0].findings.length).toBeGreaterThan(0);
+    expect(listed.more).toBe(true);
+    expect(listed.note).toContain("more than 20 rounds match");
+    expect(listed.note).toContain("Give fewer paths or a pr");
+  });
+
+  it("list_reviews gives exactly 20 rounds with no sign of older rounds", async () => {
+    const { fake, call } = setup();
+    const round = await fake.reviews.get();
+    const rounds = Array.from({ length: 20 }, (_, i) => ({ ...round, id: `r${i}` }));
+    fake.reviews.list.mockResolvedValueOnce(rounds);
+    const res = await call("list_reviews", { repo: "buzdyk/rental-ledger", pr: 7 });
+    const listed = JSON.parse(res.content[0]!.type === "text" ? res.content[0]!.text : "");
+    expect(listed.rounds).toHaveLength(20);
+    expect(listed.more).toBe(false);
+    expect(listed.note).toBeUndefined();
+  });
+
+  it("list_reviews drops the oldest rounds until the output fits LIST_REVIEWS_CHARS, and says how many it cut", async () => {
+    const { fake, call } = setup();
+    const round = await fake.reviews.get();
+    const big = (i: number) => ({
+      ...round,
+      id: `r${i}`,
+      findings: round.findings.map((f) => ({ ...f, scenario: "x".repeat(10_000) })),
+    });
+    fake.reviews.list.mockResolvedValueOnce(Array.from({ length: 20 }, (_, i) => big(i)));
+    const res = await call("list_reviews", { repo: "buzdyk/rental-ledger", paths: ["src/a.ts"] });
+    const text = res.content[0]!.type === "text" ? res.content[0]!.text : "";
+    expect(text.length).toBeLessThanOrEqual(LIST_REVIEWS_CHARS);
+    const listed = JSON.parse(text);
+    const kept = listed.rounds.length;
+    expect(kept).toBeGreaterThan(0);
+    expect(kept).toBeLessThan(20);
+    expect(listed.rounds.map((r: { id: string }) => r.id)).toEqual(Array.from({ length: kept }, (_, i) => `r${i}`));
+    expect(listed.more).toBe(true);
+    expect(listed.note).toContain(`${20 - kept} rounds are cut to keep the output under ${LIST_REVIEWS_CHARS} characters`);
+    expect(listed.note).not.toContain("more than 20 rounds match");
+  });
+
+  it("list_reviews keeps the newest round when it alone is over LIST_REVIEWS_CHARS, so the list is never empty", async () => {
+    const { fake, call } = setup();
+    const round = await fake.reviews.get();
+    const huge = (i: number) => ({
+      ...round,
+      id: `r${i}`,
+      findings: round.findings.map((f) => ({ ...f, scenario: "x".repeat(LIST_REVIEWS_CHARS) })),
+    });
+    fake.reviews.list.mockResolvedValueOnce([huge(0), huge(1), huge(2)]);
+    const res = await call("list_reviews", { repo: "buzdyk/rental-ledger", pr: 7 });
+    const listed = JSON.parse(res.content[0]!.type === "text" ? res.content[0]!.text : "");
+    expect(listed.rounds.map((r: { id: string }) => r.id)).toEqual(["r0"]);
+    expect(listed.more).toBe(true);
+    expect(listed.note).toContain("2 rounds are cut");
+  });
+
+  it("list_reviews returns an API error as a tool error", async () => {
+    const { fake, call } = setup();
+    fake.reviews.list.mockRejectedValueOnce(new ApiRequestError(403, { error: "forbidden" }));
+    const res = await call("list_reviews", { repo: "buzdyk/rental-ledger", pr: 7 });
+    expect(res.isError).toBe(true);
+    expect(res.content[0]).toMatchObject({ text: expect.stringContaining("forbidden") });
+  });
+
   it("returns API errors as tool errors", async () => {
     const { fake, toolset, call } = setup();
     fake.questions.create.mockRejectedValueOnce(
@@ -819,7 +917,7 @@ describe("scoping tools", () => {
       scoping: { turn: "t1" },
     });
     const names = toolset.tools.map((t) => t.name);
-    expect(names).toEqual(["ask_question", "record_decision", "record_extraction", "record_ask", "record_check", "fix_extraction", "link_adr", "get_review", "answer_finding", "drain_stop"]);
+    expect(names).toEqual(["ask_question", "record_decision", "record_extraction", "record_ask", "record_check", "fix_extraction", "link_adr", "get_review", "list_reviews", "answer_finding", "drain_stop"]);
   });
 
   it("give the draft tools and record_extraction only to a scoping toolset, and no write_spec", () => {

@@ -318,7 +318,7 @@ module process {
 
   // The live checks of work(): a dev run needs DEV_STATUSES in Linear. A scoping run on an issue, and a handoff, merge
   // or answer run (WT-717), need an issue that is not closed. A handoff, merge or answer run also needs an open PR of
-  // the watch (watchPr). A refused claim fails the run with no turn.
+  // the watch (watchPr), checked before the worktree (WT-970). A refused claim fails the run with no worktree and no turn.
   // The dev run of Dev on a sighting (fromSighting) also takes Backlog: SIGHTING_DEV_RUN_STATUSES (ADR 0003).
   def devStatusesOf(r: int): Set[IssueStatus] = if (at(r).fromSighting) SIGHTING_DEV_RUN_STATUSES else DEV_STATUSES
   def claimRefused(r: int): bool = {
@@ -1241,12 +1241,19 @@ module process {
     prOpen.then(closeIssue(1, IssueCanceled)).then(queueHandoff(2, 7)).then(claim(1, 7))
       .expect(and { inv, at(7).status == Failed, not(at(7).inTurn), noRunOnClosed })
 
-  // A handoff that the user merged before: the claim finds no open PR, and the run fails with no turn.
+  // A handoff that the user merged before: the claim finds no open PR before it makes the worktree, and the run fails
+  // with no worktree, no fetch and no turn. The error names the merged PR (WT-970).
   run handoffAfterMergeTest =
     prOpen.then(mergePr(ByUser, 2)).then(queueHandoff(2, 7)).then(claim(1, 7))
       .expect(and { inv, at(7).status == Failed, not(at(7).inTurn), noRunOnClosed })
       .then(checkMerged(2))
       .expect(and { inv, w.watchDone.get(2) })
+
+  // A handoff on a PR that a person closed on GitHub with no merge: the claim finds no open PR before it makes the
+  // worktree, and the run fails with no turn. The error names the closed PR (WT-970).
+  run handoffAfterCloseTest =
+    prOpen.then(closePr(2)).then(queueHandoff(2, 7)).then(claim(1, 7))
+      .expect(and { inv, at(7).status == Failed, not(at(7).inTurn), noRunOnClosed })
 
   // A dev turn on the open PR, for example a Fix here, opens no round. The handoff run that the runner queues next
   // opens one.

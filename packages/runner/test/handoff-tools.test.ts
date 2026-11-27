@@ -55,9 +55,9 @@ function setup({
 
 describe("handoff tools", () => {
   // The api opens and closes a round only for a handoff run, so only a handoff run sees the reviewer tools.
-  it("give open_review, post_finding, resolve_finding and close_review only to a handoff run, and get_review and answer_finding to each", () => {
+  it("give open_review, post_finding, resolve_finding and close_review only to a handoff run, and get_review, list_reviews and answer_finding to each", () => {
     const reviewer = ["open_review", "post_finding", "resolve_finding", "close_review"];
-    const each = ["get_review", "answer_finding"];
+    const each = ["get_review", "list_reviews", "answer_finding"];
     expect(setup().names).toEqual(expect.arrayContaining([...reviewer, ...each]));
     const others = {
       dev: setup({ handoff: false }),

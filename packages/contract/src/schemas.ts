@@ -387,6 +387,14 @@ export const CreateReview = z.object({
   reviewerRunId: Id,
 });
 
+// The query of GET /reviews. path: the rounds with at least one finding on one of these paths, an exact match. Each
+// round has all its findings. limit: the newest rounds to that number. No limit: all the rounds.
+export const ListReviews = z.object({
+  repo: Review.shape.repo.optional(),
+  pr: Review.shape.pr.optional(),
+  path: z.array(CreateFinding.shape.path).min(1).optional(),
+  limit: z.number().int().min(1).max(100).optional(),
+});
 // The reviewer run closes the round at the PR head that it covers: each blocking finding is accepted, and each
 // non-blocking finding is answered or accepted.
 export const CloseReview = z.object({
@@ -3414,6 +3422,7 @@ export type CreateFindingVerdict = z.input<typeof CreateFindingVerdict>;
 export type CloseReview = z.input<typeof CloseReview>;
 export type CreateFinding = z.input<typeof CreateFinding>;
 export type Review = z.infer<typeof Review>;
+export type ListReviews = z.infer<typeof ListReviews>;
 export type CreateReview = z.input<typeof CreateReview>;
 export type ReplyRoundStatus = z.infer<typeof ReplyRoundStatus>;
 export type Reply = z.infer<typeof Reply>;
