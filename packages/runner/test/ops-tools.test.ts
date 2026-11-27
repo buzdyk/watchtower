@@ -2249,6 +2249,16 @@ describe("the first line of the summary of a failed release", () => {
     expect(person).not.toContain(OP_RESOLVE);
   });
 
+  it("a conflict that the check of git merge-tree finds in a pull with a resolver session: the line of the stopped merge gives only the person step", async () => {
+    // op_resolve runs only in a release, so a pull keeps the person step.
+    const { call, tools } = await opsSetup("pull", CONFLICT, { resolveSession: vi.fn() });
+    await call(OP_EXECUTE);
+    await call(OP_FINISH, { status: "failed", summary: "The pull failed." });
+    const stopped = paragraphs(tools.finished()!.summary).find((p) => p.startsWith("`git merge-tree --write-tree origin/main HEAD` found a conflict"));
+    expect(stopped).toContain("Nothing was pushed. A person merges origin/main into main, resolves the conflict and pushes main. Then the next pull or release runs as usual.");
+    expect(stopped).not.toContain(OP_RESOLVE);
+  });
+
   it("a done release and a failed pull have no such line", async () => {
     const done = await opsSetup("release");
     await done.call(OP_EXECUTE);
