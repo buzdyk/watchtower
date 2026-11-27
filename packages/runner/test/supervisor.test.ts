@@ -708,6 +708,8 @@ describe("the supervisor", () => {
           summary: expect.stringContaining("The release has no failed step: the supervisor cannot tell whether op_execute ran: the api is down."),
         }),
       );
+      // The line of the failed release says that the supervisor cannot tell, not that op_execute did not run.
+      expect((s.fake.runs.update.mock.lastCall![1] as { summary: string }).summary).toMatch(/^Failed: the supervisor cannot tell whether op_execute ran\. Open the watch for the cause\.\n\n/);
     });
 
     it("sends no release report for an ops run of another action", async () => {

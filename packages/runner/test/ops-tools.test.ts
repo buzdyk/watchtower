@@ -8,7 +8,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { ApiRequestError, DRAIN_MS, drainedError, OpsAction, RunnerDrain } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { DRAIN, drainEndLine, executeNote, GO_ON, NOT_IN_LOOP, NOT_INSTALLED, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP, SUPERVISOR_RESTART } from "../src/ops-tools.ts";
-import { changesSupervisor, commandEnv, composeJson, createOps, type Exec, FETCH_TIMEOUT_MS, githubRepo, INSTALL_TIMEOUT_MS, EXEC_OUTPUT_MAX, KILL_GRACE_MS, MERGE_TIMEOUT_MS, OPS_COMMANDS, MAIN_LINE_FORMAT, OUTPUT_TAIL, parseComposePs, parseMainLine, parseStatus, pullFollowUp, spawnExec, spawnStreams, STEP_TIMEOUTS } from "../src/ops.ts";
+import { changesSupervisor, commandEnv, composeJson, createOps, type Exec, FETCH_TIMEOUT_MS, githubRepo, INSTALL_TIMEOUT_MS, EXEC_OUTPUT_MAX, KILL_GRACE_MS, MERGE_STEP, MERGE_TIMEOUT_MS, OPS_COMMANDS, MAIN_LINE_FORMAT, OUTPUT_TAIL, parseComposePs, parseMainLine, parseStatus, pullFollowUp, spawnExec, spawnStreams, STEP_TIMEOUTS } from "../src/ops.ts";
 import { readOrigin } from "../src/repos.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
 import { drainRunner, RESUME_AFTER_CUT } from "../src/drain.ts";
@@ -2089,6 +2089,30 @@ describe("the first line of the summary of a failed release", () => {
     await call(OP_FINISH, { status: "failed", summary: "The checkout is not ready." });
     expect(tools.finished()!.release).toMatchObject({ failedStep: null });
     expect(paragraphs(tools.finished()!.summary)[0]).toBe("Failed: op_execute did not run. Open the watch for the cause.");
+  });
+
+  it("a later turn with no result of the steps: does not guess a restart, and sends the user to the output of op_execute", async () => {
+    const { call, fake, make } = await opsSetup("release", { ahead: 1, behind: 2, conflicts: ["docs/x.md"] });
+    expect((await call(OP_EXECUTE)).json).toMatchObject({ failedStep: MERGE_STEP });
+    await call(ASK_QUESTION, { question: "Resolve the conflict?", options: [{ key: "yes", label: "Yes" }, { key: "no", label: "No" }], recommendation: "yes" });
+    // The next turn of the run: a new toolset finds the note of op_execute of the turn before.
+    const note = fake.runs.addMessage.mock.calls[0]![1].text;
+    fake.watches.messages.mockResolvedValue([message({ watchId: "wops", runId: "ops1", author: "agent", text: note })]);
+    const later = make();
+    await callTool(later, OP_FINISH, { status: "failed", summary: "The merge has a conflict." });
+    const first = paragraphs(later.finished()!.summary)[0]!;
+    expect(first).not.toContain("a restart of the supervisor lost");
+    expect(first).toBe(
+      "Failed at op_execute: this turn has no result of the steps: an earlier turn of the run or a supervisor before a restart ran them. Next: read the output of op_execute on the watch, then start a new release.",
+    );
+  });
+
+  it("messages of the watch that cannot be read: says that the supervisor cannot tell whether op_execute ran", async () => {
+    const { call, fake, tools } = await opsSetup("release");
+    fake.watches.messages.mockRejectedValue(new Error("the api is down"));
+    await call(OP_FINISH, { status: "failed", summary: "The release failed." });
+    expect(tools.finished()!.release).toMatchObject({ failedStep: null });
+    expect(paragraphs(tools.finished()!.summary)[0]).toBe("Failed: the supervisor cannot tell whether op_execute ran. Open the watch for the cause.");
   });
 
   it("a done release and a failed pull have no such line", async () => {
