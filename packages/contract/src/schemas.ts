@@ -1646,12 +1646,14 @@ export const UpdateRun = z
 // The heartbeat check sends none: it interrupts a turn of another process.
 // drained: the agent stopped the turn at a safe point with drain_stop. The wakeup is drained, and reason is
 // the drainedError of the note. It is not counted in the INTERRUPT_LIMIT count, and it does not reset that count.
+// commits: the commits of the open exchange, as in UpdateRun. The API reads them only when the interrupt fails the run.
 export const InterruptRun = z
   .object({
     reason: z.string().trim().min(1),
     resumeAt: Timestamp.optional(),
     runner: z.uuid().optional(),
     drained: z.literal(true).optional(),
+    commits: z.array(ExchangeCommit).optional(),
   })
   .refine((input) => !(input.drained && input.resumeAt), { message: "a drained interrupt has no resumeAt", path: ["drained"] });
 

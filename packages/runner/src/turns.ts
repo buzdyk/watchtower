@@ -160,10 +160,13 @@ export function createTurns({
       // error of the run keeps the note, and the run does not fail.
       // The drained interrupt is tried again when the api does not answer: the heartbeat check loses the note.
       if (usageLimit) holdUsage(usageLimit.resumeAt, usageLimit.limit);
+      // An interrupt that the limit counts can fail the run: it carries the commits of the exchange that the fail closes.
+      const commits = !usageLimit && drained === undefined ? await exchangeCommits(r) : [];
       // The interrupt carries this runner: 409 when another runner resumed the run.
       const more = {
         ...(usageLimit ? { resumeAt: new Date(usageLimit.resumeAt).toISOString() } : {}),
         ...(drained !== undefined ? { drained: true as const } : {}),
+        ...(commits.length > 0 ? { commits } : {}),
         runner: runner,
       };
       // A stop before the turn started interrupts an interrupted run again with its error, as the put back of the

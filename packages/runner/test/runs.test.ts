@@ -366,6 +366,23 @@ describe("claim", () => {
       expect(runUpdates().at(-1)).toEqual(["run1", expect.objectContaining({ commits })]);
     });
 
+    it("the interrupt of a stop sends the commits of the exchange: the interrupt limit can fail the run", async () => {
+      const { fake, runner, github } = setup({
+        script: async function* ({ options }) {
+          yield init("sdk-1");
+          // Waits until the stop aborts the query.
+          await new Promise((_, reject) => options.abortController!.signal.addEventListener("abort", () => reject(new Error("aborted"))));
+        },
+      });
+      github.exchangeHead.mockResolvedValue(HEAD);
+      github.exchangeCommits.mockResolvedValue(commits);
+      await runner.claim();
+      await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledWith("run1", { sdkSessionId: "sdk-1" }));
+      await runner.stop();
+      expect(fake.runs.interrupt).toHaveBeenCalledExactlyOnceWith("run1", "The runner stopped before the turn ended.", { commits, runner: RUNNER_ID });
+      expect(github.exchangeCommits).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", from: HEAD });
+    });
+
     it("a run with no commits, or a failed read of them, sends no commits", async () => {
       const logs: string[] = [];
       const { runner, github, runUpdates } = setup({ log: (line) => logs.push(line) });

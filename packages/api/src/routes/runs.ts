@@ -825,7 +825,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
     // wakeup is drained, and the limit does not count it. With a runner, 409 RUN_TURN_OF_OTHER_RUNNER when the turn is
     // of another runner.
     .post("/:id/interrupt", async (c) => {
-      const { reason, resumeAt, runner, drained } = await readBody(c, InterruptRun);
+      const { reason, resumeAt, runner, drained, commits } = await readBody(c, InterruptRun);
       const row = await db.write(async (tx) => {
         const run = await requireRun(tx, c.req.param("id"));
         if (run.status !== "running") throw conflict(`only a running run can be interrupted; the run is ${run.status}`);
@@ -838,7 +838,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
             .set({ status: "failed", error, forcedAt: null, updatedAt: at, statusAt: at })
             .where(eq(runs.id, run.id))
             .returning(fields(runs));
-          const exchangeHead = await endTurn(tx, run.id, "failed", at, { stopped: true });
+          const exchangeHead = await endTurn(tx, run.id, "failed", at, { stopped: true, ...(commits !== undefined && { commits }) });
           // The open questions close in the same write, before the checks of Mark done of an ops watch.
           await closeRunQuestions(tx, run.id, `The run failed: ${error} No run reads this answer.`, at);
           if (!row!.sdkSessionId) await withdrawWaitingFixes(tx, row!);

@@ -304,6 +304,22 @@ describe("the exchanges of a run", () => {
     expect(await client.runs.exchanges(run.id)).toMatchObject([{ seq: 1, end: "failed" }]);
   });
 
+  it("the interrupt that fails the run at the limit gives its commits to the exchange; an interrupt that does not fail it does not", async () => {
+    const { client, db } = await setup();
+    const run = await claimed(client);
+    const early = [commit(HEAD, "Early")];
+    for (let i = 0; i < 3; i++) {
+      await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER, commits: early });
+      const restart = await wakeupOf(db, run.id);
+      await client.runs.update(run.id, { status: "running", error: null, wakeupId: restart.id, runner: RUNNER });
+      await client.wakeups.ack(restart.id);
+    }
+    const commits = [commit(LATER, "Store the runs")];
+    const failed = await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER, commits });
+    expect(failed.status).toBe("failed");
+    expect((await client.runs.exchanges(run.id)).map((e) => e.facts.commits)).toEqual([commits]);
+  });
+
   it("a chat turn that ends in its chatBefore status is a reply", async () => {
     const { client, db } = await setup();
     const run = await claimed(client);
