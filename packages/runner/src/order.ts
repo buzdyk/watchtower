@@ -16,7 +16,8 @@ import type { TeamClient } from "./team.ts";
 // the diff of its branch on origin, else the Paths: line of its issue in the API copy.
 
 // A read of the open work or of its files failed: GET /in-progress, the branches of origin, the runs of an issue or
-// the API copy of an issue. The claim puts the run back in the queue for the next poll, and does not fail it.
+// the API copy of an issue. The claim puts the run back in the queue for the next poll, up to a limit of claims in a
+// row (claim.ts): then it fails the run.
 export class OpenWorkReadError extends Error {
   constructor(cause: unknown) {
     super(cause instanceof Error ? cause.message : String(cause), { cause });

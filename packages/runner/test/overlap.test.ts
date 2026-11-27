@@ -401,6 +401,37 @@ describe("the overlap hold of a queued dev run (ADR 0042)", () => {
     ]);
   });
 
+  it("fails the run at the fourth claim in a row whose read of the open work fails, and counts again after a read that succeeds", async () => {
+    const t = setup({ ...openPr(), issues: { "WT-12": { description: spec("docs/") } } });
+    t.fake.inProgress.list.mockRejectedValue(new ApiRequestError(503, { error: "unavailable" }));
+    const claimed = () => t.fake.runs.claim.mockResolvedValueOnce(run({ ...queuedOf("WT-12"), status: "running", claimedAt: at(10) }));
+    const writes = () => t.fake.runs.update.mock.calls.filter(([id]) => id === "run-WT-12").map(([, body]) => body);
+    for (let i = 0; i < 3; i++) {
+      claimed();
+      await t.claimOnce();
+    }
+    expect(writes()).toEqual([{ status: "queued" }, { status: "queued" }, { status: "queued" }]);
+    claimed();
+    await t.claimOnce();
+    expect(writes()[3]).toEqual(expect.objectContaining({ status: "failed", error: expect.stringContaining("unavailable") }));
+    expect(t.worktrees.ensureWorktree).not.toHaveBeenCalled();
+    // The failure dropped the count: the next claim of the run puts it back in the queue again.
+    claimed();
+    await t.claimOnce();
+    expect(writes()[4]).toEqual({ status: "queued" });
+    // A claim whose read succeeds clears the count: three more failed reads put the run back in the queue.
+    t.fake.inProgress.list.mockImplementation(async () => t.state.open);
+    claimed();
+    await t.claimOnce();
+    t.fake.inProgress.list.mockRejectedValue(new ApiRequestError(503, { error: "unavailable" }));
+    t.fake.runs.update.mockClear();
+    for (let i = 0; i < 3; i++) {
+      claimed();
+      await t.claimOnce();
+    }
+    expect(writes()).toEqual([{ status: "queued" }, { status: "queued" }, { status: "queued" }]);
+  });
+
   it("reads the files of each open work once in a check of the queue", async () => {
     const t = setup({ ...openPr(), issues: { "WT-12": { description: spec("docs/") }, "WT-14": { description: spec("docs/") } } });
     t.state.queued = [queuedOf("WT-12"), queuedOf("WT-14")];
