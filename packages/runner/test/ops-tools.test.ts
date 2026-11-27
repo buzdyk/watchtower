@@ -13,7 +13,7 @@ import { readOrigin } from "../src/repos.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
 import { drainRunner, RESUME_AFTER_CUT } from "../src/drain.ts";
 import { deferred, message, question, releaseItem, run, serveRuns, settled } from "./fakes.ts";
-import { ADDED, callTool, CHANGED, DIFF, type ExecState, fakeExec, HEALTHY, isRead, MERGE_BASE, opsSetup, stubDocker } from "./ops-fakes.ts";
+import { ADDED, callTool, CHANGED, CONFLICTS, DIFF, type ExecState, fakeExec, HEALTHY, isRead, MERGE_BASE, opsSetup, stubDocker } from "./ops-fakes.ts";
 
 // drainRunner is the real function, unless a test makes it throw: so a test pins the catch of op_execute alone.
 vi.mock("../src/drain.ts", async (importOriginal) => {
@@ -488,6 +488,7 @@ describe("the drain of op_execute", () => {
     const finished = tools.finished()!;
     expect(finished.followUp).toBe("up");
     expect(finished.release).toMatchObject({ status: "failed", failedStep: "make up" });
+    expect(finished.summary.split("\n\n")[0]).toBe("Failed at make up: a person stopped the drain. Next: start the follow-up up with its button on the Ops page.");
     expect(finished.summary).toContain("The pull and make install happened. The follow-up up did not run. Nothing was reset or rolled back. Start the follow-up with its button on the Ops page.");
     expect(finished.summary).toContain("A person stopped the drain on the Ops page, so the restart did not run.");
     expect(finished.summary).toContain("Nothing rolled back.");
@@ -2113,6 +2114,75 @@ describe("the first line of the summary of a failed release", () => {
     await call(OP_FINISH, { status: "failed", summary: "The release failed." });
     expect(tools.finished()!.release).toMatchObject({ failedStep: null });
     expect(paragraphs(tools.finished()!.summary)[0]).toBe("Failed: the supervisor cannot tell whether op_execute ran. Open the watch for the cause.");
+  });
+
+  // Each other cause of the line. The health of a release with no problem is healthy, and op_finish refuses failed
+  // after each step exited 0 and a healthy health, so these lines do not occur. A drain that a person stopped has a
+  // follow-up: see "release: Stop on the drain line".
+  const MERGE_HEAD = "git rev-parse -q --verify MERGE_HEAD";
+  const CONFLICT = { ahead: 1, behind: 2, conflicts: ["docs/x.md"] };
+  type Row = [string, () => Promise<string>, string];
+  const finishOnly = async (over: Partial<ExecState>, check = false) => {
+    const { call, tools } = await opsSetup("release", over);
+    if (check) await call(OP_CHECK);
+    await call(OP_FINISH, { status: "failed", summary: "The release failed." });
+    return tools.finished()!.summary;
+  };
+  const withExec = async (over: Partial<ExecState>, prep: (exec: Awaited<ReturnType<typeof opsSetup>>["exec"]) => void) => {
+    const { call, exec, tools } = await opsSetup("release", over);
+    prep(exec);
+    await call(OP_EXECUTE);
+    await call(OP_FINISH, { status: "failed", summary: "The release failed." });
+    return tools.finished()!.summary;
+  };
+  it.for<Row>([
+    ["no sha of HEAD", () => finishOnly({ fail: { "git rev-parse HEAD": { exitCode: 128, output: "fatal: bad HEAD\n" } } }), "Failed: the supervisor cannot read the sha of HEAD. Open the watch for the cause."],
+    ["a blocker of op_check", () => finishOnly({ branch: "feature" }, true), "Failed: op_check found a blocker, so the release did not run. Open the watch for the cause."],
+    [
+      "a step that timed out",
+      () => failed({ fail: { "make install": { exitCode: 124, output: "make install timed out after 600 s\n" } } }),
+      "Failed at make install: the step timed out. Next: fix the cause in the output on the watch, then start a new release.",
+    ],
+    [
+      "a read of MERGE_HEAD that fails before the merge",
+      () =>
+        withExec({ ahead: 1, behind: 2 }, (exec) => {
+          const fake = exec.exec.getMockImplementation()!;
+          let reads = 0;
+          // The first read is the one of the checkout. The second is the read just before the merge step.
+          exec.exec.mockImplementation(async (file, args, options) =>
+            [file, ...args].join(" ") === MERGE_HEAD && ++reads === 2 ? { exitCode: 128, output: "fatal: index file corrupt\n" } : fake(file, args, options),
+          );
+        }),
+      `Failed at ${MERGE_STEP}: git cannot read MERGE_HEAD, so the merge did not run. Next: start a new release.`,
+    ],
+    [
+      "a git merge --abort that fails",
+      () => failed({ ...CONFLICT, fail: { "git merge --abort": { exitCode: 128, output: "fatal: cannot abort\n" } } }),
+      `Failed at ${MERGE_STEP}: the merge of origin/main has a conflict in docs/x.md, and git merge --abort failed. Next: a person ends the merge in the checkout, then starts a new release.`,
+    ],
+    [
+      "a merge in progress with an empty list of conflicts",
+      () => withExec(CONFLICT, (exec) => (exec.state.fail[CONFLICTS] = { exitCode: 0, output: "" })),
+      `Failed at ${MERGE_STEP}: the merge of origin/main stopped with a merge in progress. Next: start a new release.`,
+    ],
+    [
+      "a merge that git refused",
+      () => failed({ ahead: 1, behind: 2, fail: { [MERGE_STEP]: { exitCode: 128, output: "error: Your local changes to the following files would be overwritten by merge\n" } } }),
+      `Failed at ${MERGE_STEP}: git refused the merge: a local change or an untracked file blocks it. Next: a person commits, stashes or removes it, then starts a new release.`,
+    ],
+    [
+      "a turn with no op_finish after each step exited 0",
+      async () => {
+        const { call, tools } = await opsSetup("release");
+        await call(OP_EXECUTE);
+        await call(OP_HEALTH);
+        return (await tools.failedRelease()).first;
+      },
+      "Failed at op_finish: the ops agent ended the turn with no op_finish. Next: start a new release.",
+    ],
+  ])("%s: gives the cause and the next step", async ([, summary, line]) => {
+    expect(paragraphs(await summary())[0]).toBe(line);
   });
 
   it("a done release and a failed pull have no such line", async () => {
