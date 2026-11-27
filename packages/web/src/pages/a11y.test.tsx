@@ -389,7 +389,7 @@ const tabs: Record<string, Record<State, (panel: HTMLElement) => Promise<unknown
     error: (p) => within(p).findAllByRole("alert"),
   },
   Path: {
-    empty: (p) => within(p).findByText("The watch has no issue, PR or run yet."),
+    empty: (p) => within(p).findByText("No states"),
     data: (p) => within(p).findByRole("list", { name: "dev run" }),
     error: (p) => within(p).findAllByRole("alert"),
   },
