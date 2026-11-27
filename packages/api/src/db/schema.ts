@@ -396,9 +396,8 @@ export const watches = pgTable(
 // (samePr) replaces the URL of the watch, the row of that URL gets the new URL. openedAt is the prOpenedAt of the
 // watch when it got the PR, mergedAt the first prMergedAt. closedAt: the time of the runner check that saw the PR
 // closed with no merge, not the time of the close. It goes back to null when the runner sees the PR open again.
-// The runner reports a close only for a watch that is not done: a null closedAt of a done watch is not known. The
-// runner reports a merge of a done watch only while the watch has waiting release checks: a null mergedAt of a done
-// watch with no waiting release checks is not known.
+// The runner reports the close or merge of a done watch only while the watch has waiting release checks: a null
+// mergedAt or closedAt of a done watch with no waiting release checks is not known.
 export const watchPrs = pgTable(
   "watch_prs",
   {
