@@ -163,4 +163,14 @@ describe("the claim of forced runs", () => {
     await client.runs.update(run.id, { heldBy: [] });
     expect(await client.runs.claim({ team: "WT", forced: true })).toMatchObject({ id: run.id });
   });
+
+  // A forced run is not held for an overlap of paths (ADR 0042): the claim does not wait for the runner to clear it.
+  it("claims a forced run that an overlap of paths holds", async () => {
+    const { client } = await setup();
+    const run = await startRun(client, "WT-1");
+    await client.runs.update(run.id, { heldByPaths: [{ issue: "WT-993", paths: ["docs/team-tokens.md"] }] });
+    expect(await client.runs.claim({ team: "WT" })).toBeNull();
+    await client.runs.startNow(run.id);
+    expect(await client.runs.claim({ team: "WT", forced: true })).toMatchObject({ id: run.id, status: "running", heldByPaths: [] });
+  });
 });

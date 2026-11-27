@@ -22,6 +22,7 @@ const run = {
   summary: null,
   opsFollowUp: null,
   heldBy: [],
+  heldByPaths: [],
   waitsForCheck: null,
   fromSighting: false,
   stoppedAt: null,

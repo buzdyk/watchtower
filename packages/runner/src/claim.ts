@@ -4,6 +4,7 @@ import {
   type Client,
   CONTRACT_STOP_LEAD,
   DEV_STATUSES,
+  type HeldByPaths,
   isClosed,
   type OpenPrs,
   prLimitReason,
@@ -426,12 +427,16 @@ export function createClaim({
       if (kind === "dev" && !devStatuses.includes(issue.status)) {
         throw new Error(`${issue.key} has status ${issue.status || "unknown"}. A dev run needs ${devStatuses.join(", ")}.`);
       }
-      const { base, heldBy } = await step("the read of the blockers", order.of(r, { atClaim: true }));
-      if (heldBy.length) {
+      const { base, heldBy, heldByPaths } = await step(
+        "the read of the blockers",
+        order.of(r, { atClaim: true, description: issue.description }),
+      );
+      if (heldBy.length || heldByPaths.length) {
         // Linear has an open blocker with an active dev run and no branch on origin, or two or more open blockers
-        // with a branch. The run waits in the queue again, and the claim skips it until a check of the queue frees it.
-        await step("the write of the hold", client.runs.update(r.id, { status: "queued", heldBy }));
-        holdLine(r.id, `waits for ${heldBy.join(", ")}`);
+        // with a branch, or open work of the team changes a path of the Paths: line of the issue (ADR 0042). The run
+        // waits in the queue again, and the claim skips it until a check of the queue frees it.
+        await step("the write of the hold", client.runs.update(r.id, { status: "queued", heldBy, heldByPaths }));
+        holdLine(r.id, waitLine(heldBy, heldByPaths));
         return;
       }
       // A Makefile that does not read fails the run here with the error of the read: make worktree would fail too.
@@ -703,7 +708,8 @@ export function createClaim({
   }
 
   // Holds each queued dev run with an open blocker that has an active dev run and no branch on origin, or with two
-  // or more open blockers that have a branch. Frees each held run that has neither. The claim skips a held run, so
+  // or more open blockers that have a branch, or while open work of its team changes a path of the Paths: line of
+  // its issue (ADR 0042). Frees each held run that has none of them. The claim skips a held run, so
   // the claim after this check gets a free run. A check that fails leaves the run as it is, and the next poll checks
   // it again. The check skips a queued run that the runner cannot read: it cannot read its hold. A newer runner
   // holds it, or the claim of this runner fails it.
@@ -722,18 +728,26 @@ export function createClaim({
     const check = order.check(stopped);
     for (const r of dev) {
       try {
-        const { heldBy } = await check(r);
+        const { heldBy, heldByPaths } = await check(r);
         if (stopped()) return;
-        if (heldBy.join() === r.heldBy.join()) continue;
-        await client.runs.update(r.id, { heldBy });
+        if (heldBy.join() === r.heldBy.join() && JSON.stringify(heldByPaths) === JSON.stringify(r.heldByPaths)) continue;
+        await client.runs.update(r.id, { heldBy, heldByPaths });
         if (stopped()) return;
-        holdLine(r.id, heldBy.length ? `waits for ${heldBy.join(", ")}` : "waits for no blocker");
+        const free = r.heldBy.length === 0 && r.heldByPaths.length > 0 ? "waits for no open work with the same paths" : "waits for no blocker";
+        holdLine(r.id, heldBy.length || heldByPaths.length ? waitLine(heldBy, heldByPaths) : free);
       } catch (err) {
         // A read that fails after the stop or a lost lease logs no line, and the check of the next run does not start.
         if (stopped()) return;
         holdLine(r.id, `the hold check failed: ${masked(message(err), env)}`);
       }
     }
+  }
+
+  // The line of a hold: the blockers, else each issue of open work with the same paths, for example
+  // "waits for WT-993 (same paths: docs/team-tokens.md)".
+  function waitLine(heldBy: string[], heldByPaths: HeldByPaths[]): string {
+    if (heldBy.length) return `waits for ${heldBy.join(", ")}`;
+    return `waits for ${heldByPaths.map((h) => `${h.issue} (same paths: ${h.paths.join(", ")})`).join(", ")}`;
   }
 
   function holdLine(runId: string, line: string): void {

@@ -434,7 +434,7 @@ async function markDone(store: Store, id: string, by: DoneBy): Promise<Watch> {
     const at = now();
     await store
       .update(runs)
-      .set({ status: "done", turnWakeupId: null, heldBy: [], forcedAt: null, updatedAt: at, statusAt: at })
+      .set({ status: "done", turnWakeupId: null, heldBy: [], heldByPaths: [], forcedAt: null, updatedAt: at, statusAt: at })
       .where(eq(runs.id, draftWait));
   }
   await dropChecks(store, watch);

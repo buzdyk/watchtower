@@ -239,7 +239,8 @@ export function createRunner({
     onLapse: () => agentTurn.abortAll(LEASE_LAPSED),
   });
   // The base or the hold of each dev run, from its blockers.
-  const order = createOrder({ client, linear, github, root: worktrees.root });
+  // The open work of the overlap hold reads the closed PRs of the merged check (prFlow below), as the open PRs do.
+  const order = createOrder({ client, linear, github, root: worktrees.root, prBase, closed: (watchId, prUrl) => prFlow.closedPr(watchId, prUrl) });
   // The count of the "runs" changes and the ready events of the stream of serve. A block keeps the count at
   // the start of its resume. streamed: serve reads the stream, so the count follows the changes of the runs.
   // A lost event of the stream sets streamed to false until the next ready.

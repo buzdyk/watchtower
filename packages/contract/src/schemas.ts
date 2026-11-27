@@ -1105,6 +1105,10 @@ export const WORKTREE_RUN_KINDS: readonly (RunKind | null)[] = ["dev", "handoff"
 // for a drain. A runner-restarted, usage-limit or drained wakeup resumes the run.
 export const RunStatus = z.enum(["queued", "running", "waiting", "interrupted", "done", "failed"]);
 
+// An issue of open work that holds a queued dev run, and the paths of the Paths: line of the run that its files
+// overlap.
+export const HeldByPaths = z.object({ issue: IssueKey, paths: z.array(z.string().min(1)).min(1) });
+
 // A service of a compose stack, as docker compose ps gives it.
 export const RunStackService = z.object({
   // The compose service name (the Service field of docker compose ps), not the container name.
@@ -1230,6 +1234,10 @@ export const Run = z.object({
   opsFollowUp: OpsFollowUp.nullable(),
   // The open blockers that hold a queued dev run. Empty when the run is not held. The claim skips a held run.
   heldBy: z.array(IssueKey),
+  // The open work of the team that changes the paths of the Paths: line of the issue of a queued dev run: each issue
+  // and the paths of the line that its files overlap. Empty when the run is not held for an overlap. The claim skips a
+  // run with a non-empty heldByPaths that is not forced, as it skips a run with a non-empty heldBy.
+  heldByPaths: z.array(HeldByPaths),
   // The active check run that a queued check run waits for: a check run other than this run that is running,
   // waiting or interrupted. The claim skips the queued check run until that run ends (ADR 0027). Computed on read.
   // release: the release that started the active check run, null when no check of the run names one. Null for each
@@ -1572,6 +1580,8 @@ export const UpdateRun = z
     // The runner sets it on a held run and clears it when the run is not held. A change to a status other
     // than queued clears it.
     heldBy: z.array(IssueKey),
+    // As heldBy, for a hold for an overlap of paths.
+    heldByPaths: z.array(HeldByPaths),
     // Only on an ops run. The API drops them on the other kinds.
     summary: z.string().min(1).nullable(),
     opsFollowUp: OpsFollowUp.nullable(),
@@ -3428,6 +3438,7 @@ export type MergedWatch = z.input<typeof MergedWatch>;
 export type MergedWatchResult = z.infer<typeof MergedWatchResult>;
 export type ChatBefore = z.infer<typeof ChatBefore>;
 export type Run = z.infer<typeof Run>;
+export type HeldByPaths = z.infer<typeof HeldByPaths>;
 export type ExchangeInput = z.infer<typeof ExchangeInput>;
 export type ExchangeEnd = z.infer<typeof ExchangeEnd>;
 export type ExchangeCommit = z.infer<typeof ExchangeCommit>;
