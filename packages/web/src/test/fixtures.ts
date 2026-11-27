@@ -13,12 +13,16 @@ import {
   Extraction,
   ExtractionHint,
   FeedEvent,
+  Finding,
+  FindingAnswer,
+  FindingVerdict,
   InProgressWatch,
   Issue,
   Message,
   Question,
   Reply,
   ReplyRound,
+  Review,
   Run,
   RunDocument,
   RunnerState,
@@ -439,6 +443,74 @@ export function replyRound(overrides: Partial<ReplyRound> = {}): ReplyRound {
     error: null,
     replies: [reply()],
     createdAt: "2026-10-20T10:10:00.000Z",
+    ...overrides,
+  });
+}
+
+// An open review round of the reviewer run r1 on PR 9, with no findings.
+export function review(overrides: Partial<Review> = {}): Review {
+  return Review.parse({
+    id: "rv1",
+    repo: "buzdyk/watchtower",
+    pr: 9,
+    headSha: "a".repeat(40),
+    reviewerRunId: "r1",
+    coversSha: null,
+    findings: [],
+    createdAt: "2026-10-20T10:10:00.000Z",
+    ...overrides,
+  });
+}
+
+// An open blocking finding B1 of the round rv1 on lines 10 to 12 of the head, with no thread.
+export function finding(overrides: Partial<Finding> = {}): Finding {
+  return Finding.parse({
+    id: "f1",
+    reviewId: "rv1",
+    label: "B1",
+    severity: "blocking",
+    path: "packages/api/src/app.ts",
+    line: 10,
+    endLine: 12,
+    side: "RIGHT",
+    scenario: "A run with no PR gets a 500.",
+    fix: "Give a 409 with the reason.",
+    pinningTest: null,
+    status: "open",
+    answers: [],
+    verdicts: [],
+    createdAt: "2026-10-20T10:11:00.000Z",
+    ...overrides,
+  });
+}
+
+// An answer with triage answer on the finding f1.
+export function findingAnswer(overrides: Partial<FindingAnswer> = {}): FindingAnswer {
+  return FindingAnswer.parse({
+    id: "fa1",
+    findingId: "f1",
+    triage: "answer",
+    body: "The route already gives a 409.",
+    fixedIn: null,
+    pinningTest: null,
+    linkedIssue: null,
+    extractionId: null,
+    extractionStatus: null,
+    authorRunId: "r2",
+    createdAt: "2026-10-20T10:12:00.000Z",
+    ...overrides,
+  });
+}
+
+// An accepted verdict on the finding f1.
+export function findingVerdict(overrides: Partial<FindingVerdict> = {}): FindingVerdict {
+  return FindingVerdict.parse({
+    id: "fv1",
+    findingId: "f1",
+    verdict: "accepted",
+    body: "Right.",
+    authorRunId: "r1",
+    createdAt: "2026-10-20T10:13:00.000Z",
     ...overrides,
   });
 }
