@@ -31,7 +31,7 @@ import { type AfterRound, afterRound, checkRange, reviewRange, staleRound } from
 import type { RunnerIdentity } from "./identity.ts";
 import type { LinearPort } from "./linear.ts";
 import type { MakeTargets } from "./makefile.ts";
-import type { createOrder } from "./order.ts";
+import { OpenWorkReadError, type createOrder } from "./order.ts";
 import {
   answerPrompt,
   chatPrompt,
@@ -427,10 +427,19 @@ export function createClaim({
       if (kind === "dev" && !devStatuses.includes(issue.status)) {
         throw new Error(`${issue.key} has status ${issue.status || "unknown"}. A dev run needs ${devStatuses.join(", ")}.`);
       }
-      const { base, heldBy, heldByPaths } = await step(
-        "the read of the blockers",
-        order.of(r, { atClaim: true, description: issue.description }),
-      );
+      let ordered;
+      try {
+        ordered = await step("the read of the blockers and the open work", order.of(r, { atClaim: true, description: issue.description }));
+      } catch (err) {
+        if (!(err instanceof OpenWorkReadError) || signal.aborted || runnerStop.signal.aborted) throw err;
+        // A read of the open work failed (ADR 0042). The run goes back to the queue as it is, as the check of the
+        // queue leaves a run whose check failed, and the next poll checks it again. A read of the blockers that
+        // fails still fails the run.
+        await step("the write of the queue", client.runs.update(r.id, { status: "queued" }));
+        log(`run ${r.id}: the read of the open work failed, so the run goes back to the queue: ${masked(err.message, env)}`);
+        return;
+      }
+      const { base, heldBy, heldByPaths } = ordered;
       if (heldBy.length || heldByPaths.length) {
         // Linear has an open blocker with an active dev run and no branch on origin, or two or more open blockers
         // with a branch, or open work of the team changes a path of the Paths: line of the issue (ADR 0042). The run

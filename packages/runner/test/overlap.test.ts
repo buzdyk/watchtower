@@ -309,6 +309,18 @@ describe("the overlap hold of a queued dev run (ADR 0042)", () => {
     expect(t.worktrees.ensureWorktree).not.toHaveBeenCalled();
   });
 
+  it("puts the run back in the queue when a read of the open work fails at the claim, and does not fail it", async () => {
+    const t = setup({ ...openPr(), issues: { "WT-12": { description: spec("docs/") } } });
+    t.fake.inProgress.list.mockRejectedValue(new ApiRequestError(503, { error: "unavailable" }));
+    t.fake.runs.claim.mockResolvedValueOnce(run({ ...queuedOf("WT-12"), status: "running", claimedAt: at(10) }));
+    await t.claimOnce();
+    expect(t.fake.runs.update.mock.calls).toEqual([["run-WT-12", { status: "queued" }]]);
+    expect(t.worktrees.ensureWorktree).not.toHaveBeenCalled();
+    expect(t.lines.filter((l) => l.startsWith("run run-WT-12:"))).toEqual([
+      expect.stringMatching(/^run run-WT-12: the read of the open work failed, so the run goes back to the queue: /),
+    ]);
+  });
+
   it("reads the files of each open work once in a check of the queue", async () => {
     const t = setup({ ...openPr(), issues: { "WT-12": { description: spec("docs/") }, "WT-14": { description: spec("docs/") } } });
     t.state.queued = [queuedOf("WT-12"), queuedOf("WT-14")];

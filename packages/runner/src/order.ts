@@ -15,6 +15,15 @@ import type { TeamClient } from "./team.ts";
 // The open work is the open PRs and the active dev runs of GET /in-progress, as pr-limit.ts reads them. Its files are
 // the diff of its branch on origin, else the Paths: line of its issue in the API copy.
 
+// A read of the open work or of its files failed: GET /in-progress, the branches of origin, the runs of an issue or
+// the API copy of an issue. The claim puts the run back in the queue for the next poll, and does not fail it.
+export class OpenWorkReadError extends Error {
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    this.name = "OpenWorkReadError";
+  }
+}
+
 // base: the branch on origin that a new worktree starts from. Null: the default base of the runner.
 // heldBy: the open blockers that hold the run: each blocker with an active dev run and no branch on origin, and the
 // blockers with a branch when two or more have one. Empty when the run is not held.
@@ -311,7 +320,12 @@ export function createOrder({
       if (stopped()) return kept;
     }
     if (order.heldBy.length) return { ...order, heldByPaths: [] };
-    const heldByPaths = await overlapOf({ ...run, issue: run.issue }, text, new Set(open.map((b) => b.key)), pass, stopped);
+    let heldByPaths: HeldByPaths[] | null;
+    try {
+      heldByPaths = await overlapOf({ ...run, issue: run.issue }, text, new Set(open.map((b) => b.key)), pass, stopped);
+    } catch (err) {
+      throw new OpenWorkReadError(err);
+    }
     if (heldByPaths === null) return kept;
     return { ...order, heldByPaths };
   }
