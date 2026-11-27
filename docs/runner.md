@@ -397,7 +397,7 @@ With no settings version, each key has its default.
 
 The runner records each tool call of a run, each end of a turn, and the start and end of each subagent. The Activity tab of the watch shows them. A record keeps the tool, a short summary of the input, the result and the duration. The summary of a command is its first line. A URL loses its credentials and its query. The runner masks the secrets in the summary.
 
-When the push gate denies a tool call, the record keeps the call with the result Denied. A record also keeps a hash of the input and a hash of the output. It never keeps the contents of a file or the output of a tool. The API shows a record for 30 days, and deletes it when the next record comes in after that. To change the limit, set `WATCHTOWER_ACTIVITY_RETENTION_DAYS` in `.env`, to a number of days up to 36500.
+When the push gate denies a tool call, the record keeps the call with the result Denied. A record also keeps a hash of the input and a hash of the output. It never keeps the contents of a file or the output of a tool. The API shows a record for 30 days, and deletes it when the next record comes in after that. The same limit applies to `runner_lease_log`: a take of the lease that writes a row of the log deletes the rows of the team that are older. To change the limit, set `WATCHTOWER_ACTIVITY_RETENTION_DAYS` in `.env`, to a number of days up to 36500.
 
 When the API does not answer the post of a record or of a chat message, the runner tries the post again after 1 s and after 2 s. Each try stops after 5 s. After the 3rd try, the runner logs the error and drops the post. An answer with an error drops the post at once. A post that the API wrote but did not answer can show twice.
 
