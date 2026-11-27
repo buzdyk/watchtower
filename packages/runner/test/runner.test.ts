@@ -784,7 +784,7 @@ describe("wakeups", () => {
     expect(calls[0]!.prompt).toContain("a (SQLite)");
     expect(calls[0]!.prompt).toContain("Keep it local.");
     expect(fake.runs.get).toHaveBeenCalledWith("run1");
-    expect(fake.runs.update).toHaveBeenNthCalledWith(1, "run1", { status: "running", error: null, wakeupId: "w1", runner: RUNNER_ID });
+    expect(fake.runs.update).toHaveBeenNthCalledWith(1, "run1", { status: "running", error: null, wakeupId: "w1", wakeupIds: ["w1"], runner: RUNNER_ID });
     // The change to running sets the heartbeat. The first beat of the runner comes after heartbeatMs.
     expect(fake.runs.heartbeat).not.toHaveBeenCalled();
     expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
@@ -845,7 +845,7 @@ describe("wakeups", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]!.options.resume).toBe("sdk-1");
     expect(fake.runs.update.mock.calls).toEqual([
-      ["run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String) }],
+      ["run1", { status: "running", error: null, wakeupId: "w1", wakeupIds: ["w1"], runner: expect.any(String) }],
       ["run1", { cwd: "/repo" }],
       ["run1", { status: "done", runner: RUNNER_ID }],
     ]);
@@ -863,7 +863,7 @@ describe("wakeups", () => {
     await runner.idle();
     expect(calls[0]!.options.cwd).toBe("/repo");
     expect(fake.runs.update.mock.calls).toEqual([
-      ["run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String) }],
+      ["run1", { status: "running", error: null, wakeupId: "w1", wakeupIds: ["w1"], runner: expect.any(String) }],
       ["run1", { status: "done", runner: RUNNER_ID }],
     ]);
   });
@@ -943,7 +943,7 @@ describe("wakeups", () => {
       expect(calls).toHaveLength(1);
       expect(calls[0]!.prompt).toMatch(/\n\nYour question to the user is still open\. Do not ask it again\. Its answer comes in a later turn\.$/);
       expect(fake.runs.update.mock.calls).toEqual([
-        ["run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String), chatBefore: { status: "waiting", error: null } }],
+        ["run1", { status: "running", error: null, wakeupId: "w1", wakeupIds: ["w1"], runner: expect.any(String), chatBefore: { status: "waiting", error: null } }],
         ["run1", { cwd: "/repo" }],
         ["run1", { status: "waiting", runner: RUNNER_ID }],
       ]);
@@ -972,7 +972,7 @@ describe("wakeups", () => {
     await runner.idle();
     expect(calls[0]!.prompt).not.toContain("Your question to the user is still open.");
     expect(fake.runs.update.mock.calls).toEqual([
-      ["run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String) }],
+      ["run1", { status: "running", error: null, wakeupId: "w1", wakeupIds: ["w1"], runner: expect.any(String) }],
       ["run1", { cwd: "/repo" }],
       ["run1", { status: "done", runner: RUNNER_ID }],
     ]);
@@ -1060,7 +1060,7 @@ describe("wakeups", () => {
     expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "SQLite it is.", subagent: null }, { timeoutMs: POST_TIMEOUT_MS });
     expect(fake.runs.update.mock.calls).toEqual([
-      ["run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String), chatBefore: { status: "done", error: null } }],
+      ["run1", { status: "running", error: null, wakeupId: "w1", wakeupIds: ["w1"], runner: expect.any(String), chatBefore: { status: "done", error: null } }],
       ["run1", { cwd: "/repo" }],
       ["run1", { status: "done", runner: RUNNER_ID }],
     ]);
@@ -1082,6 +1082,7 @@ describe("wakeups", () => {
       status: "running",
       error: null,
       wakeupId: "w1",
+      wakeupIds: ["w1"],
       runner: expect.any(String),
       chatBefore: { status: "failed", error: "boom" },
     });
@@ -1402,7 +1403,7 @@ describe("wakeups", () => {
     expect(calls[0]!.prompt).toContain("Your question to the user is still open.");
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "I wait for your answer.", subagent: null }, { timeoutMs: POST_TIMEOUT_MS });
     expect(fake.runs.update.mock.calls).toEqual([
-      ["run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String), chatBefore: { status: "waiting", error: null } }],
+      ["run1", { status: "running", error: null, wakeupId: "w1", wakeupIds: ["w1"], runner: expect.any(String), chatBefore: { status: "waiting", error: null } }],
       ["run1", { cwd: "/repo" }],
       ["run1", { status: "waiting", runner: RUNNER_ID }],
     ]);
@@ -1567,9 +1568,9 @@ describe("wakeups", () => {
     }
     expect(calls).toHaveLength(0);
     expect(fake.runs.update.mock.calls).toEqual([
-      ["run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String) }],
-      ["run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String) }],
-      ["run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String) }],
+      ["run1", { status: "running", error: null, wakeupId: "w1", wakeupIds: ["w1"], runner: expect.any(String) }],
+      ["run1", { status: "running", error: null, wakeupId: "w1", wakeupIds: ["w1"], runner: expect.any(String) }],
+      ["run1", { status: "running", error: null, wakeupId: "w1", wakeupIds: ["w1"], runner: expect.any(String) }],
     ]);
     expect(fake.wakeups.ack).not.toHaveBeenCalled();
     expect(logs).toEqual([`chat-reply m1: ${RUN_IS_RUNNING}. Run run1 resumes when it stops running.`]);
@@ -2863,6 +2864,8 @@ describe("answers to more than one question", () => {
       ].join("\n"),
     );
     expect(pending).toEqual([]);
+    // The change to running carries the batch of the turn, for the input of the exchange.
+    expect(fake.runs.update).toHaveBeenCalledWith("run1", expect.objectContaining({ status: "running", wakeupId: "w-q2", wakeupIds: ["w-q2", "w-q1"] }));
     expect(fake.wakeups.ack.mock.calls.map(([id]) => id).sort()).toEqual(["w-q1", "w-q2"]);
     expect(linear.comment.mock.calls.map(([, body]) => body.split("\n")[0]).sort()).toEqual([
       "**Answered:** Question 1?",
@@ -3435,7 +3438,7 @@ describe("restarts", () => {
     expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
     expect(ackedBeforeResult).toBe(true);
     expect(fake.runs.update.mock.calls).toEqual([
-      ["run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String) }],
+      ["run1", { status: "running", error: null, wakeupId: "w1", wakeupIds: ["w1"], runner: expect.any(String) }],
       ["run1", { cwd: "/repo" }],
       ["run1", { status: "done", runner: RUNNER_ID }],
     ]);
@@ -4092,6 +4095,8 @@ describe("restarts", () => {
       expect(calls[1]!.prompt).toMatch(/^The runner restarted before your last turn ended\./);
       expect(calls[1]!.prompt).toContain("Your question has an answer.");
       expect(calls[1]!.prompt).toContain("Answer text: Use 8080.");
+      // The change to running of the cut turn carries the answer in its batch, after the restart wakeup.
+      expect(fake.runs.update).toHaveBeenCalledWith("run1", expect.objectContaining({ status: "running", wakeupId: "wr", wakeupIds: ["wr", "w2"] }));
       expect(fake.wakeups.ack).toHaveBeenCalledWith("wr");
       expect(fake.wakeups.ack).toHaveBeenCalledWith("w2");
       expect(pending).toEqual([]);
@@ -4632,7 +4637,7 @@ describe("restarts", () => {
       expect(current().status).toBe("running");
       // The other runner: the interrupt, then the change to running for its wakeup wr and the ack of wr.
       await client.runs.interrupt("run1", STOPPED);
-      await client.runs.update("run1", { status: "running", error: null, wakeupId: "wr", runner: randomUUID() });
+      await client.runs.update("run1", { status: "running", error: null, wakeupId: "wr", wakeupIds: ["wr"], runner: randomUUID() });
       await client.wakeups.ack("wr");
       expect(pending.map((w) => w.id)).toEqual(["w1"]);
 
