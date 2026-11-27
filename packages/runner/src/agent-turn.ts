@@ -871,7 +871,7 @@ export function createAgentTurn({
   // keeps its URL and the time of the open: GitHub redirects the old URL. A failed read of the repo name throws.
   // kind: the kind of the run, for the error of a PR that merged or closed.
   // The write to a watch with no PR sends expectedPrUrl: null. A PR that another writer set after the read stays, and
-  // the check takes that PR (WT-934).
+  // samePrOfRepo checks that PR.
   async function watchPr(watchId: string, cwd: string, branch: string, kind: RunKind): Promise<OpenPr> {
     const open = await github.findOpenPr({ cwd, branch });
     if (!open) throw await noOpenPr(watchId, cwd, branch, kind);

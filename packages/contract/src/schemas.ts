@@ -1381,7 +1381,7 @@ export const SIGHTING_DEV_STATUSES: readonly string[] = ["Backlog", SCOPED_STATU
 // The number <n> has no leading zero.
 // openedAt is the time that the PR opened on GitHub. With no openedAt, the API writes the time of the call.
 // expectedPrUrl is a precondition: the API writes only when the stored PR URL is exactly this URL, in the same
-// statement as the write. Null means that the watch has no PR. Else it writes nothing and gives the stored watch.
+// statement as the write. Else it writes nothing and gives the stored watch. Null means that the watch has no PR.
 export const GitHubPrUrl = z.string().regex(/^https:\/\/github\.com\/[^/\s?#]+\/[^/\s?#]+\/pull\/[1-9]\d*$/, "not a GitHub pull request URL");
 export const SetWatchPr = z.object({
   prUrl: GitHubPrUrl,

@@ -1118,7 +1118,6 @@ describe("set the PR of a watch with an expected PR URL", () => {
     expect(await client.watches.get(watch.id)).toMatchObject(set);
   });
 
-  // The runner sends expectedPrUrl: null for a watch that it read with no PR (WT-934).
   it("writes the PR of a watch with no PR when the expected URL is null", async () => {
     const { client } = await setup();
     const { watch } = await client.watches.create({ issue: "WT-1" });

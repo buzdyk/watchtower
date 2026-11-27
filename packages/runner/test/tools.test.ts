@@ -770,8 +770,8 @@ describe("issue tools", () => {
     expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9", openedAt: createdAt, expectedPrUrl: null });
   });
 
-  // The PR of the watch that open_pr read is the precondition of its write: a PR that another writer set after the
-  // read stays (WT-934).
+  // The PR of the watch that open_pr read is the precondition of its write: a PR that another writer set after the read
+  // stays.
   describe("open_pr with a PR that another writer set after its read", () => {
     const opened = "https://github.com/buzdyk/watchtower/pull/9";
     const other = "https://github.com/buzdyk/watchtower/pull/11";

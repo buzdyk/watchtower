@@ -149,12 +149,11 @@ export function createIssueTools(
               .join("\n\n"),
           });
           opened = prUrl;
-          // The watch holds the PR. The run keeps the record that it opened the PR. The watch comes first: a failed
-          // write to the watch must not give the run a new PR. For a PR that the watch has, with a new URL after a
-          // move of the repo, the watch keeps its URL and time. A PR that the user opened gives its open time on
-          // GitHub. A new PR gives none, and the API writes the time of the call. The write sends the URL that it read
-          // (expectedPrUrl): a PR that another writer set after the read stays, and the tool fails (WT-934). A stored
-          // URL that is not a GitHub PR URL (an old row) is no valid precondition: that write goes without one.
+          // The watch holds the PR, and the run keeps the record that it opened it. The watch comes first: a failed
+          // write to the watch must not give the run a new PR. A new URL of the PR of the watch (a moved repo) keeps
+          // the URL and time of the watch. A PR that the user opened gives its open time on GitHub. The write sends the
+          // URL that it read as expectedPrUrl (WT-934). A stored URL that is not a GitHub PR URL is no valid
+          // precondition, so that write sends none. samePrOfRepo checks the PR that the write gives.
           const current = (await client.watches.get(r.watchId)).prUrl;
           if (!current || !samePr(current, prUrl)) {
             const set = await client.watches.setPr(r.watchId, {

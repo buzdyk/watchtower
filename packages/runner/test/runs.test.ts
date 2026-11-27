@@ -5539,7 +5539,7 @@ describe("handoff runs", () => {
     expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl, openedAt: createdAt, expectedPrUrl: null });
   });
 
-  // Another writer sets a PR after the read of the watch: setPr writes nothing and gives the watch with that PR (WT-934).
+  // setPr writes nothing and gives the watch with the PR that another writer set after the read.
   it("fail when setPr gives the watch with another PR than the open PR, and start no agent", async () => {
     const { fake, runner, calls, runUpdates } = setup({ queue: [handoffRun()], found: inReview });
     const other = "https://github.com/buzdyk/watchtower/pull/11";
