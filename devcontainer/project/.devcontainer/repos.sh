@@ -36,8 +36,10 @@ case "$repo" in
     exit 1
     ;;
 esac
-# repos/ is a Docker volume.
+# repos/ and ~/.watchtower are Docker volumes (devcontainer.json). watchtower start writes the packages of the runner
+# into ~/.watchtower also when the clone is at WATCHTOWER_REPO.
 own repos
+own "$HOME/.watchtower"
 if [ ! -d "$repo/.git" ]; then
   [ -n "${GH_TOKEN:-}" ] || { echo "GH_TOKEN is empty: set it in .devcontainer/.env, then rebuild the container." >&2; exit 1; }
   url=$(git remote get-url origin) || { echo "this checkout has no origin to clone." >&2; exit 1; }

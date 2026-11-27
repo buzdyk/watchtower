@@ -226,6 +226,11 @@ for token in "" secret $team; do
   check "the repos.sh of the template with WATCHTOWER_TOKEN '$token', WATCHTOWER_REPO in /workspace/repos/ and no GH_TOKEN stops with exit 1, before git clone" \
     '[ $rc -eq 1 ] && [[ $log != *"git clone"* ]]'
 done
+# ~/.watchtower is a volume in each row: watchtower start writes the packages of the runner there, also with a clone at
+# WATCHTOWER_REPO.
+WATCHTOWER_REPO=$name REPOS_SH=project-repos.sh run_repos 0
+check "the repos.sh of the template with WATCHTOWER_REPO in /workspace/repos/ gives repos/ and a ~/.watchtower of root to the user, before the clone" \
+  '[ $rc -eq 0 ] && [ "$log" = "$(printf "sudo chown 1000:1000 repos\nsudo chown 1000:1000 %s\ngit remote get-url origin\ngit clone  %s" "$ws/home/.watchtower" "$name")" ]'
 WATCHTOWER_REPO="$ws/elsewhere" REPOS_TOKEN=$team REPOS_SH=project-repos.sh run_repos 1000
 check "the repos.sh of the template with a team token and WATCHTOWER_REPO out of /workspace/repos/ stops with exit 1, before git clone" \
   '[ $rc -eq 1 ] && [ -z "$log" ]'
