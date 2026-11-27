@@ -3741,9 +3741,18 @@ html:has(.bundle-save-bar) {
   gap: var(--space-1);
 }
 
+/* On a narrow screen the label stays at the left edge when the lanes scroll sideways. The label has only the width of
+   its text (justify-self: start), so it has space to move in its lane. The background is the background of the page,
+   so a bar under the label does not show through. */
 .path-label {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  justify-self: start;
+  padding-right: var(--space-2);
   font-size: var(--text-sm);
   font-weight: 600;
+  background: var(--gray-1);
 }
 
 .path-none {
