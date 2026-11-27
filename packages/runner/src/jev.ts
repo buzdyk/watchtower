@@ -44,7 +44,7 @@ export const AFTER_MERGE_STATE =
   "This handoff run reviews the pull request again after a merge. A review round covers the branch before the merge. The files below are only the changes of the merge itself, for example the fix of a conflict, not the files that the base brought and not the files of the branch that the round covers.";
 // The line of the state of a handoff after a closed review round with another range, next to the issue.
 export const AFTER_ROUND_STATE =
-  "This handoff run reviews the pull request again after a closed review round. The round and its proof cover the branch up to the round, with screenshots for a change to what the user sees. The files below are only the changes of the commits after the round, not the files of the branch that the round covers.";
+  "This handoff run reviews the pull request again after a closed review round. The round and its proof cover the branch before the round, with screenshots for a change to what the user sees. The files below are only the changes of the commits after the round.";
 // pOutput: the probability that output proof is enough. pLight: the probability that light review is enough.
 export type HandoffAnswer = { model: string; pOutput: number; pLight: number };
 
