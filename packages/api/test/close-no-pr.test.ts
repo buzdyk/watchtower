@@ -280,6 +280,7 @@ describe("close after the last unfiled extraction", () => {
   it("closes a check watch when the extraction of the failed check is filed", async () => {
     const { client } = await setup();
     const { checkRun, extractionId } = await failedCheck(client);
+    await client.extractions.file(extractionId);
     await client.extractions.link(extractionId, { issue: "WT-9" });
     expect((await client.watches.get(checkRun.watchId!)).doneAt).not.toBeNull();
   });
@@ -293,6 +294,7 @@ describe("close after the last unfiled extraction", () => {
     await client.runs.update(run.id, { status: "done" });
     await client.extractions.drop(a.id);
     expect((await client.watches.get(run.watchId!)).doneAt).toBeNull();
+    await client.extractions.file(b.id);
     await client.extractions.link(b.id, { issue: "WT-9" });
     expect((await client.watches.get(run.watchId!)).doneAt).not.toBeNull();
   });

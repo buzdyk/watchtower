@@ -443,8 +443,8 @@ export function createClient(options: ClientOptions) {
       // Starts a chat about an unfiled extraction, or gives the chat that the extraction has. The extraction stays
       // as it is.
       chat: (extractionId: string) => call("POST", `/extractions/${id(extractionId)}/chat`, s.ChatOfItem),
-      // Links the Linear issue. The extraction is then filed. After Scope or Dev, the watch on the issue
-      // starts, once.
+      // Links the Linear issue of a filing extraction: the extraction is then filed. 409 when no filing waits.
+      // After Scope or Dev, the watch on the issue starts, once.
       link: (extractionId: string, input: s.LinkExtraction) =>
         call("POST", `/extractions/${id(extractionId)}/link`, s.Extraction, input),
       // Stores the error and ends the filing of the wakeup. The user can then file the extraction again

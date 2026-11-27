@@ -83,6 +83,7 @@ describe("POST /extractions/:id/chat", () => {
     const { call, client, run } = await running();
     await client.runs.update(run.id, { worktree: "/wt/WT-1", branch: "wt-1", sdkSessionId: "sdk-1" });
     const filed = await client.extractions.record({ runId: run.id, ...extraction });
+    await client.extractions.file(filed.id);
     await client.extractions.link(filed.id, { issue: "WT-200" });
     const dropped = await client.extractions.record({ runId: run.id, ...extraction });
     await client.extractions.drop(dropped.id);

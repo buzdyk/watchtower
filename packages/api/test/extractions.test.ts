@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 import { type Client, EXTRACTION_PAGE_MAX, EXTRACTION_QUESTION, INTERRUPT_LIMIT, RunKind } from "@watchtower/contract";
-import { extractions, runs, wakeups, watches } from "../src/db/schema.ts";
+import { extractions, runs, sightings, wakeups, watches } from "../src/db/schema.ts";
 import { fixHereMessage } from "../src/routes/extractions.ts";
 import { giveBackMessage } from "../src/routes/messages.ts";
 import { agentRun, issueInput, setup } from "./helpers.ts";
@@ -284,12 +284,38 @@ describe("extractions", () => {
     expect(await client.wakeups.pending({ team: "WT" })).toHaveLength(2);
   });
 
-  it("clears the error when the runner links the Linear issue", async () => {
+  it("clears the error when the runner links the Linear issue of a new filing", async () => {
     const { client, run } = await running();
     const e = await client.extractions.record({ runId: run.id, ...extraction });
     const w1 = await file(client, e.id);
     await client.extractions.fail(e.id, { wakeupId: w1, error: "Linear is down." });
+    await file(client, e.id);
     expect(await client.extractions.link(e.id, { issue: "WT-200" })).toMatchObject({ status: "filed", error: null });
+  });
+
+  it("returns 409 for a link of an unfiled extraction with no File, and changes nothing", async () => {
+    const { call, client, db, run } = await running();
+    const e = await client.extractions.record({ runId: run.id, ...extraction });
+    expect(await call("POST", `/extractions/${e.id}/link`, { issue: "WT-200" })).toEqual({
+      status: 409,
+      body: { error: "extraction is not being filed" },
+    });
+    expect(await client.extractions.get(e.id)).toMatchObject({ status: "unfiled", issue: null, decidedBy: null, decidedAt: null });
+    expect(await db.select().from(sightings)).toEqual([]);
+    expect(await db.select().from(watches).where(eq(watches.issue, "WT-200"))).toEqual([]);
+  });
+
+  it("returns 409 for a link after a failed filing, and changes nothing", async () => {
+    const { call, client, db, run } = await running();
+    const e = await client.extractions.record({ runId: run.id, ...extraction });
+    const w1 = await file(client, e.id);
+    await client.extractions.fail(e.id, { wakeupId: w1, error: "Linear is down." });
+    expect(await call("POST", `/extractions/${e.id}/link`, { issue: "WT-200" })).toEqual({
+      status: 409,
+      body: { error: "extraction is not being filed" },
+    });
+    expect(await client.extractions.get(e.id)).toMatchObject({ status: "unfiled", issue: null, error: "Linear is down.", decidedAt: null });
+    expect(await db.select().from(sightings)).toEqual([]);
   });
 
   it("lets the user mark the watch done after they drop an extraction whose filing failed", async () => {
@@ -634,6 +660,7 @@ describe("fix here", () => {
   it("returns 409 and writes no message for a filed, dropped, fixing or fixed extraction", async () => {
     const { call, client, run } = await inWorktree();
     const filed = await client.extractions.record({ runId: run.id, ...extraction });
+    await client.extractions.file(filed.id);
     await client.extractions.link(filed.id, { issue: "WT-200" });
     const dropped = await client.extractions.record({ runId: run.id, ...extraction });
     await client.extractions.drop(dropped.id);
@@ -969,6 +996,7 @@ describe("fix here", () => {
     await client.extractions.drop(dropped.id);
     expect((await call("POST", `/extractions/${dropped.id}/fixed`, { runId: run.id, sha })).status).toBe(409);
     const filed = await client.extractions.record({ runId: run.id, ...extraction });
+    await client.extractions.file(filed.id);
     await client.extractions.link(filed.id, { issue: "WT-200" });
     expect((await call("POST", `/extractions/${filed.id}/fixed`, { runId: run.id, sha })).status).toBe(409);
     await client.extractions.fixHere(e.id);
@@ -1063,6 +1091,7 @@ describe("fix here", () => {
       const filing = await client.extractions.record({ runId: run.id, ...extraction });
       await client.extractions.file(filing.id);
       const filed = await client.extractions.record({ runId: run.id, ...extraction });
+      await client.extractions.file(filed.id);
       await client.extractions.link(filed.id, { issue: "WT-200" });
       const dropped = await client.extractions.record({ runId: run.id, ...extraction });
       await client.extractions.drop(dropped.id);
@@ -1509,6 +1538,7 @@ describe("the list of all the extractions", () => {
     const d = await record("dropped same");
     await record("unfiled");
     await client.extractions.drop(a.id);
+    await client.extractions.file(b.id);
     await client.extractions.link(b.id, { issue: "WT-9" });
     await client.extractions.fixHere(c.id);
     await client.extractions.fixed(c.id, { runId: run.id, sha });
@@ -1672,6 +1702,7 @@ describe("the list of all the extractions", () => {
       vi.setSystemTime(new Date("2026-10-21T08:00:00.000Z"));
       expect((await client.extractions.drop(dropped.id)).decidedAt).toBe("2026-10-21T08:00:00.000Z");
       vi.setSystemTime(new Date("2026-10-21T09:00:00.000Z"));
+      await client.extractions.file(filed.id);
       expect((await client.extractions.link(filed.id, { issue: "WT-9" })).decidedAt).toBe("2026-10-21T09:00:00.000Z");
       vi.setSystemTime(new Date("2026-10-21T10:00:00.000Z"));
       expect((await client.extractions.fixHere(fixed.id)).decidedAt).toBeNull();
