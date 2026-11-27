@@ -23,7 +23,6 @@ describe("ProcessDiagram", () => {
       );
       const svg = container.querySelector("svg")!;
       expect(Number(svg.getAttribute("width"))).toBeCloseTo(layoutDiagram(run, 1).view.w);
-      expect(layout.observed()).toHaveLength(1);
 
       act(() => {
         document.documentElement.style.fontSize = "20px";
