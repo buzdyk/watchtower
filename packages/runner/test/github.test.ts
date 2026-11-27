@@ -319,7 +319,7 @@ describe("createGitHub", () => {
     // origin/wt-12 is at HEAD. Else origin/wt-12 stays where it is, as for a local commit that is not on the remote.
     const rangeOf = async (pushed = true) => {
       if (pushed) git("update-ref", "refs/remotes/origin/wt-12", "HEAD");
-      const after = await afterRound({ rounds: async () => [{ coversSha: round }], github, cwd: repo, prUrl: "https://github.com/o/r/pull/9", head: "HEAD", base: "main" });
+      const after = await afterRound({ rounds: async () => [{ coversSha: round, reviewerRunId: "run2" }], github, cwd: repo, prUrl: "https://github.com/o/r/pull/9", head: "HEAD", base: "main" });
       const range = reviewRange(after);
       return range && (await checkRange({ range, github, cwd: repo, branch: "wt-12", base: "main" }));
     };

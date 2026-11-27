@@ -908,7 +908,7 @@ describe("the range of a handoff run after a merge run", () => {
   }
 
   const after = (dir: string, covers: string) =>
-    afterRound({ rounds: async () => [{ coversSha: covers }], github, cwd: dir, prUrl: "https://github.com/o/r/pull/9", head: "HEAD", base: "main" });
+    afterRound({ rounds: async () => [{ coversSha: covers, reviewerRunId: "run2" }], github, cwd: dir, prUrl: "https://github.com/o/r/pull/9", head: "HEAD", base: "main" });
 
   it("a clean merge of main has no commit with changes of its own after the round", async () => {
     const { dir, covers } = mergedRepo({ conflict: false });

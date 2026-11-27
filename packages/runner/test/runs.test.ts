@@ -5205,7 +5205,7 @@ describe("handoff runs", () => {
     fake.watches.get.mockResolvedValue(
       watchWithRuns({
         prUrl,
-        runs: [run({ id: "run1", kind: "dev", status: "done" }), run({ id: "run3", kind: "merge", status: "done" }), handoffRun({ id: "run9", status: "running" })],
+        runs: [run({ id: "run1", kind: "dev", status: "done" }), run({ id: "run2", kind: "handoff", status: "done" }), run({ id: "run3", kind: "merge", status: "done" }), handoffRun({ id: "run9", status: "running" })],
       }),
     );
     fake.reviews.list.mockResolvedValue([{ ...review(), coversSha: covers }]);
@@ -5230,7 +5230,7 @@ describe("handoff runs", () => {
       const lines: string[] = [];
       const { fake, runner, calls, github, runUpdates } = setup({ queue: [handoffRun({ id: "run9" })], found: inReview, log: (line) => lines.push(line) });
       fake.watches.get.mockResolvedValue(
-        watchWithRuns({ prUrl, runs: [run({ id: "run3", kind: "merge", status: "done" }), handoffRun({ id: "run9", status: "running" })] }),
+        watchWithRuns({ prUrl, runs: [run({ id: "run2", kind: "handoff", status: "done" }), run({ id: "run3", kind: "merge", status: "done" }), handoffRun({ id: "run9", status: "running" })] }),
       );
       fake.reviews.list.mockResolvedValue([{ ...review(), coversSha: covers }]);
       github.head.mockResolvedValue(fix);
@@ -5249,7 +5249,7 @@ describe("handoff runs", () => {
     const fix = "d".repeat(40);
     const lines: string[] = [];
     const { fake, runner, github, runUpdates } = setup({ queue: [handoffRun({ id: "run9" })], found: inReview, log: (line) => lines.push(line) });
-    fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl, runs: [run({ id: "run3", kind: "merge", status: "done" }), handoffRun({ id: "run9", status: "running" })] }));
+    fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl, runs: [run({ id: "run2", kind: "handoff", status: "done" }), run({ id: "run3", kind: "merge", status: "done" }), handoffRun({ id: "run9", status: "running" })] }));
     fake.reviews.list.mockResolvedValue([{ ...review(), coversSha: covers }]);
     github.head.mockResolvedValue(fix);
     github.ownCommits.mockResolvedValue([fix]);
@@ -5268,7 +5268,7 @@ describe("handoff runs", () => {
     for (const [name, runs] of [
       ["after a dev run (Fix here)", [run({ id: "run1", kind: "dev", status: "done" }), run({ id: "run2", kind: "handoff", status: "done" }), run({ id: "run4", kind: "dev", status: "done" })]],
       ["after an answer run", [run({ id: "run1", kind: "dev", status: "done" }), run({ id: "run2", kind: "handoff", status: "done" }), run({ id: "run4", kind: "answer", status: "done" })]],
-      ["after a failed merge run", [run({ id: "run1", kind: "dev", status: "done" }), run({ id: "run3", kind: "merge", status: "failed" })]],
+      ["after a failed merge run", [run({ id: "run1", kind: "dev", status: "done" }), run({ id: "run2", kind: "handoff", status: "done" }), run({ id: "run3", kind: "merge", status: "failed" })]],
     ] as const) {
       const { fake, runner, calls, github, runUpdates } = setup({ queue: [handoffRun({ id: "run9" })], found: inReview });
       fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl, runs: [...runs, handoffRun({ id: "run9", status: "running" })] }));
@@ -5285,26 +5285,34 @@ describe("handoff runs", () => {
     }
   });
 
-  it("read the branch against its base with no closed round, no commit with changes of its own after it, more than 50, or a full handoff (#510 B1, WT-1022)", async () => {
+  it("read the branch against its base with no closed round, no commit with changes of its own after it, more than 50, a full handoff, a hand back after the round, or a reviewer run of another watch (#510 B1, WT-1022)", async () => {
     const covers = "c".repeat(40);
     const own = (n: number) => Array.from({ length: n }, (_, i) => i.toString(16).padStart(40, "d"));
-    for (const [name, rounds, commits, fullHandoff] of [
-      ["no round", [], own(1), false],
-      ["an open round", [{ ...review(), coversSha: null }], own(1), false],
-      ["a clean merge", [{ ...review(), coversSha: covers }], [], false],
-      ["more than 50 commits", [{ ...review(), coversSha: covers }], own(REVIEW_RANGE_COMMITS_MAX + 1), false],
-      ["with fullHandoff", [{ ...review(), coversSha: covers }], own(1), true],
+    const closed = [{ ...review(), coversSha: covers }];
+    const reviewer = run({ id: "run2", kind: "handoff", status: "done" });
+    const merged = [run({ id: "run1", kind: "dev", status: "done" }), reviewer, run({ id: "run3", kind: "merge", status: "done" })];
+    const handedBack = [run({ id: "run1", kind: "dev", status: "done" }), reviewer, run({ id: "run4", kind: "handoff", status: "done", handedBack: true }), run({ id: "run5", kind: "dev", status: "done" })];
+    const read = "The handoff reads the branch against main.";
+    for (const [name, rounds, commits, fullHandoff, runs, line] of [
+      ["no round", [], own(1), false, merged, null],
+      ["an open round", [{ ...review(), coversSha: null }], own(1), false, merged, null],
+      ["a clean merge", closed, [], false, merged, null],
+      ["more than 50 commits", closed, own(REVIEW_RANGE_COMMITS_MAX + 1), false, merged, null],
+      ["with fullHandoff", closed, own(1), true, merged, null],
+      ["a hand back after the round", closed, own(1), false, handedBack, `run run9: run run4 handed back the PR after the round at ccccccc. ${read}`],
+      ["a reviewer run of another watch", closed, own(1), false, merged.filter((x) => x.id !== "run2"), `run run9: the reviewer run run2 of the round at ccccccc is not a run of the watch. ${read}`],
     ] as const) {
-      const { fake, runner, calls, github, runUpdates } = setup({ queue: [handoffRun({ id: "run9" })], found: inReview });
-      const runs = [run({ id: "run1", kind: "dev", status: "done" }), run({ id: "run3", kind: "merge", status: "done" }), handoffRun({ id: "run9", status: "running" })];
-      fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl, fullHandoff, runs }));
+      const lines: string[] = [];
+      const { fake, runner, calls, github, runUpdates } = setup({ queue: [handoffRun({ id: "run9" })], found: inReview, log: (l) => lines.push(l) });
+      fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl, fullHandoff, runs: [...runs, handoffRun({ id: "run9", status: "running" })] }));
       fake.reviews.list.mockResolvedValue([...rounds]);
       github.head.mockResolvedValue("e".repeat(40));
       github.ownCommits.mockResolvedValue([...commits]);
       await runner.claim();
       await runner.idle();
       const shape = (runUpdates()[0]![1] as { handoffShape: object }).handoffShape;
-      expect([name, "range" in shape, calls[0]!.prompt.includes("## The range of this review")]).toEqual([name, false, false]);
+      const logged = lines.filter((l) => l.endsWith(read));
+      expect([name, "range" in shape, calls[0]!.prompt.includes("## The range of this review"), logged]).toEqual([name, false, false, line === null ? [] : [line]]);
       if (fullHandoff) expect(fake.reviews.list).not.toHaveBeenCalled();
     }
   });
