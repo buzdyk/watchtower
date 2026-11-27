@@ -273,6 +273,8 @@ describe("Markdown", () => {
     expect(table.lastIndexOf(" local")).toBeLessThan(table.indexOf(" scroll"));
     // On a card the cover has the color of the card.
     expect(css).toMatch(/\n\.card \{[^}]*--scroll-cover:\s*var\(--gray-2\)/);
+    // On a row with the keyboard focus the cover has the color of the focused row.
+    expect(rule("li:focus-visible > .row")).toMatch(/--scroll-cover:\s*var\(--gray-5\)/);
     expect(rule(":root")).toMatch(/--scroll-cover:\s*var\(--gray-1\)/);
   });
 
