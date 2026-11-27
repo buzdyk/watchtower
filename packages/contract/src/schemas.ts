@@ -1739,7 +1739,8 @@ export const RUN_IS_STOPPED = "the run is stopped";
 export const DEV_RUN_DONE_NEEDS_PR = "only the runner ends a dev run with no PR done";
 // The error of the 409 of a PATCH with handoffShape or handedBack on a run that is not a handoff run.
 export const NOT_A_HANDOFF_RUN = "the run is not a handoff run";
-// The error of the 409 of a PATCH with handoffShape on a run that has another shape: the runner sets it once.
+// The error of the 409 of a PATCH with handoffShape on a run that has another shape and an Agent SDK session: the
+// agent ran on the stored shape.
 export const HANDOFF_SHAPE_IS_SET = "the run has a handoff shape";
 // The error of the 409 of a PATCH with handoffOutcome on a handoff run with no shape: the shape gives the counts
 // that the outcome has.

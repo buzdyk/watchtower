@@ -325,7 +325,24 @@ export function createClaim({
         // for a run with a stored shape, as for an answer run (ADR 0025).
         await step("the fast-forward of the branch", fastForward(cwd, branch));
         // The runner picks the shape once (ADR 0031). A run that has its shape keeps it, and Jev gets no second call.
+        // The exception: a stored range that ends before HEAD, on a run with no Agent SDK session. The agent did not
+        // run on that shape, and the push after it has commits that the range does not have. So the claim picks again,
+        // and the new shape replaces the stored shape. A failed read of HEAD also picks again.
         let shape = r.handoffShape;
+        let repick: string | null = null;
+        if (shape?.range && !r.sdkSessionId) {
+          const to = shape.range.to.slice(0, 7);
+          const head = await step("the read of HEAD", github.head({ cwd, ref: "HEAD" })).catch((err: unknown) => {
+            if (setup.aborted || isStopped(err)) throw err;
+            return new Error(message(err));
+          });
+          if (head instanceof Error || head === null) {
+            repick = `the stored handoff range ends at ${to}, and the runner cannot read HEAD (${head === null ? "no commit" : head.message}), so the claim picks the shape again`;
+          } else if (head !== shape.range.to) {
+            repick = `the stored handoff range ends at ${to}, and HEAD is ${head.slice(0, 7)}, so the claim picks the shape again`;
+          }
+          if (repick) shape = null;
+        }
         if (!shape) {
           // After a closed round, the pick and the review read only the commits with changes of their own after the
           // newest closed round: after a merge run, a Fix here, an answer run or another push. A failed read logs one
@@ -360,7 +377,8 @@ export function createClaim({
             throw new Error(`the write of the handoff shape failed: ${message(err)}`);
           });
           const of = picked.range ? ` of ${picked.range.from.slice(0, 7)}..${picked.range.to.slice(0, 7)}` : "";
-          log(`run ${r.id}: the handoff shape is ${picked.proof} (${picked.proofReason}) and ${picked.review} (${picked.reviewReason})${of}, at most ${picked.maxRounds} review rounds`);
+          const line = `the handoff shape is ${picked.proof} (${picked.proofReason}) and ${picked.review} (${picked.reviewReason})${of}, at most ${picked.maxRounds} review rounds`;
+          log(`run ${r.id}: ${repick ? `${repick}: ${line}` : line}`);
           shape = picked;
         }
         // A stored shape from before WT-921 has no round cap, and a run that goes back to the queue keeps it. The first

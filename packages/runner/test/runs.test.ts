@@ -5287,6 +5287,37 @@ describe("handoff runs", () => {
     expect(calls[0]!.prompt.indexOf("## The range of this review")).toBeLessThan(calls[0]!.prompt.indexOf("## 0. Merge the base"));
   });
 
+  // A cut before the agent started sent the run back to the queue with its stored shape, and the user then pushed U. The
+  // stored range ends at T, so the claim picks again: the range ends at U, and the commits T..U get a review.
+  it("pick again for a queued run whose stored range ends before HEAD, replace the stored shape, and list the own commits up to the head (WT-1023)", async () => {
+    const covers = "c".repeat(40);
+    const t = "d".repeat(40);
+    const u = "e".repeat(40);
+    const lines: string[] = [];
+    const stored: Run["handoffShape"] = { proof: "output", proofReason: "jev", review: "skim", reviewReason: "size", model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.5, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] as string[], codeLines: 4, testLines: 0, maxRounds: 2, range: { from: covers, to: t, commits: [t], files: null } };
+    const { fake, runner, calls, github, runUpdates } = setup({ queue: [handoffRun({ id: "run9", handoffShape: stored })], found: inReview, log: (l) => lines.push(l) });
+    fake.watches.get.mockResolvedValue(
+      watchWithRuns({
+        prUrl,
+        runs: [run({ id: "run1", kind: "dev", status: "done" }), run({ id: "run2", kind: "handoff", status: "done" }), run({ id: "run4", kind: "dev", status: "done" }), handoffRun({ id: "run9", status: "running" })],
+      }),
+    );
+    fake.reviews.list.mockResolvedValue([{ ...review(), coversSha: covers }]);
+    github.head.mockResolvedValue(u);
+    github.ownCommits.mockResolvedValue([u, t]);
+    await runner.claim();
+    await runner.idle();
+    expect(github.ownCommits).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", from: covers, to: u, base: "main" });
+    const range = { from: covers, to: u, commits: [u, t], files: null };
+    expect(runUpdates()[0]).toEqual(["run9", { handoffShape: expect.objectContaining({ proof: "shots", review: "full", range }), runner: RUNNER_ID }]);
+    expect(calls[0]!.prompt).toBe(handoffPrompt(9, { proof: "shots", review: "full", range, maxRounds: 2 }));
+    expect(calls[0]!.prompt).toContain(u);
+    expect(calls[0]!.prompt).toContain(t);
+    expect(lines.filter((l) => l.includes("picks the shape again"))).toEqual([
+      "run run9: the stored handoff range ends at ddddddd, and HEAD is eeeeeee, so the claim picks the shape again: the handoff shape is shots (no-jev) and full (no-jev) of ccccccc..eeeeeee, at most 2 review rounds",
+    ]);
+  });
+
   it("tell the agent of a ranged run that a merge with conflicts of step 0 is in the range: the base can move after the pick, and a resume reuses the shape (WT-895)", async () => {
     const covers = "c".repeat(40);
     const fix = "d".repeat(40);
