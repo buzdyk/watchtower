@@ -59,10 +59,12 @@ const LABEL_GAP = 3;
 export const LABEL_PAD = 2;
 // The space that a label keeps from a node, so that it reads as the label of an arrow, not of the node.
 export const NODE_CLEAR = 6;
-// The arrowhead as it is drawn: a marker of 7 units of 10 at a stroke of 1.5, so 1.05px a unit. Its tip is 1 unit
-// past the end of the line, its back is 9 units before the end, and it is 5 units wide on each side of the line. The
-// stroke is in px of the view, so the arrowhead does not grow with the root font size.
-const HEAD_UNIT = (7 / 10) * 1.5;
+// The stroke of an arrow at a root font size of 16px. The diagram multiplies it by k, like each other length.
+export const EDGE_STROKE = 1.5;
+// The arrowhead as it is drawn: a marker of 7 units of 10 at the stroke of the arrow, so 1.05px a unit at 16px. Its
+// tip is 1 unit past the end of the line, its back is 9 units before the end, and it is 5 units wide on each side of
+// the line. The marker is in units of the stroke, so the arrowhead grows with k.
+const HEAD_UNIT = (7 / 10) * EDGE_STROKE;
 const HEAD_TIP = 1 * HEAD_UNIT;
 export const HEAD_BACK = 9 * HEAD_UNIT;
 const HEAD_HALF = 5 * HEAD_UNIT;
@@ -152,18 +154,19 @@ export const stubLine = (s: Stub): Point[] => [
 
 export const lineMeetsBox = (line: Point[], box: Box): boolean => line.slice(1).some((p, i) => segmentMeetsBox(line[i]!, p, box));
 
-// The triangle of the arrowhead at the end of a line, along the direction of its last segment.
-export const headTriangle = (line: Point[]): Point[] => {
+// The triangle of the arrowhead at the end of a line, along the direction of its last segment, at the scale k.
+export const headTriangle = (line: Point[], k: number): Point[] => {
   const end = line[line.length - 1]!;
   const prev = line[line.length - 2]!;
   const len = Math.hypot(end.x - prev.x, end.y - prev.y) || 1;
   const ux = (end.x - prev.x) / len;
   const uy = (end.y - prev.y) / len;
-  const back = { x: end.x - ux * HEAD_BACK, y: end.y - uy * HEAD_BACK };
+  const [tip, backAt, half] = [HEAD_TIP * k, HEAD_BACK * k, HEAD_HALF * k];
+  const back = { x: end.x - ux * backAt, y: end.y - uy * backAt };
   return [
-    { x: end.x + ux * HEAD_TIP, y: end.y + uy * HEAD_TIP },
-    { x: back.x - uy * HEAD_HALF, y: back.y + ux * HEAD_HALF },
-    { x: back.x + uy * HEAD_HALF, y: back.y - ux * HEAD_HALF },
+    { x: end.x + ux * tip, y: end.y + uy * tip },
+    { x: back.x - uy * half, y: back.y + ux * half },
+    { x: back.x + uy * half, y: back.y - ux * half },
   ];
 };
 
@@ -225,7 +228,7 @@ export function layoutDiagram(machine: Machine, k = 1): Layout {
     // and keeps clear of the node.
     const text = s.names.join(", ");
     const size = labelBox({ text, x: 0, y: 0 }, k);
-    const x = Math.min(box.x - stub / 2, box.x - Math.max(HEAD_BACK, NODE_CLEAR * k) - LABEL_PAD * k - size.w / 2);
+    const x = Math.min(box.x - stub / 2, box.x - Math.max(HEAD_BACK, NODE_CLEAR) * k - LABEL_PAD * k - size.w / 2);
     const dy = LABEL_GAP * k + size.h / 2;
     return { key, ...s, x0, x1, y, label: { text, x, y: below ? y + dy : y - dy } };
   });
@@ -250,7 +253,7 @@ export function layoutDiagram(machine: Machine, k = 1): Layout {
   // the pair do not sit between the two curves. The other labels try the outer side first.
   const pad = LABEL_PAD * k;
   const lines = [...curves.map((c) => ({ key: c.key, line: c.line })), ...stubs.map((s) => ({ key: s.key, line: stubLine(s) }))];
-  const heads = lines.map((l) => headTriangle(l.line));
+  const heads = lines.map((l) => headTriangle(l.line, k));
   const placed = stubs.map((s) => labelBox(s.label, k));
   const clear = (key: string, box: Box, own: boolean) => {
     const halo = grow(box, pad);

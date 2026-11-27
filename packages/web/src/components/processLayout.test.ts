@@ -42,7 +42,7 @@ function faults(l: Layout): string[] {
     for (const other of labels.slice(i + 1)) if (boxesMeet(label.box, other.box)) out.push(`${label.name} meets ${other.name}`);
     for (const line of lines) {
       if (line.key !== label.key && lineMeetsBox(line.points, label.box)) out.push(`${label.name} meets the arrow ${line.key}`);
-      if (triangleMeetsBox(headTriangle(line.points), label.box)) out.push(`${label.name} meets the arrowhead of ${line.key}`);
+      if (triangleMeetsBox(headTriangle(line.points, l.k), label.box)) out.push(`${label.name} meets the arrowhead of ${line.key}`);
     }
     const { view } = l;
     if (label.box.x < view.x || label.box.y < view.y || label.box.x + label.box.w > view.x + view.w || label.box.y + label.box.h > view.y + view.h)
@@ -65,9 +65,11 @@ describe("the layout of the Process diagrams", () => {
       expect(faults(layoutDiagram(machine))).toEqual([]);
     });
 
-    it(`keeps the ${machine.title} layout clear at a larger root font size`, () => {
-      expect(faults(layoutDiagram(machine, 1.25))).toEqual([]);
-    });
+    for (const k of [0.75, 0.875, 1.25]) {
+      it(`keeps the ${machine.title} layout clear at a root font size of ${16 * k}px`, () => {
+        expect(faults(layoutDiagram(machine, k))).toEqual([]);
+      });
+    }
   }
 
   it("puts the labels of a pair of arrows on the outer side of their curves", () => {
@@ -112,7 +114,7 @@ describe("the layout of the Process diagrams", () => {
     const run = MACHINES.find((m) => m.id === "run")!;
     const l = layoutDiagram(run);
     const done = l.nodes.find((n) => n.state === "Done")!.box;
-    const head = headTriangle(arrowLine(l.arrows.find((a) => a.key === "Running>Failed")!));
+    const head = headTriangle(arrowLine(l.arrows.find((a) => a.key === "Running>Failed")!), l.k);
     // The middle of the curve is at the center of Done when the control point is the center of Done mirrored over
     // the middle of the ends.
     const through = (a: Layout["arrows"][number]) => ({ x: 2 * (done.x + done.w / 2) - (a.p0.x + a.p2.x) / 2, y: 2 * (done.y + done.h / 2) - (a.p0.y + a.p2.y) / 2 });

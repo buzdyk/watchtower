@@ -3224,7 +3224,6 @@ html:has(.bundle-save-bar) {
 .process-edge path {
   fill: none;
   stroke: var(--gray-11);
-  stroke-width: 1.5;
 }
 
 .process-arrowhead {
