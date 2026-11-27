@@ -128,6 +128,7 @@ The supervisor claims the ops runs and their wakeups, one run at a time. For eac
 
 - `op_check` reads the running runs, the branch, the changed tracked files, the commits ahead of and behind `origin/main`, the compose services and the runner pid. For a pull and a release, it first runs `git fetch origin main`. A running run that the contract cannot read is in the list with `unreadable: true`. For `up` and `release`, each running run has `drainWaits`: `true` for a run of the team of the supervisor, `false` for a run of another team, and `null` for a run without an ID, as the supervisor cannot find it in the list of the team. `command` is the command that `op_execute` runs for this checkout: with commits ahead, the merge and the push. When the fetch fails, the commits ahead count against an old `origin/main`, so `command` gives both commands.
 - `op_execute` runs the command of the action once in a run. Before it runs, it posts "The supervisor runs `<command>`." in the messages of the watch, with the command for the commits ahead after its fetch. A later turn finds that message, with either command, so the command does not run again after a restart of the supervisor.
+- `op_resolve`, only for a release whose check of `op_execute` found a conflict: a resolver session resolves the conflict in a scratch worktree, then the supervisor fast-forwards the checkout to its merge commit. See [a release with a conflict](#a-release-with-a-conflict).
 - `op_health` reads the compose services, `GET /health` of the api and the runner lease. After `up` it waits up to 3 minutes for each service to be healthy. After `runner` it waits up to 1 minute for a new runner lease. After `release` it waits up to 3 minutes for each service to be healthy, and after the follow-up `runner` also for a new runner lease.
 - `ask_question` asks the user, as in the other runs.
 - `op_finish` ends the run with a status and a summary.
@@ -234,7 +235,7 @@ The removal of the index lock after a merge step that timed out (`lockCleanup` o
 
 A lock that stays is a blocker of the next pull or release, as a lock before a run is.
 
-The ops agent resolves no conflict. A person merges `origin/main` into `main`, resolves the conflict and pushes `main`. A done run says in its summary how many local commits it pushed. The update of the primary checkout by the runner ([ADR 0013](adrs/0013-merge-runs-and-the-update-of-the-primary-checkout.md)) still skips a base with local commits.
+The ops agent resolves no conflict: it has no tools that edit files. For a pull, a person merges `origin/main` into `main`, resolves the conflict and pushes `main`. A release with a conflict calls `op_resolve`: see [a release with a conflict](#a-release-with-a-conflict). A done run says in its summary how many local commits it pushed. The update of the primary checkout by the runner ([ADR 0013](adrs/0013-merge-runs-and-the-update-of-the-primary-checkout.md)) still skips a base with local commits.
 
 ## A release
 
@@ -267,6 +268,29 @@ The report goes out once: at `op_finish`, or when the turn ends with no `op_fini
 A report that fails does not hold the end of the run, and a report that gets no answer holds it for at most 3 tries. The summary then says "The supervisor could not record the release: <error>.", and `.data/supervisor.log` has the error. The api answers 409 for two causes. When the release has its report already ("the release is …", `RELEASE_IS` in the contract), for example from the supervisor before a restart, the supervisor does not count the 409 as a failure. When the status of that release is not the status of the report, the summary says "The release has its report already: it is <status>.", and the run ends `failed`. A `failed` report keeps the run `failed`, and a `done` report against a `failed` release ends the run `failed`. The 409 "the release is not running" (the race of the write in the api) adds no line. When the run ended already ("the run is …"), the 409 is a failure, and the summary has the line. A run that ends `done` has a `done` release. When the report of `op_finish done` fails, or gets the 409 of a `failed` release, the run ends `failed`. After the line of the report, the summary then says "The run ends failed, not done: the api did not record the done release." When the supervisor cannot read the sha of HEAD, it sends no report. The summary then says "The supervisor cannot record the release: it cannot read the sha of HEAD: <error>. The api ends the release failed, with no sha and no failed step." A done release needs a sha, so `op_finish done` then ends the run `failed`, and the summary also says "The run ends failed, not done: a done release needs the sha of HEAD." In a turn with no `op_finish`, an error while the supervisor reads the end of the release also gives the line "The supervisor could not record the release: <error>."
 
 A failed release stays where it stopped. Nothing resets, stashes, forces or rolls back. The summary gives the sha of HEAD. A release names no follow-up: the summary says to start a new release after the fix. The next release takes its follow-up and its PRs from the newest `done` release. When the files since the previous SHA change a file of the supervisor, the supervisor starts again after the run, as for a pull. When these files are not known, the supervisor also starts again. A merge that stopped after it moved HEAD, or after which git cannot read HEAD, gives no files since the previous SHA. So the supervisor then also starts again.
+
+### A release with a conflict
+
+When the check of `git merge-tree` of a release finds a conflict, `op_execute` gives the files in `conflictCheck.conflicts` and `next`, which tells the agent to call `op_resolve` ([ADR 0041](adrs/0041-a-release-resolves-a-conflict-of-local-commits-in-a-scratch-worktree.md)). `op_resolve` has no input: the supervisor keeps HEAD and the sha of `origin/main` that the check saw.
+
+1. The supervisor makes a scratch worktree at HEAD, at `.worktrees/release-merge-<run id>` of the checkout, on the branch `release-merge-<run id>`. A scratch worktree of an earlier try of the run goes first.
+2. A resolver session starts in it (`src/resolver.ts`), with the tools of a merge run (`Read`, `Glob`, `Grep`, `Edit`, `Write`, `Bash`) and `ask_question` on the ops run. It has no token and no `push_branch`. It merges the sha of `origin/main` of the check with no fetch, resolves each conflict with the rules of the merge-base block, keeps `origin/main` where a local commit only repeats a change of a merged PR, runs the tests of the conflicted packages and the type check, and commits the merge. A turn of the session runs at most 30 minutes (`RESOLVER_TIMEOUT_MS`). Its text goes in the messages of the watch.
+3. The supervisor records each Bash command of the session that runs tests (`TEST_COMMAND`) with its exit code: 0 for a call that succeeds, and the exit code of a Bash call that fails.
+4. When the session ends, the supervisor checks the commit in the scratch worktree, then the checkout. Then it runs `git merge --ff-only <sha>` in the checkout, with the pause of the watchers and the cleanup of a failed merge step, then the push of `main`, `make install`, the drain and the follow-up, as `op_execute` does.
+5. At each end, the supervisor removes the scratch worktree and its branch. A run that ends with no end of `op_resolve`, for example after a question, removes them at its end.
+
+| Case | Result |
+| -- | -- |
+| The session commits a merge of HEAD and `origin/main` of the check, in this order, with a clean tree, and the last run of each test command exits 0 | `resolved`, with `sha`, `files` and `tests`. The result also has the result of the steps, as `op_execute` gives it, with `resolvedSha`. |
+| The session calls `ask_question` | `waiting: true`. The turn ends, and the run is `waiting`. After the answer, the agent calls `op_resolve` again: it resumes the session with the answer. |
+| The answer is `stop` | `asked-stop`. The session does not resume. |
+| The session ends with no commit, or with a merge in progress | `failed` |
+| The commit does not have the parents HEAD and `origin/main` of the check, the tree has changes, the session ran no tests, or a test fails | `failed` |
+| HEAD, `MERGE_HEAD` or a tracked file of the checkout changed during the session | `failed`. The summary names the changes. The supervisor aborts and resets nothing. |
+| `origin/main` moved during the session | `resolved`, and the push fails. The merge commit stays on `main` unpushed, and the next release goes on from it. |
+| A restart of the supervisor after `op_execute` | `op_resolve` refuses: the supervisor lost the check. It removes a scratch worktree of the run. The agent ends the run failed. |
+
+With `asked-stop` or `failed`, the checkout does not move, and the release fails with the failed step `op_resolve`. With `resolved`, the failed step is the step that did not exit 0, or null.
 
 ## The contract version
 
