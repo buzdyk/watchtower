@@ -160,7 +160,9 @@ export function createIssueTools(
               ...((current === null || GitHubPrUrl.safeParse(current).success) && { expectedPrUrl: current }),
             });
             if (!set.prUrl || !samePr(set.prUrl, prUrl)) {
-              throw new Error(`The watch holds the PR ${set.prUrl ?? "none"}, not the PR ${prUrl} that open_pr opened: another writer set the PR of the watch.`);
+              throw new Error(
+                `The watch holds the PR ${set.prUrl ?? "none"}, not the PR ${prUrl} that open_pr opened: another writer set the PR of the watch. Do not call open_pr again: tell the user which PR the watch must hold.`,
+              );
             }
           }
           held = true;

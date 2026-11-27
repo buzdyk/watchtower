@@ -801,7 +801,7 @@ describe("issue tools", () => {
       expect(res.isError).toBe(true);
       expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl: opened, expectedPrUrl: null });
       expect(text(res)).toBe(
-        `The PR ${opened} is open. The watch holds the PR ${other}, not the PR ${opened} that open_pr opened: another writer set the PR of the watch.`,
+        `The PR ${opened} is open. The watch holds the PR ${other}, not the PR ${opened} that open_pr opened: another writer set the PR of the watch. Do not call open_pr again: tell the user which PR the watch must hold.`,
       );
       expect(toolset.pr()).toEqual({ error: text(res), pushed: true, opened });
       expect(fake.runs.update).not.toHaveBeenCalledWith("run1", { prUrl: opened });
