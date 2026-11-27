@@ -731,8 +731,8 @@ export function createOps({
     }
 
     // Runs git merge-tree for the merge of origin/main into HEAD. exitCode: 0 with no conflict. With a conflict, 1,
-    // and result has the files. With an error, the exit code of git, or 1 when git exits 1 with no tree, and result has
-    // the output. The command goes in the output, with the files and the messages of a conflict.
+    // and result has the files. With an error, the exit code of git, or 1 when git exits 0 or 1 with no tree, or 1
+    // with a tree and no file, and result has the output. The command goes in the output, with the files and the messages of a conflict.
     async function checkMerge(): Promise<{ exitCode: number; result: ConflictCheck }> {
       const line = `git ${MERGE_TREE_READ.join(" ")}`;
       // A merge driver of .gitattributes runs in the check too, so the check has the timeout of the merge step.
@@ -750,7 +750,8 @@ export function createOps({
       }
       const exitCode = read.exitCode === 0 ? 1 : read.exitCode;
       const error = read.output.trim() || `${line} exited with ${read.exitCode} and gave no output.`;
-      output += `$ ${line}\n${read.output}${line} exited with ${read.exitCode}, so ${MERGE_STEP} did not run.\n`;
+      const shown = read.output && !read.output.endsWith("\n") ? `${read.output}\n` : read.output;
+      output += `$ ${line}\n${shown}${line} exited with ${read.exitCode}, so ${MERGE_STEP} did not run.\n`;
       return { exitCode, result: { error } };
     }
 

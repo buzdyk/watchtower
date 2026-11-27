@@ -179,12 +179,15 @@ for (const action of ACTIONS) {
       ["exits 128", { exitCode: 128, output: "fatal: unable to read tree\n" }, 128],
       ["times out", { exitCode: 124, output: `git ${"merge-tree"} timed out after 60 s\n` }, 124],
       ["exits 1 with no tree", { exitCode: 1, output: "merge-tree: origin/main - not something we can merge\n" }, 1],
+      ["exits 0 with no tree", { exitCode: 0, output: "garbage" }, 1],
+      ["exits 1 with a tree and no file", { exitCode: 1, output: `${"f".repeat(40)}\0` }, 1],
     ] as const) {
       it(`the check of git merge-tree ${why}: no merge step, conflictCheck has the output, and nothing in the checkout changes`, async () => {
         const { call, exec, tools } = await setup(action, { ahead: 1, behind: 2, fail: { [MERGE_TREE]: failed } });
         const res = await call(OP_EXECUTE);
         expect(res.json).toMatchObject({ exitCode, failedStep: MERGE_STEP, conflictCheck: { error: failed.output.trim() }, headMoved: false });
-        expect(res.json.outputTail).toContain(`$ ${MERGE_TREE}\n${failed.output}${MERGE_TREE} exited with ${failed.exitCode}, so ${MERGE_STEP} did not run.`);
+        const shown = failed.output.endsWith("\n") ? failed.output : `${failed.output}\n`;
+        expect(res.json.outputTail).toContain(`$ ${MERGE_TREE}\n${shown}${MERGE_TREE} exited with ${failed.exitCode}, so ${MERGE_STEP} did not run.`);
         expect(actions(exec)).toEqual([FETCH, FETCH]);
         expect(exec.lines().some(isPause)).toBe(false);
         expect(exec.state).toMatchObject({ head: HEAD, mergeInProgress: false, changed: [] });
