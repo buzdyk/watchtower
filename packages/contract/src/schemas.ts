@@ -869,8 +869,8 @@ const ShapeFields = z
     // Jev answer, apart from a read range of merges of the base.
     codeLines: z.number().int().min(0).nullable(),
     testLines: z.number().int().min(0).nullable(),
-    // The range of a handoff run after a merge run (ADR 0031): the review and the pick read only the commits of the
-    // range. No key: the review and the pick read the branch against its base.
+    // The range of a handoff run after a closed review round (ADR 0031): the review and the pick read only the commits
+    // of the range. No key: the review and the pick read the branch against its base.
     range: ReviewRange.optional(),
   })
   .superRefine((shape, ctx) => {

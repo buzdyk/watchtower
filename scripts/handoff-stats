@@ -5,8 +5,9 @@
 // shape, for example the runs from before the shapes. A handoff run is in the window when the runner claimed it
 // and it was created at or after --since. Only a handoff run that ended (done or failed) and whose agent started (it
 // has an sdkSessionId) counts. A note under the table gives the count of the others. An answer run counts only when
-// its agent started. A run with a range (ADR 0031) reviewed only the commits after a merge run: it gets a row of its
-// own, the shape with +range, for example output/light+range, so that the rows of the shapes stay on whole branches.
+// its agent started. A run with a range (ADR 0031) reviewed only the commits after a closed review round: it gets a
+// row of its own, the shape with +range, for example output/light+range, so that the rows of the shapes stay on
+// whole branches.
 // Columns:
 //
 //   handoffs   the count of handoff runs that ended and whose agent started.
@@ -294,8 +295,8 @@ for (const [watchId, ofWatch] of byWatch) {
   const prOpenedAt = watch.prOpenedAt ? time(watch.prOpenedAt) : -Infinity;
   const onLastPr = (run) => time(run.createdAt) >= prOpenedAt;
   // The last handoff before at. With whole, the last such handoff on the last PR with no range, when there is one: a
-  // run with a range reviewed only the commits after a merge run, so the misses of a merged PR count on the last
-  // review of the whole branch.
+  // run with a range reviewed only the commits after a closed review round, so the misses of a merged PR count on the
+  // last review of the whole branch.
   const handoffBefore = (at, whole = false) => {
     const before = allHandoffs.filter((h) => time(h.createdAt) < at);
     return (whole ? before.findLast((h) => !ranged(h) && onLastPr(h)) : undefined) ?? before.at(-1);

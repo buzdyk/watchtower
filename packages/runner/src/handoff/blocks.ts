@@ -32,6 +32,9 @@ export const BLOCKS = {
   outstanding: read("outstanding"),
   shotsProof: read("shots-proof"),
   outputProof: read("output-proof"),
+  // The output proof of a shape with a range (ADR 0031): it adds a section to the proof document of the earlier round,
+  // and keeps its shots.
+  rangeOutputProof: read("range-output-proof"),
   close: read("close"),
 };
 
@@ -40,7 +43,8 @@ export const fillBlock = (block: string, pr: number, rounds: number): string =>
   block.replaceAll("{{rounds}}", String(rounds)).replaceAll("{{pr}}", String(pr));
 
 // The blocks of a shape, in order, with the PR number in place. Only a cheap value of an axis gets its cheap block.
-// Each other value gets the block of the safe value (ADR 0031). A shape with a range starts with the range block.
+// Each other value gets the block of the safe value (ADR 0031). A shape with a range starts with the range block, and
+// its output proof adds to the proof document of the earlier round.
 // Each block gets the round cap of the shape.
 export function handoffBlocks(pr: number, shape: CappedShape): string[] {
   const rounds = shape.maxRounds;
@@ -52,7 +56,7 @@ export function handoffBlocks(pr: number, shape: CappedShape): string[] {
     BLOCKS.mergeBase,
     shape.review === "skim" ? BLOCKS.skimReview : shape.review === "light" ? BLOCKS.lightReview : BLOCKS.fullReview,
     BLOCKS.outstanding,
-    shape.proof === "output" ? BLOCKS.outputProof : BLOCKS.shotsProof,
+    shape.proof === "output" ? (shape.range ? BLOCKS.rangeOutputProof : BLOCKS.outputProof) : BLOCKS.shotsProof,
     BLOCKS.close,
   ].map((block) => fillBlock(block, pr, rounds));
 }

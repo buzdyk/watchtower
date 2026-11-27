@@ -1,16 +1,20 @@
-import { REVIEW_RANGE_COMMITS_MAX, type Run } from "@watchtower/contract";
+import { REVIEW_RANGE_COMMITS_MAX } from "@watchtower/contract";
 import type { RangeInput } from "./handoff-shape.ts";
+import type { Run } from "@watchtower/contract";
 import type { GitHubPort } from "./github.ts";
 
 // The rounds of a PR, the newest first.
-type Rounds = (input: { repo: string; pr: number }) => Promise<Array<{ coversSha: string | null }>>;
+type Rounds = (input: { repo: string; pr: number }) => Promise<Array<{ coversSha: string | null; reviewerRunId: string }>>;
 
-// What a merge run left after the newest closed round of the PR (ADR 0021, ADR 0031). none: the PR has no closed round.
+// The commits of the PR after its newest closed round (ADR 0021, ADR 0031). none: the PR has no closed round.
 // unknown: git cannot read the commits after the round, for example after a force push. Else from is the coversSha of
 // the round, to is the sha of the head, and commits are the commits from from to to with changes of their own
 // (ownCommits of MergeInput, the test of the merge verdict), the newest first. A clean merge of the base is not in
-// commits.
-export type AfterRound = { kind: "none" } | { kind: "unknown"; from: string } | { kind: "commits"; from: string; to: string; commits: string[] };
+// commits. reviewerRunId: the reviewer run of the round.
+export type AfterRound =
+  | { kind: "none" }
+  | { kind: "unknown"; from: string; reviewerRunId: string }
+  | { kind: "commits"; from: string; to: string; commits: string[]; reviewerRunId: string };
 
 export async function afterRound({
   rounds,
@@ -31,18 +35,33 @@ export async function afterRound({
 }): Promise<AfterRound> {
   const match = /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)$/.exec(prUrl);
   if (!match) throw new Error(`${prUrl} is not a GitHub pull request URL`);
-  const from = (await rounds({ repo: match[1]!, pr: Number(match[2]) }))[0]?.coversSha ?? null;
-  if (from === null) return { kind: "none" };
+  const newest = (await rounds({ repo: match[1]!, pr: Number(match[2]) }))[0];
+  const from = newest?.coversSha ?? null;
+  if (!newest || from === null) return { kind: "none" };
+  const { reviewerRunId } = newest;
   const to = await github.head({ cwd, ref: head }).catch(() => null);
-  if (to === null) return { kind: "unknown", from };
-  if (to === from) return { kind: "commits", from, to, commits: [] };
+  if (to === null) return { kind: "unknown", from, reviewerRunId };
+  if (to === from) return { kind: "commits", from, to, commits: [], reviewerRunId };
   const commits = await github.ownCommits({ cwd, from, to, base }).catch(() => null);
-  return commits === null ? { kind: "unknown", from } : { kind: "commits", from, to, commits };
+  return commits === null ? { kind: "unknown", from, reviewerRunId } : { kind: "commits", from, to, commits, reviewerRunId };
 }
 
-// The range of the review of a handoff run (ADR 0031): only after a merge run, when the merge run made commits with
-// changes of their own after the newest closed round, at most REVIEW_RANGE_COMMITS_MAX. Else undefined: the review
-// reads the branch against its base.
+// Why the newest closed round cannot start a range, or undefined (ADR 0031). A handoff run that handed back the PR at
+// or after the reviewer run of the round sent the issue to Scoping: the spec can change after the round, so the round
+// does not cover the branch for the new spec. A reviewer run that is not a run of the watch is not known: the same
+// rule as the merge verdict (ADR 0021). The runs come in the order of their creation.
+export function staleRound(after: AfterRound, runs: ReadonlyArray<Pick<Run, "id" | "kind" | "handedBack">>): string | undefined {
+  if (after.kind === "none") return undefined;
+  const round = `the round at ${after.from.slice(0, 7)}`;
+  const at = runs.findIndex((run) => run.id === after.reviewerRunId);
+  if (at < 0) return `the reviewer run ${after.reviewerRunId} of ${round} is not a run of the watch`;
+  const back = runs.find((run, i) => i >= at && run.kind === "handoff" && run.handedBack);
+  return back && `run ${back.id} handed back the PR after ${round}`;
+}
+
+// The range of the review of a handoff run (ADR 0031): when the PR has commits with changes of their own after the
+// newest closed round, at most REVIEW_RANGE_COMMITS_MAX, for example of a merge run, a Fix here or an answer run. Else
+// undefined: the review reads the branch against its base.
 export function reviewRange(after: AfterRound): RangeInput | undefined {
   if (after.kind !== "commits" || after.commits.length === 0 || after.commits.length > REVIEW_RANGE_COMMITS_MAX) return undefined;
   return { from: after.from, to: after.to, commits: after.commits };
@@ -87,13 +106,4 @@ export async function checkRange({
     return { dropped: `${shas} ${foreign.length === 1 ? "merges" : "merge"} more than origin/${base}` };
   }
   return { range };
-}
-
-// True when the handoff run follows a merge run: of the dev and merge runs of the watch that the API created before
-// it, the last is a merge run that ended done. The runs come in the order of their creation.
-export function followsMergeRun(runs: Run[], runId: string): boolean {
-  const at = runs.findIndex((x) => x.id === runId);
-  if (at < 0) return false;
-  const last = runs.slice(0, at).findLast((x) => x.kind === "dev" || x.kind === "merge");
-  return last?.kind === "merge" && last.status === "done";
 }
