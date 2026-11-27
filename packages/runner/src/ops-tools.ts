@@ -357,7 +357,8 @@ export function createOpsTools({
   // The commit of the resolver session and the reason when the steps of op_resolve rejected in this turn, after the
   // session committed. Null when they did not reject. executed then keeps the result of op_execute, whose check
   // stopped the merge: the steps from the fast-forward on can have run in part, so no line of that result counts.
-  let resolveError: { sha: string; reason: string } | null = null;
+  // started: false when the note before the steps rejected, so no step ran.
+  let resolveError: ResolveError | null = null;
   // The op_execute in progress, or the steps of op_resolve, null when none runs.
   let executing: Promise<void> | null = null;
   // The op_resolve in progress, null when none runs.
@@ -789,12 +790,14 @@ export function createOpsTools({
     if (signal.aborted) return stopped("failed", "The supervisor stopped before the fast-forward, so no step ran. The checkout did not move.");
     let done!: () => void;
     executing = new Promise((res) => (done = res));
+    let started = false;
     try {
       await client.runs.addMessage(r.id, { text: `The supervisor runs \`${resolvedStep(commit.sha)} && ${PUSH_STEP} && make install\`, then the follow-up.`, note: true });
+      started = true;
       executed = { ...(await ops.execute("release", row.prevSha, state.ahead, drains ? drain : undefined, commit.sha)), resolve: result };
     } catch (err) {
       // As for op_execute: the agent gets the rejection. The line of a failed release and the summary name it.
-      resolveError = { sha: commit.sha, reason: (err as Error).message };
+      resolveError = { sha: commit.sha, reason: (err as Error).message, started };
       throw err;
     } finally {
       // Also when the message or the steps throw: the scratch worktree and its branch go.
@@ -1042,7 +1045,8 @@ export function createOpsTools({
   // is NEW_RELEASE. ran: as in ReleaseEnd.
   function failedCause(failedStep: string | null, ran: boolean | null, noFinish: boolean): { cause: string; next: string | null } {
     if (failedStep === OP_RESOLVE && resolveError) {
-      return { cause: `op_resolve failed in this turn after the resolver session committed ${resolveError.sha.slice(0, 12)}: ${resolveError.reason}`, next: "fix the cause, then start a new release" };
+      const when = resolveError.started ? "" : ", before the fast-forward";
+      return { cause: `op_resolve failed in this turn after the resolver session committed ${resolveError.sha.slice(0, 12)}${when}: ${resolveError.reason}`, next: "fix the cause, then start a new release" };
     }
     if (!executed && failedStep === "op_execute" && executeError !== null) {
       return { cause: `op_execute failed in this turn: ${executeError}`, next: "fix the cause, then start a new release" };
@@ -1142,7 +1146,7 @@ export function createOpsTools({
     }
     if (resolveError) {
       // The steps of op_resolve rejected after the session committed: the result of op_execute does not tell which
-      // steps ran (ADR 0041).
+      // steps ran (ADR 0041). When the note before the steps rejected, no step ran.
       out.push(resolveErrorLine(resolveError));
       out.push(...drainLines());
       out.push(NEW_RELEASE_LINE);
@@ -1455,10 +1459,17 @@ function localLine(n: number, moved: boolean): string {
   return `main had ${count(n, "commit")} that origin/main did not have. The ${one ? "commit is" : "commits are"} on origin/main now: ${steps}`;
 }
 
-// The line of the steps of op_resolve that rejected after the resolver session committed sha (ADR 0041).
-function resolveErrorLine({ sha, reason }: { sha: string; reason: string }): string {
+// The line of the steps of op_resolve that rejected after the resolver session committed sha (ADR 0041). started:
+// false when the note before the steps rejected, so no step ran.
+function resolveErrorLine({ sha, reason, started }: ResolveError): string {
+  if (!started) {
+    return `${OP_RESOLVE} failed after the resolver session committed ${sha}, before the fast-forward: ${sentence(reason)} No step ran, so the checkout did not move.`;
+  }
   return `${OP_RESOLVE} failed after the resolver session committed ${sha}: ${sentence(reason)} The supervisor does not know which steps from the fast-forward on ran: read the output on the watch, and check HEAD and origin/main.`;
 }
+
+// The steps of op_resolve that rejected after the resolver session committed sha. started: whether ops.execute started.
+type ResolveError = { sha: string; reason: string; started: boolean };
 
 // True when the check of git merge-tree stopped the merge step before it ran: a conflict, or an error (ADR 0041).
 function stoppedByCheck({ conflictCheck: check }: ExecuteResult): boolean {

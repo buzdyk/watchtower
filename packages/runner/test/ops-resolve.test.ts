@@ -584,6 +584,39 @@ describe("op_resolve at the edges", () => {
     expect(existsSync(s.scratch)).toBe(false);
   });
 
+  it("a note before the steps of op_resolve that rejects after the session committed: the release fails at op_resolve, and the summary says that no step ran", async () => {
+    const o = await gitRepo();
+    const { local } = await repeatedChange(o);
+    let sha = "";
+    const turn: Turn = async (input, r) => {
+      const end = await keepOrigin(input, r);
+      sha = r.git(input.cwd, "rev-parse", "HEAD");
+      return end;
+    };
+    const s = await release(o, [turn]);
+    await s.call(OP_EXECUTE);
+    s.fake.runs.addMessage.mockImplementation(async (_id: string, input: { text: string }) => {
+      if (input.text.startsWith("The supervisor runs `git merge --ff-only")) throw new Error("the api does not answer");
+      return undefined as never;
+    });
+    const execute = vi.spyOn(o.ops, "execute");
+    await expect(s.call(OP_RESOLVE)).rejects.toThrow("the api does not answer");
+    expect(execute).not.toHaveBeenCalled();
+    expect(o.git(o.checkout, "rev-parse", "HEAD")).toBe(local);
+    const line = `Failed at op_resolve: op_resolve failed in this turn after the resolver session committed ${sha.slice(0, 12)}, before the fast-forward: the api does not answer. Next: fix the cause, then start a new release.`;
+    expect((await s.tools.failedRelease()).first).toBe(line);
+    const done = await s.call(OP_FINISH, { status: "done", summary: "Released." });
+    expect(done.error).toBe(true);
+    expect(done.text).toContain("op_resolve failed in this turn: the api does not answer.");
+    await s.call(OP_FINISH, { status: "failed", summary: "The release failed." });
+    const finished = s.tools.finished()!;
+    expect(finished.release).toMatchObject({ status: "failed", failedStep: OP_RESOLVE });
+    const [first, , fact] = finished.summary.split("\n\n");
+    expect(first).toBe(line);
+    expect(fact).toBe(`op_resolve failed after the resolver session committed ${sha}, before the fast-forward: the api does not answer. No step ran, so the checkout did not move.`);
+    expect(finished.summary).not.toContain("does not know which steps");
+  });
+
   it("a stop of the supervisor during the reads after the session: failed, no step runs, and nothing is pushed", async () => {
     const o = await gitRepo();
     const { local } = await repeatedChange(o);
