@@ -6,6 +6,8 @@
 
 [ADR 0035](0035-pull-and-release-merge-origin-main-into-local-commits-and-push-main.md) changes the pull for a checkout with commits that `origin/main` does not have: the pull merges `origin/main` into them with `git merge --no-edit`, pushes `main`, then runs `make install`. `op_execute` does not refuse such a checkout. A merge in progress after a failed merge gets `git merge --abort`. The supervisor also restores the tracked files of a failed merge, and pauses `watchtower-api` and `watchtower-web` for the merge step.
 
+[ADR 0041](0041-a-release-resolves-a-conflict-of-local-commits-in-a-scratch-worktree.md) gives the ops agent a new fixed tool, `op_resolve`: on a conflict of a release, the supervisor starts a resolver session with the tools of a merge run ([ADR 0013](0013-merge-runs-and-the-update-of-the-primary-checkout.md)) in a scratch worktree. The ops agent still has no Bash, `Read`, `Edit` or `Write`.
+
 [ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves the runner settings to the store. A change of the settings needs no `runner` action.
 
 WT-818 adds a drain before a restart of the runner. `runner`, `up` and `release` drain with no question: `op_execute` writes a drain record to the api just before the command that restarts the runner. The record is data in the api, not a signal to the runner process. It names the lease of the current runner. That runner claims no run and resumes no run until the record goes. An op that started before WT-997 can have the go-on question, with the options `go-on`, `drain` and `stop`, or `go-on` and `stop` before WT-818. `op_execute` reads the newest answer to it: `go-on` gives no drain, `drain` gives the drain, and `stop` makes `op_execute` refuse. No answer gives the drain.

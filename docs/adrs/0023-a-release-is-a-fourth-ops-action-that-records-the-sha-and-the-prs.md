@@ -8,6 +8,8 @@
 
 [ADR 0035](0035-pull-and-release-merge-origin-main-into-local-commits-and-push-main.md) changes the pull of a release for a checkout with commits that `origin/main` does not have: the release merges `origin/main` into them, pushes `main`, then runs `make install` and the follow-up. `op_execute` does not refuse such a checkout.
 
+[ADR 0041](0041-a-release-resolves-a-conflict-of-local-commits-in-a-scratch-worktree.md) adds `op_resolve` to a release with a conflict. `op_resolve` runs the fast-forward, the push, `make install`, the drain and the follow-up. A release that `op_resolve` resolves replaces the failed step `MERGE_STEP` of `op_execute`. A release that ends with `op_resolve` `asked-stop` or `failed` has the failed step `op_resolve`.
+
 WT-818 adds a drain to a release with a follow-up. The release drains with no question, as `runner` and `up` (see the note on [ADR 0017](0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md)). The drain comes after the pull and `make install`, and before the follow-up. Stop on the drain line ends the release `failed` before the follow-up: the checkout keeps the pull, and the card of the release shows the button of the follow-up. A release whose rule names no follow-up has no drain. A restart of the supervisor during the drain ends the release `failed` with the failed step `op_execute`, as each restart after the start of `op_execute` does.
 
 Status: accepted
