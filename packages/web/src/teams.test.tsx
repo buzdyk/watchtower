@@ -629,47 +629,13 @@ const deferred = <T,>() => {
   return { promise, resolve };
 };
 
-describe("the checkout on Scoping", () => {
-  it("shows only the checkout of the team of the context, with the team and the repo, right after the title", async () => {
+describe("the Scoping page", () => {
+  it("shows no checkout list and reads no checkout", async () => {
     const client = fakeClient(twoTeams());
     const v = view(client, "/ns/watches/scoping");
-    const list = await v.findByRole("list", { name: "Checkout" });
-    const items = within(list).getAllByRole("listitem");
-    expect(items).toHaveLength(1);
-    await waitFor(() => expect(parts(items[0]!.querySelector(".runner-head"))).toEqual(["NS", "acme/ns"]));
-    expect(await within(items[0]!).findByText(/^No report from the runner\.$/)).toBeInTheDocument();
-    // The list stays right after the title, as the spacing rule of the page (.page h1 + .runner-rows) needs.
-    expect(v.getByRole("heading", { level: 1 }).nextElementSibling).toBe(list);
-    expect(client.checkout.get).toHaveBeenCalledWith({ team: "NS" });
-    expect(client.checkout.get).not.toHaveBeenCalledWith({ team: "WT" });
-  });
-
-  it("loads the checkout of the new team after a switch, and keeps no data of the old team", async ({ signal }) => {
-    const user = setupUser(signal);
-    const ns = deferred<{ report: CheckoutReport }>();
-    const client = fakeClient(twoTeams({ checkout: async ({ team }) => (team === "NS" ? ns.promise : { report: checkoutReport() }) }));
-    const v = view(client, "/wt/watches/scoping");
-    const wt = await v.findByRole("list", { name: "Checkout" });
-    expect(await within(wt).findByText(/Checkout at/)).toHaveTextContent("Checkout at abc1234, current with origin/main.");
-    await switchTo(v, user, "NS");
-    await waitFor(() => expect(client.checkout.get).toHaveBeenCalledWith({ team: "NS" }));
-    const list = v.getByRole("list", { name: "Checkout" });
-    expect(within(list).getAllByRole("listitem")).toHaveLength(1);
-    expect(within(list).getByText("NS")).toBeInTheDocument();
-    expect(within(list).queryByText("WT")).not.toBeInTheDocument();
-    expect(within(list).queryByText(/Checkout at/)).not.toBeInTheDocument();
-    await act(async () => ns.resolve({ report: checkoutReport({ commit: "fed9876abc1234" }) }));
-    expect(await within(list).findByText(/Checkout at/)).toHaveTextContent("Checkout at fed9876, current with origin/main.");
-  });
-
-  it("shows the checkout of the team of the context, and no status of the teams, when the runners do not load", async () => {
-    const v = view(fakeClient(twoTeams({ runners: down })), "/wt/watches/scoping");
-    const list = await v.findByRole("list", { name: "Checkout" });
-    expect(await within(list).findByText(/Checkout at/)).toBeInTheDocument();
-    expect(within(list).getAllByRole("listitem")).toHaveLength(1);
-    expect(within(list).getByText("WT")).toBeInTheDocument();
-    expect(v.queryByText(/^Could not load the teams/)).not.toBeInTheDocument();
-    expect(v.getByRole("heading", { level: 1 }).nextElementSibling).toBe(list);
+    await v.findByRole("heading", { level: 1 });
+    expect(v.queryByRole("list", { name: /^Checkouts?$/ })).not.toBeInTheDocument();
+    expect(client.checkout.get).not.toHaveBeenCalled();
   });
 });
 

@@ -19,7 +19,6 @@ import { PageBody } from "../components/PageBody.tsx";
 import { PrLink } from "../components/PrLink.tsx";
 import { PrMergedBadge } from "../components/PrMergedBadge.tsx";
 import { RunStatusIcon } from "../components/RunStatusIcon.tsx";
-import { TeamCheckout } from "../components/RunnerRow.tsx";
 import { formatDate, formatDuration } from "../time.ts";
 import { Time } from "../components/Time.tsx";
 import { type Live, useLive, useNow } from "../useLive.ts";
@@ -32,7 +31,6 @@ import { watchPath } from "../owner.ts";
 import { teamPath, useTeam } from "../team.tsx";
 
 // The watches of one section that are not done, newest first. The API picks the rows and their order.
-// Scoping runs read the primary checkout of the runner of their team, so their pages show the state of each.
 // The page reads the shared load of the nav counts, so a bulk action changes the page and the counts at once.
 export function StagePage({ stage }: { stage: Stage }) {
   const open = useOpenWatches();
@@ -47,12 +45,7 @@ export function StagePage({ stage }: { stage: Stage }) {
       title={title}
       state={state}
       empty={empty}
-      intro={
-        <>
-          {stage === "scoping" && <TeamCheckout />}
-          {result && <BulkMessage result={result} />}
-        </>
-      }
+      intro={result && <BulkMessage result={result} />}
     >
       {(rows) => {
         // A watch that left the page leaves the selection.
