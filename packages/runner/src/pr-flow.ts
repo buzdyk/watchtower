@@ -343,15 +343,17 @@ export function createPrFlow({
 
   // Reports the state of the PR of the watch to its PR log when it is not the state that the runner last reported:
   // closed for a PR closed with no merge, open for a PR that is open or merged. at is the time of the check. A failed
-  // report logs, and the next check reports again.
-  async function reportPrState(watchId: string, prUrl: string, state: PrStateKind, name: string): Promise<void> {
+  // report logs and gives false, and the next check reports again.
+  async function reportPrState(watchId: string, prUrl: string, state: PrStateKind, name: string): Promise<boolean> {
     const last = reportedPrs.get(watchId);
-    if (last?.prUrl === prUrl && last.state === state) return;
+    if (last?.prUrl === prUrl && last.state === state) return true;
     try {
       await client.watches.prState(watchId, { prUrl, state, at: new Date(now()).toISOString() });
       reportedPrs.set(watchId, { prUrl, state });
+      return true;
     } catch (err) {
       log(`merged check ${name}: report of ${prUrl} ${state}: ${err}`);
+      return false;
     }
   }
 
@@ -379,7 +381,8 @@ export function createPrFlow({
   // another repo by its current name or of a repo that gives 404 drops its checks, after a read of the target in the
   // pass. A stale PR (targetPrRepo) waits for the next pass. A done watch with an old name of the target gets the URL
   // with the current name, as GitHub gives it, so that a release lists it. An open watch keeps its URL. For a done
-  // watch with no known merge, a closed PR drops its checks, and a merge (also through a chain) sets prMergedAt.
+  // watch with no known merge, a closed PR goes to the PR log and drops its checks, and a merge (also through a chain)
+  // sets prMergedAt.
   async function pollWaiting({ watchId, prUrl, doneAt, prMergedAt }: WaitingChecks, pass: TargetPass | undefined): Promise<string | null> {
     if (!prUrl) return null;
     const name = `watch ${watchId}`;
@@ -393,7 +396,8 @@ export function createPrFlow({
     }
     if (!doneAt || prMergedAt) return null;
     const pr = await github.prState({ cwd: root, url: prUrl });
-    if (pr.state === "CLOSED") return drop(watchId, prUrl, "closed", name);
+    // The close goes to the PR log before the drop: a failed report keeps the checks, so the next check reports again.
+    if (pr.state === "CLOSED") return (await reportPrState(watchId, prUrl, "closed", name)) ? drop(watchId, prUrl, "closed", name) : null;
     if (pr.state !== "MERGED") return null;
     let mergedAt = pr.mergedAt;
     const at = await baseOf(prUrl, pass);
