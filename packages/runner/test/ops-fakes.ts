@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import type { OpsAction, RunStackService } from "@watchtower/contract";
 import { vi } from "vitest";
 import { createOpsTools, type OpsToolContext, type OpsToolset } from "../src/ops-tools.ts";
-import { CHANGED_READ, CONFLICTS_READ, createOps, INDEX_LOCK_READ, RESTORE as RESTORE_ARGS, type Exec, type ExecResult, FILES_READ, MERGE_BASE_READ, SERVICES, spawnExec, STATUS_READ, UNTRACKED_READ } from "../src/ops.ts";
+import { CHANGED_READ, CONFLICTS_READ, createOps, INDEX_LOCK_READ, MERGE_TREE_READ, REFRESH as REFRESH_ARGS, RESET_MERGE as RESET_MERGE_ARGS, RESTORE as RESTORE_ARGS, type Exec, type ExecResult, FILES_READ, MERGE_BASE_READ, SERVICES, spawnExec, STATUS_READ, UNTRACKED_READ } from "../src/ops.ts";
 import { readOrigin } from "../src/repos.ts";
 import { fakeClient, run } from "./fakes.ts";
 
@@ -26,6 +26,11 @@ export const UNTRACKED = `git ${UNTRACKED_READ.join(" ")}`;
 export const CHANGED = `git ${CHANGED_READ.join(" ")}`;
 // The start of the restore of tracked files to HEAD after a failed merge, which the paths follow.
 export const RESTORE = `git ${RESTORE_ARGS.join(" ")}`;
+// The check of the merge with git merge-tree before the merge step with local commits, the refresh of the index before
+// git merge --abort, and the fallback after a failed abort (ADR 0041).
+export const MERGE_TREE = `git ${MERGE_TREE_READ.join(" ")}`;
+export const REFRESH = `git ${REFRESH_ARGS.join(" ")}`;
+export const RESET_MERGE = `git ${RESET_MERGE_ARGS.join(" ")}`;
 // The read of the path of the index lock. The fake gives .git/index.lock, as git does in a checkout that is not a
 // worktree.
 export const LOCK_PATH = `git ${INDEX_LOCK_READ.join(" ")}`;
@@ -60,6 +65,9 @@ export type ExecState = {
   // The files with a conflict of git merge --no-edit origin/main. With files, the merge exits 1 and leaves a merge in
   // progress.
   conflicts: string[];
+  // The files with a conflict that MERGE_TREE gives: with files, it exits 1. Null gives conflicts. An empty list for a
+  // merge with conflicts is a merge that fails all the same, after a check with no conflict.
+  checkConflicts: string[] | null;
   // True while a merge is in progress: MERGE_HEAD exists. git merge --abort ends it.
   mergeInProgress: boolean;
   // The env of each git push origin main.
@@ -108,6 +116,7 @@ export function fakeExec(over: Partial<ExecState> = {}) {
     log: "",
     fetched: {},
     conflicts: [],
+    checkConflicts: null,
     mergeInProgress: false,
     pushEnv: [],
     mergeBase: null,
@@ -128,6 +137,9 @@ export function fakeExec(over: Partial<ExecState> = {}) {
   let fastForward: string | null = null;
   // The count of the merge commits of git merge --no-edit origin/main.
   let merges = 0;
+  // The output of the last git merge --abort of fail. git merge --abort runs git reset --merge itself, so a later
+  // git reset --merge fails on the same stale entry ("not uptodate").
+  let abortFailure: string | null = null;
   const out = (output: string): ExecResult => ({ exitCode: 0, output });
   const exec = vi.fn<Exec>(async (file, args, options) => {
     const line = [file, ...args].join(" ");
@@ -143,7 +155,7 @@ export function fakeExec(over: Partial<ExecState> = {}) {
     const lockFile = join(cwd, ".git", "index.lock");
     const merge = line === "git merge --ff-only origin/main" || line === "git merge --no-edit origin/main";
     // git cannot take the lock of the index, so the merge does not start.
-    if ((merge || line === "git merge --abort" || line.startsWith(`${RESTORE} `)) && existsSync(lockFile)) {
+    if ((merge || line === REFRESH || line === "git merge --abort" || line === RESET_MERGE || line.startsWith(`${RESTORE} `)) && existsSync(lockFile)) {
       return { exitCode: 128, output: `fatal: Unable to create '${lockFile}': File exists.\n` };
     }
     if (failed && merge) {
@@ -158,6 +170,7 @@ export function fakeExec(over: Partial<ExecState> = {}) {
         await writeFile(join(cwd, ".git", "index.lock"), "");
       }
     }
+    if (failed && line === "git merge --abort") abortFailure = failed.output;
     if (failed) return failed;
     if (line === "git rev-parse --abbrev-ref HEAD") return out(`${state.branch}\n`);
     if (line === STATUS) return out(state.changed.map((f) => ` M ${f}\0`).join(""));
@@ -192,6 +205,19 @@ export function fakeExec(over: Partial<ExecState> = {}) {
     }
     if (line === "git rev-parse -q --verify MERGE_HEAD") return state.mergeInProgress ? out(`${"e".repeat(40)}\n`) : { exitCode: 1, output: "" };
     if (line === CONFLICTS) return out(state.conflicts.map((f) => `${f}\0`).join(""));
+    if (line === MERGE_TREE) {
+      const files = state.checkConflicts ?? state.conflicts;
+      return { exitCode: files.length ? 1 : 0, output: `${"f".repeat(40)}\0${files.map((f) => `${f}\0`).join("")}` };
+    }
+    if (line === REFRESH) {
+      const unmerged = state.mergeInProgress ? state.conflicts : [];
+      return { exitCode: unmerged.length ? 1 : 0, output: unmerged.map((f) => `${f}: needs merge\n`).join("") };
+    }
+    if (line === RESET_MERGE) {
+      if (abortFailure && /not uptodate/.test(abortFailure)) return { exitCode: 128, output: abortFailure };
+      state.mergeInProgress = false;
+      return out("");
+    }
     if (line === "git merge --abort") {
       if (!state.mergeInProgress) return { exitCode: 128, output: "fatal: There is no merge to abort (MERGE_HEAD missing).\n" };
       state.mergeInProgress = false;
@@ -258,6 +284,7 @@ export const READS = [
   CONFLICTS,
   MERGE_BASE,
   LOCK_PATH,
+  MERGE_TREE,
 ];
 // The pause and the unpause of the watchers around the merge step.
 export const isPause = (line: string) => /^docker compose (-p \S+ )?(pause|unpause) /.test(line);

@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { OP_EXECUTE } from "../src/ops-tools.ts";
 import { createOps, FF_MERGE_STEP, spawnExec } from "../src/ops.ts";
 import { releaseItem } from "./fakes.ts";
-import { ADDED, CHANGED, CONFLICTS, DIFF, fakeExec, MERGE_BASE, opsSetup, RESTORE, STATUS, tempCheckout, UNTRACKED } from "./ops-fakes.ts";
+import { ADDED, CHANGED, CONFLICTS, DIFF, fakeExec, MERGE_BASE, MERGE_TREE, opsSetup, RESTORE, STATUS, tempCheckout, UNTRACKED } from "./ops-fakes.ts";
 
 // The parsed git reads of ops.ts read stdout only (WT-849): a warning of git on stderr with exit 0 does not join the
 // first path of the list, and goes in the output of the action.
@@ -71,7 +71,7 @@ describe("the parsed git reads of an action", () => {
   });
 
   it("the conflicts read with a warning: conflicts has each path, and the warning is in the output", async () => {
-    const { call } = await opsSetup("pull", { ahead: 1, behind: 2, conflicts: ["docs/x.md", "docs/y.md"], warnings: { [CONFLICTS]: WARNING } });
+    const { call } = await opsSetup("pull", { ahead: 1, behind: 2, conflicts: ["docs/x.md", "docs/y.md"], checkConflicts: [], warnings: { [CONFLICTS]: WARNING } });
     const res = await call(OP_EXECUTE);
     expect(res.json).toMatchObject({ conflicts: ["docs/x.md", "docs/y.md"], aborted: true });
     expect(res.json.outputTail).toContain(`$ ${CONFLICTS}\n${WARNING}`);
@@ -99,6 +99,15 @@ describe("the parsed git reads of an action", () => {
     expect(res.json).toMatchObject({ exitCode: 0, changedFiles: ["a.ts", "b.ts"], headMoved: true });
     expect(res.json.outputTail.split(`$ git rev-parse HEAD\n${WARNING}`)).toHaveLength(3);
   });
+
+  for (const checkConflicts of [[], ["docs/x.md"]]) {
+    it(`the check of git merge-tree with a warning and ${checkConflicts.length ? "a conflict" : "no conflict"}: the warning is in the output after the command line`, async () => {
+      const { call } = await opsSetup("pull", { ahead: 1, behind: 2, checkConflicts, warnings: { [MERGE_TREE]: WARNING } });
+      const res = await call(OP_EXECUTE);
+      expect(res.json).toMatchObject({ conflictCheck: { conflicts: checkConflicts } });
+      expect(res.json.outputTail).toContain(`$ ${MERGE_TREE}\n${WARNING}`);
+    });
+  }
 
   it("a read that exits not 0: the command line and the whole output go in the output, as before", async () => {
     const failed = { exitCode: 128, output: `${WARNING}fatal: bad revision 'origin/main'\n`, stdout: "", stderr: `${WARNING}fatal: bad revision 'origin/main'\n` };
