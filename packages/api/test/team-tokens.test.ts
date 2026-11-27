@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { readTeamToken } from "@watchtower/contract";
+import { isNull } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { releases, replies, replyRounds, sightings, teamTokens, wakeups } from "../src/db/schema.ts";
 import { agentRun, asHandoff, decisionInput, findingInput, questionInput, reviewInput, setup } from "./helpers.ts";
@@ -322,6 +323,43 @@ describe("team tokens on the routes by ID", () => {
     }
     expect(await dump(db)).toEqual(before);
     expect((await call("POST", "/runs", { watchId: idle.watch.id, kind: "scoping" })).status).toBe(201);
+  });
+
+  it("gives 403 to the run ID of another team on each draft write after the open, and changes nothing", async () => {
+    const ctx = await withToken();
+    const { call, client, db, token } = ctx;
+    // Only the global token opens a draft of an NS root for a WT run.
+    const run = await agentRun(client, "WT-1");
+    const spec = "## What\nStore runs.\n\n## Scope\nThe API.\n\n## Done when\nTests pass.\n\n## Open\nNone.";
+    await client.drafts.open("NS-5", { runId: run.id, members: [{ key: "NS-5", updatedAt: new Date().toISOString() }] });
+    const doc = (ref: string, action: string) => ({ runId: run.id, turn: "t1", ref, action, title: "A title", markdown: spec });
+    expect((await call("PUT", "/drafts/NS-5/docs/NS-5", doc("NS-5", "update"))).status).toBe(200);
+    expect((await call("PUT", "/drafts/NS-5/docs/new-a", doc("new-a", "create"))).status).toBe(200);
+    expect((await call("POST", "/drafts/NS-5/complete")).status).toBe(202);
+    const wakeupOf = async () => (await db.select().from(wakeups).where(isNull(wakeups.ackedAt))).find((w) => w.reason === "scoping-complete")!.id;
+    const wakeupId = await wakeupOf();
+    const failure = { step: "check", ref: null, error: "No page.", changed: [] };
+    const writes = [
+      ["PUT", "/drafts/NS-5/docs/new-a", doc("new-a", "create")],
+      ["POST", "/drafts/NS-5/docs/new-a/publish", { runId: run.id, step: "write" }],
+      ["POST", "/drafts/NS-5/publish/read", { runId: run.id }],
+      ["DELETE", "/drafts/NS-5/docs/new-a", { runId: run.id }],
+      ["POST", "/drafts/NS-5/publish/fail", { runId: run.id, wakeupId, failure }],
+      ["POST", "/drafts/NS-5/publish/done", { runId: run.id, wakeupId }],
+    ] as const;
+    const before = await dump(db);
+    for (const [method, path, body] of writes) {
+      expect([method, path, await call(method, path, body, token)]).toEqual([method, path, forTeam("NS")]);
+    }
+    expect(await dump(db)).toEqual(before);
+    // The same requests pass for the global token: the 403 comes only from the team check. A fail ends the
+    // publish, so the done takes the wakeup of a new publish.
+    for (const [method, path, body] of writes) {
+      const done = path.endsWith("/publish/done");
+      if (done) expect((await call("POST", "/drafts/NS-5/complete")).status).toBe(202);
+      const res = await call(method, path, done ? { ...body, wakeupId: await wakeupOf() } : body);
+      expect([method, path, res.status]).toEqual([method, path, 200]);
+    }
   });
 
   it("gives 403 to a repeat of a tool call of another team, on each route that takes a tool call ID", async () => {
