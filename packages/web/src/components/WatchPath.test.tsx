@@ -138,7 +138,7 @@ describe("the Path of a watch", () => {
     expect(w.getByText("No states")).toBeInTheDocument();
   });
 
-  it("opens the Path tab of the watch page from #path, and loads again on a change of the watch", async () => {
+  it("opens the Path tab of the watch page from #path, and loads again on a change of the turns of a run", async () => {
     const client = fakeClient({ getWatch: async () => withRuns(), path: async () => path });
     const v = view(client, "/wt/watches/w1#path");
     const tab = await v.findByRole("tab", { name: "Path" });
