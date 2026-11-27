@@ -737,13 +737,16 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
     })
     // Links the Linear issue. The extraction is filed, and the issue does not become a sighting. After
     // Scope or Dev, a new watch on the issue starts in the same transaction, with an empty prompt: the run
-    // reads the issue. A repeat link gets the extraction as it is, and starts no second watch.
+    // reads the issue. A repeat link gets the extraction as it is, and starts no second watch. Only a filing
+    // extraction gets the link, so File sets its writer (decidedBy, decidedVia, ADR 0016). 409 when no filing
+    // waits: no File, or the filing failed.
     .post("/:id/link", async (c) => {
       const { issue } = await readBody(c, LinkExtraction);
       const row = await db.write(async (tx) => {
         const extraction = await requireExtraction(tx, c.req.param("id"));
         if (extraction.status === "filed" && extraction.issue === issue) return extraction;
         if (extraction.status !== "unfiled") throw conflict(`extraction is already ${extraction.status}`);
+        if (!extraction.filing) throw conflict("extraction is not being filed");
         const then = await pendingThen(tx, extraction.id);
         await dismissFiled(tx, extraction, issue);
         // The Linear issue exists, so the link stores it also when the watch cannot start: the extraction is

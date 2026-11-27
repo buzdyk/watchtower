@@ -267,6 +267,7 @@ describe("mark a watch done", () => {
   it("sets doneAt when no run is queued, running, waiting or interrupted and no extraction is unfiled", async () => {
     const { call, client, watch, run } = await withRun();
     const filed = await client.extractions.record({ runId: run.id, title: "Filed", team: "WT" });
+    await client.extractions.file(filed.id);
     await client.extractions.link(filed.id, { issue: "WT-200" });
     const dropped = await client.extractions.record({ runId: run.id, title: "Dropped", team: "WT" });
     await client.extractions.drop(dropped.id);
