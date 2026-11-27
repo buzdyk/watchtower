@@ -39,4 +39,23 @@ describe("LiveWork", () => {
     const live = screen.getByRole("region", { name: "Live work" });
     expect(within(live).getByRole("link", { name: "Path of WT-1" })).toHaveAttribute("href", "/wt/watches/w1#path");
   });
+
+  // The key and the title clip with an ellipsis. The Path link is a sibling of the element that clips, so a long title
+  // does not hide the link.
+  it("keeps the Path link out of the element that clips the key and the title", () => {
+    render(
+      <MemoryRouter>
+        <TeamContext.Provider value="WT">
+          <LiveWork watches={[inProgressWatch({ id: "w1", issue: "WT-1", team: "WT" })]} sightings={[]} stale={false} />
+        </TeamContext.Provider>
+      </MemoryRouter>,
+    );
+    const live = screen.getByRole("region", { name: "Live work" });
+    const key = within(live).getByRole("link", { name: "WT-1" });
+    const path = within(live).getByRole("link", { name: "Path of WT-1" });
+    const name = key.closest(".live-name");
+    expect(name).not.toBeNull();
+    expect(name).not.toContainElement(path);
+    expect(path.parentElement).toBe(name?.parentElement);
+  });
 });
