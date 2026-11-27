@@ -387,7 +387,7 @@ describe("the supervisor", () => {
     expect(options.strictMcpConfig).toBe(true);
     expect(Object.keys(options.mcpServers!)).toEqual(["watchtower"]);
     // A call of an ops tool can take as long as make up.
-    expect(options.mcpServers!.watchtower).toHaveProperty("timeout", 60 * 60_000);
+    expect(options.mcpServers!.watchtower).toHaveProperty("timeout", 90 * 60_000);
     expect(options.allowedTools).toEqual(OPS_TOOLS.map((t) => `mcp__watchtower__${t}`));
     expect(OPS_TOOL_NAMES).toEqual(options.allowedTools);
     // An ops run gets no drain request: no drain_stop, and no PostToolUse hook adds context in a drain.

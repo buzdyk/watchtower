@@ -7,8 +7,9 @@ import { OPS_TOOLS } from "./ops-tools.ts";
 export const SERVER = "watchtower";
 // The names of the tools of the ops agent, as the SDK gives them. The agent has no other tool.
 export const OPS_TOOL_NAMES = OPS_TOOLS.map((t) => `mcp__${SERVER}__${t}`);
-// A call of an ops tool can take as long as make up. The default MCP timeout of Claude Code must not cut it.
-export const TOOL_TIMEOUT_MS = 60 * 60_000;
+// A call of an ops tool can take as long as make up, or op_resolve with its test phase. The default MCP timeout of
+// Claude Code must not cut it.
+export const TOOL_TIMEOUT_MS = 90 * 60_000;
 
 // The server of a run: the tools of its toolset.
 export function runServer(tools: SdkMcpToolDefinition<any>[]) {

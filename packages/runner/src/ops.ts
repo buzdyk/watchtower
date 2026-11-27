@@ -5,7 +5,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import type { OpsAction, OpsFollowUp, ReleaseCommit, ReleasePr, RunStackService } from "@watchtower/contract";
 import { envValue } from "./dotenv.ts";
 import { type OriginRead, readOrigin } from "./repos.ts";
-import { MAKE_STATE } from "./run-env.ts";
+import { MAKE_STATE, sessionEnv } from "./run-env.ts";
 
 // The result of a command: its exit code, and its stdout and stderr in the order that they came. stdout and stderr:
 // each stream on its own, for a caller that parses stdout. A fake exec can give only output. killed: after a timeout,
@@ -142,6 +142,11 @@ export const PUSH_TIMEOUT_MS = 120_000;
 // does not hold the turn of the ops agent, the idle and the halt of the supervisor: after the timeout it exits with a
 // code other than 0, and the removal goes on.
 export const SCRATCH_GIT_TIMEOUT_MS = 30_000;
+// The most time of the test phase of op_resolve (ADR 0041): the install, the tests of each conflicted package and the
+// type check, from the start of the first command to the end of the last.
+export const TEST_PHASE_TIMEOUT_MS = 20 * 60_000;
+// The install of the dependencies of a scratch worktree, when the repo has it: one install at a time.
+export const INSTALL_DEPS = "scripts/install-deps";
 // The most time that make install of a pull runs, and watchtower install of runner in a project.
 export const INSTALL_TIMEOUT_MS = 10 * 60_000;
 // The timeout of each step of a pull (ADR 0017, ADR 0035), by its line. A step that runs longer exits 124, and the
@@ -342,6 +347,24 @@ export type ExecuteResult = {
 };
 
 export type OpsPort = ReturnType<typeof createOps>;
+
+// One command of the test phase of op_resolve, as its file and arguments.
+export type TestCommand = readonly [string, ...string[]];
+
+// The result of one command of the test phase. timedOut: the timeout killed the command.
+export type TestPhaseRun = { exitCode: number; output: string; timedOut: boolean };
+
+// The commands of the test phase of op_resolve (ADR 0041), in order: the install of the dependencies, the tests of each
+// package of a conflicted file (packages/<pkg>/...) in sorted order, then the type check. installDeps: the repo has
+// scripts/install-deps, else the install is pnpm install --frozen-lockfile.
+export function testPhaseCommands(files: string[], installDeps: boolean): TestCommand[] {
+  const packages = [...new Set(files.flatMap((f) => /^packages\/([^/]+)\/./.exec(f)?.[1] ?? []))].toSorted();
+  return [
+    installDeps ? [INSTALL_DEPS] : ["pnpm", "install", "--frozen-lockfile"],
+    ...packages.map((p): TestCommand => ["pnpm", "--filter", `@watchtower/${p}`, "test"]),
+    ["pnpm", "typecheck"],
+  ];
+}
 
 // The paths that origin/main adds to HEAD, read before the merge step. existed: the paths and the directories of the
 // paths that existed in the work tree then.
@@ -1225,6 +1248,22 @@ export function createOps({
     }
   }
 
+  // The commands of the test phase of op_resolve in the scratch worktree at path for the conflicted files
+  // (testPhaseCommands).
+  async function testPhase(path: string, files: string[]): Promise<TestCommand[]> {
+    const installDeps = await stat(join(path, INSTALL_DEPS)).then((s) => s.isFile(), () => false);
+    return testPhaseCommands(files, installDeps);
+  }
+
+  // Runs one command of the test phase of op_resolve in the scratch worktree at path, with the env of the resolver
+  // session: no token (sessionEnv "merge"). After timeout, the command and its child processes are killed, and
+  // timedOut is true. An abort of the signal kills the process group of the command, and the result settles at once.
+  async function runTest(path: string, [file, ...args]: TestCommand, { timeout, signal }: { timeout: number; signal: AbortSignal }): Promise<TestPhaseRun> {
+    const result = await exec(file, args, { cwd: path, env: sessionEnv(env, "merge"), timeout, signal });
+    // spawnExec gives killed only after a timeout.
+    return { exitCode: result.exitCode, output: result.output, timedOut: result.killed !== undefined };
+  }
+
   // The changes to the checkout since the check of op_execute (ADR 0041): HEAD that is not head, MERGE_HEAD, or a
   // changed tracked file. op_execute ran only on a checkout with no merge in progress and no changed tracked files.
   // Empty when nothing changed. A read that fails is a change: the state of the checkout is not known.
@@ -1249,6 +1288,8 @@ export function createOps({
     addScratch,
     removeScratch,
     checkResolved,
+    testPhase,
+    runTest,
     checkoutChanges,
     services,
     runnerPid,

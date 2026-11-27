@@ -18,6 +18,7 @@ import {
   MERGE_STEP,
   PAUSE_TIMER_MS,
   PUSH_STEP,
+  TEST_PHASE_TIMEOUT_MS,
   type CheckoutFacts,
   type GitFacts,
   type IndexLock,
@@ -31,8 +32,7 @@ import {
 } from "./ops.ts";
 import { DRAIN_POLL_MS, type DrainEnd, drainRunner, RESUME_AFTER_CUT } from "./drain.ts";
 import { unreadableLine } from "./errors.ts";
-import type { ResolvePrompt, ResolveSession, TestRun } from "./resolver.ts";
-import { testKey } from "./test-command.ts";
+import type { ResolvePrompt, ResolveSession } from "./resolver.ts";
 import { maskStrings } from "./run-env.ts";
 import { teamClient } from "./team.ts";
 import { ASK_QUESTION, askQuestionTool } from "./tools.ts";
@@ -49,7 +49,8 @@ export const RESOLVE_STOP = "stop";
 export const OPS_TOOLS = [OP_CHECK, OP_EXECUTE, OP_RESOLVE, OP_HEALTH, ASK_QUESTION, OP_FINISH] as const;
 
 // The result of op_resolve (ADR 0041). sha: the merge commit, when resolved. files: the files with a conflict. tests:
-// the test commands of the session, each with its exit code, "unknown" when the supervisor does not know it. reason: when failed or asked-stop.
+// the runs of the test phase of the supervisor, in order: "<command> (exit <n>)" or "<command> (timed out after <m>
+// min)". None when the phase did not start. reason: when failed or asked-stop.
 export type ResolveResult = {
   status: "resolved" | "asked-stop" | "failed";
   sha?: string;
@@ -61,8 +62,7 @@ export type ResolveResult = {
 // The state of op_resolve of a release, from the check of op_execute to the end of op_resolve. The supervisor keeps it
 // for each run, so that a turn after an answer to the resolver session resumes it. A restart of the supervisor loses
 // it: op_resolve then refuses. path: the scratch worktree, null before op_resolve makes it. session: the resolver
-// session, for its resume. question: the open question of the session. tests: the test commands of each turn of the
-// session. ended: op_resolve ended, with a result.
+// session, for its resume. question: the open question of the session. ended: op_resolve ended, with a result.
 export type ResolveState = {
   refs: ConflictRefs;
   files: string[];
@@ -71,7 +71,6 @@ export type ResolveState = {
   path: string | null;
   session: string | null;
   question: string | null;
-  tests: TestRun[];
   ended: boolean;
 };
 
@@ -668,7 +667,7 @@ export function createOpsTools({
       const check = executed.conflictCheck;
       const resolvable = action === "release" && !!conflictRefs && !!check && "conflicts" in check && check.conflicts.length > 0;
       if (resolvable) {
-        resolves.set(r.id, { refs: conflictRefs, files: (check as { conflicts: string[] }).conflicts, ahead, conflictCheck: check, path: null, session: null, question: null, tests: [], ended: false });
+        resolves.set(r.id, { refs: conflictRefs, files: (check as { conflicts: string[] }).conflicts, ahead, conflictCheck: check, path: null, session: null, question: null, ended: false });
       }
       return ok({
         ...result,
@@ -682,7 +681,7 @@ export function createOpsTools({
 
   const resolve = tool(
     OP_RESOLVE,
-    "Release only, after op_execute found a conflict: a resolver session merges origin/main into main in a scratch worktree, resolves the conflict, runs the tests and commits the merge. The supervisor checks the commit, moves the checkout to it with git merge --ff-only, then runs the push, make install and the follow-up. It has no input. It runs once in a run. When the session asks the user, the run waits for the answer: then call it again.",
+    "Release only, after op_execute found a conflict: a resolver session merges origin/main into main in a scratch worktree, resolves the conflict and commits the merge. The supervisor checks the commit, runs the tests of each conflicted package and the type check in the scratch worktree, moves the checkout to it with git merge --ff-only, then runs the push, make install and the follow-up. It has no input. It runs once in a run. When the session asks the user, the run waits for the answer: then call it again.",
     {},
     async () => {
       if (action !== "release") return refuse(`${OP_RESOLVE} resolves only the conflict of a release. Nothing ran.`);
@@ -714,17 +713,18 @@ export function createOpsTools({
     return errors;
   }
 
-  // The work of op_resolve: the scratch worktree, a turn of the resolver session, the checks of its commit and of the
-  // checkout, then the steps from the fast-forward on (ADR 0041).
+  // The work of op_resolve: the scratch worktree, a turn of the resolver session, the check of its commit, the test
+  // phase, the check of the checkout, then the steps from the fast-forward on (ADR 0041).
   async function resolveConflict(state: ResolveState, session: ResolveSession): Promise<CallToolResult> {
     const { refs, files } = state;
-    const tests = () => lastTests(state.tests);
+    // The runs of the test phase, as lines of the result.
+    const tests: string[] = [];
     // The end of op_resolve with no fast-forward: the scratch worktree and its branch go, and the release fails at
     // op_resolve.
     const stopped = async (status: "asked-stop" | "failed", reason: string): Promise<CallToolResult> => {
       state.ended = true;
       const errors = await removeScratch();
-      const result: ResolveResult = { status, files, ...(state.tests.length ? { tests: tests().map(testLine) } : {}), reason };
+      const result: ResolveResult = { status, files, ...(tests.length ? { tests } : {}), reason };
       const output = [reason, ...errors.map((e) => `The scratch worktree stays: ${e}`)].join("\n");
       executed = { exitCode: 1, outputTail: mask(tail(output)), failedStep: OP_RESOLVE, localCommits: state.ahead, conflictCheck: state.conflictCheck, resolve: result };
       return ok(result);
@@ -746,7 +746,6 @@ export function createOpsTools({
     }
     const end = await session({ runId: r.id, cwd: state.path!, prompt, resume: state.session, signal });
     state.session = end.sessionId;
-    state.tests.push(...end.tests);
     if (end.question) {
       // The run waits for the answer. The scratch worktree and the session stay for the turn of the answer.
       state.question = end.question;
@@ -756,18 +755,23 @@ export function createOpsTools({
     if (signal.aborted) return stopped("failed", "The supervisor stopped, so it stopped the resolver session. The checkout did not move.");
     const commit = await ops.checkResolved(state.path!, refs);
     if ("reason" in commit) return stopped("failed", `${commit.reason}${end.error ? ` The session ended with: ${sentence(end.error)}` : ""} The checkout did not move.`);
-    const ran = tests();
-    if (!ran.length) return stopped("failed", `The resolver session committed ${commit.sha} and ran no tests, so the supervisor does not take the commit. The checkout did not move.`);
-    // A test passes only with a known exit code 0. With a pipe, a chain or a background part, the exit of the Bash
-    // call is not the exit of the test, so the supervisor does not know it.
-    const failing = ran.filter((t) => t.exitCode !== null && t.exitCode !== 0);
-    const unknown = ran.filter((t) => t.exitCode === null);
-    if (failing.length || unknown.length) {
-      const fail = failing.length ? `The tests fail: ${failing.map(testLine).join(", ")}.` : null;
-      const notKnown = unknown.length
-        ? `The exit code of ${unknown.map(testLine).join(", ")} is not known: a test counts only when it runs alone in the foreground, with no pipe, chain or background part.`
-        : null;
-      return stopped("failed", `${[fail, notKnown].filter((l) => l !== null).join(" ")} The checkout did not move.`);
+    // The test phase: only the exit codes of the runs of the supervisor count, not the tests of the session.
+    const deadline = now() + TEST_PHASE_TIMEOUT_MS;
+    for (const command of await ops.testPhase(state.path!, files)) {
+      const line = command.join(" ");
+      // A timeout of 0 is no timeout: a command after the deadline gets 1 ms.
+      const timeout = Math.max(1, deadline - now());
+      const run = await ops.runTest(state.path!, command, { timeout, signal });
+      if (signal.aborted) return stopped("failed", `The supervisor stopped, so it stopped \`${line}\` of the test phase. The checkout did not move.`);
+      if (run.timedOut) {
+        tests.push(`${line} (timed out after ${minutes(timeout)} min)`);
+        return stopped("failed", `The test phase ran longer than ${minutes(TEST_PHASE_TIMEOUT_MS)} min, so the supervisor killed \`${line}\`. The checkout did not move.`);
+      }
+      tests.push(`${line} (exit ${run.exitCode})`);
+      if (run.exitCode !== 0) {
+        const output = mask(tail(run.output.trim(), TEST_FAILURE_TAIL)) || "no output";
+        return stopped("failed", `\`${line}\` exited with ${run.exitCode} in the scratch worktree, so the supervisor does not take the commit ${commit.sha}. The checkout did not move. The end of its output: ${output}`);
+      }
     }
     // The Bash of the session can write outside the scratch worktree: the supervisor aborts nothing, as it cannot tell
     // who made the change.
@@ -785,7 +789,7 @@ export function createOpsTools({
     );
     if (typeof row === "string") return stopped("failed", `${row} The checkout did not move.`);
     releaseRow = { prevSha: row.prevSha };
-    const result: ResolveResult = { status: "resolved", sha: commit.sha, files, tests: ran.map(testLine) };
+    const result: ResolveResult = { status: "resolved", sha: commit.sha, files, tests };
     // A stop of the supervisor during the reads above: no step runs. No await comes between this check and executing.
     if (signal.aborted) return stopped("failed", "The supervisor stopped before the fast-forward, so no step ran. The checkout did not move.");
     let done!: () => void;
@@ -1425,22 +1429,12 @@ function merged(e: ExecuteResult): boolean {
   return e.failedStep !== FETCH_STEP && !isMerge(e.failedStep) && e.failedStep !== OP_RESOLVE;
 }
 
-// The last run of each test of the resolver session, in the order of the last run. The key is the test call of the
-// line in the working directory of the Bash call (testKey): a run alone after a run with a pipe is the next run of the
-// same test, and the same line in two directories is two tests.
-function lastTests(runs: TestRun[]): TestRun[] {
-  const last = new Map<string, TestRun>();
-  for (const t of runs) {
-    const key = testKey(t.command, t.dir) ?? `${t.dir ?? ""}\0${t.command}`;
-    last.delete(key);
-    last.set(key, t);
-  }
-  return [...last.values()];
-}
+// The most characters of the output of a failed command of the test phase in the reason of op_resolve: the end of
+// the output, with the summary of the test runner.
+export const TEST_FAILURE_TAIL = 2000;
 
-// A test run as a line of the result: the line, then the directory of the Bash call when it is not the scratch
-// worktree, and the exit code.
-const testLine = (t: TestRun) => `${t.command} (${t.dir ? `in ${t.dir}, ` : ""}exit ${t.exitCode ?? "unknown"})`;
+// Milliseconds as minutes, with at most one decimal.
+const minutes = (ms: number) => Math.round(ms / 6_000) / 10;
 
 // The line of the summary about op_resolve (ADR 0041). moved: the fast-forward to the merge commit exited 0.
 function resolveLine(r: ResolveResult, moved = false): string {
