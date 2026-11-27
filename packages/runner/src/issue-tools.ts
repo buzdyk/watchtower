@@ -180,7 +180,7 @@ export function createIssueTools(
     ),
     tool(
       SAVE_ISSUE_DOCUMENT,
-      `Create a document on ${issue}, or update the document of ${issue} with the id: the title and the content replace the old ones. With append true and the id, content is only a new section: the runner adds it at the end of the stored content of the document, after an empty line, and the document keeps its title (a title is ignored). Do not read the document to send its content again. When the runner cannot read the stored content, the call fails and writes nothing. Returns its id and URL.`,
+      `Create a document on ${issue}, or update the document of ${issue} with the id: the title and the content replace the old ones. With append true and the id, content is only a new section: the runner adds it at the end of the stored content of the document, after an empty line, and the document keeps its title (a title is ignored). Do not read the document to send its content again. When the runner cannot read the stored content, the call fails and writes nothing. When the stored content already ends with the section, the call writes nothing. Returns its id and URL.`,
       documentShape,
       (args) =>
         run(async () => {

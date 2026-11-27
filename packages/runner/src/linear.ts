@@ -156,7 +156,7 @@ export type LinearPort = {
   uploadAttachment: (input: UploadInput) => Promise<string>;
   // Creates a document on the issue, or updates the document of the issue with the id. Returns the title that the
   // document has after the save. An append reads the stored content first: a failed read, or a document with no
-  // content, throws and writes nothing.
+  // content, throws and writes nothing. When the stored content already ends with the section, the append writes nothing.
   saveDocument: (input: SaveDocumentInput) => Promise<{ id: string; url: string; title: string }>;
 };
 
@@ -478,12 +478,14 @@ type RelationCreateData = {
 
 const DOCUMENT_ISSUE_QUERY = `
   query WatchtowerDocumentIssue($id: String!) {
-    document(id: $id) { id title content issue { id } }
+    document(id: $id) { id title url content issue { id } }
   }
 `;
 
 // content: the stored markdown of the document. An upload in it has its stored URL, not a signed URL.
-type DocumentIssueData = { document: { id: string; title: string; content: string | null; issue: { id: string } | null } | null };
+type DocumentIssueData = {
+  document: { id: string; title: string; url: string; content: string | null; issue: { id: string } | null } | null;
+};
 
 const DOCUMENT_CREATE_MUTATION = `
   mutation WatchtowerDocumentCreate($input: DocumentCreateInput!) {
@@ -839,14 +841,25 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
           const stored = doc.document.content;
           if (!stored) throw new Error(`Linear sent no content of the document ${id}, so the runner did not add the section. Nothing is written.`);
           title = doc.document.title;
+          // An update that timed out can be saved in Linear, and the agent then sends the same section again. When the
+          // stored content already ends with the section after an empty line, nothing is written. The check ignores
+          // whitespace at the end of the stored content and of the section, because Linear can change it.
+          if (stored.trimEnd().endsWith(`\n\n${content.trimEnd()}`)) {
+            return { id: doc.document.id, url: doc.document.url, title };
+          }
           text = `${stored}\n\n${content}`;
         }
         const input = { title, content: text };
-        const res = await request<{ documentUpdate: DocumentPayload }>(
+        const update = request<{ documentUpdate: DocumentPayload }>(
           DOCUMENT_UPDATE_MUTATION,
           { id, input },
           `update the document ${id}`,
         );
+        const res = save.append
+          ? await update.catch(
+              unsure(`Linear may have added the section: send the same append again, and the runner adds it only once.`),
+            )
+          : await update;
         saved = res?.documentUpdate;
       } else {
         const input = { title, content, issueId: found.id };

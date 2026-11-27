@@ -1075,6 +1075,28 @@ describe("saveDocument", () => {
   });
 
   it.each([
+    ["as the runner wrote it", "\n\n## Output after abc1234"],
+    ["with a new line at the end", "\n\n## Output after abc1234\n"],
+  ])("sends no update and returns the document when the stored content already ends with the section %s (WT-1022)", async (_case, tail) => {
+    const stored = `# WT-5 proof\n\n## Walkthrough${tail}`;
+    const doc = { data: { document: { id: "doc1", title: "WT-5 proof", url: "https://linear.app/d/doc1", content: stored, issue: { id: "issue-uuid" } } } };
+    const { graphql } = stubRoutes([issueId, doc]);
+    const res = await createLinear("lin_api_test").saveDocument({ issue: "WT-5", content: "## Output after abc1234", id: "doc1", append: true });
+    expect(res).toEqual({ id: "doc1", url: "https://linear.app/d/doc1", title: "WT-5 proof" });
+    expect(graphql).toHaveLength(2);
+  });
+
+  it("says that Linear may have added the section when the update of an append times out (WT-1022)", async () => {
+    const doc = { data: { document: { id: "doc1", title: "WT-5 proof", url: "https://linear.app/d/doc1", content: "# WT-5 proof", issue: { id: "issue-uuid" } } } };
+    stubRoutes([issueId, doc, STALL]);
+    const err = await createLinear("lin_api_test", { timeout: 10 })
+      .saveDocument({ issue: "WT-5", content: "## Output after abc1234", id: "doc1", append: true })
+      .catch((e: unknown) => e);
+    expect(err).not.toBeInstanceOf(LinearLastingError);
+    expect((err as Error).message).toContain("Linear may have added the section: send the same append again, and the runner adds it only once.");
+  });
+
+  it.each([
     ["no document", { data: { document: null } }, "Linear has no document doc1."],
     ["no content", { data: { document: { id: "doc1", title: "WT-5 proof", content: null, issue: { id: "issue-uuid" } } } }, "Linear sent no content of the document doc1"],
     ["an empty content", { data: { document: { id: "doc1", title: "WT-5 proof", content: "", issue: { id: "issue-uuid" } } } }, "Linear sent no content of the document doc1"],
