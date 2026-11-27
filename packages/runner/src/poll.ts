@@ -441,11 +441,10 @@ export function createPoll({
     // After the abort deadline of the lease, or after a renew in the work of the tick gave lost, the runner starts
     // no turn, as the claim does: the wakeup stays pending. A poll that began before the deadline gets here.
     if (leaseGone()) return "waiting";
-    // The run runs again for the turn, so the page shows the agent at work. The change to running is the
-    // lock of the turn: the runner sends it also for a run that it read as running, and starts the turn only
-    // when the change succeeds. It carries the first wakeup of the batch, the batch (the API builds the input of the
-    // exchange from it) and this runner, and sets chatBefore
-    // of the turn (a change without it clears it). 409: the run is running, the wakeup is not pending, the
+    // The run runs again for the turn, so the page shows the agent at work. The change to running is the lock of the
+    // turn: the runner sends it also for a run that it read as running, and starts the turn only when the change
+    // succeeds. It carries the first wakeup of the batch, the batch (for the input of the exchange), this runner and
+    // chatBefore of the turn (a change without it clears it). 409: the run is running, the wakeup is not pending, the
     // watch is done or another run is active. A retry of this runner after a lost response gets the run as it is.
     readBefore.set(wakeups[0]!.id, r);
     // The HEAD of the worktree, for an exchange that the turn opens. The API keeps the HEAD of an exchange that the turn

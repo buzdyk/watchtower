@@ -95,13 +95,11 @@ async function answersText(tx: Store, ids: string[]) {
 // The wakeups of a cut turn: the runner resumes the session of the turn.
 export const CUTS: readonly WakeupReason[] = ["runner-restarted", "drained", "usage-limit"];
 
-// The change to running of a turn. wakeup: the first wakeup of the batch of the turn. answers: the questions of the
+// The change to running of a turn. wakeup: the first wakeup of the batch. answers: the questions of the
 // question-answered wakeups of the batch (UpdateRun.wakeupIds). A chat-reply wakeup opens a message exchange on its
-// message. A question-answered wakeup, and a cut wakeup with answers in the batch, open an answer exchange on these
-// answers, so that one exchange stays one user input. A cut wakeup with no answers, or a change with no wakeup,
-// continues the open exchange: a new part of the turn starts. A cut turn with no answers and no open exchange, and a
-// review turn, are not an exchange. head: the HEAD of the worktree of the turn. A continued exchange keeps its HEAD,
-// and gets this one only when it has none.
+// message. A question-answered wakeup, and a cut wakeup with answers, open one answer exchange on the answers. A cut
+// wakeup with no answers, or no wakeup, continues the open exchange as a new part of the turn. A cut with no answers
+// and no open exchange, and a review turn, are not an exchange. head: the worktree HEAD, for an exchange with none.
 export async function startExchange(
   tx: Store,
   run: Owner & { exchangeHead: string | null },

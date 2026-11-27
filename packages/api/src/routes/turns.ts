@@ -73,11 +73,11 @@ function startsTurn(wakeup: Wakeup | undefined, chat: boolean, run: RunTimes, la
 }
 
 // A change to running can start a turn (startsTurn). The batch: the IDs of the wakeups that the turn delivers, the
-// wakeup of the turn first (UpdateRun.wakeupIds). The turn reads only the pending wakeups of the run in the batch. A
-// turn of a wakeup waits from the latest due time of the wakeups of the batch; its reason is that of the first wakeup.
-// With no wakeup, a turn waits from the last change of status of the run. A turn waits at the earliest from the end of
-// the turn before it. A claimed run with no turn is from before the log: it gets no turn, so its metrics keep the
-// estimate. head: the HEAD of the worktree that the change sends, for the exchange.
+// wakeup of the turn first (UpdateRun.wakeupIds); the turn reads only the pending wakeups of the run in it. A turn
+// waits from the latest due time of the batch (its reason: that of the first wakeup), with no wakeup from the last
+// change of status of the run, and at the earliest from the end of the turn before it. A claimed run with no turn is
+// from before the log: it gets no turn, so its metrics keep the estimate. head: the HEAD of the worktree, for the
+// exchange.
 export async function startTurn(
   tx: Store,
   run: RunTimes & { exchangeHead: string | null },
