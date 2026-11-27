@@ -20,7 +20,7 @@ The api stores only the sha256 of the whole token, in `team_tokens.token_hash`. 
 | `DELETE /team-tokens/:id` | | 200 `TeamToken` with `revokedAt`. A second DELETE gives the same row. 404 for an unknown ID |
 | `GET /token` | | 200 `TokenSelf`: the team of the token of the request |
 
-The client calls are `teamTokens.create`, `teamTokens.list`, `teamTokens.revoke` and `token.self`.
+The client calls are `teamTokens.list` and `token.self` of `createClient`, and `create` and `revoke` of `createTokenWriter`. Only the web app uses `createTokenWriter`: the runner builds the tools of the runs from `createClient`, so a run cannot make or revoke a team token.
 
 ## Auth
 
@@ -36,6 +36,8 @@ The client calls are `teamTokens.create`, `teamTokens.list`, `teamTokens.revoke`
 | A team token on `PUT /issues` with an issue (its `team` or its key) of another team, or on `POST /issues/remove` with a key of another team | 403 `the token is for team <T>`, and no row changes. A `previousKeys` of another team passes: the issue moved in |
 | A team token on `PUT /issues/blockers` with a blocked issue of another team | 403 `the token is for team <T>`, and no row changes. A blocker of another team passes |
 | A team token on `POST /bundles` or `POST /bundles/:name/versions` | 403 `only the global token writes bundles`. The reads of `/bundles` pass |
+| `POST` or `DELETE /team-tokens` with `X-Watchtower-Actor`, with or without `X-Watchtower-On-Behalf` ([ADR 0040](adrs/0040-the-overseer-marks-its-writes.md)) | 403 `only a person makes and revokes tokens` |
+| `GET /team-tokens` with the headers of the overseer | 200, as with no headers |
 | `GET /token` with a team token | `{ team, repo }` of the token |
 | `GET /token` with the global token | `{ team: null, repo: null }` |
 | `GET /health` | no token |
