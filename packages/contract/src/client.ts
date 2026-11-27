@@ -250,7 +250,7 @@ export function createClient(options: ClientOptions) {
     },
     reviews: {
       create: (input: s.CreateReview) => call("POST", "/reviews", s.Review, input),
-      list: (params: { repo?: string; pr?: number } = {}) =>
+      list: (params: { repo?: string; pr?: number; team?: s.Team } = {}) =>
         call("GET", `/reviews${query(params)}`, z.array(s.Review)),
       get: (reviewId: string) => call("GET", `/reviews/${id(reviewId)}`, s.Review),
       addFinding: (reviewId: string, input: s.CreateFinding) =>
@@ -653,8 +653,9 @@ export function createClient(options: ClientOptions) {
         call("PUT", `/runner${query({ team })}`, s.RunnerState, input),
       get: ({ team, ...options }: RequestOptions & TeamOption) =>
         call("GET", `/runner${query({ team })}`, s.RunnerState, undefined, options),
-      // The runner of each team that has a runner report, in the order of team.
-      list: () => call("GET", "/runners", z.array(s.RunnerState)),
+      // The runner of each team that has a runner report, in the order of team. A team token gets the whole state
+      // only of its team, and only { team } of the others (isRunnerState).
+      list: () => call("GET", "/runners", s.RunnerList),
       // Takes or renews the runner lease of the team. A 409 is no error: the result has held false and the holder.
       lease: async (input: s.TakeLease, { team, ...options }: RequestOptions & TeamOption): Promise<s.LeaseResult> => {
         try {

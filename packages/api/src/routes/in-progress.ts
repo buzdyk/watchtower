@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { InProgressQuery, type InProgressWatch } from "@watchtower/contract";
 import { type Api, first } from "../db/index.ts";
 import { extractions, fields, issues, questions, runs, watchFields, watches } from "../db/schema.ts";
-import { validate } from "../http.ts";
+import { teamQuery, validate } from "../http.ts";
 import { messageWaits } from "./messages.ts";
 import { questionWaits } from "./question-waits.ts";
 import { ofWatch } from "./owner.ts";
@@ -13,7 +13,7 @@ export function inProgressRoutes(db: Api) {
   // The watches that are not done, newest first. Each row tells what the watch is: the title of its
   // issue, or the prompt of its first run. It also tells what the watch waits for. team: only the watches of the team.
   return new Hono().get("/", async (c) => {
-    const { team } = validate(InProgressQuery, c.req.query());
+    const { team } = validate(InProgressQuery, teamQuery(c));
     const open = await db
       .select({ watch: watchFields, issueTitle: issues.title, issueStatus: issues.status })
       .from(watches)

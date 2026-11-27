@@ -2124,6 +2124,18 @@ export const RunnerState = z.object({
   heartbeatAt: Timestamp.nullable().default(null),
 });
 
+// A runner of another team on GET /runners with a team token: only its team key. Strict: a row with other keys is
+// not a RunnerTeam.
+export const RunnerTeam = z.object({ team: Team }).strict();
+
+// GET /runners, in the order of team. The global token: RunnerState for each team. A team token: RunnerState for its
+// team, RunnerTeam for each other team. RunnerTeam is strict, so a row with more keys than the team that is not a
+// valid RunnerState fails the parse: the parse does not change it into a RunnerTeam.
+export const RunnerList = z.array(z.union([RunnerState, RunnerTeam]));
+
+// True for a whole RunnerState, false for a RunnerTeam of GET /runners.
+export const isRunnerState = (row: RunnerState | RunnerTeam): row is RunnerState => "report" in row;
+
 // The query of GET /teams/:team/health. since: the start of the window of the restarts and the heartbeat gaps. The
 // api gives now - 24 h when the query has none.
 export const HealthQuery = z.object({ since: Timestamp.optional() });
@@ -3164,7 +3176,8 @@ export const FeedPage = z.object({ events: z.array(FeedEvent), next: z.string().
 export const METRICS_DEFAULT_DAYS = 30;
 
 // The query of GET /metrics/prs: the watches of the team with a prMergedAt from from to to, both included. from
-// defaults to to - METRICS_DEFAULT_DAYS days, to defaults to now.
+// defaults to to - METRICS_DEFAULT_DAYS days, to defaults to now. With a team token and no team, the api uses the
+// team of the token.
 export const MetricsQuery = z
   .object({ team: Team, from: Timestamp.optional(), to: Timestamp.optional() })
   .refine((q) => q.from === undefined || q.to === undefined || Date.parse(q.from) <= Date.parse(q.to), {
@@ -3469,6 +3482,8 @@ export type RunnerSlots = z.infer<typeof RunnerSlots>;
 export type RunnerCode = z.infer<typeof RunnerCode>;
 export type RunnerReport = z.infer<typeof RunnerReport>;
 export type RunnerState = z.infer<typeof RunnerState>;
+export type RunnerTeam = z.infer<typeof RunnerTeam>;
+export type RunnerList = z.infer<typeof RunnerList>;
 export type Health = z.infer<typeof Health>;
 export type HealthQuery = z.infer<typeof HealthQuery>;
 export type TakeLease = z.infer<typeof TakeLease>;

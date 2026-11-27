@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type Client, DRAIN_MS, LEASE_TTL_MS, type RunnerDrain, type RunnerLease, type RunnerState } from "@watchtower/contract";
+import { type Client, DRAIN_MS, isRunnerState, LEASE_TTL_MS, type RunnerDrain, type RunnerLease, type RunnerState } from "@watchtower/contract";
 import { runnerReport } from "../src/db/schema.ts";
 import { setup } from "./helpers.ts";
 
@@ -296,7 +296,7 @@ describe("the runner lease", () => {
     expect(await heartbeat()).toBe(renewed);
     await client.runner.report(stopped, { team: "WT" });
     expect(await heartbeat()).toBe(renewed);
-    expect((await client.runner.list()).find((r) => r.team === "WT")?.heartbeatAt).toBe(renewed);
+    expect((await client.runner.list()).filter(isRunnerState).find((r) => r.team === "WT")?.heartbeatAt).toBe(renewed);
   });
 
   it("rejects a body that is not valid, and needs the token", async () => {

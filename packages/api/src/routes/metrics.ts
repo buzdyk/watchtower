@@ -32,7 +32,7 @@ import {
   wakeups,
   watches,
 } from "../db/schema.ts";
-import { validate } from "../http.ts";
+import { teamQuery, validate } from "../http.ts";
 import { TURN_REASONS } from "./feed.ts";
 import { turnsOf } from "./turns.ts";
 import { runUsageSums, toUsage } from "./usage.ts";
@@ -214,7 +214,7 @@ export function metricsRoutes(db: Api) {
     // and other than a canceled run (isCanceled), oldest first. A new PR clears prMergedAt, so a watch whose PR is not
     // merged is not in the list. Each PR has its rework (reworkOf).
     .get("/prs", async (c) => {
-      const query = validate(MetricsQuery, c.req.query());
+      const query = validate(MetricsQuery, teamQuery(c));
       const { from, to } = rangeOf(query);
       const merged = await db
         .select({
@@ -352,7 +352,7 @@ export function metricsRoutes(db: Api) {
     })
     // The hints and the handoff shapes of Jev against the final decision, counted by Jev model and week.
     .get("/jev", async (c) => {
-      const query = validate(MetricsQuery, c.req.query());
+      const query = validate(MetricsQuery, teamQuery(c));
       const { from, to } = rangeOf(query);
       // The start after the filing: the then of the newest file-extraction wakeup of the extraction.
       const then = sql<string | null>`(select w.then_start from ${wakeups} w where w.reason = 'file-extraction'
