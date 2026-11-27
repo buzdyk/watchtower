@@ -20,7 +20,7 @@ The api stores only the sha256 of the whole token, in `team_tokens.token_hash`. 
 | `DELETE /team-tokens/:id` | | 200 `TeamToken` with `revokedAt`. A second DELETE gives the same row. 404 for an unknown ID |
 | `GET /token` | | 200 `TokenSelf`: the team of the token of the request |
 
-The client calls are `teamTokens.create`, `teamTokens.list`, `teamTokens.revoke` and `token.self`.
+The client calls are `teamTokens.list` and `token.self` of `createClient`, and `create` and `revoke` of `createTokenWriter`. Only the web app uses `createTokenWriter`: the runner builds the tools of the runs from `createClient`, so a run cannot make or revoke a team token.
 
 ## Auth
 
@@ -32,6 +32,12 @@ The client calls are `teamTokens.create`, `teamTokens.list`, `teamTokens.revoke`
 | A team token on a route of the list below (`?team=` or the team in the body), with another team | 403 `the token is for team <T>` |
 | A team token on such a route with no team | the team of the token |
 | A team token on `/team-tokens` | 403: only the global token makes and revokes tokens |
+| A team token on `/teams/:team/...` (`bundle`, `settings...`, `health`) with another team in the path | 403 `the token is for team <T>` |
+| A team token on `PUT /issues` with an issue (its `team` or its key) of another team, or on `POST /issues/remove` with a key of another team | 403 `the token is for team <T>`, and no row changes. A `previousKeys` of another team passes: the issue moved in |
+| A team token on `PUT /issues/blockers` with a blocked issue of another team | 403 `the token is for team <T>`, and no row changes. A blocker of another team passes |
+| A team token on `POST /bundles` or `POST /bundles/:name/versions` | 403 `only the global token writes bundles`. The reads of `/bundles` pass |
+| `POST` or `DELETE /team-tokens` with `X-Watchtower-Actor`, with or without `X-Watchtower-On-Behalf` ([ADR 0040](adrs/0040-the-overseer-marks-its-writes.md)) | 403 `only a person makes and revokes tokens` |
+| `GET /team-tokens` with the headers of the overseer | 200, as with no headers |
 | `GET /token` with a team token | `{ team, repo }` of the token |
 | `GET /token` with the global token | `{ team: null, repo: null }` |
 | `GET /health` | no token |
@@ -40,7 +46,43 @@ A bearer value that starts with `wtp.` is a team token: the api looks up its has
 
 The routes that take a team are the routes of `TeamCalls` in `packages/runner/src/team.ts` (runner, supervisor, checkout, disk, stacks, the claim and the lists of the runs, wakeups, the issue sync, and the pending lists of the extractions and the chats), and `POST /watches` (the team of the issue), `POST /chats`, `POST /ops` and `GET /ops`. `tokenTeamOf` and `teamQuery` of `packages/api/src/http.ts` do the check.
 
-The api does not check the team of a run, a watch, a chat or a question that a route reads by its ID, for example `POST /runs/:id/...`, or of a route with the team in its path (`/teams/:team/...`). The api also does not check the team on `GET /metrics/*` or on `PUT /issues`. On the lists that the web app reads (`GET /sightings`, `/questions`, `/extractions`, `/asks`, `/in-progress`, `/watches`, `/done`, `/chats`, `/feed` and `/issues`), the `team` query is only a filter: a team token reads each team there.
+The lists also take the team of the token (WT-1018): `GET /watches`, `/chats`, `/questions`, `/extractions`, `/sightings`, `/sightings/hints/pending`, `/in-progress`, `/done`, `/feed`, `/asks`, `/issues`, `/issues/titles`, `/reviews`, `/metrics/prs` and `/metrics/jev`. With a team token, a list with no `team` query gives only the rows of the team of the token, and `?team=` of another team gives 403. `GET /metrics/*` with no team gives the metrics of the team of the token. The global token still needs a team there (400). `GET /sightings/hints/pending` gives only the sightings of the issues of the team. `GET /reviews` gives only the review rounds whose reviewer run is of a watch or a chat of the team, and the rounds on the PR of a watch of the team: the `repo` and the `pr` of the round give `https://github.com/<repo>/pull/<pr>`, the `prUrl` of the watch, with no regard to letter case. So the runner of the team also reads a round that a run of another team opened on its PR. The merge check reads the newest round of the PR, and holds the merge when the reviewer run of that round is of another watch. The read of the commits after the newest round also reads it. `GET /issues/:key` gives 403 for a key of another team.
+
+`GET /runners` gives a team token the whole `RunnerState` only of its team, and only `{ team }` (`RunnerTeam`) of each other team with a runner report. The runner reads only the team keys from it, for `record_extraction`. `isRunnerState` of the contract tells the two apart. A runner with a team token and a contract from before this change cannot parse this `GET /runners`. Until that runner updates, `record_extraction` offers only the team of the runner.
+
+`GET /events` stays open to a team token: the stream has only the names of the tables that changed, and no rows. The runner reads it.
+
+The routes with the team in their path (`/teams/:team/...`) check it with `pathTeamOf` of `packages/api/src/http.ts`. `PUT /issues` checks the team and the key of each issue, `POST /issues/remove` checks each key, and `PUT /issues/blockers` checks the blocked issue of each relation, before any write.
+
+The api does not check the team on `GET /releases`, `GET /usage/prs` and `GET /checks/waiting`.
+
+## The team of a row
+
+A route that reads or changes a row by its ID checks the team of the row against a team token (WT-1017), for example `PATCH /runs/:id`, `POST /wakeups/:id/ack`, `POST /questions/:id/answer` and `/drafts/:root/...`. The routes by ID are the routes of `/runs`, `/watches`, `/chats`, `/questions`, `/wakeups`, `/reviews`, `/findings`, `/reply-rounds`, `/replies`, `/asks`, `/checks`, `/extractions`, `/sightings`, `/releases` and `/drafts`. The check reads the path that the router matches (`c.req.path`), and decodes the ID as the route does. A write with a run ID in its body checks the team of the run: `POST /questions`, `/questions/decisions`, `/asks`, `/checks`, `/extractions`, `/searches` and `/reviews`, the `authorRunId` of `POST /findings/:id/answers`, and each write of `/drafts/:root` with a `runId` (`POST /drafts/:root`, `PUT` and `DELETE /drafts/:root/docs/:ref`, `POST /drafts/:root/docs/:ref/publish` and `POST /drafts/:root/publish/fail`, `/read` and `/done`). `POST /runs` checks the team of the watch of its `watchId`. `rowTeams` of `packages/api/src/row-team.ts` gives the team of a row:
+
+| Row | Team |
+| -- | -- |
+| run | the team of its watch or its chat |
+| watch, chat | its `team` |
+| question, ask, check, search, suggestion, release, reply round | the team of its run |
+| wakeup | the team of its run. A file-extraction wakeup: the teams of its extraction |
+| reply | the team of its reply round |
+| review | the team of its reviewer run |
+| finding | the team of its review |
+| draft (`/drafts/:root`) | the team of the root key, also when the draft does not exist |
+| sighting | the team of its issue key |
+| extraction | the team of its run (the owner), or its `team` (the target): each of the two passes |
+
+| Request with a team token | Result |
+| -- | -- |
+| A route by ID, and the row is of the token team | as before |
+| A route by ID, and the row is of another team | 403 `the token is for team <T>`, no change |
+| A route by ID with an unknown ID | 404, as before |
+| A run ID or a watch ID in the body of a row of another team | 403, no row written |
+| A repeat of a tool call (`toolCallId`) of a row of another team | 403 |
+| The global token | as before |
+
+The create of an extraction checks only the team of the run: the run makes the extraction, not the target team.
 
 ## Make a token
 

@@ -289,6 +289,48 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
     expect(BLOCKS.shotsProof).toContain("`/proof-pr {{pr}}`");
   });
 
+  it("give a shape with a range the range block first, the range output proof for output, and the shots proof for shots", () => {
+    const range = { from: "a".repeat(40), to: "b".repeat(40), commits: ["b".repeat(40)], files: ["a.ts"] };
+    const output = handoffBlocks(42, { proof: "output", review: "skim", range, maxRounds: 2 });
+    expect(output[0]).toContain("This handoff run comes after a closed review round.");
+    expect(output[0]).toContain(`The newest review round of the PR covers \`${range.from}\`.`);
+    expect(output[0]).toContain(`- \`${range.commits[0]}\``);
+    expect(output.slice(1)).toEqual(
+      [BLOCKS.mergeBase, BLOCKS.skimReview, BLOCKS.outstanding, BLOCKS.rangeOutputProof, BLOCKS.close].map((b) => fillBlock(b, 42, 2)),
+    );
+    const shots = handoffBlocks(42, { proof: "shots", review: "full", range, maxRounds: 2 });
+    expect(shots.slice(1)).toEqual([BLOCKS.mergeBase, BLOCKS.fullReview, BLOCKS.outstanding, BLOCKS.shotsProof, BLOCKS.close].map((b) => fillBlock(b, 42, 2)));
+    // With no range, the output proof writes the proof document, as before.
+    expect(handoffBlocks(42, { proof: "output", review: "skim", maxRounds: 2 })).toContain(fillBlock(BLOCKS.outputProof, 42, 2));
+    const prompt = handoffPrompt(42, { proof: "output", review: "skim", range, maxRounds: 2 });
+    expect(steps(prompt).map((s) => s.slice(3, 5))).toEqual(["0.", "1.", "2.", "3.", "4.", "5.", "6."]);
+    expect(handoffSkills({ proof: "output", review: "skim", range })).toEqual(["proof-pr"]);
+  });
+
+  it("let the range output proof append only its section to the proof document, keep the sha of the shots, and take no shots (WT-1022)", () => {
+    const flat = BLOCKS.rangeOutputProof.replace(/\n\s*/g, " ");
+    expect(BLOCKS.rangeOutputProof).toMatch(/^## 5\. Proof\n/);
+    expect(flat).toContain("The proof of the round before the range stays.");
+    expect(flat).toContain("This run proves only the changes of the range, with commands and their output: no screenshots, no video and no browser.");
+    expect(flat).toContain("Run at least the tests of the changes of the range at the head.");
+    // The runner appends the section: the agent sends only the section, and does not read or write the whole content.
+    expect(flat).toContain("Call `save_issue_document` with the `id`, `append: true` and only the new section as `content`.");
+    expect(flat).toContain("Do not read or write the whole content of the document");
+    expect(flat).not.toMatch(/Write the content with `save_issue_document`|Keep the shots and the other sections/);
+    expect(flat).toContain("the heading `## Output after <short sha>`");
+    // The shots keep their sha: the section and the Walkthrough name both shas.
+    expect(flat).toContain("the line `The shots above show <sha of the shots>.`, with the sha of `## Walkthrough`");
+    expect(flat).toContain("In `## Walkthrough` of the PR body, keep the sha of the shots. Add the line `Output after <short sha>: <link to the proof document>` with `update_pr`.");
+    expect(flat).not.toContain("set the head sha to the sha of this proof");
+    // A re-record appends a section that names the section it replaces.
+    expect(flat).toContain("A re-record, also a second pass of this step in the same run, appends a new section.");
+    expect(flat).toContain("Its first line after the heading is `This section replaces ## Output after <old short sha>.`");
+    expect(flat).toContain("The old section stays as a record, and it does not prove the head.");
+    // The defects of the proof count as in the output proof with no range.
+    expect(flat).toContain("step 6 records them as `proofDefects`");
+    expect(BLOCKS.rangeOutputProof).not.toContain("shotOnlyDefects");
+  });
+
   it("write the GitHub actions of the steps with the runner tools", () => {
     const prompt = handoffPrompt(42, { proof: "shots", review: "full", maxRounds: 2 });
     expect(prompt).not.toMatch(/gh api -X PATCH|gh pr ready|git push/);

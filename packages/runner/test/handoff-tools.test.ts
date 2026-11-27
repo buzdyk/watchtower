@@ -238,7 +238,7 @@ describe("save_issue_document", () => {
   it("records the save under the id that Linear returns, also when the agent gives a slug", async () => {
     const { client, linear, call } = setup({ handoff: false });
     await call("save_issue_document", { title: "T", content: "C" });
-    linear.saveDocument.mockResolvedValueOnce({ id: "doc1", url: "https://linear.app/vibegarage/document/t-0a1b2c" });
+    linear.saveDocument.mockResolvedValueOnce({ id: "doc1", url: "https://linear.app/vibegarage/document/t-0a1b2c", title: "T2" });
     await call("save_issue_document", { title: "T2", content: "C2", id: "t-0a1b2c" });
     expect(linear.saveDocument).toHaveBeenLastCalledWith({ issue: "WT-12", title: "T2", content: "C2", id: "t-0a1b2c" });
     expect(client.runs.putDocument).toHaveBeenLastCalledWith("run1", "doc1", {
@@ -247,6 +247,23 @@ describe("save_issue_document", () => {
       title: "T2",
       action: "created",
     });
+  });
+
+  it("sends only the section with append and the id, and records the stored title of the document (WT-1022)", async () => {
+    const { client, linear, call, text } = setup();
+    const res = await call("save_issue_document", { content: "## Output after abc1234", id: "doc7", append: true, title: "ignored" });
+    expect(linear.saveDocument).toHaveBeenLastCalledWith({ issue: "WT-12", content: "## Output after abc1234", id: "doc7", append: true });
+    expect(JSON.parse(text(res))).toEqual({ id: "doc7", url: "https://linear.app/vibegarage/document/doc7" });
+    expect(client.runs.putDocument).toHaveBeenLastCalledWith("run1", "doc7", expect.objectContaining({ title: "WT-12 proof", action: "updated" }));
+  });
+
+  it("refuses append with no id, and a save with no title and no append, before the save in Linear (WT-1022)", async () => {
+    const { linear, call, text } = setup();
+    const noId = await call("save_issue_document", { content: "## Output after abc1234", append: true });
+    expect([noId.isError, text(noId)]).toEqual([true, expect.stringContaining("append needs the id")]);
+    const noTitle = await call("save_issue_document", { content: "C", id: "doc7" });
+    expect([noTitle.isError, text(noTitle)]).toEqual([true, expect.stringContaining("title")]);
+    expect(linear.saveDocument).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -282,7 +299,7 @@ describe("save_issue_document", () => {
 
   it("names the reason of the api when the api refuses the record", async () => {
     const { linear, call, text } = setup({ handoff: false });
-    linear.saveDocument.mockResolvedValueOnce({ id: "doc1", url: "not a URL" });
+    linear.saveDocument.mockResolvedValueOnce({ id: "doc1", url: "not a URL", title: "T" });
     const res = await call("save_issue_document", { title: "T", content: "C" });
     expect(res.isError).toBe(true);
     expect(text(res)).toMatch(/Watch Tower API error 400: validation failed; url: \S/);

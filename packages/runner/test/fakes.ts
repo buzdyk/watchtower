@@ -39,6 +39,7 @@ import type {
   ReportRunner,
   RunnerDrain,
   RunnerLease,
+  RunnerList,
   RunnerReport,
   StartDrain,
   TeamOption,
@@ -355,6 +356,7 @@ export function fakeLinear(found: LinearIssue = issue()) {
     saveDocument: vi.fn(async (input: SaveDocumentInput) => ({
       id: input.id ?? "doc1",
       url: `https://linear.app/vibegarage/document/${input.id ?? "doc1"}`,
+      title: input.append ? "WT-12 proof" : input.title,
     })),
   };
 }
@@ -903,7 +905,7 @@ export function fakeClient() {
       }),
       get: vi.fn(async (options?: TeamOption) => ({ team: options?.team ?? "WT", report: null as RunnerReport | null, lease: lease.holder, drain: drain.record, heartbeatAt: null as string | null })),
       // The teams with a runner report: record_extraction takes them.
-      list: vi.fn(async () => [
+      list: vi.fn(async (): Promise<RunnerList> => [
         { team: "NS", report: null, lease: null, drain: null, heartbeatAt: null },
         { team: "WT", report: null, lease: lease.holder, drain: drain.record, heartbeatAt: null as string | null },
       ]),

@@ -130,10 +130,11 @@ the shape that ran.
 
 A resume of the same handoff run keeps the shape that it stored. The runner does not pick again.
 
-### The range after a merge run
+### The range after a closed round
 
-A merge run that ends done pushes a head that no round covers. Its commits after the covered
-head are often only a clean merge of the base. The runner applies the test of the merge verdict
+A merge run, a Fix here, an answer run or another push after a closed round gives a head that
+no round covers. The commits of a merge run after the covered head are often only a clean merge
+of the base. The runner applies the test of the merge verdict
 ([ADR 0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md)): the commits from the
 `coversSha` of the newest round to the head with changes of their own (`ownCommits`). A clean
 merge of the base has no changes of its own.
@@ -141,10 +142,15 @@ merge of the base has no changes of its own.
 - After a merge run that ends done, the runner queues a handoff run only when such commits
   exist. With none, the merge verdict passes the head as it is, and no handoff run follows. A
   PR with no closed round, or commits that git cannot read, gets the handoff run.
-- A handoff run whose last dev or merge run before it is a merge run that ended done has a
-  range: `from` is the `coversSha` of the newest round, `to` the head at the pick, and
-  `commits` the commits with changes of their own, at most 50. The shape records the range.
-  With no such commits or more than 50, or with `Watch.fullHandoff`, the shape has no range.
+- A handoff run whose PR has a closed round and such commits after it has a range, also after
+  a dev run or an answer run: `from` is the `coversSha` of the newest round, `to` the head at
+  the pick, and `commits` the commits with changes of their own, at most 50. The shape records
+  the range. With no such commits or more than 50, or with `Watch.fullHandoff`, the shape has
+  no range.
+- A handoff run that handed back the PR at or after the reviewer run of the newest round also
+  gives no range: the spec can change in Scoping, so the round does not cover the branch. A
+  reviewer run that is not a run of the watch gives no range, as in the merge verdict. The log
+  gets one line.
 - In each case of the table, the pick drops the range, and the pick and the review read the
   whole branch. The log gets one line for each drop.
 
@@ -185,9 +191,23 @@ merge of the base has no changes of its own.
   fixes against code that a review of the base already checked, so a skim is enough. On
   2026-11-25, each PR of WT-874 (#570, #572, #573) took most of an hour for its merge run and
   the full handoff after it. The reason `merge` applies only to the review, only to `skim` and
-  only to a shape with a range. The handoff of a dev run keeps the rules above.
+  only to a shape with a range. A handoff with no range keeps the rules above.
 - With a range, the first message starts with a range block. The review and the proof read
   only the changes of the commits of the range, and post no finding on other code.
+- The output proof of a shape with a range does not write the proof document again. It adds
+  the section `## Output after <short sha>` at the end of the proof document, with the commands
+  and their output for the changes of the range, the tests of the range at least. It takes no
+  screenshots and starts no browser. The shots and the sections of the earlier round stay. The
+  shots proof of a shape with a range stays as it is.
+- The agent sends only the new section, with `save_issue_document` and `append: true`. The
+  runner reads the stored markdown of the document from Linear and adds the section at its end.
+  The Linear MCP gives the shots of a document as links that expire after 5 minutes, so a full
+  write by the agent can break the shots. When the runner cannot read the stored content, it
+  writes nothing. When the stored content already ends with the section, it writes nothing: a
+  second append after a timeout does not add the section again.
+- The section names the sha of the shots. `## Walkthrough` of the PR body keeps the sha of the
+  shots and gets the line `Output after <short sha>: <link>`. A re-record appends a new section
+  that names the section that it replaces.
 - The watch page shows the range on the shape line of the run: `from..to` as short SHAs with a
   link to the compare view, and the count of the commits of the range (`own commits`). The
   compare view also shows the commits of the base that a merge brings. The reason `merge` shows
@@ -208,13 +228,19 @@ The Jev call `handoff` sends the title and the description of the issue. It also
 of the files that the branch changes, each with its count of added lines and removed lines. It
 sends the first 100 paths and the count of the other paths. It sends no diff and no file content.
 It goes through the request path and the filter of [ADR 0015](0015-the-text-that-goes-to-jev.md).
-With a range, the files are the files of the range, and a line after the issue tells Jev that the
-run reviews again only the changes of a merge after a review round.
+With a range, the files are the files of the range, and a line after the issue tells Jev what the
+range is. For a range of merges of the base, the line says that the run reviews again only the
+changes of a merge after a review round. For each other range, the line says that the run
+reviews the PR again after a closed review round. It says that the round and its proof cover the
+branch before the round, with screenshots for a web change. It also says that the files are only
+the changes of the commits after the round. Jev then judges `pOutput` and `pLight` on the range only. A minor
+range gets `output` proof, and the size rule gives `skim` on the lines of the range.
 
 ### The instructions of a handoff run
 
 The runner package (`packages/runner`) holds the instruction blocks of a handoff run. Each value
-of each axis has one block. Three more blocks go to each run: step 0 (merge the base), step 4
+of each axis has one block. The `output` value has a second block for a shape with a range
+([The range after a closed round](#the-range-after-a-closed-round)). Three more blocks go to each run: step 0 (merge the base), step 4
 (the outstanding items) and step 6 (close the records and close the round) of `/handoff-pr`.
 The runner builds the first message of each handoff run from the blocks of its shape, in the order
 of the steps. The first message is not `/handoff-pr <PR number>`.
@@ -328,6 +354,9 @@ Rejected:
   of the conflict fixes: one agent, the `skim` review, unless a fix touches a full review path.
   A range with another commit gets the review of rule 3 and the size rule. A clean merge of the base costs no
   handoff run.
+- A handoff run after a closed round with a minor fix, for example of a Fix here, reviews and
+  proves only the commits after the round: Jev judges the range, and the proof adds an output
+  section to the proof document and keeps its shots.
 
 ## Related
 
@@ -339,4 +368,5 @@ Rejected:
   runner), WT-816 (the outcome record), WT-815 (the thresholds), WT-825 (the `skim` review),
   WT-814 (the thresholds in the team settings), WT-834 (the limit of the size rule in the team
   settings), WT-845 (the full review paths of rule 4), WT-916 (the test files out of the size),
-  WT-921 (the round cap), WT-895 (the range after a merge run), WT-1012 (the merge rule).
+  WT-921 (the round cap), WT-895 (the range after a merge run), WT-1012 (the merge rule),
+  WT-1022 (the range after each closed round).

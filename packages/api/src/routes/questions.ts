@@ -4,7 +4,8 @@ import { Hono } from "hono";
 import { AnswerQuestion, CreateQuestion, Question, QuestionsQuery, RecordDecision, type Team, UpdateQuestion } from "@watchtower/contract";
 import { type Api, first, type Reader } from "../db/index.ts";
 import { chats, fields, questions, type Row as StoredRow, runs, watches } from "../db/schema.ts";
-import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
+import { conflict, HttpError, notFound, now, readBody, teamQuery, validate } from "../http.ts";
+import { requireRowTeam, requireRunTeam } from "../row-team.ts";
 import { writerOf } from "../writer.ts";
 import { ownedByTeam, requireWatchRun } from "./owner.ts";
 import { questionWaits } from "./question-waits.ts";
@@ -63,8 +64,12 @@ export function questionRoutes(db: Api) {
     .post("/", async (c) => {
       const input = await readBody(c, CreateQuestion);
       const { row, repeat } = await db.write(async (tx) => {
+        await requireRunTeam(c, tx, input.runId);
         const before = await sentBefore(tx, input.toolCallId);
-        if (before) return { row: before, repeat: true };
+        if (before) {
+          await requireRowTeam(c, tx, "question", before.id);
+          return { row: before, repeat: true };
+        }
         const at = now();
         // The person is in the chat, so a chat run asks in its reply (ADR 0038).
         const run = requireWatchRun(await requireRun(tx, input.runId), "question");
@@ -87,8 +92,12 @@ export function questionRoutes(db: Api) {
     .post("/decisions", async (c) => {
       const { pick, reason, ...input } = await readBody(c, RecordDecision);
       const { row, repeat } = await db.write(async (tx) => {
+        await requireRunTeam(c, tx, input.runId);
         const before = await sentBefore(tx, input.toolCallId);
-        if (before) return { row: before, repeat: true };
+        if (before) {
+          await requireRowTeam(c, tx, "question", before.id);
+          return { row: before, repeat: true };
+        }
         const run = requireWatchRun(await requireRun(tx, input.runId), "decision");
         const issue = await watchIssue(tx, run);
         const at = now();
@@ -112,7 +121,7 @@ export function questionRoutes(db: Api) {
       return c.json(toQuestion(row), repeat ? 200 : 201);
     })
     .get("/", async (c) => {
-      const { status, issue, runId, waits, team } = validate(QuestionsQuery, c.req.query());
+      const { status, issue, runId, waits, team } = validate(QuestionsQuery, teamQuery(c));
       const rows = await selectQuestions(db)
         .where(
           and(

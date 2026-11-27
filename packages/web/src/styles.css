@@ -748,7 +748,8 @@ a {
   font-size: var(--text-sm);
 }
 
-/* One row for each team runner (ADR 0033): a head line, then the lines of the checkout, the disks and the claim. */
+/* The runner row of the team of the context (ADR 0033): a head line, then the lines of the checkout, the disks and the
+   claim. */
 .runner-rows {
   display: grid;
   gap: var(--space-4);
@@ -761,13 +762,6 @@ a {
   margin: 0 0 var(--space-4);
 }
 
-/* The line after the list when the teams did not load. It has the space of the gap between two rows above it, and the
-   space under the list below it. */
-.runner-rows + .card-meta {
-  margin: var(--space-4) 0;
-}
-
-.runner-rows > li > .checkout-state,
 .runner-row > .checkout-state {
   margin-top: var(--space-2);
 }
@@ -3227,10 +3221,12 @@ html:has(.bundle-save-bar) {
   font-variant-numeric: tabular-nums;
 }
 
+/* The strokes are in rem, so they grow with the root font size like the layout: EDGE_STROKE and 2 * LABEL_PAD of
+   processLayout.ts at 16px. The arrowhead is in units of the stroke, so it grows too. */
 .process-edge path {
   fill: none;
   stroke: var(--gray-11);
-  stroke-width: 1.5;
+  stroke-width: 0.09375rem;
 }
 
 .process-arrowhead {
@@ -3242,7 +3238,7 @@ html:has(.bundle-save-bar) {
   font-size: var(--text-xs);
   paint-order: stroke;
   stroke: var(--gray-2);
-  stroke-width: 4px;
+  stroke-width: 0.25rem;
 }
 
 .process-chip {

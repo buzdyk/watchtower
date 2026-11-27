@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, count, desc, eq, inArray, like } from "drizzle-orm";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import {
   type Bundle,
@@ -15,18 +15,23 @@ import {
   CreateBundle,
   INT4_MAX,
   SetTeamBundle,
-  Team,
+  type Team,
   WriteBundleVersion,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { bundleFiles, bundles, bundleVersions, teamBundles } from "../db/schema.ts";
-import { conflict, HttpError, notFound, now, readBody, readExactBody, validate } from "../http.ts";
+import { conflict, forbidden, HttpError, notFound, now, pathTeamOf, readBody, readExactBody, validate } from "../http.ts";
 
 // The instructions of the runs (ADR 0034). A person writes a bundle through the web app or bundle:seed. The
 // runner client and the MCP tools of a run have only the reads, so a run cannot write a bundle or set the bundle
-// of a team.
+// of a team. A bundle can be the bundle of more than one team, so only the global token writes a bundle: a team
+// token gets 403 (onlyGlobal).
 
 const tooLarge = (error: string) => new HttpError(413, { error });
+
+const onlyGlobal = (c: Context) => {
+  if (c.get("tokenTeam")) throw forbidden("only the global token writes bundles");
+};
 
 // The JSON of a write can be longer than the text of its version. An escape takes at most 6 bytes for 1 byte of
 // text (\u0001) or for 1 character of a path, and each file adds its keys. So a write of a version at its limits
@@ -194,6 +199,7 @@ export function bundleRoutes(db: Api) {
       return c.json((await toBundles(db, rows.map((r) => r.name))) satisfies Bundle[]);
     })
     .post("/", async (c) => {
+      onlyGlobal(c);
       const { name } = await readBody(c, CreateBundle);
       return c.json((await db.write((tx) => createBundle(tx, name))) satisfies Bundle, 201);
     })
@@ -208,6 +214,10 @@ export function bundleRoutes(db: Api) {
     )
     .post(
       "/:name/versions",
+      async (c, next) => {
+        onlyGlobal(c);
+        await next();
+      },
       bodyLimit({
         maxSize: WRITE_BODY_MAX_BYTES,
         onError: () => {
@@ -227,7 +237,7 @@ export function teamRoutes(db: Api) {
   return new Hono()
     // The current version of the bundle of the team. 404 when the team has no bundle, or its bundle has no version.
     .get("/:team/bundle", async (c) => {
-      const team = validate(Team, c.req.param("team"));
+      const team = pathTeamOf(c);
       const row = await first(db.select({ bundle: teamBundles.bundle }).from(teamBundles).where(eq(teamBundles.team, team)).limit(1));
       if (!row) throw notFound("bundle of the team");
       const current = await currentVersion(db, row.bundle);
@@ -235,7 +245,7 @@ export function teamRoutes(db: Api) {
       return c.json((await withFiles(db, current)) satisfies BundleVersion);
     })
     .put("/:team/bundle", async (c) => {
-      const team = validate(Team, c.req.param("team"));
+      const team = pathTeamOf(c);
       const { bundle } = await readBody(c, SetTeamBundle);
       return c.json((await db.write((tx) => setTeamBundle(tx, team, bundle))) satisfies Bundle);
     });

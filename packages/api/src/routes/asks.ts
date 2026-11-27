@@ -4,7 +4,8 @@ import { Hono } from "hono";
 import { Ask, AskListQuery, type ChatOfItem, RecordAsk } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { asks, chats, fields, issues, runs, watches } from "../db/schema.ts";
-import { conflict, notFound, now, readBody, validate } from "../http.ts";
+import { conflict, notFound, now, readBody, teamQuery, validate } from "../http.ts";
+import { requireRowTeam, requireRunTeam } from "../row-team.ts";
 import { writerOf } from "../writer.ts";
 import { chatAbout, ownerTeam } from "./chats.ts";
 import { ownedByTeam, requireWatchRun } from "./owner.ts";
@@ -47,9 +48,9 @@ async function closeAsk(store: Store, id: string, status: "done" | "dismissed"):
 
 export function askRoutes(db: Api) {
   return new Hono()
-    // The asks of all the teams, or of the team of the query (AskListQuery). Newest first.
+    // The asks of all the teams, or of the team of the query (AskListQuery). A team token gives its team. Newest first.
     .get("/", async (c) => {
-      const { status, team } = validate(AskListQuery, c.req.query());
+      const { status, team } = validate(AskListQuery, teamQuery(c));
       const rows = await selectAsks(db)
         .where(and(status ? eq(asks.status, status) : undefined, team ? ownedByTeam(runs, team) : undefined))
         .orderBy(desc(asks.createdAt), desc(asks.seq));
@@ -61,11 +62,15 @@ export function askRoutes(db: Api) {
     .post("/", async (c) => {
       const { runId, ...input } = await readBody(c, RecordAsk);
       const { row, repeat } = await db.write(async (tx) => {
+        await requireRunTeam(c, tx, runId);
         // The agent sends a tool call again when the response was lost. That call gets the stored
         // row, also when the watch is done now.
         if (input.toolCallId !== undefined) {
           const before = await first(tx.select({ id: asks.id }).from(asks).where(eq(asks.toolCallId, input.toolCallId)).limit(1));
-          if (before) return { row: await requireAsk(tx, before.id), repeat: true };
+          if (before) {
+            await requireRowTeam(c, tx, "ask", before.id);
+            return { row: await requireAsk(tx, before.id), repeat: true };
+          }
         }
         // The person is in the chat, so a chat run asks in its reply (ADR 0038).
         const run = requireWatchRun(await requireRun(tx, runId), "ask");

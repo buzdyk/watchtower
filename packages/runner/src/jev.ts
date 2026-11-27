@@ -34,13 +34,17 @@ export type BranchFile = { path: string; added: number | null; removed: number |
 // A file of the branch, and test: its path matches a testPaths glob of the settings of the team.
 export type HandoffFile = BranchFile & { test: boolean };
 // The state of the handoff call (ADR 0031): the issue of the PR and the files of its branch. No diff, no file content.
-// afterMerge: the run reviews again only the changes of its own of a merge after a review round (the range of the
-// shape), and files are only those changes.
-export type HandoffInput = { title: string; description: string; files: HandoffFile[]; afterMerge?: boolean };
+// range: the run reviews again only the changes of their own of the commits after the newest closed review round (the
+// range of the shape), and files are only those changes. "merge": each commit of the range is a merge of the base.
+// "round": each other range, for example after a Fix here, an answer run or a push of the user.
+export type HandoffInput = { title: string; description: string; files: HandoffFile[]; range?: "merge" | "round" };
 
 // The line of the state of a handoff after a merge run, next to the issue.
 export const AFTER_MERGE_STATE =
   "This handoff run reviews the pull request again after a merge. A review round covers the branch before the merge. The files below are only the changes of the merge itself, for example the fix of a conflict, not the files that the base brought and not the files of the branch that the round covers.";
+// The line of the state of a handoff after a closed review round with another range, next to the issue.
+export const AFTER_ROUND_STATE =
+  "This handoff run reviews the pull request again after a closed review round. The round and its proof cover the branch before the round, with screenshots for a change to what the user sees. The files below are only the changes of the commits after the round.";
 // pOutput: the probability that output proof is enough. pLight: the probability that light review is enough.
 export type HandoffAnswer = { model: string; pOutput: number; pLight: number };
 
@@ -144,7 +148,7 @@ export const handoffFilesText = (files: HandoffFile[]) => {
 export const handoffState = (input: HandoffInput) => [
   handoff.context,
   routingState(input),
-  ...(input.afterMerge ? [AFTER_MERGE_STATE] : []),
+  ...(input.range === "merge" ? [AFTER_MERGE_STATE] : input.range === "round" ? [AFTER_ROUND_STATE] : []),
   handoffFilesText(input.files),
 ];
 

@@ -71,6 +71,8 @@ function claimOf({
 } = {}) {
   const client = {
     watches: { get: vi.fn(async () => watch) },
+    // The rounds of the PR, the newest first: a handoff run reads them for its range (ADR 0031). No round by default.
+    reviews: { list: vi.fn(async () => [] as Array<{ coversSha: string | null }>) },
     health: vi.fn(async () => ({ contract: CONTRACT_VERSION })),
     runner: {
       report: vi.fn(async () => {}),

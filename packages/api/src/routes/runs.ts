@@ -67,6 +67,7 @@ import {
   worktreeName,
 } from "../db/schema.ts";
 import { conflict, HttpError, issueHasActiveRun, notFound, now, readBody, teamQuery, validate, watchHasActiveRun } from "../http.ts";
+import { requireRowTeam } from "../row-team.ts";
 import { writerOf } from "../writer.ts";
 import { ACTIVITY_RETENTION_DAYS, insertActivity, listRunActivity } from "./activity.ts";
 import { findBundleVersion } from "./bundles.ts";
@@ -509,6 +510,8 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
       // The checks of a done watch and of the kind come first, as in startRun. A dev run needs an issue in
       // DEV_STATUSES, and a scoping run an issue that is not closed in the store.
       const row = await db.write(async (tx) => {
+        // A team token queues a run only on a watch of its team (docs/team-tokens.md).
+        await requireRowTeam(c, tx, "watch", input.watchId);
         const watch = await requireWatch(tx, input.watchId);
         requireNotDone(watch);
         await requireRunFits(tx, watch, input.kind);

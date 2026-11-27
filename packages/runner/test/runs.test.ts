@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
-import { ApiRequestError, ApiTimeoutError, DRAIN_MS, drainedError, type HandoffAfterDev, type InProgressWatch, type MergeMain, type ReplyRound, type ReplyRoundStatus, RELEASE_TEST_BRANCH, Run, RUN_IS_NOT_RUNNING, RUN_IS_STOPPED, UnreadableBodyError, UnreadableRunError, type WaitingChecks, type Wakeup } from "@watchtower/contract";
+import { ApiRequestError, ApiTimeoutError, DRAIN_MS, drainedError, type HandoffAfterDev, type InProgressWatch, type MergeMain, type ReplyRound, type ReplyRoundStatus, RELEASE_TEST_BRANCH, REVIEW_RANGE_COMMITS_MAX, Run, RUN_IS_NOT_RUNNING, RUN_IS_STOPPED, UnreadableBodyError, UnreadableRunError, type WaitingChecks, type Wakeup } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { describe, expect, it, vi } from "vitest";
 import { createCheckout } from "../src/checkout.ts";
@@ -5205,7 +5205,7 @@ describe("handoff runs", () => {
     fake.watches.get.mockResolvedValue(
       watchWithRuns({
         prUrl,
-        runs: [run({ id: "run1", kind: "dev", status: "done" }), run({ id: "run3", kind: "merge", status: "done" }), handoffRun({ id: "run9", status: "running" })],
+        runs: [run({ id: "run1", kind: "dev", status: "done" }), run({ id: "run2", kind: "handoff", status: "done" }), run({ id: "run3", kind: "merge", status: "done" }), handoffRun({ id: "run9", status: "running" })],
       }),
     );
     fake.reviews.list.mockResolvedValue([{ ...review(), coversSha: covers }]);
@@ -5230,7 +5230,7 @@ describe("handoff runs", () => {
       const lines: string[] = [];
       const { fake, runner, calls, github, runUpdates } = setup({ queue: [handoffRun({ id: "run9" })], found: inReview, log: (line) => lines.push(line) });
       fake.watches.get.mockResolvedValue(
-        watchWithRuns({ prUrl, runs: [run({ id: "run3", kind: "merge", status: "done" }), handoffRun({ id: "run9", status: "running" })] }),
+        watchWithRuns({ prUrl, runs: [run({ id: "run2", kind: "handoff", status: "done" }), run({ id: "run3", kind: "merge", status: "done" }), handoffRun({ id: "run9", status: "running" })] }),
       );
       fake.reviews.list.mockResolvedValue([{ ...review(), coversSha: covers }]);
       github.head.mockResolvedValue(fix);
@@ -5249,7 +5249,7 @@ describe("handoff runs", () => {
     const fix = "d".repeat(40);
     const lines: string[] = [];
     const { fake, runner, github, runUpdates } = setup({ queue: [handoffRun({ id: "run9" })], found: inReview, log: (line) => lines.push(line) });
-    fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl, runs: [run({ id: "run3", kind: "merge", status: "done" }), handoffRun({ id: "run9", status: "running" })] }));
+    fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl, runs: [run({ id: "run2", kind: "handoff", status: "done" }), run({ id: "run3", kind: "merge", status: "done" }), handoffRun({ id: "run9", status: "running" })] }));
     fake.reviews.list.mockResolvedValue([{ ...review(), coversSha: covers }]);
     github.head.mockResolvedValue(fix);
     github.ownCommits.mockResolvedValue([fix]);
@@ -5261,23 +5261,70 @@ describe("handoff runs", () => {
     expect(lines.filter((l) => l.includes("The handoff reads the branch against"))).toEqual([]);
   });
 
-  it("read the branch against its base when the run does not follow a merge run, or the merge was clean, or the watch asks for a full handoff (#510 B1)", async () => {
+  it("after a Fix here, an answer run or a failed merge run with a closed round, record the range of the commits after the round, and start the prompt with it (WT-1022)", async () => {
     const covers = "c".repeat(40);
-    for (const [name, runs, own, fullHandoff] of [
-      ["after a dev run", [run({ id: "run3", kind: "merge", status: "done" }), run({ id: "run4", kind: "dev", status: "done" })], ["d".repeat(40)], false],
-      ["after a failed merge run", [run({ id: "run3", kind: "merge", status: "failed" })], ["d".repeat(40)], false],
-      ["after a clean merge", [run({ id: "run3", kind: "merge", status: "done" })], [], false],
-      ["with fullHandoff", [run({ id: "run3", kind: "merge", status: "done" })], ["d".repeat(40)], true],
+    const fix = "d".repeat(40);
+    for (const [name, runs] of [
+      ["after a dev run (Fix here)", [run({ id: "run1", kind: "dev", status: "done" }), run({ id: "run2", kind: "handoff", status: "done" }), run({ id: "run4", kind: "dev", status: "done" })]],
+      ["after an answer run", [run({ id: "run1", kind: "dev", status: "done" }), run({ id: "run2", kind: "handoff", status: "done" }), run({ id: "run4", kind: "answer", status: "done" })]],
+      ["after a failed merge run", [run({ id: "run1", kind: "dev", status: "done" }), run({ id: "run2", kind: "handoff", status: "done" }), run({ id: "run3", kind: "merge", status: "failed" })]],
     ] as const) {
       const { fake, runner, calls, github, runUpdates } = setup({ queue: [handoffRun({ id: "run9" })], found: inReview });
-      fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl, fullHandoff, runs: [...runs, handoffRun({ id: "run9", status: "running" })] }));
+      fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl, runs: [...runs, handoffRun({ id: "run9", status: "running" })] }));
       fake.reviews.list.mockResolvedValue([{ ...review(), coversSha: covers }]);
-      github.head.mockResolvedValue("d".repeat(40));
-      github.ownCommits.mockResolvedValue([...own]);
+      github.head.mockResolvedValue(fix);
+      github.ownCommits.mockResolvedValue([fix]);
+      await runner.claim();
+      await runner.idle();
+      const range = { from: covers, to: fix, commits: [fix], files: null };
+      expect([name, runUpdates()[0]]).toEqual([name, ["run9", { handoffShape: expect.objectContaining({ range }), runner: RUNNER_ID }]]);
+      expect(github.ownCommits).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", from: covers, to: fix, base: "main" });
+      expect(calls[0]!.prompt).toContain("This handoff run comes after a closed review round.");
+      expect(calls[0]!.prompt.indexOf("## The range of this review")).toBeLessThan(calls[0]!.prompt.indexOf("## 0. Merge the base"));
+    }
+  });
+
+  it("read the branch against its base and log one line when the read of the rounds fails on a first handoff (WT-1022)", async () => {
+    const lines: string[] = [];
+    const { fake, runner, calls, runUpdates } = setup({ queue: [handoffRun({ id: "run9" })], found: inReview, log: (l) => lines.push(l) });
+    fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl, runs: [run({ id: "run1", kind: "dev", status: "done" }), handoffRun({ id: "run9", status: "running" })] }));
+    fake.reviews.list.mockRejectedValue(new Error("HTTP 502"));
+    await runner.claim();
+    await runner.idle();
+    const shape = (runUpdates()[0]![1] as { handoffShape: object }).handoffShape;
+    expect(["range" in shape, calls[0]!.prompt.includes("## The range of this review")]).toEqual([false, false]);
+    expect(lines.filter((l) => l.startsWith("run run9: the commits after"))).toEqual(["run run9: the commits after the newest round: HTTP 502. The handoff reads the branch against main."]);
+  });
+
+  it("read the branch against its base with no closed round, no commit with changes of its own after it, more than 50, a full handoff, a hand back after the round, or a reviewer run of another watch (#510 B1, WT-1022)", async () => {
+    const covers = "c".repeat(40);
+    const own = (n: number) => Array.from({ length: n }, (_, i) => i.toString(16).padStart(40, "d"));
+    const closed = [{ ...review(), coversSha: covers }];
+    const reviewer = run({ id: "run2", kind: "handoff", status: "done" });
+    const merged = [run({ id: "run1", kind: "dev", status: "done" }), reviewer, run({ id: "run3", kind: "merge", status: "done" })];
+    const handedBack = [run({ id: "run1", kind: "dev", status: "done" }), reviewer, run({ id: "run4", kind: "handoff", status: "done", handedBack: true }), run({ id: "run5", kind: "dev", status: "done" })];
+    const read = "The handoff reads the branch against main.";
+    for (const [name, rounds, commits, fullHandoff, runs, line] of [
+      ["no round", [], own(1), false, merged, null],
+      ["an open round", [{ ...review(), coversSha: null }], own(1), false, merged, null],
+      ["a clean merge", closed, [], false, merged, null],
+      ["more than 50 commits", closed, own(REVIEW_RANGE_COMMITS_MAX + 1), false, merged, null],
+      ["with fullHandoff", closed, own(1), true, merged, null],
+      ["a hand back after the round", closed, own(1), false, handedBack, `run run9: run run4 handed back the PR after the round at ccccccc. ${read}`],
+      ["a reviewer run of another watch", closed, own(1), false, merged.filter((x) => x.id !== "run2"), `run run9: the reviewer run run2 of the round at ccccccc is not a run of the watch. ${read}`],
+    ] as const) {
+      const lines: string[] = [];
+      const { fake, runner, calls, github, runUpdates } = setup({ queue: [handoffRun({ id: "run9" })], found: inReview, log: (l) => lines.push(l) });
+      fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl, fullHandoff, runs: [...runs, handoffRun({ id: "run9", status: "running" })] }));
+      fake.reviews.list.mockResolvedValue([...rounds]);
+      github.head.mockResolvedValue("e".repeat(40));
+      github.ownCommits.mockResolvedValue([...commits]);
       await runner.claim();
       await runner.idle();
       const shape = (runUpdates()[0]![1] as { handoffShape: object }).handoffShape;
-      expect([name, "range" in shape, calls[0]!.prompt.includes("## The range of this review")]).toEqual([name, false, false]);
+      const logged = lines.filter((l) => l.endsWith(read));
+      expect([name, "range" in shape, calls[0]!.prompt.includes("## The range of this review"), logged]).toEqual([name, false, false, line === null ? [] : [line]]);
+      if (fullHandoff) expect(fake.reviews.list).not.toHaveBeenCalled();
     }
   });
 
@@ -11238,9 +11285,11 @@ describe("check runs", () => {
         yield result();
       };
       const listed = setup({ env, team: "NS", script });
+      // A team token gets only the team key of the other teams.
       listed.fake.runner.list.mockResolvedValue([
-        { team: "AB", report: null, lease: null, drain: null, heartbeatAt: null },
-        { team: "WT", report: null, lease: null, drain: null, heartbeatAt: null },
+        { team: "AB" },
+        { team: "NS", report: null, lease: null, drain: null, heartbeatAt: null },
+        { team: "WT" },
       ]);
       await listed.runner.claim();
       await listed.runner.idle();

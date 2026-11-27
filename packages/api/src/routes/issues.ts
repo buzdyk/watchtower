@@ -13,12 +13,13 @@ import {
   RemoveIssues,
   SetIssueBlockers,
   type Team,
+  TeamFilter,
   UpsertIssues,
   UpsertIssuesQuery,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { fields, issueBlockers, issues, issueSync, issueSyncStatus, questions, runs, sightings, suggestions, watches } from "../db/schema.ts";
-import { notFound, now, readBody, teamOf, teamOfKey, validate } from "../http.ts";
+import { notFound, now, readBody, teamOf, teamOfKey, teamQuery, tokenTeamOf, validate } from "../http.ts";
 import { blockersOf, byKey } from "./blockers.ts";
 import { failPublishesOf } from "./drafts.ts";
 import { keyOfTeam } from "./owner.ts";
@@ -104,9 +105,15 @@ export function issueRoutes(db: Api) {
     // An issue that moved to another team gets a new key. The rows of its previous keys go, and their children,
     // sightings and the items of the issue lists point to the new key. The open watch of a previous key ends
     // (endWatchesOf), and its watched sighting goes. The watches, runs and questions keep the previous key.
+    // A team token writes only the issues of its team: 403 for an issue whose team or key is of another team, before
+    // any write. A previous key can be of another team: the issue moved in.
     .put("/", async (c) => {
       const { fetchStartedAt } = validate(UpsertIssuesQuery, c.req.query());
       const input = await readBody(c, UpsertIssues);
+      for (const issue of input) {
+        tokenTeamOf(c, issue.team);
+        tokenTeamOf(c, teamOfKey(issue.key));
+      }
       const at = now();
       const written = await db.write(async (tx) => {
         // The first sync of each team of the input. The sightable rule of an issue reads the first sync of its team.
@@ -204,10 +211,12 @@ export function issueRoutes(db: Api) {
     // Replaces the stored "blocks" relations, so a relation that is not in the input goes. The runner sends its team
     // (ADR 0033): the call replaces only the relations whose blocked issue is of the team. A relation of the input to
     // an issue of another team is written too. Only the difference with the stored rows is written: a set with no
-    // change writes no row, so GET /events sends no change of issue_blockers.
+    // change writes no row, so GET /events sends no change of issue_blockers. A team token sets only the relations
+    // whose blocked issue is of its team: 403 for a blocked issue of another team, before any write.
     .put("/blockers", async (c) => {
       const team = teamOf(c);
       const input = await readBody(c, SetIssueBlockers);
+      for (const { issue } of input) tokenTeamOf(c, teamOfKey(issue));
       // A relation that comes twice is stored once, with its first value.
       const wanted = new Map<string, typeof issueBlockers.$inferInsert>();
       for (const { issue, blocker } of input) {
@@ -261,9 +270,11 @@ export function issueRoutes(db: Api) {
     // the PUT (deleteWatchedSightingsOf). The open sightings of the keys go with their hints. The other decided
     // sightings, the watches, runs and questions stay. The children keep the parent: on a move, the PUT of the new
     // key, before or after this call, changes it to the new key. The runner of the new team sends that PUT, so the
-    // two orders give the same rows. Returns the keys of the rows it deleted.
+    // two orders give the same rows. Returns the keys of the rows it deleted. A team token removes only the keys of
+    // its team: 403 for a key of another team, before any write.
     .post("/remove", async (c) => {
       const keys = await readBody(c, RemoveIssues);
+      for (const key of keys) tokenTeamOf(c, teamOfKey(key));
       if (!keys.length) return c.json([] satisfies string[]);
       const removed = await db.write(async (tx) => {
         await deleteWatchedSightingsOf(tx, keys);
@@ -312,21 +323,24 @@ export function issueRoutes(db: Api) {
     // Only the key and the title of each synced issue, in the order of GET /issues. Before "/:key", so that
     // "titles" is not read as a key.
     .get("/titles", async (c) => {
+      const { team } = validate(TeamFilter, teamQuery(c));
       const rows = await db
         .select({ key: issues.key, title: issues.title })
         .from(issues)
+        .where(team ? keyOfTeam(issues.key, team) : undefined)
         .orderBy(...listOrder);
       return c.json(rows satisfies IssueTitle[]);
     })
-    // One synced issue. 404 when the store has no row for the key.
+    // One synced issue. 404 when the store has no row for the key. A team token gets 403 for a key of another team.
     .get("/:key", async (c) => {
       const key = validate(IssueKey, c.req.param("key"));
+      tokenTeamOf(c, teamOfKey(key));
       const row = await first(db.select(issueColumns).from(issues).where(eq(issues.key, key)).limit(1));
       if (!row) throw notFound("issue");
       return c.json(row satisfies Issue);
     })
     .get("/", async (c) => {
-      const { status, keys, team } = validate(IssueListQuery, c.req.query());
+      const { status, keys, team } = validate(IssueListQuery, teamQuery(c));
       const rows = await db
         .select(issueColumns)
         .from(issues)

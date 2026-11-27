@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode } from "react";
-import type { BundleWriter, Client, SettingsWriter } from "@watchtower/contract";
+import type { BundleWriter, Client, RunnerState, SettingsWriter, TokenWriter } from "@watchtower/contract";
 
 // The part of the contract client the web app uses. Tests pass a fake with the same shape.
 export type WebClient = {
@@ -19,8 +19,9 @@ export type WebClient = {
   drafts: Pick<Client["drafts"], "get" | "complete">;
   checkout: Pick<Client["checkout"], "get">;
   disk: Pick<Client["disk"], "get">;
-  // GET /runners, DELETE /runner/drain and POST /runner/drain/stop. The contract client has them in runner.
-  runners: Pick<Client["runner"], "list" | "endDrain" | "stopDrain">;
+  // GET /runners, DELETE /runner/drain and POST /runner/drain/stop. The contract client has them in runner. The web app
+  // has the global token, so each row of GET /runners is a whole RunnerState.
+  runners: Pick<Client["runner"], "endDrain" | "stopDrain"> & { list: () => Promise<RunnerState[]> };
   ops: Pick<Client["ops"], "start" | "get">;
   releases: Pick<Client["releases"], "list">;
   stacks: Pick<Client["stacks"], "get">;
@@ -36,8 +37,9 @@ export type WebClient = {
     version: Client["teams"]["settingsVersion"];
     write: SettingsWriter["write"];
   };
-  // The team tokens (docs/team-tokens.md). The proxy sends the global token, so the routes work from the web app.
-  teamTokens: Client["teamTokens"];
+  // The team tokens (docs/team-tokens.md): the list, and the make and the revoke of createTokenWriter. The proxy sends
+  // the global token, so the routes work from the web app.
+  teamTokens: Client["teamTokens"] & Pick<TokenWriter, "create" | "revoke">;
   feed: Client["feed"];
   metrics: Pick<Client["metrics"], "prs" | "jev">;
 };

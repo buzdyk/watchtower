@@ -243,12 +243,14 @@ describe("watches in progress", () => {
         reportedAt: new Date().toISOString(),
       },
     });
-    const behind = "Checkout behind origin/main by 3 commits: not updated: the checkout has uncommitted changes.";
 
-    it("shows the state of the checkout on the Scoping page, under the title", async () => {
-      const v = view(fakeClient({ checkout }), "/watches/scoping");
-      const page = v.getByRole("region", { name: "Scoping" });
-      expect(await within(page).findByText(/^Checkout behind/)).toHaveTextContent(behind);
+    it("does not show the checkout on the Scoping page", async () => {
+      const client = fakeClient({ checkout, inProgress: async () => [inProgressWatch()] });
+      const { container } = renderApp(client, "/watches/scoping");
+      const v = within(container);
+      await v.findByRole("region", { name: "Scoping" });
+      expect(v.queryByText(/Checkout/)).not.toBeInTheDocument();
+      expect(client.checkout.get).not.toHaveBeenCalled();
     });
 
     it("does not show the checkout on the Chats page", async () => {

@@ -67,7 +67,13 @@ export function handoffHandBackComment(reason: z.infer<typeof HandBackReason>, g
   return `Handed back by Watch Tower (${reason}): ${gap}\n\n${list}`;
 }
 
-const documentShape = { title: z.string().trim().min(1), content: z.string().min(1), id: z.string().min(1).optional() };
+// title: required with no append, and ignored with append. append: needs the id.
+const documentShape = {
+  title: z.string().trim().min(1).optional(),
+  content: z.string().min(1),
+  id: z.string().min(1).optional(),
+  append: z.boolean().optional(),
+};
 
 export function issueUrl(key: string): string {
   return `https://linear.app/vibegarage/issue/${key}`;
@@ -174,7 +180,7 @@ export function createIssueTools(
     ),
     tool(
       SAVE_ISSUE_DOCUMENT,
-      `Create a document on ${issue}, or update the document of ${issue} with the id: the title and the content replace the old ones. Returns its id and URL.`,
+      `Create a document on ${issue}, or update the document of ${issue} with the id: the title and the content replace the old ones. With append true and the id, content is only a new section: the runner adds it at the end of the stored content of the document, after an empty line, and the document keeps its title (a title is ignored). Do not read the document to send its content again. When the runner cannot read the stored content, the call fails and writes nothing. When the stored content already ends with the section, the call writes nothing. Returns its id and URL.`,
       documentShape,
       (args) =>
         run(async () => {
@@ -183,21 +189,25 @@ export function createIssueTools(
           if (!parsed.success) {
             throw new Error(`Invalid input. ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
           }
-          const { title, content, id } = parsed.data;
-          const saved = await linear.saveDocument({ issue, title, content, ...(id ? { id } : {}) });
+          const { title, content, id, append } = parsed.data;
+          if (append && !id) throw new Error("Invalid input. id: append needs the id of the document");
+          if (!append && !title) throw new Error("Invalid input. title: Required");
+          const saved = await linear.saveDocument(
+            append && id ? { issue, content, id, append: true } : { issue, title: title!, content, ...(id ? { id } : {}) },
+          );
           if (!id) created.add(saved.id);
           // The api records the save, so the runner knows at the end of a dev run that the run saved a document.
           // Linear has the document: the error names it, so the agent saves it again with the id.
           try {
             const action = created.has(saved.id) ? "created" : "updated";
-            await client.runs.putDocument(r.id, saved.id, { issue, url: saved.url, title, action });
+            await client.runs.putDocument(r.id, saved.id, { issue, url: saved.url, title: saved.title, action });
           } catch (err) {
             throw new Error(
               `Linear saved the document ${saved.id} (${saved.url}), and Watch Tower could not record it: ${describeError(err)}. Call ${SAVE_ISSUE_DOCUMENT} again with id "${saved.id}".`,
             );
           }
           documented = true;
-          return saved;
+          return { id: saved.id, url: saved.url };
         }),
     ),
   ];

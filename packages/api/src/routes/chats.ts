@@ -30,6 +30,7 @@ import {
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { chatFields, chats, extractions, fields, issues, messages, questions, runs, wakeups, watches } from "../db/schema.ts";
 import { conflict, notFound, now, readBody, teamQuery, tokenTeamOf, validate } from "../http.ts";
+import { requireRowTeam } from "../row-team.ts";
 import { startedBy, type Writer, writerOf } from "../writer.ts";
 import { ACTIVITY_RETENTION_DAYS, listWatchActivity } from "./activity.ts";
 import { listExtractions } from "./extractions.ts";
@@ -436,7 +437,7 @@ export function chatRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION
     })
     // The open chats, or the closed ones. team: only the chats of the team. Newest first.
     .get("/", async (c) => {
-      const { closed, team } = validate(ChatListQuery, c.req.query());
+      const { closed, team } = validate(ChatListQuery, teamQuery(c));
       const rows = await db
         .select(chatFields)
         .from(chats)
@@ -497,7 +498,9 @@ export function chatRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION
     // An issue list of the agent of a run of the chat. A closed chat also takes it: it starts no run.
     .post("/:id/suggestions", async (c) => {
       const input = await readBody(c, CreateSuggestion);
-      const { row, repeat } = await db.write(async (tx) => addSuggestion(tx, ofChat((await requireChat(tx, c.req.param("id"))).id), input));
+      const { row, repeat } = await db.write(async (tx) =>
+        addSuggestion(tx, ofChat((await requireChat(tx, c.req.param("id"))).id), input, (before) => requireRowTeam(c, tx, "suggestion", before.id)),
+      );
       return c.json(row satisfies Suggestion, repeat ? 200 : 201);
     })
     .post("/:id/close", async (c) => {

@@ -26,7 +26,7 @@ import { brief, isStopped, message, unparsed } from "./errors.ts";
 import { failUnfailed as failUnreadable, unreadableSkipper } from "./unreadable.ts";
 import type { GitHubPort, OpenPr } from "./github.ts";
 import type { createHandoffShape } from "./handoff-shape.ts";
-import { afterRound, checkRange, followsMergeRun, reviewRange } from "./review-range.ts";
+import { type AfterRound, afterRound, checkRange, reviewRange, staleRound } from "./review-range.ts";
 import type { RunnerIdentity } from "./identity.ts";
 import type { LinearPort } from "./linear.ts";
 import type { MakeTargets } from "./makefile.ts";
@@ -319,11 +319,20 @@ export function createClaim({
         // The runner picks the shape once (ADR 0031). A run that has its shape keeps it, and Jev gets no second call.
         let shape = r.handoffShape;
         if (!shape) {
-          // After a merge run, the pick and the review read only the commits with changes of their own after the newest
-          // closed round. A failed read logs one line, and the run reads the branch against its base.
+          // After a closed round, the pick and the review read only the commits with changes of their own after the
+          // newest closed round: after a merge run, a Fix here, an answer run or another push. A failed read logs one
+          // line, and the run reads the branch against its base. A hand back after the round, or a reviewer run of
+          // another watch, drops the range with one line (staleRound).
+          const fromRound = (after: AfterRound) => {
+            const range = reviewRange(after);
+            const stale = range && staleRound(after, watch.runs);
+            if (!stale) return range;
+            log(`run ${r.id}: ${stale}. The handoff reads the branch against ${base}.`);
+            return undefined;
+          };
           let range =
-            !watch.fullHandoff && followsMergeRun(watch.runs, r.id)
-              ? await step("the read of the commits after the newest round", afterRound({ rounds: client.reviews.list, github, cwd, prUrl, head: "HEAD", base })).then(reviewRange, (err: unknown) => {
+            !watch.fullHandoff
+              ? await step("the read of the commits after the newest round", afterRound({ rounds: client.reviews.list, github, cwd, prUrl, head: "HEAD", base })).then(fromRound, (err: unknown) => {
                   if (setup.aborted || isStopped(err)) throw err;
                   log(`run ${r.id}: the commits after the newest round: ${message(err)}. The handoff reads the branch against ${base}.`);
                   return undefined;

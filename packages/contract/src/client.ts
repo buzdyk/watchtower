@@ -211,6 +211,20 @@ export function createSettingsWriter(options: ClientOptions) {
 
 export type SettingsWriter = ReturnType<typeof createSettingsWriter>;
 
+// The make and the revoke of the team tokens (docs/team-tokens.md). createClient has only the list, so a run cannot
+// make a team token, or revoke one and stop the runner of another team.
+export function createTokenWriter(options: ClientOptions) {
+  const { call, id } = createTransport(options);
+  return {
+    // The answer is the only one with the token: the api keeps only its sha256.
+    create: (input: s.TeamTokenCreate) => call("POST", "/team-tokens", s.TeamTokenCreated, input),
+    // Sets revokedAt. A second revoke gives the same row.
+    revoke: (tokenId: string) => call("DELETE", `/team-tokens/${id(tokenId)}`, s.TeamToken),
+  };
+}
+
+export type TokenWriter = ReturnType<typeof createTokenWriter>;
+
 export function createClient(options: ClientOptions) {
   const { request, call, query, id } = createTransport(options);
 
@@ -236,7 +250,7 @@ export function createClient(options: ClientOptions) {
     },
     reviews: {
       create: (input: s.CreateReview) => call("POST", "/reviews", s.Review, input),
-      list: (params: { repo?: string; pr?: number } = {}) =>
+      list: (params: { repo?: string; pr?: number; team?: s.Team } = {}) =>
         call("GET", `/reviews${query(params)}`, z.array(s.Review)),
       get: (reviewId: string) => call("GET", `/reviews/${id(reviewId)}`, s.Review),
       addFinding: (reviewId: string, input: s.CreateFinding) =>
@@ -637,8 +651,9 @@ export function createClient(options: ClientOptions) {
         call("PUT", `/runner${query({ team })}`, s.RunnerState, input),
       get: ({ team, ...options }: RequestOptions & TeamOption) =>
         call("GET", `/runner${query({ team })}`, s.RunnerState, undefined, options),
-      // The runner of each team that has a runner report, in the order of team.
-      list: () => call("GET", "/runners", z.array(s.RunnerState)),
+      // The runner of each team that has a runner report, in the order of team. A team token gets the whole state
+      // only of its team, and only { team } of the others (isRunnerState).
+      list: () => call("GET", "/runners", s.RunnerList),
       // Takes or renews the runner lease of the team. A 409 is no error: the result has held false and the holder.
       lease: async (input: s.TakeLease, { team, ...options }: RequestOptions & TeamOption): Promise<s.LeaseResult> => {
         try {
@@ -786,14 +801,11 @@ export function createClient(options: ClientOptions) {
       published: (root: string, input: s.FinishPublish) =>
         call("POST", `/drafts/${id(root)}/publish/done`, s.ScopingDraft, input),
     },
-    // The team tokens. Only the global token makes, lists and revokes them: a team token gets 403.
+    // The list of the team tokens. Only the global token lists them: a team token gets 403. The make and the revoke
+    // are in createTokenWriter.
     teamTokens: {
-      // The answer is the only one with the token: the api keeps only its sha256.
-      create: (input: s.TeamTokenCreate) => call("POST", "/team-tokens", s.TeamTokenCreated, input),
       // Newest first, with no token.
       list: () => call("GET", "/team-tokens", z.array(s.TeamToken)),
-      // Sets revokedAt. A second revoke gives the same row.
-      revoke: (tokenId: string) => call("DELETE", `/team-tokens/${id(tokenId)}`, s.TeamToken),
     },
     token: {
       // The team of the token of the client. Null for the global token.
