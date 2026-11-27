@@ -140,6 +140,60 @@ describe("the Path of a watch", () => {
     expect(bars(v, "Issue WT-12")[2]).toHaveAttribute("title", `Done · 6h 0m · ${formatDate(t(6))} to ${formatDate(t(12))}`);
   });
 
+  it("lists the text of each bar of a lane under its bars, in a details that is collapsed at first", () => {
+    const v = within(render(<WatchPathView path={path} now={Date.parse(t(20))} />).container);
+    const summary = v.getByText("States of Issue WT-12");
+    expect(summary.tagName).toBe("SUMMARY");
+    // A summary takes focus, so a key opens the list.
+    summary.focus();
+    expect(summary).toHaveFocus();
+    const details = summary.closest("details")!;
+    expect(details).not.toHaveAttribute("open");
+    const items = within(details).getAllByRole("listitem");
+    expect(items[0]).not.toBeVisible();
+    // One summary for each lane.
+    expect(v.getAllByText(/^States of /).map((s) => s.textContent)).toEqual([
+      "States of Issue WT-12",
+      "States of PR #11",
+      "States of PR #12",
+      "States of dev run",
+      "States of scoping run",
+    ]);
+  });
+
+  it("gives each item of the list the text of the title of its bar, in the order of the bars", () => {
+    // An open watch: a span with no end goes to now.
+    const open = {
+      ...path,
+      to: null,
+      issue: { key: "WT-12", spans: [{ state: "Todo", startedAt: t(0), endedAt: t(1) }, { state: "In Progress", startedAt: t(1), endedAt: null }] },
+    };
+    const v = within(render(<WatchPathView path={open} now={Date.parse(t(20))} />).container);
+    const summary = v.getByText("States of Issue WT-12");
+    summary.click();
+    const details = summary.closest("details")!;
+    expect(details).toHaveAttribute("open");
+    const items = within(details).getAllByRole("listitem");
+    expect(items.map((i) => i.textContent)).toEqual([
+      `Todo · 1h 0m · ${formatDate(t(0))} to ${formatDate(t(1))}`,
+      `In Progress · 19h 0m · ${formatDate(t(1))} to now`,
+    ]);
+    items.forEach((item) => expect(item).toBeVisible());
+    expect(items.map((i) => i.textContent)).toEqual(bars(v, "Issue WT-12").map((b) => b.title));
+    cleanup();
+    // A closed watch: a span with no end goes to the end of the scale, and a span that starts there has no time.
+    const later = { ...path, prs: [{ url: merged, spans: [{ state: "PrOpen", startedAt: t(4), endedAt: t(12) }, { state: "PrMerged", startedAt: t(12), endedAt: null }] }] };
+    const w = within(render(<WatchPathView path={later} now={Date.parse(t(20))} />).container);
+    w.getByText("States of Issue WT-12").click();
+    w.getByText("States of PR #12").click();
+    const issue = within(w.getByText("States of Issue WT-12").closest("details")!).getAllByRole("listitem");
+    expect(issue[2]).toHaveTextContent(`Done · 6h 0m · ${formatDate(t(6))} to ${formatDate(t(12))}`);
+    expect(issue[2]).toBeVisible();
+    const pr = within(w.getByText("States of PR #12").closest("details")!).getAllByRole("listitem");
+    expect(pr.map((i) => i.textContent)).toEqual([`PrOpen · 8h 0m · ${formatDate(t(4))} to ${formatDate(t(12))}`, `PrMerged · from ${formatDate(t(12))}`]);
+    expect(pr.map((i) => i.textContent)).toEqual(bars(w, "PR #12").map((b) => b.title));
+  });
+
   it("numbers the lanes of two runs of the same kind", () => {
     const twice = { ...path, runs: [path.runs[0]!, { ...path.runs[0]!, id: "r3", spans: [{ state: "Running", startedAt: t(9), endedAt: null }] }] };
     const v = within(render(<WatchPathView path={twice} now={Date.parse(t(20))} />).container);
@@ -174,9 +228,11 @@ describe("the Path of a watch", () => {
   it("says that the states of an issue are not synced yet, and that an issue has no states", () => {
     const v = within(render(<WatchPathView path={{ ...path, issue: { key: "WT-12", spans: null } }} now={Date.parse(t(20))} />).container);
     expect(v.getByText("States not synced yet")).toBeInTheDocument();
+    expect(v.queryByText("States of Issue WT-12")).toBeNull();
     cleanup();
     const w = within(render(<WatchPathView path={{ ...path, issue: { key: "WT-12", spans: [] } }} now={Date.parse(t(20))} />).container);
     expect(w.getByText("No states")).toBeInTheDocument();
+    expect(w.queryByText("States of Issue WT-12")).toBeNull();
   });
 
   it("opens the Path tab of the watch page from #path, and loads again on a change of the turns of a run", async () => {

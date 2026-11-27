@@ -3740,6 +3740,7 @@ html:has(.bundle-save-bar) {
    scale from the start of the watch to its end. On a narrow screen the lanes keep a width and scroll sideways. */
 .path-scroll {
   overflow-x: auto;
+  container-type: inline-size;
 }
 
 /* The time of the watch in the header of the Path stays on one line. */
@@ -3807,6 +3808,35 @@ html:has(.bundle-save-bar) {
   background: var(--neutral-muted);
   border-radius: 3px;
   box-shadow: inset 0 0 0 1px currentColor;
+}
+
+/* The text of each bar of a lane, collapsed at first. Like the label, it stays at the left edge when the lanes scroll,
+   and it wraps at the visible width of the lanes (100cqi of .path-scroll). A bar at the right end can go past its lane
+   by its floor of width; minus space-2 keeps the list whole when the lanes scroll to their end. */
+.path-list {
+  position: sticky;
+  left: 0;
+  justify-self: start;
+  max-width: calc(100cqi - var(--space-2));
+  color: var(--gray-11);
+  font-size: var(--text-xs);
+}
+
+.path-list > summary {
+  cursor: pointer;
+}
+
+.path-list > ol {
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  list-style: none;
+  font-variant-numeric: tabular-nums;
+}
+
+/* An item that wraps indents its next lines, so each item stands out from the next. */
+.path-list li {
+  padding-left: var(--space-3);
+  text-indent: calc(-1 * var(--space-3));
 }
 
 .path-state {
