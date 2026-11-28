@@ -79,5 +79,15 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r typecheck
-      # pnpm test runs the tests of each package, then the shell tests in test/.
+      # pnpm test runs the tests of each package, then the shell tests in test/. With VITEST_REPORT_DIR set, vitest
+      # also writes a JSON report of each package (vitest.shared.ts).
       - run: pnpm test
+        env:
+          VITEST_REPORT_DIR: ${{ runner.temp }}/vitest
+      # The test report: the wall time of each package and its 10 slowest test files, in the job summary. It runs
+      # also after a failed test, and continue-on-error keeps it from failing the job: it only shows the cost.
+      # No time budget: load on the runner makes a budget flaky.
+      - name: Test report
+        if: always()
+        continue-on-error: true
+        run: scripts/test-report "$RUNNER_TEMP/vitest" 10 >> "$GITHUB_STEP_SUMMARY"

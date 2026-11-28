@@ -9,3 +9,16 @@ export function parseMaxWorkers(value: string | undefined): number {
 }
 
 export const maxWorkers = parseMaxWorkers(process.env.VITEST_MAX_WORKERS);
+
+// The test report of the CI job (docs/ci.md). With VITEST_REPORT_DIR set, vitest also writes a JSON report of the
+// package to <dir>/<package dir>.json, next to the default output. scripts/test-report reads the reports.
+export function reportConfig(
+  dir: string | undefined,
+  cwd: string,
+): { reporters?: string[]; outputFile?: { json: string } } {
+  if (dir === undefined || dir === "") return {};
+  const name = cwd.split(/[\\/]/).filter(Boolean).pop() ?? "package";
+  return { reporters: ["default", "json"], outputFile: { json: `${dir.replace(/\/+$/, "")}/${name}.json` } };
+}
+
+export const report = reportConfig(process.env.VITEST_REPORT_DIR, process.cwd());

@@ -1,0 +1,69 @@
+#!/usr/bin/env node
+// scripts/test-report: the wall time of each package and its slowest test files, from the vitest JSON reports.
+//
+// Usage: scripts/test-report <dir> [N]. <dir> holds one report for each package, <package dir>.json: vitest writes
+// it when VITEST_REPORT_DIR is set (vitest.shared.ts). N: the number of files for each package, default 10.
+// Prints Markdown: the CI job appends it to the job summary (docs/ci.md). The report only shows the cost of the
+// tests: a slow file does not fail it. A report that does not parse gets a line of its own, and the exit code is 1.
+import { readdirSync, readFileSync } from "node:fs";
+import { join, relative } from "node:path";
+
+const [dir, count = "10"] = process.argv.slice(2);
+if (!dir || !/^[1-9]\d*$/.test(count)) {
+  console.error("usage: scripts/test-report <dir> [N]");
+  process.exit(2);
+}
+const top = Number(count);
+
+let names;
+try {
+  names = readdirSync(dir).filter((name) => name.endsWith(".json")).sort();
+} catch (err) {
+  console.error(`scripts/test-report: cannot read ${dir}: ${err.message}`);
+  process.exit(1);
+}
+
+const seconds = (ms) => `${(ms / 1000).toFixed(2)} s`;
+const lines = ["## Test time", ""];
+let failed = false;
+
+if (names.length === 0) lines.push(`No vitest reports in ${dir}.`);
+
+const rows = [];
+const sections = [];
+for (const name of names) {
+  const pkg = name.replace(/\.json$/, "");
+  let report;
+  try {
+    report = JSON.parse(readFileSync(join(dir, name), "utf8"));
+    if (!Array.isArray(report.testResults)) throw new Error("no testResults");
+  } catch (err) {
+    failed = true;
+    rows.push(`| ${pkg} | the report does not parse: ${err.message} | |`);
+    continue;
+  }
+  const files = report.testResults.map((r) => ({ name: r.name, ms: r.endTime - r.startTime, end: r.endTime }));
+  // The wall time: from the start of the run to the end of its last file.
+  const end = Math.max(report.startTime, ...files.map((f) => f.end));
+  rows.push(`| ${pkg} | ${seconds(end - report.startTime)} | ${files.length} |`);
+  const slow = files.sort((a, b) => b.ms - a.ms).slice(0, top);
+  sections.push(
+    "",
+    `### ${pkg}: the ${slow.length} slowest test files`,
+    "",
+    "| File | Time |",
+    "| -- | --: |",
+    ...slow.map((f) => `| \`${shortName(f.name, pkg)}\` | ${seconds(f.ms)} |`),
+  );
+}
+
+if (rows.length > 0) lines.push("| Package | Wall time | Test files |", "| -- | --: | --: |", ...rows);
+console.log([...lines, ...sections].join("\n"));
+process.exit(failed ? 1 : 0);
+
+// shortName gives the path of a test file from its package dir, when the path has the package dir in it.
+function shortName(path, pkg) {
+  const marker = `/packages/${pkg}/`;
+  const at = path.lastIndexOf(marker);
+  return at >= 0 ? path.slice(at + marker.length) : relative(process.cwd(), path);
+}
