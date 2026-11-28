@@ -6,9 +6,9 @@ import { useRunners } from "../runners.tsx";
 import { settingsPath } from "../settings.ts";
 import { Time } from "./Time.tsx";
 
-// The state of the target repo of the runner of the team, from its last report: the mode of its Makefile and the last
-// make worktree that broke the contract, and the hold and full review paths that match no file. Nothing before the first load and for a team with no report. After a failed
-// refresh, the line of the last load stays.
+// The state of the target repo of the runner of the team, from its last report: the mode of its Makefile, the last
+// make worktree that broke the contract, and the hold and full review paths that match no file. Nothing before the
+// first load and for a team with no report. After a failed refresh, the line of the last load stays.
 // Each line has a status that stays in the row while a report exists, empty while it has no warning, so a screen
 // reader reads a warning that a later report brings.
 export function TargetRepoLine({ team }: { team: string }) {
