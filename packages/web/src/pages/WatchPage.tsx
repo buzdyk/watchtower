@@ -539,6 +539,11 @@ function WatchChat({ watchId }: { watchId: string }) {
             />
           ))}
         {state.data && <AgentWorking run={state.data.watch.runs.at(-1)} />}
+        {!exchanges.data && exchanges.error && (
+          <p className="state state-error" role="alert">
+            Could not load the marks: {exchanges.error.message}
+          </p>
+        )}
         {state.data && (
           <ChatLog
             entries={state.data.entries}

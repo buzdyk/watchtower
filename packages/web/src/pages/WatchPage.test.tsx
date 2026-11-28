@@ -5955,6 +5955,14 @@ describe("the mark control of a turn", () => {
     expect(await v.findByRole("alert")).toHaveTextContent("Could not mark the turn: the exchange is open");
   });
 
+  it("shows the error of a failed load of the marks, and no control", async () => {
+    const { client, v } = watchView({ exchanges: async () => [exchange()], labels: async () => Promise.reject(new Error("the API is down")) });
+    expect(await v.findByText("Could not load the marks: the API is down")).toHaveAttribute("role", "alert");
+    await v.findByText("Second.");
+    expect(client.runs.labels).toHaveBeenCalled();
+    expect(groups(v)).toEqual([]);
+  });
+
   it("shows no control while the turn has not ended: no closed exchange", async () => {
     const { client, v } = watchView();
     await v.findByText("Second.");
