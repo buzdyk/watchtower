@@ -101,9 +101,10 @@ awk() {
 EOF
 killer="echo \$\$ >$kdir/pid; for ((i = 0; i < 200; i++)); do [ -e $kdir/inawk ] && break; sleep 0.01; done; kill -KILL \$\$"
 out=$(BASH_ENV=$tmp/awk.sh SHELL_TEST_JOBS=2 timeout 10 scripts/test-shell true "$killer" "touch $kdir/queued" 2>&1); rc=$?
-check "a test stops by KILL while the script prints a block: exit 137, an empty block, no report of KILL, exit 1, the other tests run" \
-  '[ "$rc" = 1 ] && ! grep -q Killed <<<"$out" && grep -qF "=== $killer (exit 137, " <<<"$out" &&
-   grep -qF "=== true (exit 0, " <<<"$out" && [ -z "$(grep -A 1 -F "=== $killer (exit 137, " <<<"$out" | tail -n 1)" ] && [ -e "$kdir/queued" ] &&
+check "a test stops by KILL while the script prints a block: exit 137, the report of KILL in its block and not outside the blocks, exit 1, the other tests run" \
+  '[ "$rc" = 1 ] && [ "$(grep -c Killed <<<"$out")" = 1 ] && grep -qF "=== $killer (exit 137, " <<<"$out" &&
+   grep -qF "=== true (exit 0, " <<<"$out" && grep -A 1 -F "=== $killer (exit 137, " <<<"$out" | tail -n 1 | grep -q Killed &&
+   [ -e "$kdir/queued" ] &&
    grep -qxF "FAIL $killer (exit 137)" <<<"$out"'
 
 # long.sh DIR: a test that starts a child that writes its pid to DIR/child.<pid>, prints a marker, and writes its pid.

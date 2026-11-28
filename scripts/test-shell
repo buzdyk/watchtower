@@ -108,10 +108,11 @@ for t in "${tests[@]}"; do
   # control, bash starts a background command with INT and QUIT ignored, and the test cannot trap them. The job is
   # a subshell that exits with the code of the test. When a signal stops a job, bash can report the job and remove it
   # before wait -n gives its pid, for example while the job ends during the awk of block. The trap of TERM makes the
-  # subshell wait until the test ends, and the subshell does not report the signal of the test: its stderr is
-  # /dev/null. The test gets TERM at its default.
+  # subshell wait until the test ends. The stderr of the subshell appends to the output of the test: its report of
+  # the signal of the test, or an error of a fork or of the open of the output, goes into the block of the test,
+  # after the output. The test gets TERM at its default.
   set -m
-  ( trap : TERM; bash -c "$t" >"$tmp/$n.out" 2>&1; exit $? ) 2>/dev/null </dev/null &
+  ( trap : TERM; bash -c "$t" >"$tmp/$n.out" 2>&1; exit $? ) 2>>"$tmp/$n.out" </dev/null &
   set +m
   name[$!]=$t
   out[$!]=$tmp/$n.out
