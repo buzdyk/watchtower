@@ -235,8 +235,9 @@ async function dropExtraction(tx: Store, extraction: Extraction, decidedBy: Extr
 
 // Why Fix here is not available on the extraction, or null. A done watch has no unfiled extraction. After the
 // merge of the PR, a fix goes to a merged branch (ADR 0016). A run on a closed issue gets no turn. Fix here starts no
-// run: the latest run needs a worktree, or gets one before its agent starts (getsWorktree), and the message waits for
-// its session. An answer run does not push (ADR 0025). A stopped run, and a done or failed run with no session, get no wakeup.
+// run: the latest run needs a worktree, or gets one before its agent starts (setsUp, fixHereKindBlock), and the message
+// waits for its session. An answer run does not push (ADR 0025). A stopped run, and a done or failed run with no
+// session, get no wakeup.
 // A chat reads the checkout and writes nothing to it (ADR 0019), so Fix here is never available in a chat.
 async function fixHereBlock(tx: Reader, extraction: Extraction): Promise<string | null> {
   if (extraction.watchId === null) return "a chat is read-only: file the extraction";
