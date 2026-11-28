@@ -69,8 +69,8 @@ describe("in progress", () => {
   // the parse of the client gives false when the body has no testPr.
   it("gives testPr on the test watch in progress and in the done list, and false on each other watch", async () => {
     const { client, call } = await setup();
-    const test = await client.watches.create({ issue: "WT-1", kind: "handoff", branch: RELEASE_TEST_BRANCH, stopFirstRun: true });
-    const other = await client.watches.create({ issue: "WT-2" });
+    const test = await client.watches.create({ issue: "WT-1", kind: "handoff", branch: RELEASE_TEST_BRANCH, stopFirstRun: true }, { team: "WT" });
+    const other = await client.watches.create({ issue: "WT-2" }, { team: "WT" });
     const open = (await call("GET", "/in-progress")).body as { id: string; testPr?: boolean }[];
     expect(new Map(open.map((r) => [r.id, r.testPr]))).toEqual(new Map([[test.watch.id, true], [other.watch.id, false]]));
     await client.runs.update(other.run.id, { status: "done" });

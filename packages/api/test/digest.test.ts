@@ -296,7 +296,7 @@ describe("Run.handBack", () => {
 
   it("takes handBack alone on a running handoff run, from the runner of the turn only, and refuses it on a run that is not running", async () => {
     const { client } = await setup();
-    const { run } = await client.watches.create({ issue: "WT-1", kind: "handoff" });
+    const { run } = await client.watches.create({ issue: "WT-1", kind: "handoff" }, { team: "WT" });
     const runner = randomUUID();
     await client.runs.claim({ runner, team: "WT" });
     const stored = await client.runs.update(run.id, { handBack: { reason: "underscoped", gap: "Which store?" }, runner });

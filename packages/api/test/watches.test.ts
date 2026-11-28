@@ -755,7 +755,7 @@ describe("mark a watch done on the merge of its PR", () => {
     const other = "https://github.com/buzdyk/watchtower/pull/11";
     expect(await client.watches.setPr(watch.id, { prUrl: other })).toMatchObject({ prUrl: other, testPr: true });
     expect(await client.watches.get(watch.id)).toMatchObject({ prUrl: other, testPr: true });
-    const fresh = await client.watches.create({ issue: "WT-2", kind: "handoff" });
+    const fresh = await client.watches.create({ issue: "WT-2", kind: "handoff" }, { team: "WT" });
     expect(await client.watches.setPr(fresh.watch.id, { prUrl: other, testPr: true })).toMatchObject({ prUrl: other, testPr: true });
   });
 
