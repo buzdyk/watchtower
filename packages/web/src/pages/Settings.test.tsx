@@ -823,6 +823,30 @@ describe("the globs that match no file of the target repo (WT-1072)", () => {
     expect(await warning(v, "Merge hold paths")).toBeEmptyDOMElement();
   });
 
+  it("the textbox of each list names its warning in its description", async () => {
+    const unmatched = { settingsVersionId: "sv2", mergeHoldPaths: ["infra/**"], fullReviewPaths: ["gate.ts"] };
+    const v = view(withRunner(runnerState("WT", { report: report(target(unmatched)) })), "/wt/settings");
+    const f = within(await form(v));
+    for (const [label, entry] of [["Merge hold paths", "infra/**"], ["Full review paths", "gate.ts"]] as const) {
+      await waitFor(() =>
+        expect(f.getByRole("textbox", { name: label })).toHaveAccessibleDescription(
+          expect.stringContaining(`these globs match no file of the target repo: ${entry}.`),
+        ),
+      );
+    }
+  });
+
+  it("both lists empty: the description of each textbox has no warning", async () => {
+    const empty = { settingsVersionId: "sv2", mergeHoldPaths: [], fullReviewPaths: [] };
+    const client = withRunner(runnerState("WT", { report: report(target(empty)) }));
+    const v = view(client, "/wt/settings");
+    await loaded(client);
+    const f = within(await form(v));
+    for (const label of ["Merge hold paths", "Full review paths"]) {
+      expect(f.getByRole("textbox", { name: label })).not.toHaveAccessibleDescription(expect.stringContaining("match no file"));
+    }
+  });
+
   it("a check of another version than the current version of the form: no warning", async () => {
     const unmatched = { settingsVersionId: "sv1", mergeHoldPaths: ["infra/**"], fullReviewPaths: ["gate.ts"] };
     const client = withRunner(runnerState("WT", { report: report(target(unmatched)) }));

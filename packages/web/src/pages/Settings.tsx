@@ -383,7 +383,12 @@ function SettingsForm({
     id: `${id}-${key}`,
     disabled: sending,
     "aria-invalid": shown[key] ? true : undefined,
-    "aria-describedby": [`${id}-${key}-hint`, shown[key] && `${id}-${key}-error`, key === "releaseCheckWrites" && team !== MAIN_TEAM && `${id}-${key}-note`]
+    "aria-describedby": [
+      `${id}-${key}-hint`,
+      shown[key] && `${id}-${key}-error`,
+      key === "releaseCheckWrites" && team !== MAIN_TEAM && `${id}-${key}-note`,
+      warningOf(key) != null && `${id}-${key}-warning`,
+    ]
       .filter(Boolean)
       .join(" "),
   });
@@ -585,8 +590,9 @@ async function currentVersion(client: ReturnType<typeof useClient>, team: string
 }
 
 // A label, the control, a hint, a note, the error and a warning. The control has the id and its aria-describedby names
-// the hint, the error and the note by the id with -hint, -error and -note. A field that can warn has warning null while
-// it has no warning: its status stays in the page, so that a screen reader reads a warning that a later report brings.
+// the hint, the error, the note and the warning by the id with -hint, -error, -note and -warning. A field that can warn
+// has warning null while it has no warning: its status stays in the page, so that a screen reader reads a warning that
+// a later report brings.
 function Field({
   id,
   label,
@@ -622,7 +628,7 @@ function Field({
         </span>
       )}
       {warning !== undefined && (
-        <span role="status" className="field-warn">
+        <span id={`${id}-warning`} role="status" className="field-warn">
           {warning}
         </span>
       )}
