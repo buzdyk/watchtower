@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { ApiRequestError, RUN_IS_RUNNING } from "@watchtower/contract";
 import { questions, wakeups, watches } from "../src/db/schema.ts";
 import type { PGlite, Transaction } from "@electric-sql/pglite";
@@ -166,9 +166,12 @@ describe("questions", () => {
   });
 
   it("lists newest first and filters by status and issue", async () => {
-    const { call, client, run } = await withRun();
+    const { call, client, db, run } = await withRun();
     const q1 = (await call("POST", "/questions", questionInput(run.id))).body;
     const q2 = (await call("POST", "/questions", questionInput((await agentRun(client, "WT-2")).id))).body;
+    // Fixed times: the order does not depend on the wall clock.
+    await db.update(questions).set({ createdAt: "2026-10-21T12:00:00.000Z" }).where(eq(questions.id, q1.id));
+    await db.update(questions).set({ createdAt: "2026-10-21T12:00:01.000Z" }).where(eq(questions.id, q2.id));
     await call("POST", `/questions/${q1.id}/answer`, { optionKey: "a" });
 
     const ids = async (query: string) =>
@@ -177,6 +180,19 @@ describe("questions", () => {
     expect(await ids("?status=open")).toEqual([q2.id]);
     expect(await ids("?issue=WT-1")).toEqual([q1.id]);
     expect(await ids("?status=answered&issue=WT-2")).toEqual([]);
+  });
+
+  it("lists the newest insert first when two questions have the same time", async () => {
+    const { call, client, db, run } = await withRun();
+    const q1 = (await call("POST", "/questions", questionInput(run.id))).body;
+    const q2 = (await call("POST", "/questions", questionInput((await agentRun(client, "WT-2")).id))).body;
+    await db
+      .update(questions)
+      .set({ createdAt: "2026-10-21T12:00:00.000Z" })
+      .where(inArray(questions.id, [q1.id, q2.id]));
+
+    const ids = (await call("GET", "/questions")).body.map((q: { id: string }) => q.id);
+    expect(ids).toEqual([q2.id, q1.id]);
   });
 
   it("filters by run", async () => {
