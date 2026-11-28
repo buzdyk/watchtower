@@ -229,6 +229,17 @@ export function createTokenWriter(options: ClientOptions) {
 
 export type TokenWriter = ReturnType<typeof createTokenWriter>;
 
+// The delete of a team. createClient has no delete, so a run cannot delete a team.
+export function createTeamWriter(options: ClientOptions) {
+  const { call, id } = createTransport(options);
+  return {
+    // Revokes the tokens of the team and removes its rows. 409 while the team has live work. A second delete gets 404.
+    delete: (team: s.Team) => call("DELETE", `/teams/${id(team)}`, s.TeamDeleted),
+  };
+}
+
+export type TeamWriter = ReturnType<typeof createTeamWriter>;
+
 export function createClient(options: ClientOptions) {
   const { request, call, query, id } = createTransport(options);
 

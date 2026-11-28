@@ -1318,7 +1318,8 @@ export const Run = z.object({
   bundleVersion: z.object({ bundle: BundleName, number: z.number().int().min(1) }).nullable(),
   // The version of the runner settings of the team that the turn of the run loaded (ADR 0036): it gives the model and
   // the effort of the turn. The claim sets it null. The runner sets it as it sets bundleVersionId. Null: the turn
-  // loaded no settings version, so it used the defaults of its team, or no turn recorded one.
+  // loaded no settings version, so it used the defaults of its team, no turn recorded one, or the delete of its team
+  // removed the version (ADR 0036).
   settingsVersionId: Id.nullable(),
   // The team and the number of settingsVersionId, for the run card. Null when settingsVersionId is null.
   settingsVersion: z.object({ team: Team, number: z.number().int().min(1) }).nullable(),
@@ -1940,6 +1941,17 @@ export const TokenSelf = z.object({ team: Team.nullable() });
 // The payload of a team token: its team, which a runner reads with no call. A token from before the team-only tokens
 // also has a repo: the runner ignores it.
 export const TeamTokenPayload = z.object({ v: z.literal(1), team: Team, repo: TeamTokenRepo.optional() });
+
+// --- Teams -------------------------------------------------------------------
+
+// The answer of DELETE /teams/:team: the team, and the count of each kind of row that the delete revoked or removed.
+export const TeamDeleted = z.object({
+  team: Team,
+  revokedTokens: z.number().int().nonnegative(),
+  issues: z.number().int().nonnegative(),
+  sightings: z.number().int().nonnegative(),
+  settingsVersions: z.number().int().nonnegative(),
+});
 
 export const IssuePr = z.object({ url: z.string().url(), title: z.string() });
 
@@ -3496,7 +3508,8 @@ export const MetricsRun = z.object({
   spanMs: z.number().int().nullable(),
   resumed: z.boolean(),
   bundleVersion: z.object({ bundle: BundleName, number: z.number().int().min(1) }).nullable(),
-  // The settings version that the turn of the run loaded (Run.settingsVersion). Null for a run from before it.
+  // The settings version that the turn of the run loaded (Run.settingsVersion). Null for a run from before it, or when
+  // the delete of its team removed the version (ADR 0036).
   settingsVersion: z.object({ team: Team, number: z.number().int().min(1) }).nullable(),
   // The runModels entry of the kind of the run in that version. A null model or effort: the run got the default of the
   // SDK, also for a kind with no entry. Null when settingsVersion is null, and for a kind that is not a model kind (ops,
@@ -3868,5 +3881,6 @@ export type SetTeamBundle = z.input<typeof SetTeamBundle>;
 export type TeamTokenCreate = z.input<typeof TeamTokenCreate>;
 export type TeamToken = z.infer<typeof TeamToken>;
 export type TeamTokenCreated = z.infer<typeof TeamTokenCreated>;
+export type TeamDeleted = z.infer<typeof TeamDeleted>;
 export type TokenSelf = z.infer<typeof TokenSelf>;
 export type TeamTokenPayload = z.infer<typeof TeamTokenPayload>;
