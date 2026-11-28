@@ -44,9 +44,6 @@ export const reload = (ms = CLOCK_MS) =>
 // fake cannot tell stays.
 const ofTeam = <T,>(rows: T[], team: string | undefined, teamOfRow: (row: T) => string | null): T[] =>
   team === undefined ? rows : rows.filter((row) => [null, team].includes(teamOfRow(row)));
-// The prefix of a key, for a row with no team of its own (an ask with no watch or chat in the fake, a done issue with no
-// watch).
-const keyPrefix = (key: string | null) => (key === null ? null : key.slice(0, key.lastIndexOf("-")));
 
 type QuestionsParams = NonNullable<Parameters<WebClient["questions"]["list"]>[0]>;
 
@@ -342,14 +339,15 @@ export function fakeClient(overrides: {
     asks: {
       list: vi.fn<WebClient["asks"]["list"]>(async (params = {}) => {
         // The team of the watch or of the chat of the ask, as in the api (ownedByTeam), from the watches and the chats.
-        // An ask whose watch or chat is in neither list gets the team of the key of its watch.
+        // An ask whose watch or chat is in neither list has no team in the fake, so each team gets it: the api takes the
+        // team of the owner, not the prefix of the key of its watch.
         const [watched, open, closed] = await Promise.all([
           overrides.watches?.() ?? [],
           overrides.chats?.({ closed: false }) ?? [],
           overrides.chats?.({ closed: true }) ?? [],
         ]);
         const ownerTeam = (a: Ask) =>
-          watched.find((w) => w.id === a.watchId)?.team ?? [...open, ...closed].find((c) => c.id === a.chatId)?.team ?? keyPrefix(a.watchIssue);
+          watched.find((w) => w.id === a.watchId)?.team ?? [...open, ...closed].find((c) => c.id === a.chatId)?.team ?? null;
         const all = ofTeam(await (overrides.allAsks ?? (() => Promise.resolve([])))(), params.team, ownerTeam);
         return params.status ? all.filter((a) => a.status === params.status) : all;
       }),
@@ -393,8 +391,10 @@ export function fakeClient(overrides: {
     },
     done: {
       list: vi.fn<WebClient["done"]["list"]>(async (params) =>
+        // A done issue row has no team in the fake, so each team gets it: the api takes the team of the issue row, not
+        // the prefix of the key.
         ofTeam(await (overrides.done ?? (() => Promise.resolve([])))(params), params?.team, (r) =>
-          r.kind === "watch" ? r.watch.team : keyPrefix(r.issue.key),
+          r.kind === "watch" ? r.watch.team : null,
         ),
       ),
     },
