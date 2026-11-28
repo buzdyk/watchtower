@@ -793,6 +793,18 @@ describe("createClaim", () => {
       expect(client.runs.claim).not.toHaveBeenCalled();
     });
 
+    it("sends no report when the lease goes while the state of the target repo is read", async () => {
+      const lease = { gone: false };
+      const targetRepo = vi.fn(async (): Promise<TargetRepo> => {
+        lease.gone = true;
+        return { mode: "stack", missing: [], error: null, worktreeFailure: null };
+      });
+      const { claim, client } = claimOf({ targetRepo, lease });
+      await claim.claim();
+      expect(targetRepo).toHaveBeenCalled();
+      expect(client.runner.report).not.toHaveBeenCalled();
+    });
+
     it("sends no report at the clear of the contract stop", async () => {
       const { claim, client, clock, lease, lines } = claimOf();
       client.health.mockResolvedValueOnce({ contract: "other" });
