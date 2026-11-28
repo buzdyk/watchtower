@@ -17,7 +17,7 @@ export const DIGEST_MAX = 8_000;
 export const CUT_SHORT = 300; // a question and a run end
 export const CUT_LONG = 500; // an answer text, a reason, a gap and a message
 
-// The kinds whose first message gets the digest. A handoff run gets no run-end items. Each other kind gets none.
+// The kinds whose first message gets the digest. A handoff run gets it with no run-end items.
 const DIGEST_KINDS: ReadonlySet<RunKind> = new Set(["scoping", "dev", "handoff", "merge", "answer"]);
 
 // The text on one line, with at most max characters: a longer text ends in "…".
