@@ -139,8 +139,8 @@ export function worktreeOf(root: string, path: string): string | undefined {
   return inWorktrees(root, full) ? basename(full) : undefined;
 }
 
-// True when the command did not start: a string code is the errno of the spawn, of spawnMake or of execFile. A command
-// that starts and exits 127 has a number.
+// True when make did not start: spawnMake gives the errno of the spawn as a string code. A make that starts and exits
+// 127 has a number.
 function notStarted(err: unknown): boolean {
   return typeof (err as { code?: unknown }).code === "string";
 }
