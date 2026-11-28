@@ -112,6 +112,16 @@ export function createBundles({
     return { version, config: handoffs.forVersion(version) };
   }
 
+  // The version of a bundle by its number: the version that a resumed handoff run recorded (bundleVersion of the run).
+  // Throws NoBundleError on an error or no answer of the api.
+  async function version({ bundle, number }: { bundle: string; number: number }): Promise<BundleVersion> {
+    try {
+      return await client.bundles.version(bundle, number);
+    } catch (err) {
+      throw new NoBundleError(`No instruction bundle for team ${team}: version ${number} of ${bundle}: ${reason(err)}.`);
+    }
+  }
+
   // Writes the version to a new directory for the turn: the version of the claim, else the current version of the
   // bundle of the team. Throws NoBundleError on a 404, an error or no answer of the api, and on a failed write.
   async function load(runId: string, pinned?: BundleVersion): Promise<TurnBundle> {
@@ -164,7 +174,7 @@ export function createBundles({
   // The skills and the commands of the target repo in the checkout cwd: the session turns each of them off (ADR 0034).
   const repoSkills = (cwd: string) => repoSkillsOf(cwd, fs);
 
-  return { load, handoff, clear, repoSkills, team, root };
+  return { load, handoff, version, clear, repoSkills, team, root };
 }
 
 export type Bundles = ReturnType<typeof createBundles>;

@@ -1136,6 +1136,10 @@ export function fakeClient() {
         createdAt: now,
       })),
     },
+    bundles: {
+      // A version of a bundle by its number (ADR 0034).
+      version: vi.fn(async (bundle: string, number: number): Promise<BundleVersion> => bundleVersion({ id: `bv-${bundle}-${number}`, bundle, number })),
+    },
     teams: {
       // The current version of the bundle of the team (ADR 0034).
       bundle: vi.fn(async (_team: string, _options?: unknown): Promise<BundleVersion> => bundleVersion()),
