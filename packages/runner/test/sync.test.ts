@@ -1024,6 +1024,24 @@ describe("the Linear team of the settings", () => {
     expect(store.rows.get("DEV-3")).toMatchObject({ team: "NS", title: "New" });
   });
 
+  it("reads the spans of a noSpans key of NS in DEV, and upserts them with the stored row in NS", async () => {
+    const { createdAt, ...fields } = { ...dev(5), team: "NS" };
+    const { state, linear, store, sync } = setup({ linearTeam: "DEV" }, [{ ...fields, syncedAt: at("05"), blockers: [] }]);
+    // The last sync read DEV, so this sync is not a full read.
+    await store.synced({ team: "NS", linearTeam: "DEV" });
+    state.issues.push(dev(5));
+    const span = { status: "Todo", startedAt: at("05"), endedAt: null };
+    state.spans.set("DEV-5", [span]);
+    store.synced.mockClear();
+    await sync();
+    expect(linear.listStatusSpans).toHaveBeenCalledExactlyOnceWith({ team: "DEV", keys: ["DEV-5"], signal: undefined });
+    expect(store.upsert).toHaveBeenCalledExactlyOnceWith(
+      [{ ...fields, previousKeys: [], movedIn: false, createdAt, statusSpans: [span] }],
+      {},
+    );
+    expect(store.remove).not.toHaveBeenCalled();
+  });
+
   it("resolves the project in DEV, and filters the issues and the relations on DEV and the project", async () => {
     const { state, linear, store, sync } = setup({ linearTeam: "DEV", project: `slug-${P}` });
     state.projects.set("DEV-1", P).set("DEV-2", P);
