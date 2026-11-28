@@ -8,8 +8,7 @@ import { pickShape } from "../src/handoff-shape.ts";
 import type { HandoffAnswer } from "../src/jev.ts";
 import { handoffPrompt } from "../src/prompts.ts";
 
-// The handoff files move from the runner to the bundle (WT-949). The default files give the first message and the shape
-// of main before the move: the sha256 of each first message of main, and the pickShape of main as the oracle.
+// The default files give the first message of main (sha256 fixture) and the shape of main's pickShape for each case.
 
 type ShapeThresholds = { output: number; light: number; skimMaxLines: number };
 type BranchLines = { code: number; test: number };
@@ -130,7 +129,7 @@ describe("the default handoff files (WT-949)", () => {
 describe("createHandoffConfigs", () => {
   const skills = ["grill-pr", "grill-pr-review", "proof-pr"].map((name) => ({ path: `docs/skills/${name}/SKILL.md`, content: "# skill\n" }));
   const files = (close: string) => [...defaultHandoffFiles().map((f) => (f.path === "handoff/close.md" ? { ...f, content: close } : f)), ...skills];
-  const version = (id: string, number: number, f: { path: string; content: string }[]) => ({ id, number, bundle: "wt", files: f });
+  const version = (id: string, number: number, f: { path: string; content: string }[], bundle = "wt") => ({ id, number, bundle, files: f });
 
   it("gives the config of the handoff files of a version, and reads a version once", () => {
     const configs = createHandoffConfigs({ log: () => {} });
@@ -157,7 +156,28 @@ describe("createHandoffConfigs", () => {
     expect(configs.forVersion(bad("v3", 3))).toBe(good);
     expect(lines).toEqual([
       "bundle: version 1 of wt: the handoff files fail the checks, so the handoff runs get the default handoff files of the runner: the block handoff/close.md has the unknown placeholder {{sha}}",
-      "bundle: version 3 of wt: the handoff files fail the checks, so the handoff runs get the handoff files of version 2: the block handoff/close.md has the unknown placeholder {{sha}}",
+      "bundle: version 3 of wt: the handoff files fail the checks, so the handoff runs get the handoff files of version 2 of wt: the block handoff/close.md has the unknown placeholder {{sha}}",
+    ]);
+  });
+
+  it("a fresh runner gives the default files to a version that fails the checks", () => {
+    const lines: string[] = [];
+    const configs = createHandoffConfigs({ log: (line) => lines.push(line) });
+    expect(configs.forVersion(version("v9", 9, files("Close {{sha}}")))).toBe(DEFAULT_HANDOFF);
+    expect(lines).toEqual([
+      "bundle: version 9 of wt: the handoff files fail the checks, so the handoff runs get the default handoff files of the runner: the block handoff/close.md has the unknown placeholder {{sha}}",
+    ]);
+  });
+
+  it("keeps the last good version of each bundle apart: a bad version gets the last good version of its own bundle", () => {
+    const lines: string[] = [];
+    const configs = createHandoffConfigs({ log: (line) => lines.push(line) });
+    configs.forVersion(version("wt40", 40, files("Close wt #{{pr}}")));
+    const x3 = configs.forVersion(version("x3", 3, files("Close x #{{pr}}"), "x"));
+    expect(configs.forVersion(version("x4", 4, files("Close {{sha}}"), "x"))).toBe(x3);
+    expect(x3.blocks.close).toBe("Close x #{{pr}}");
+    expect(lines).toEqual([
+      "bundle: version 4 of x: the handoff files fail the checks, so the handoff runs get the handoff files of version 3 of x: the block handoff/close.md has the unknown placeholder {{sha}}",
     ]);
   });
 });
