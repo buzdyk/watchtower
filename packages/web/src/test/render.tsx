@@ -191,6 +191,8 @@ export function fakeClient(overrides: {
   teamTokens?: WebClient["teamTokens"]["list"];
   createTeamToken?: WebClient["teamTokens"]["create"];
   revokeTeamToken?: WebClient["teamTokens"]["revoke"];
+  // DELETE /teams/:team. Defaults to a rejection.
+  deleteTeam?: WebClient["teams"]["delete"];
 } = {}) {
   const open = overrides.open ?? ((_: QuestionsParams) => Promise.resolve([]));
   const answered = overrides.answered ?? (() => Promise.resolve([]));
@@ -458,6 +460,9 @@ export function fakeClient(overrides: {
       list: vi.fn<WebClient["teamTokens"]["list"]>(overrides.teamTokens ?? (() => Promise.resolve([]))),
       create: vi.fn<WebClient["teamTokens"]["create"]>(overrides.createTeamToken ?? (() => Promise.reject(new Error("not stubbed")))),
       revoke: vi.fn<WebClient["teamTokens"]["revoke"]>(overrides.revokeTeamToken ?? (() => Promise.reject(new Error("not stubbed")))),
+    },
+    teams: {
+      delete: vi.fn<WebClient["teams"]["delete"]>(overrides.deleteTeam ?? (() => Promise.reject(new Error("not stubbed")))),
     },
   } satisfies WebClient;
 }

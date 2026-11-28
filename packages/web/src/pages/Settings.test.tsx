@@ -4,7 +4,8 @@ import { act, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, ApiTimeoutError, DEFAULT_TEAM_SETTINGS, defaultTeamSettings, type RunnerState, SettingsVersion, type UnmatchedPaths, UnreadableBodyError } from "@watchtower/contract";
 import { runnerState, settingsVersion } from "../test/fixtures.ts";
-import { changes, fakeClient, setupUser, view, type View } from "../test/render.tsx";
+import { LAST_TEAM_KEY } from "../team.tsx";
+import { changes, fakeClient, setupUser, view, viewAt, type View } from "../test/render.tsx";
 
 const main = (v: View) => within(v.getByRole("main"));
 
@@ -799,6 +800,142 @@ describe("settings page", () => {
     const wtField = within(await form(view(wt(), "/settings/WT"))).getByRole("combobox", { name: "Check run writes" });
     expect(wtField).toHaveAccessibleDescription(expect.stringContaining("the open PR of the branch watchtower/release-checks"));
     expect(wtField).not.toHaveAccessibleDescription(expect.stringContaining("Only the WT runner"));
+  });
+});
+
+// The Delete team section of a team that is not WT (WT-1082). DELETE /teams/:team goes through createTeamWriter.
+describe("delete team", () => {
+  const deleted = { team: "NS", revokedTokens: 1, issues: 3, sightings: 0, settingsVersions: 2 };
+  // WT and NS have a runner report until the delete, then only WT.
+  const ns = (deleteTeam: (team: string) => Promise<typeof deleted>, teams: string[] = ["WT", "NS"]) => {
+    let list = teams;
+    return wt({
+      runners: async () => list.map((t) => runnerState(t)),
+      deleteTeam: async (team) => {
+        const answer = await deleteTeam(team);
+        list = list.filter((t) => t !== team);
+        return answer;
+      },
+    });
+  };
+  const section = (v: View) => main(v).findByRole("form", { name: "Delete team NS" });
+  const deleteButton = (v: View) => main(v).getByRole("button", { name: /^Delet(e|ing)/ });
+  const typeKey = async (user: ReturnType<typeof setupUser>, v: View, key: string) => {
+    const field = within(await section(v)).getByRole("textbox", { name: "Type NS to confirm" });
+    await user.clear(field);
+    await user.type(field, key);
+  };
+
+  it("WT has no Delete team section", async () => {
+    const v = view(wt(), "/wt/settings");
+    await form(v);
+    expect(main(v).queryByRole("heading", { name: "Delete team" })).not.toBeInTheDocument();
+    expect(main(v).queryByRole("form", { name: /^Delete team/ })).not.toBeInTheDocument();
+  });
+
+  it("the section shows the confirm text; the Delete button is disabled until the typed key is the key of the team", async ({ signal }) => {
+    const user = setupUser(signal);
+    const client = ns(async () => deleted);
+    const v = view(client, "/ns/settings");
+    const el = await section(v);
+    expect(main(v).getByRole("heading", { level: 2, name: "Delete team" })).toBeInTheDocument();
+    expect(el).toHaveTextContent(
+      "Delete team NS? Its tokens are revoked, and its issue rows, settings and runner reports are removed. Done watches and runs stay.",
+    );
+    expect(within(el).getByRole("textbox", { name: "Type NS to confirm" })).toHaveAccessibleDescription(expect.stringContaining("Delete team NS?"));
+    expect(deleteButton(v)).toBeDisabled();
+    for (const key of ["ns", "N", "NS ", "WT"]) {
+      await typeKey(user, v, key);
+      expect(deleteButton(v)).toBeDisabled();
+    }
+    await typeKey(user, v, "NS");
+    expect(deleteButton(v)).toBeEnabled();
+    expect(client.teams.delete).not.toHaveBeenCalled();
+  });
+
+  it("a 409 shows the message of the api under the button, and nothing else changes", async ({ signal }) => {
+    const user = setupUser(signal);
+    const client = ns(async () => {
+      throw new ApiRequestError(409, { error: "the runner of the team holds its lease" });
+    });
+    const { v, at } = viewAt(client, "/ns/settings");
+    await typeKey(user, v, "NS");
+    await waitFor(() => expect(client.runners.list).toHaveBeenCalled());
+    const loads = client.runners.list.mock.calls.length;
+    await user.click(deleteButton(v));
+    const alert = await within(await section(v)).findByRole("alert");
+    expect(alert).toHaveTextContent("Could not delete team NS: the runner of the team holds its lease.");
+    // The alert is under the button.
+    expect(deleteButton(v).compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(client.teams.delete).toHaveBeenCalledWith("NS");
+    expect(at.current).toBe("/ns/settings");
+    expect(client.runners.list).toHaveBeenCalledTimes(loads);
+    expect(within(await section(v)).getByRole("textbox", { name: "Type NS to confirm" })).toHaveValue("NS");
+    expect(deleteButton(v)).toBeEnabled();
+    expect(await form(v, "NS")).toBeInTheDocument();
+  });
+
+  it("a 200 loads the teams of GET /runners again and goes to the Dashboard of WT when the last team is the deleted team", async ({ signal }) => {
+    const user = setupUser(signal);
+    const client = ns(async () => deleted);
+    const { v, at } = viewAt(client, "/ns/settings");
+    await typeKey(user, v, "NS");
+    await waitFor(() => expect(client.runners.list).toHaveBeenCalled());
+    localStorage.setItem(LAST_TEAM_KEY, "NS");
+    const loads = client.runners.list.mock.calls.length;
+    await user.click(deleteButton(v));
+    await waitFor(() => expect(at.current).toBe("/wt/dashboard"));
+    expect(client.teams.delete).toHaveBeenCalledWith("NS");
+    expect(client.runners.list.mock.calls.length).toBeGreaterThan(loads);
+    // The team switcher has no NS after the load.
+    const aside = within(v.getByRole("complementary"));
+    await user.click(aside.getByRole("button", { name: /^Team [A-Z]+(\.|$)/ }));
+    const teams = within(aside.getByRole("list", { name: "Teams" }));
+    expect(await teams.findByRole("link", { name: /^WT,/ })).toBeInTheDocument();
+    expect(teams.queryByRole("link", { name: /^NS,/ })).not.toBeInTheDocument();
+  });
+
+  it("a 200 goes to the Dashboard of the last team in localStorage when it is another team", async ({ signal }) => {
+    const user = setupUser(signal);
+    const client = ns(async () => deleted, ["WT", "AB", "NS"]);
+    const { v, at } = viewAt(client, "/ns/settings");
+    await typeKey(user, v, "NS");
+    await waitFor(() => expect(client.runners.list).toHaveBeenCalled());
+    localStorage.setItem(LAST_TEAM_KEY, "AB");
+    await user.click(deleteButton(v));
+    await waitFor(() => expect(at.current).toBe("/ab/dashboard"));
+  });
+
+  it("a 200 with no last team in localStorage goes to the Dashboard of WT", async ({ signal }) => {
+    const user = setupUser(signal);
+    const client = ns(async () => deleted);
+    const { v, at } = viewAt(client, "/ns/settings");
+    await typeKey(user, v, "NS");
+    await waitFor(() => expect(client.runners.list).toHaveBeenCalled());
+    localStorage.removeItem(LAST_TEAM_KEY);
+    await user.click(deleteButton(v));
+    await waitFor(() => expect(at.current).toBe("/wt/dashboard"));
+  });
+
+  it.for([
+    ["no answer in time", () => new ApiTimeoutError(30_000)],
+    ["a 500", () => new ApiRequestError(500, { error: "internal error" })],
+    ["a 502 with no JSON body", () => new ApiRequestError(502, null)],
+    ["a 200 whose body the client cannot read", () => new UnreadableBodyError(200, new SyntaxError("Unexpected end of JSON input"))],
+    ["a 200 whose body does not agree with the schema", () => Object.assign(new Error("invalid body"), { name: "ZodError" })],
+    ["a failed fetch", () => new TypeError("Failed to fetch")],
+  ] as const)("%s: an error under the button says to reload the page and check the teams", async ([, error], { signal }) => {
+    const user = setupUser(signal);
+    const client = ns(async () => {
+      throw error();
+    });
+    const { v, at } = viewAt(client, "/ns/settings");
+    await typeKey(user, v, "NS");
+    await user.click(deleteButton(v));
+    expect(await within(await section(v)).findByRole("alert")).toHaveTextContent(
+      "The page does not know if the API deleted team NS. Reload the page and check the teams.",
+    );
+    expect(at.current).toBe("/ns/settings");
   });
 });
 
