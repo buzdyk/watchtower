@@ -1010,7 +1010,7 @@ describe("claim", () => {
       send({ kind: "change", topic: "team_settings_versions" });
       // The wait of the tick is an hour: only the new count claims the two queued runs at once.
       await vi.waitFor(() => expect(calls).toHaveLength(3), { timeout: 1_000 });
-      expect(store.lines).toEqual(["settings: max_runs: 3 (store v2)"]);
+      expect(store.lines).toEqual(["settings: store v2, 1 value changed", "settings: max_runs: 3 (store v2)"]);
       gate.resolve();
       stop.abort();
       await serving;
@@ -1033,7 +1033,7 @@ describe("claim", () => {
       send({ kind: "change", topic: "team_settings_versions" });
       // The wait of the tick is an hour: only the new count starts the other two at once.
       await vi.waitFor(() => expect(calls.map((c) => c.options.resume)).toEqual(["sdk-run1", "sdk-run2", "sdk-run3"]), { timeout: 1_000 });
-      expect(store.lines).toEqual(["settings: max_runs: 3 (store v2)"]);
+      expect(store.lines).toEqual(["settings: store v2, 1 value changed", "settings: max_runs: 3 (store v2)"]);
       for (const id of ["sdk-run1", "sdk-run2", "sdk-run3"]) await end(id);
       stop.abort();
       await serving;
@@ -4940,7 +4940,7 @@ describe("handoff runs that the runner queues", () => {
     await runner.claim();
     await runner.idle();
     expect(queued(fake)).toHaveLength(1);
-    expect(store.lines).toEqual(["settings: handoff_after_dev: auto (store v2)"]);
+    expect(store.lines).toEqual(["settings: store v2, 1 value changed", "settings: handoff_after_dev: auto (store v2)"]);
   });
 
   it("queue no handoff run after a dev run that fails", async () => {
@@ -7433,7 +7433,12 @@ describe("merge runs that the runner queues", () => {
     later();
     await runner.queueMerges();
     expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "merge", baseSha: MAIN_SHA });
-    expect(store.lines).toEqual(["settings: merge_main: conflicts (store v2)", "settings: merge_main: always (store v3)"]);
+    expect(store.lines).toEqual([
+      "settings: store v2, 1 value changed",
+      "settings: merge_main: conflicts (store v2)",
+      "settings: store v3, 1 value changed",
+      "settings: merge_main: always (store v3)",
+    ]);
   });
 
   it("queue a merge run with mergeMain conflicts only when the merge of origin/main has conflicts, and check again only when a commit moves", async () => {
@@ -10750,8 +10755,10 @@ describe("serve on the changes of the store", () => {
     stream.send({ kind: "ready" });
     await vi.waitFor(() => expect(store.settings.current().autoMerge).toBe("never"));
     expect(store.lines).toEqual([
+      "settings: store v2, 1 value changed",
       "settings: auto_merge: rules (store v2)",
       "settings: the read failed, so the runner keeps the values of store v2: HTTP 503",
+      "settings: store v3, 1 value changed",
       "settings: auto_merge: never (store v3)",
     ]);
     await end();
