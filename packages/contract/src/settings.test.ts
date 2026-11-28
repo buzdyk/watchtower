@@ -11,8 +11,7 @@ describe("settings.ts", () => {
     expect(index.TeamSettings).toBe(TeamSettings);
   });
 
-  // ADR 0036, Read: a stored version with no value for a key reads with the value of DEFAULT_TEAM_SETTINGS, and the
-  // read drops a key that the schema does not name. A write stays strict.
+  // StoredTeamSettings alone gives a missing key the value of DEFAULT_TEAM_SETTINGS, and drops an unknown key.
   it("reads a stored version with a missing key with the default, and drops an unknown key", () => {
     const { maxRuns: _, ...missing } = { ...DEFAULT_TEAM_SETTINGS, autoMerge: "rules" as const };
     const version = { id: "v", team: "WT", number: 1, note: "", createdAt: "2026-11-14T00:00:00.000Z" };
