@@ -827,11 +827,8 @@ describe("the Linear project of the team", () => {
     expect(linear.listIssues.mock.calls.map(([input]) => input.updatedSince)).toEqual([null]);
     expect(store.remove).toHaveBeenCalledExactlyOnceWith(["WT-1", "WT-2", "WT-3", "WT-4", "WT-7"]);
     expect([...store.rows.keys()].sort()).toEqual(["WT-5", "WT-6"]);
-    // WT-5 and WT-6 did not change, so the sync does not write them again. The first sync of the team stays.
-    for (const [issues, opts] of store.upsert.mock.calls) {
-      expect(issues).toEqual([]);
-      expect(opts).toEqual({});
-    }
+    // WT-5 and WT-6 did not change, so the sync does not write them again.
+    expect(store.upsert).not.toHaveBeenCalled();
     expect(store.synced).toHaveBeenCalledWith({ team: "WT", project: P });
     const order = (fn: { mock: { invocationCallOrder: number[] } }) => fn.mock.invocationCallOrder.at(-1)!;
     expect(order(store.synced)).toBeGreaterThan(order(store.remove));
