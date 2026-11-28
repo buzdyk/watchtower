@@ -160,7 +160,7 @@ describe("the settings of the team", () => {
     // The default **/*.spec.* matches e2e/a.spec.ts.
     expect(await pick("run1", input)).toMatchObject({ review: "skim", reviewReason: "size", codeLines: 40, testLines: 120 });
     await settings.refresh();
-    expect(lines).toEqual(["settings: test_paths: e2e/** (store v2)"]);
+    expect(lines).toEqual(["settings: store v2, 1 value changed", "settings: test_paths: e2e/** (store v2)"]);
     expect(await pick("run2", input)).toMatchObject({ review: "skim", reviewReason: "size", codeLines: 40, testLines: 120 });
     // No glob matches e2e/a.spec.ts: its lines count as code, over the limit of the size rule.
     await settings.refresh();
@@ -177,7 +177,7 @@ describe("the settings of the team", () => {
     const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", title: "t", description: "d" };
     expect(await pick("run1", input)).toMatchObject({ review: "light", reviewReason: "jev", reviewPaths: [] });
     await settings.refresh();
-    expect(lines).toEqual(["settings: full_review_paths: src/*.ts (store v2)"]);
+    expect(lines).toEqual(["settings: store v2, 1 value changed", "settings: full_review_paths: src/*.ts (store v2)"]);
     expect(await pick("run2", input)).toMatchObject({ review: "full", reviewReason: "review-path", reviewPaths: ["src/a.ts"] });
   });
 
@@ -201,7 +201,8 @@ describe("the settings of the team", () => {
     settings.onChange((next) => changes.push(next.maxRuns));
     await settings.refresh();
     expect(settings.current().maxRuns).toBe(7);
-    expect(lines).toEqual([]);
+    // A value that the flag hides does not count as changed.
+    expect(lines).toEqual(["settings: store v2 (no value changed)"]);
     expect(changes).toEqual([]);
     expect((await holder(fakeApi(notFound()), 2).settings.start()).at(-1)).toBe("max_runs: 2 (flag --max-runs)");
   });
@@ -225,7 +226,7 @@ describe("the settings of the team", () => {
     const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", title: "t", description: "d" };
     expect(await pick("run1", input)).toMatchObject({ proof: "shots", review: "full", outputThreshold: 0.8, lightThreshold: 0.8 });
     await settings.refresh();
-    expect(lines).toEqual(["settings: output_proof_threshold: 0.6 (store v2)", "settings: light_review_threshold: 0.65 (store v2)"]);
+    expect(lines).toEqual(["settings: store v2, 2 values changed", "settings: output_proof_threshold: 0.6 (store v2)", "settings: light_review_threshold: 0.65 (store v2)"]);
     expect(await pick("run2", input)).toMatchObject({ proof: "output", review: "light", outputThreshold: 0.6, lightThreshold: 0.65 });
   });
 
@@ -240,7 +241,7 @@ describe("the settings of the team", () => {
     const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", title: "t", description: "d" };
     expect(await pick("run1", input)).toMatchObject({ review: "full", reviewReason: "jev-unsure", skimMaxLines: 50, reviewPaths: [], codeLines: 80, testLines: 0 });
     await settings.refresh();
-    expect(lines).toEqual(["settings: skim_max_lines: 80 (store v2)"]);
+    expect(lines).toEqual(["settings: store v2, 1 value changed", "settings: skim_max_lines: 80 (store v2)"]);
     expect(await pick("run2", input)).toMatchObject({ review: "skim", reviewReason: "size", skimMaxLines: 80 });
   });
 
@@ -257,7 +258,7 @@ describe("the settings of the team", () => {
     expect(before).toMatchObject({ review: "light", maxRounds: 2 });
     expect(handoffPrompt(42, { ...before, maxRounds: before.maxRounds! })).toContain("This run does at most 2 review rounds after the first review.");
     await settings.refresh();
-    expect(lines).toEqual(["settings: max_handoff_rounds: 4 (store v2)"]);
+    expect(lines).toEqual(["settings: store v2, 1 value changed", "settings: max_handoff_rounds: 4 (store v2)"]);
     const after = await pick("run2", input);
     expect(after).toMatchObject({ review: "light", maxRounds: 4 });
     const prompt = handoffPrompt(42, { ...after, maxRounds: after.maxRounds! });
@@ -269,20 +270,39 @@ describe("the settings of the team", () => {
     expect(await teamHandoffShape({ jev: undefined, settings: settings.current, log: () => {} })("run4", input)).toMatchObject({ proofReason: "no-jev", maxRounds: 4 });
   });
 
-  it("on a read again, logs one line for each changed setting with the new version, and calls the listeners", async () => {
+  it("on a read again, logs the version line, then one line for each changed setting with the new version, and calls the listeners", async () => {
     const api = fakeApi(version(1), version(2, { autoMerge: "rules", mergeHoldPaths: ["docs/**"], maxRuns: 2 }), version(3, { autoMerge: "rules", mergeHoldPaths: ["docs/**"], maxRuns: 2 }));
     const { settings, lines } = holder(api);
     await settings.start();
     const changes: [TeamSettings, TeamSettings][] = [];
     settings.onChange((next, prev) => changes.push([next, prev]));
     await settings.refresh();
-    expect(lines).toEqual(["settings: auto_merge: rules (store v2)", "settings: merge_hold_paths: docs/** (store v2)", "settings: max_runs: 2 (store v2)"]);
+    expect(lines).toEqual(["settings: store v2, 3 values changed", "settings: auto_merge: rules (store v2)", "settings: merge_hold_paths: docs/** (store v2)", "settings: max_runs: 2 (store v2)"]);
     expect(settings.current()).toMatchObject({ autoMerge: "rules", mergeHoldPaths: ["docs/**"], maxRuns: 2 });
     expect(changes).toEqual([[settings.current(), DEFAULT_TEAM_SETTINGS]]);
-    // A new version with the same values logs nothing.
+    // A new version with the same values logs only the version line, and calls no listener.
+    lines.length = 0;
+    await settings.refresh();
+    expect(lines).toEqual(["settings: store v3 (no value changed)"]);
+    expect(changes).toHaveLength(1);
+    // The same version again, for example on a ready of the stream, logs nothing.
     lines.length = 0;
     await settings.refresh();
     expect(lines).toEqual([]);
+    expect(changes).toHaveLength(1);
+  });
+
+  it("on the first read of a version after the defaults, logs the version line, also when the version has the default values", async () => {
+    const { settings, lines } = holder(fakeApi(notFound(), version(1), version(2, { mergeMain: "always" })));
+    await settings.start();
+    const changes: TeamSettings[] = [];
+    settings.onChange((next) => changes.push(next));
+    await settings.refresh();
+    expect(lines).toEqual(["settings: store v1 (no value changed)"]);
+    expect(changes).toEqual([]);
+    lines.length = 0;
+    await settings.refresh();
+    expect(lines).toEqual(["settings: store v2, 1 value changed", "settings: merge_main: always (store v2)"]);
     expect(changes).toHaveLength(1);
   });
 
@@ -296,7 +316,7 @@ describe("the settings of the team", () => {
     lines.length = 0;
     await settings.refresh();
     expect(settings.current().mergeMain).toBe("never");
-    expect(lines).toEqual(["settings: merge_main: never (store v5)"]);
+    expect(lines).toEqual(["settings: store v5, 1 value changed", "settings: merge_main: never (store v5)"]);
   });
 
   it("reads again after a read in progress when a change comes during it, so the newest version wins", async () => {

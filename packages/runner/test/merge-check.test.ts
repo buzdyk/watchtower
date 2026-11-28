@@ -653,8 +653,10 @@ describe("the merge check", () => {
     await runner.checkMergeVerdicts();
     expect(github.mergePr).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl, headSha: HEAD_SHA });
     expect(store.lines).toEqual([
+      "settings: store v2, 2 values changed",
       "settings: auto_merge: rules (store v2)",
       "settings: merge_hold_paths: packages/runner/** (store v2)",
+      "settings: store v3, 1 value changed",
       "settings: merge_hold_paths: docs/** (store v3)",
     ]);
   });
