@@ -64,7 +64,7 @@ describe("uniqueConflict", () => {
 
   it("gives 409 for a second active run in a watch, from runs_active_watch_unique", async () => {
     const { db, client } = await setup();
-    const { run } = await client.watches.create({ issue: "WT-2" });
+    const { run } = await client.watches.create({ issue: "WT-2" }, { team: "WT" });
     expect(uniqueConflict(await insertQueuedRun(db, run.watchId!, null))).toMatchObject({
       status: 409,
       body: { error: "the watch already has a queued, running, waiting or interrupted run" },
@@ -75,7 +75,7 @@ describe("uniqueConflict", () => {
     const { db, client } = await setup();
     await agentRun(client, "WT-1");
     // A watch on another issue with no active run: only the index of the issue breaks.
-    const { run: idle } = await client.watches.create({ issue: "WT-2" });
+    const { run: idle } = await client.watches.create({ issue: "WT-2" }, { team: "WT" });
     await client.runs.update(idle.id, { status: "done" });
     expect(uniqueConflict(await insertQueuedRun(db, idle.watchId!, "WT-1"))).toMatchObject({
       status: 409,

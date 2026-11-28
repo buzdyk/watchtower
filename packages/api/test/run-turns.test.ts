@@ -54,7 +54,7 @@ afterEach(() => {
 
 // A claimed run of a new watch on WT-1.
 async function claimed(client: Client) {
-  await client.watches.create({ issue: "WT-1" });
+  await client.watches.create({ issue: "WT-1" }, { team: "WT" });
   return (await client.runs.claim({ runner: RUNNER, team: "WT" }))!;
 }
 

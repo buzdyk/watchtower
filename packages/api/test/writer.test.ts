@@ -122,7 +122,7 @@ describe.each(WRITERS)("the writes of table 2 with $name", ({ headers, actor, vi
   it("POST /watches/:id/messages and POST /chats/:id/messages: the message event, and the author stays user", async () => {
     const { app, client } = await setup();
     const writer = clientWith(app, headers);
-    const { watch } = await client.watches.create({ issue: "WT-1" });
+    const { watch } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     const { chat } = await client.chats.start({ prompt: "Look into the logs" });
     const toWatch = await writer.watches.addMessage(watch.id, { text: "Go on" });
     const toChat = await writer.chats.send(chat.id, { text: "And the runner logs" });
@@ -136,7 +136,7 @@ describe.each(WRITERS)("the writes of table 2 with $name", ({ headers, actor, vi
   it("POST /watches and POST /chats: startedBy and startedVia, and watch-started and chat-started", async () => {
     const { app, client } = await setup();
     const writer = clientWith(app, headers);
-    const { watch } = await writer.watches.create({ issue: "WT-1" });
+    const { watch } = await writer.watches.create({ issue: "WT-1" }, { team: "WT" });
     const { chat } = await writer.chats.start({ prompt: "Look into the logs" });
     expect(watch).toMatchObject({ startedBy: actor, startedVia: via });
     expect(chat).toMatchObject({ startedBy: actor, startedVia: via });
@@ -203,7 +203,7 @@ describe.each(WRITERS)("the writes of table 2 with $name", ({ headers, actor, vi
 
   it("POST /runs/:id/cancel: run.error, and the actor, the via and the detail of run-failed", async () => {
     const { app, client } = await setup();
-    const { run } = await client.watches.create({ issue: "WT-1" });
+    const { run } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     const canceled = await clientWith(app, headers).runs.cancel(run.id);
     const error = actor === "overseer" ? CANCELED_BY_OVERSEER : CANCELED_BY_USER;
     expect(canceled).toMatchObject({ status: "failed", error });
@@ -217,7 +217,7 @@ describe.each(WRITERS)("the writes of table 2 with $name", ({ headers, actor, vi
 // keeps the watch open (isPublishedParent). With no extraction, /drafts/:root/publish/done closes the watch
 // (closePublishedParent).
 async function openParent({ client, call }: Setup, { withExtraction = true } = {}) {
-  const { run } = await client.watches.create({ issue: "WT-1", kind: "scoping" });
+  const { run } = await client.watches.create({ issue: "WT-1", kind: "scoping" }, { team: "WT" });
   await client.runs.update(run.id, { status: "running" });
   const members = [
     { key: "WT-1", updatedAt: "2026-10-20T10:00:00.000Z" },
@@ -361,7 +361,7 @@ describe("watch-done in GET /feed for each way that a watch closes", () => {
     const { client, db } = await setup();
     const run = await agentRun(client, "WT-1");
     await syncTodo(client);
-    await client.issues.remove(["WT-1"]);
+    await client.issues.remove(["WT-1"], { team: "WT" });
     await db.update(watches).set({ doneBy: null, doneVia: null, doneReason: null }).where(eq(watches.id, run.watchId!));
     await expectWatchDone(client, run.watchId!, { actor: "user", via: null, text: "Mark done.", user: true });
   });
@@ -387,13 +387,13 @@ describe("the headers of the overseer", () => {
   it("a start of the runner keeps its starter, with no via", async () => {
     const { app } = await setup();
     const writer = clientWith(app, OVERSEER);
-    const { watch } = await writer.watches.create({ issue: "WT-1", startedBy: "watchtower" });
+    const { watch } = await writer.watches.create({ issue: "WT-1", startedBy: "watchtower" }, { team: "WT" });
     expect(watch).toMatchObject({ startedBy: "watchtower", startedVia: null });
   });
 
   it("startedBy overseer in the body of POST /watches and POST /chats, with no header: 400, and no watch and no chat", async () => {
     const { app, client } = await setup();
-    const watch = await callWith(app, "POST", "/watches", {}, { issue: "WT-1", startedBy: "overseer" });
+    const watch = await callWith(app, "POST", "/watches?team=WT", {}, { issue: "WT-1", startedBy: "overseer" });
     const chat = await callWith(app, "POST", "/chats", {}, { prompt: "Look into the logs", startedBy: "overseer" });
     expect(watch.status).toBe(400);
     expect(chat.status).toBe(400);
@@ -494,7 +494,7 @@ describe("doneBy and doneVia after a reopen and after an end that is not Mark do
     expect(await doneOf(db, run.watchId!)).toEqual({ doneBy: "overseer", doneVia: "overseer" });
     await client.watches.reopen(run.watchId!);
     expect(await doneOf(db, run.watchId!)).toEqual({ doneBy: null, doneVia: null });
-    await client.issues.remove(["WT-1"]);
+    await client.issues.remove(["WT-1"], { team: "WT" });
     expect(await doneOf(db, run.watchId!)).toEqual({ doneBy: "watchtower", doneVia: null });
     expect(await reasonOf(db, run.watchId!)).toBe("left-team");
     const event = (await feed(client)).find((e) => e.id === `watch:${run.watchId}-done`);
@@ -570,7 +570,7 @@ describe("doneBy and doneVia after a reopen and after an end that is not Mark do
     // endWatchesOf: the issue leaves the team.
     const left = await agentRun(client, "WT-1");
     await db.update(watches).set(stale).where(eq(watches.id, left.watchId!));
-    await client.issues.remove(["WT-1"]);
+    await client.issues.remove(["WT-1"], { team: "WT" });
     expect(await doneOf(db, left.watchId!)).toEqual({ doneBy: "watchtower", doneVia: null });
     // markMerged: the merge of the PR of the watch.
     await client.issues.upsert([issueInput({ key: "WT-2" })]);
@@ -590,7 +590,7 @@ describe("doneBy and doneVia after a reopen and after an end that is not Mark do
   it("the issue leaves, comes back with the same key, reopen, then Mark done: doneReason null after each, and watch-done is a Mark done of the user", async () => {
     const { client, db } = await setup();
     const run = await agentRun(client, "WT-1");
-    await client.issues.remove(["WT-1"]);
+    await client.issues.remove(["WT-1"], { team: "WT" });
     expect(await reasonOf(db, run.watchId!)).toBe("left-team");
     await client.issues.upsert([issueInput({ key: "WT-1", updatedAt: "2026-10-03T00:00:00.000Z" })]);
     await client.watches.reopen(run.watchId!);

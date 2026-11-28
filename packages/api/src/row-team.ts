@@ -8,9 +8,11 @@ import {
   asks,
   chats,
   checks,
+  drafts,
   exchanges,
   extractions,
   findings,
+  issues,
   questions,
   releases,
   replies,
@@ -23,7 +25,7 @@ import {
   wakeups,
   watches,
 } from "./db/schema.ts";
-import { forbidden, teamOfKey } from "./http.ts";
+import { forbidden } from "./http.ts";
 
 // The kinds of row that the team check reads (docs/team-tokens.md, the row table).
 export type RowKind =
@@ -98,13 +100,19 @@ export async function runTeam(store: Reader, runId: string): Promise<Team | unde
   return row ? (row.watch ?? row.chat ?? undefined) : undefined;
 }
 
+// The team of the row of the issue key (WT-1076). Undefined when the store has no row of the key.
+export async function issueTeam(store: Reader, key: string | null): Promise<Team | undefined> {
+  if (key === null) return undefined;
+  return (await first(store.select({ team: issues.team }).from(issues).where(eq(issues.key, key)).limit(1)))?.team;
+}
+
 const one = (team: string | undefined): Team[] | undefined => (team === undefined ? undefined : [team]);
 
 const teamsOfRun = async (store: Reader, runId: string | undefined) => one(runId === undefined ? undefined : await runTeam(store, runId));
 
 // The teams of the row of the kind with the ID: a team token of one of them acts on the row. Undefined for an unknown
 // row. An extraction has two: the team of its run (the owner) and its team (the target). A draft has the team of its
-// root key, also before the draft exists.
+// run. Before the draft exists, it has the team of the row of its root key, and no team when the store has no row.
 export async function rowTeams(store: Reader, kind: RowKind, id: string): Promise<Team[] | undefined> {
   switch (kind) {
     case "run":
@@ -129,12 +137,12 @@ export async function rowTeams(store: Reader, kind: RowKind, id: string): Promis
       const owner = await runTeam(store, row.runId);
       return owner === undefined ? [row.team] : [owner, row.team];
     }
-    case "sighting": {
-      const issue = await columnOf(store, sightings, sightings.issue, id);
-      return one(issue === undefined ? undefined : teamOfKey(issue));
+    case "sighting":
+      return one(await columnOf(store, sightings, sightings.team, id));
+    case "draft": {
+      const draft = await first(store.select({ runId: drafts.runId }).from(drafts).where(eq(drafts.root, id)).limit(1));
+      return draft ? teamsOfRun(store, draft.runId) : one(await issueTeam(store, id));
     }
-    case "draft":
-      return id.includes("-") ? [teamOfKey(id)] : undefined;
     case "wakeup": {
       // A file-extraction wakeup goes to the runner of the team of its extraction (GET /wakeups), so the teams of
       // its extraction act on it.

@@ -24,7 +24,7 @@ const pendingOf = async (client: Client, runId: string) => (await client.wakeups
 
 // A run of WT-1 in the status, whose agent has a session. The turn of a running run is of RUNNER.
 async function runIn(client: Client, status: "running" | "waiting" | "interrupted"): Promise<Run> {
-  const { run } = await client.watches.create({ issue: "WT-1" });
+  const { run } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
   await client.runs.update(run.id, { status: "running", runner: RUNNER, sdkSessionId: "sdk-1" });
   const running = await client.runs.heartbeat(run.id);
   if (status === "waiting") return client.runs.update(run.id, { status: "waiting" });

@@ -31,7 +31,7 @@ import {
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { chats, extractionHints, extractions, fields, issues, messages, type Row, runs, sightings, wakeups, watches } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, teamQuery, uniqueConflict, validate } from "../http.ts";
-import { requireRowTeam, requireRunTeam } from "../row-team.ts";
+import { issueTeam, requireRowTeam, requireRunTeam } from "../row-team.ts";
 import { writerOf } from "../writer.ts";
 import { chatAbout } from "./chats.ts";
 import { addUserMessage, giveBackMessage, laterReader, latestRun } from "./messages.ts";
@@ -405,7 +405,17 @@ async function dismissFiled(store: Store, extraction: Extraction, issue: string)
     .where(and(eq(sightings.issue, issue), eq(sightings.status, "open")));
   await store
     .insert(sightings)
-    .values({ id: randomUUID(), issue, status: "dismissed", message, watchId: null, createdAt: at, decidedAt: at })
+    .values({
+      id: randomUUID(),
+      issue,
+      // The team of the row of the issue, else the team of the extraction: its target team.
+      team: (await issueTeam(store, issue)) ?? extraction.team,
+      status: "dismissed",
+      message,
+      watchId: null,
+      createdAt: at,
+      decidedAt: at,
+    })
     .onConflictDoNothing({ target: sightings.issue });
 }
 
@@ -759,7 +769,7 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
         const kind = then === "scope" ? "scoping" : "dev";
         // The user or the overseer picks Scope or Dev, with File. The writer of that pick starts the watch.
         const starter = starterOf(extraction);
-        const start = { issue, kind, prompt: "", fromSighting: false, ...starter } as const;
+        const start = { issue, team: extraction.team, kind, prompt: "", fromSighting: false, ...starter } as const;
         const started = then && (await canStartWatch(tx, issue, kind)) ? await startIfNoActiveRun(tx, start) : null;
         const [row] = await tx
           .update(extractions)

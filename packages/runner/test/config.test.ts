@@ -45,6 +45,7 @@ describe("the settings of the team", () => {
       "release_check_writes: true (store v3)",
       "max_open_prs: 4 (store v3)",
       "linear_project: 5f0c1a2b3c4d (store v3)",
+      "linear_team: team key (store v3)",
       "max_runs: 3 (store v3)",
     ]);
     expect(settings.current()).toMatchObject({ mergeMain: "always", autoMerge: "rules", releaseCheckWrites: true, maxRuns: 3 });
@@ -68,6 +69,7 @@ describe("the settings of the team", () => {
       "release_check_writes: false (default: no settings version)",
       "max_open_prs: 4 (default: no settings version)",
       "linear_project: whole team (default: no settings version)",
+      "linear_team: team key (default: no settings version)",
       "max_runs: 5 (default: no settings version)",
     ]);
     expect(settings.current()).toEqual(DEFAULT_TEAM_SETTINGS);

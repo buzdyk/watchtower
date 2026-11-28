@@ -25,24 +25,30 @@ type Ctx = Awaited<ReturnType<typeof twoTeams>>;
 const sorted = (values: (string | null)[]) => values.toSorted();
 
 describe("GET /sightings with a team", () => {
-  it("gives the sightings whose issue key has the prefix of the team", async () => {
+  // The team of a sighting is its team column, not the prefix of its key (WT-1076).
+  it("gives the sightings of the team, whatever the prefix of their key", async () => {
     const { client, db } = await setup();
-    for (const issue of ["WT-5", "NS-5", "NSX-5"]) {
-      await db.insert(sightings).values({ id: randomUUID(), issue, status: "open", message: null, watchId: null, createdAt: AT, decidedAt: null });
+    for (const [issue, team] of [["WT-5", "WT"], ["NS-5", "NS"], ["NSX-5", "NSX"], ["DEV-5", "NS"]] as const) {
+      await db.insert(sightings).values({ id: randomUUID(), issue, team, status: "open", message: null, watchId: null, createdAt: AT, decidedAt: null });
     }
-    expect((await client.sightings.list({ team: "NS" })).map((s) => s.issue)).toEqual(["NS-5"]);
+    expect(sorted((await client.sightings.list({ team: "NS" })).map((s) => s.issue))).toEqual(["DEV-5", "NS-5"]);
     expect((await client.sightings.list({ team: "WT", status: "open" })).map((s) => s.issue)).toEqual(["WT-5"]);
-    expect(sorted((await client.sightings.list()).map((s) => s.issue))).toEqual(["NS-5", "NSX-5", "WT-5"]);
+    expect(sorted((await client.sightings.list()).map((s) => s.issue))).toEqual(["DEV-5", "NS-5", "NSX-5", "WT-5"]);
   });
 });
 
 describe("GET /issues with a team", () => {
-  it("gives the issues whose key has the prefix of the team", async () => {
+  it("gives the issues whose row is of the team, whatever the prefix of their key", async () => {
     const { client } = await setup();
-    await client.issues.upsert([issueInput({ key: "WT-2" }), issueInput({ key: "NS-2", team: "NS" }), issueInput({ key: "NSX-2", team: "NSX" })]);
-    expect((await client.issues.list({ team: "NS" })).map((i) => i.key)).toEqual(["NS-2"]);
+    await client.issues.upsert([
+      issueInput({ key: "WT-2" }),
+      issueInput({ key: "NS-2", team: "NS" }),
+      issueInput({ key: "NSX-2", team: "NSX" }),
+      issueInput({ key: "DEV-2", team: "NS" }),
+    ]);
+    expect(sorted((await client.issues.list({ team: "NS" })).map((i) => i.key))).toEqual(["DEV-2", "NS-2"]);
     expect((await client.issues.list({ team: "WT", keys: ["WT-2", "NS-2"] })).map((i) => i.key)).toEqual(["WT-2"]);
-    expect(sorted((await client.issues.list()).map((i) => i.key))).toEqual(["NS-2", "NSX-2", "WT-2"]);
+    expect(sorted((await client.issues.list()).map((i) => i.key))).toEqual(["DEV-2", "NS-2", "NSX-2", "WT-2"]);
   });
 });
 
@@ -136,19 +142,20 @@ describe("GET /in-progress and GET /watches with a team", () => {
 });
 
 describe("GET /done with a team", () => {
-  it("gives the done watches of the team and the closed issues with the key prefix of the team", async () => {
+  it("gives the done watches of the team and the closed issues whose row is of the team", async () => {
     const { client, db, wtRun, nsRun } = await twoTeams();
     await db.update(watches).set({ doneAt: AT }).where(eq(watches.id, wtRun.watchId!));
     await db.update(watches).set({ doneAt: AT }).where(eq(watches.id, nsRun.watchId!));
     await client.issues.upsert([
       issueInput({ key: "WT-9", status: "Done", closedAt: AT }),
       issueInput({ key: "NS-9", team: "NS", status: "Done", closedAt: AT }),
+      issueInput({ key: "DEV-9", team: "NS", status: "Done", closedAt: AT }),
     ]);
     const key = (row: Awaited<ReturnType<typeof client.done.list>>[number]) =>
       row.kind === "watch" ? `watch ${row.watch.issue}` : `issue ${row.issue.key}`;
-    expect(sorted((await client.done.list({ team: "NS" })).map(key))).toEqual(["issue NS-9", "watch NS-1"]);
+    expect(sorted((await client.done.list({ team: "NS" })).map(key))).toEqual(["issue DEV-9", "issue NS-9", "watch NS-1"]);
     expect(sorted((await client.done.list({ team: "WT" })).map(key))).toEqual(["issue WT-9", "watch WT-1"]);
-    expect(await client.done.list()).toHaveLength(4);
+    expect(await client.done.list()).toHaveLength(5);
   });
 
   it("filters the watches by the team before the limit", async () => {
@@ -205,7 +212,7 @@ describe("a list endpoint with a team", () => {
       await client.asks.record({ runId: run.id, title: "Merge the PR", body: "Merge it." });
       await client.extractions.record({ runId: run.id, title: "Retry the sync", team });
       await client.issues.upsert([issueInput({ key: `${team}-7`, team }), issueInput({ key: `${team}-8`, team, status: "Done", closedAt: AT })]);
-      await db.insert(sightings).values({ id: randomUUID(), issue: `${team}-7`, status: "open", message: null, watchId: null, createdAt: AT, decidedAt: null });
+      await db.insert(sightings).values({ id: randomUUID(), issue: `${team}-7`, team, status: "open", message: null, watchId: null, createdAt: AT, decidedAt: null });
     }
     await db.update(watches).set({ doneAt: AT }).where(eq(watches.id, wtRun.watchId!));
     const all = await call("GET", path);

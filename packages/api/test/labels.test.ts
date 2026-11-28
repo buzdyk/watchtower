@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { ApiRequestError, type Client, type ExchangeCommit } from "@watchtower/contract";
 import { activity, exchangeLabels, exchanges, wakeups } from "../src/db/schema.ts";
 import { pruneActivity } from "../src/routes/activity.ts";
-import { asHandoff, findingInput, reviewInput, setup, syncTodo } from "./helpers.ts";
+import { asHandoff, findingInput, reviewInput, setup, syncTodo, prefixTeam } from "./helpers.ts";
 
 const RUNNER = randomUUID();
 const HEAD = "a".repeat(40);
@@ -17,7 +17,7 @@ const commit = (subject: string, files: string[]): ExchangeCommit => ({ sha: ran
 
 // A claimed run of a new watch. Its agent has a session, so a user message gets a chat-reply wakeup.
 async function claimed(client: Client, issue = "WT-1") {
-  await client.watches.create({ issue });
+  await client.watches.create({ issue }, { team: prefixTeam(issue) });
   const run = (await client.runs.claim({ runner: RUNNER, team: "WT" }))!;
   await client.runs.update(run.id, { sdkSessionId: "sdk-1" });
   return run;

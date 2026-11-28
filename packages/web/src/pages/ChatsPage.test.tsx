@@ -84,7 +84,7 @@ describe("start form", () => {
     await user.type(keyField(v), "  wt-40 ");
     await user.click(start(v));
 
-    expect(client.watches.create).toHaveBeenCalledWith({ prompt: "", issue: "WT-40" }, { timeoutMs: 30_000 });
+    expect(client.watches.create).toHaveBeenCalledWith({ prompt: "", issue: "WT-40" }, { team: "WT", timeoutMs: 30_000 });
     expect(await v.findByRole("heading", { level: 1, name: "WT-40" })).toBeInTheDocument();
   });
 
@@ -98,7 +98,7 @@ describe("start form", () => {
     await user.click(advanced(v));
     await user.type(keyField(v), "WT-40");
     await user.click(start(v));
-    expect(client.watches.create).toHaveBeenCalledWith({ prompt: "Keep it small", issue: "WT-40" }, { timeoutMs: 30_000 });
+    expect(client.watches.create).toHaveBeenCalledWith({ prompt: "Keep it small", issue: "WT-40" }, { team: "WT", timeoutMs: 30_000 });
   });
 
   it("shows an error on the prompt box without a prompt and an issue key, and sends nothing", async ({ signal }) => {

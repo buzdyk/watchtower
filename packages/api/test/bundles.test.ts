@@ -409,7 +409,7 @@ describe("the bundle version of a run", () => {
 
   // A run that the runner claimed: the first turn starts with the claim, with no change to running.
   async function claimedRun(client: Awaited<ReturnType<typeof setup>>["client"]) {
-    const { run } = await client.watches.create({ issue: "WT-1" });
+    const { run } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     const claimed = await client.runs.claim({ runner: RUNNER, team: "WT" });
     expect(claimed?.id).toBe(run.id);
     return claimed!;

@@ -933,7 +933,7 @@ export function fakeClient() {
         syncedAt: now,
         blockers: [],
       })),
-      cursor: vi.fn(async (): Promise<IssueCursor> => ({ at: null, keys: [], noSpans: [], project: null, rescoping: false })),
+      cursor: vi.fn(async (): Promise<IssueCursor> => ({ at: null, keys: [], noSpans: [], project: null, rescoping: false, linearTeam: null })),
       synced: vi.fn(async (): Promise<IssueSyncStatus> => ({ lastSyncAt: now })),
       syncStatus: vi.fn(async (): Promise<IssueSyncStatus> => ({ lastSyncAt: now })),
       rescoping: vi.fn(async (): Promise<undefined> => undefined),

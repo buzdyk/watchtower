@@ -630,7 +630,7 @@ describe("the drain record of the runner", () => {
     const ended = await runningOps(client);
     await client.runs.update(ended.id, { status: "done" });
     const ns = await runningOps(client, "NS");
-    const { run: agent } = await client.watches.create({ issue: "WT-1" });
+    const { run: agent } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     // WT has an active ops run, so a check that takes any id while an ops run is active fails here.
     await runningOps(client);
     for (const opsRunId of ["4c1f6a2e-8b3d-4e5f-9a7b-0c1d2e3f4a5b", ended.id, ns.id, agent.id]) {

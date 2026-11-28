@@ -45,29 +45,31 @@ describe("a route of one team with no team", () => {
 });
 
 describe("the team of a watch", () => {
-  it("is the prefix of the key of the issue of the watch", async () => {
+  it("is the team of the request for an issue with no row", async () => {
     const { client } = await setup();
     await report(client, "NS");
-    expect((await client.watches.create({ issue: "NS-4" })).watch).toMatchObject({ issue: "NS-4", team: "NS" });
-    expect((await client.watches.create({ issue: "WT-4", team: "WT" })).watch).toMatchObject({ issue: "WT-4", team: "WT" });
-    expect((await client.watches.list({ issue: "NS-4" }))[0]).toMatchObject({ team: "NS" });
+    // The team of the request is not the prefix of the key, so the prefix does not set the team.
+    expect((await client.watches.create({ issue: "WT-4" }, { team: "NS" })).watch).toMatchObject({ issue: "WT-4", team: "NS" });
+    expect((await client.watches.create({ issue: "NS-4", team: "WT" })).watch).toMatchObject({ issue: "NS-4", team: "WT" });
+    expect((await client.watches.list({ issue: "WT-4" }))[0]).toMatchObject({ team: "NS" });
   });
 
   it("gives 400 for a watch on an issue of a team with no runner report, and starts it after a report", async () => {
     const { call, client } = await setup();
-    const refused = await call("POST", "/watches", { issue: "NS-4" });
+    const refused = await call("POST", "/watches?team=NS", { issue: "NS-4" });
     expect(refused).toEqual({
       status: 400,
       body: { error: "team NS has no runner", issues: [{ path: "issue", message: "team NS has no runner" }] },
     });
     expect(await client.watches.list()).toEqual([]);
     await report(client, "NS");
-    expect((await client.watches.create({ issue: "NS-4" })).watch).toMatchObject({ issue: "NS-4", team: "NS" });
+    expect((await client.watches.create({ issue: "NS-4" }, { team: "NS" })).watch).toMatchObject({ issue: "NS-4", team: "NS" });
   });
 
-  it("gives 400 for a team in the body that is not the team of the issue", async () => {
+  it("gives 400 for a team in the body that is not the team of the row of the issue", async () => {
     const { call, client } = await setup();
     await report(client, "NS");
+    await client.issues.upsert([issueInput({ key: "WT-4" })]);
     const { status, body } = await call("POST", "/watches", { issue: "WT-4", team: "NS" });
     expect(status).toBe(400);
     expect(body.issues).toEqual([expect.objectContaining({ path: "team" })]);
@@ -89,8 +91,8 @@ describe("the claim and the wakeups by team", () => {
   it("claims only the runs of the watches of the team, WT with no team", async () => {
     const { client } = await setup();
     await report(client, "NS");
-    const ns = (await client.watches.create({ issue: "NS-4" })).run;
-    const wt = (await client.watches.create({ issue: "WT-4" })).run;
+    const ns = (await client.watches.create({ issue: "NS-4" }, { team: "NS" })).run;
+    const wt = (await client.watches.create({ issue: "WT-4" }, { team: "WT" })).run;
     expect(await client.runs.claim({ team: "WT" })).toMatchObject({ id: wt.id, status: "running" });
     expect(await client.runs.claim({ team: "WT" })).toBeNull();
     expect(await client.runs.claim({ team: "AB" })).toBeNull();
@@ -99,7 +101,7 @@ describe("the claim and the wakeups by team", () => {
 
   it("keeps the filter of kind=ops", async () => {
     const { client } = await setup();
-    await client.watches.create({ issue: "WT-4" });
+    await client.watches.create({ issue: "WT-4" }, { team: "WT" });
     const { run } = await client.ops.start({ action: "pull", team: "WT" });
     expect(await client.runs.claim({ kind: "ops", team: "NS" })).toBeNull();
     expect(await client.runs.claim({ kind: "ops", team: "WT" })).toMatchObject({ id: run.id, kind: "ops" });
@@ -150,8 +152,8 @@ describe("the run list by team", () => {
   it("lists only the runs of the watches of the team, and all the runs with no team", async () => {
     const { call, client } = await setup();
     await report(client, "NS");
-    const ns = (await client.watches.create({ issue: "NS-4" })).run;
-    const wt = (await client.watches.create({ issue: "WT-4" })).run;
+    const ns = (await client.watches.create({ issue: "NS-4" }, { team: "NS" })).run;
+    const wt = (await client.watches.create({ issue: "WT-4" }, { team: "WT" })).run;
     expect((await client.runs.list({ team: "NS" })).map((r) => r.id)).toEqual([ns.id]);
     expect((await client.runs.list({ team: "WT", status: "queued" })).map((r) => r.id)).toEqual([wt.id]);
     expect((await client.runs.list({ team: "WT", issue: "NS-4" })).map((r) => r.id)).toEqual([]);

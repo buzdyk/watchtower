@@ -65,7 +65,7 @@ describe("the watch routes refuse a chat", () => {
         issues: [{ path: "issue", message: "a watch needs an issue: start a chat at /chats" }],
       },
     });
-    const chat = await call("POST", "/watches", { issue: "WT-1", kind: "chat" });
+    const chat = await call("POST", "/watches?team=WT", { issue: "WT-1", kind: "chat" });
     expect(chat.status).toBe(400);
     expect(chat.body.issues.map((i: { path: string }) => i.path)).toEqual(["kind"]);
     expect(await client.watches.list()).toEqual([]);
@@ -73,7 +73,7 @@ describe("the watch routes refuse a chat", () => {
 
   it("POST /watches/:id/runs and POST /runs with kind chat: 400", async () => {
     const { call, client } = await setup();
-    const { watch, run } = await client.watches.create({ issue: "WT-1" });
+    const { watch, run } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     await client.runs.update(run.id, { status: "done" });
     for (const [path, body] of [
       [`/watches/${watch.id}/runs`, { kind: "chat", prompt: "Go on" }],
@@ -88,7 +88,7 @@ describe("the watch routes refuse a chat", () => {
   it("GET /watches lists no chat, and GET /watches/:id of a chat gives 404", async () => {
     const { call, client } = await setup();
     const { chat } = await client.chats.start({ prompt: "Look" });
-    await client.watches.create({ issue: "WT-1" });
+    await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     expect((await client.watches.list()).map((w) => w.issue)).toEqual(["WT-1"]);
     expect(await call("GET", `/watches/${chat.id}`)).toEqual({ status: 404, body: { error: "watch not found" } });
     expect((await call("POST", `/watches/${chat.id}/messages`, { text: "Hi" })).status).toBe(404);
@@ -147,14 +147,14 @@ describe("GET /chats/:id", () => {
       messageWaits: false,
       latestRunUnstarted: false,
     });
-    const { watch } = await client.watches.create({ issue: "WT-1" });
+    const { watch } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     expect(await call("GET", `/chats/${watch.id}`)).toEqual({ status: 404, body: { error: "chat not found" } });
   });
 
   it("takes a suggestion only of a run of the chat", async () => {
     const { call, client } = await setup();
     const { chat } = await chatWithAgent(client);
-    const { run } = await client.watches.create({ issue: "WT-1" });
+    const { run } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     const { status, body } = await call("POST", `/chats/${chat.id}/suggestions`, { runId: run.id, items });
     expect(status).toBe(400);
     expect(body.error).toBe("the run is not a run of the chat");
@@ -229,7 +229,7 @@ describe("POST /chats/:id/runs", () => {
     expect((await call("POST", `/chats/${chat.id}/runs`, { prompt: " " })).status).toBe(400);
     await client.chats.close(chat.id);
     expect(await call("POST", `/chats/${chat.id}/runs`, { prompt: "Look" })).toEqual({ status: 409, body: { error: "the chat is closed" } });
-    const { watch } = await client.watches.create({ issue: "WT-1" });
+    const { watch } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     expect((await call("POST", `/chats/${watch.id}/runs`, { prompt: "Look" })).status).toBe(404);
     expect((await client.chats.get(chat.id)).runs).toHaveLength(1);
   });
@@ -336,7 +336,7 @@ describe("a chat run makes no question, decision, ask, check or review", () => {
       expect(await call("POST", path, body), path).toEqual({ status: 400, body: { error, issues: [{ path: "runId", message: error }] } });
     }
     // A review of a watch run takes no finding answer from a chat run.
-    const { run: author } = await client.watches.create({ issue: "WT-1" });
+    const { run: author } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     const review = await client.reviews.create(reviewInput((await asHandoff(db, author)).id));
     const finding = await client.reviews.addFinding(review.id, { ...findingInput("B1"), severity: "blocking" });
     const answer = await call("POST", `/findings/${finding.id}/answers`, { triage: "answer", body: "Fine.", authorRunId: run.id });

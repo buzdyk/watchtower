@@ -1073,6 +1073,9 @@ export const issueSyncStatus = pgTable("issue_sync_status", {
   lastSyncAt: timestamptz("last_sync_at"),
   project: text("project"),
   rescoping: boolean("rescoping").notNull().default(false),
+  // The key of the Linear team of the last sync with no error (WT-1076). Null before the first such sync of a runner
+  // that sends it.
+  linearTeam: text("linear_team"),
 });
 
 // One row for each team: the last report of the update of the primary checkout of the runner of the team. No row
@@ -1191,6 +1194,9 @@ export const sightings = pgTable(
     seq,
     id: text("id").primaryKey(),
     issue: text("issue").notNull(),
+    // The team of the issue row when the sighting opened, or when the issue moved to a new key or team. A decided
+    // sighting keeps it after its issue row goes (WT-1076).
+    team: text("team").$type<Team>().notNull(),
     status: text("status").$type<SightingStatus>().notNull(),
     message: text("message"),
     watchId: text("watch_id").references(() => watches.id),

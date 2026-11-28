@@ -141,7 +141,7 @@ describe("suggestion cards", () => {
     });
     const c = await card(v, "WT-20");
     await user.click(await within(c).findByRole("button", { name: label }));
-    expect(client.watches.create).toHaveBeenCalledWith({ issue: "WT-20", kind });
+    expect(client.watches.create).toHaveBeenCalledWith({ issue: "WT-20", kind }, { team: "WT" });
   });
 
   it("shows a link to the new watch after a click, and a second click starts nothing", async ({ signal }) => {

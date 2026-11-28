@@ -95,7 +95,7 @@ function fakeStore(stored: Issue[] = []) {
   // The cursor of the issues of the team, as the API gives it. The project is in it only after a sync of a project, and
   // the mark only from a call of rescoping until the next synced.
   const cursor = vi.fn(
-    async ({ team }: { team?: string } = {}): Promise<Omit<IssueCursor, "project" | "rescoping"> & { project?: string; rescoping?: true }> => {
+    async ({ team }: { team?: string } = {}): Promise<Omit<IssueCursor, "project" | "rescoping" | "linearTeam"> & { project?: string; rescoping?: true }> => {
     const scope = { ...(project ? { project } : {}), ...(marked ? { rescoping: true as const } : {}) };
     const ofTeam = [...rows.values()].filter((i) => !team || i.team === team);
     const times = ofTeam.map((i) => Date.parse(i.updatedAt));
@@ -272,7 +272,7 @@ describe("sync", () => {
     ];
     await sync();
 
-    expect(store.remove).toHaveBeenCalledExactlyOnceWith(["WT-1", "WT-2"]);
+    expect(store.remove).toHaveBeenCalledExactlyOnceWith(["WT-1", "WT-2"], { team: "WT" });
     expect([...store.rows.keys()]).toEqual(["WT-3"]);
     const order = (fn: { mock: { invocationCallOrder: number[] } }) => fn.mock.invocationCallOrder.at(-1)!;
     expect(order(store.upsert)).toBeGreaterThan(order(store.remove));
@@ -335,7 +335,7 @@ describe("sync", () => {
 
     expect(linear.listIssues).toHaveBeenCalledTimes(2);
     expect((await linear.listIssues.mock.results[1]!.value).gone).toEqual(["WT-3"]);
-    expect(store.remove).toHaveBeenCalledExactlyOnceWith(["WT-1", "WT-2", "WT-3"]);
+    expect(store.remove).toHaveBeenCalledExactlyOnceWith(["WT-1", "WT-2", "WT-3"], { team: "WT" });
     expect([...store.rows.keys()].sort()).toEqual(["WT-4", "WT-5", "WT-6"]);
   });
 
@@ -352,7 +352,7 @@ describe("sync", () => {
       .mockResolvedValueOnce({ issues: [linearIssue({ key: "WT-3", updatedAt: later })], gone: ["WT-2"], next: null });
     await sync();
 
-    expect(store.remove).toHaveBeenCalledExactlyOnceWith(["WT-2"]);
+    expect(store.remove).toHaveBeenCalledExactlyOnceWith(["WT-2"], { team: "WT" });
     expect(store.upsert).toHaveBeenLastCalledWith([expect.objectContaining({ key: "WT-3" })], {});
     expect([...store.rows.keys()].sort()).toEqual(["WT-1", "WT-3"]);
   });
@@ -370,7 +370,7 @@ describe("sync", () => {
       .mockResolvedValueOnce({ issues: [linearIssue({ key: "WT-2", title: "Restored", updatedAt: later })], gone: [], next: null });
     await sync();
 
-    expect(store.remove).toHaveBeenCalledExactlyOnceWith(["WT-2"]);
+    expect(store.remove).toHaveBeenCalledExactlyOnceWith(["WT-2"], { team: "WT" });
     expect(store.upsert.mock.invocationCallOrder.at(-1)).toBeGreaterThan(store.remove.mock.invocationCallOrder[0]!);
     expect(store.rows.get("WT-2")?.title).toBe("Restored");
   });
@@ -392,7 +392,7 @@ describe("sync", () => {
 
     await sync();
     expect(linear.listIssues).toHaveBeenLastCalledWith(expect.objectContaining({ updatedSince: "2026-10-01T00:00:00.000Z" }));
-    expect(store.remove).toHaveBeenLastCalledWith(["WT-1"]);
+    expect(store.remove).toHaveBeenLastCalledWith(["WT-1"], { team: "WT" });
     expect([...store.rows.keys()]).toEqual(["WT-2"]);
   });
 
@@ -644,7 +644,7 @@ describe("the status spans of the sync", () => {
 
     await createSync({ team: "WT", client: store.client, linear }).sync();
 
-    expect(store.remove).toHaveBeenCalledWith(["WT-2"]);
+    expect(store.remove).toHaveBeenCalledWith(["WT-2"], { team: "WT" });
     expect(linear.listStatusSpans).not.toHaveBeenCalled();
   });
 
@@ -782,7 +782,7 @@ describe("the Linear project of the team", () => {
     state.issues = state.issues.map((i) => (i.key === "WT-6" ? { ...i, updatedAt: at("09") } : i));
     await sync();
     expect(linear.listIssues).toHaveBeenLastCalledWith(expect.objectContaining({ updatedSince: at("06"), project: P }));
-    expect(store.remove).toHaveBeenCalledExactlyOnceWith(["WT-6"]);
+    expect(store.remove).toHaveBeenCalledExactlyOnceWith(["WT-6"], { team: "WT" });
     expect([...store.rows.keys()]).toEqual(["WT-5"]);
   });
 
@@ -825,7 +825,7 @@ describe("the Linear project of the team", () => {
     await sync();
     // A full read: no updatedSince, so no pages of the other teams.
     expect(linear.listIssues.mock.calls.map(([input]) => input.updatedSince)).toEqual([null]);
-    expect(store.remove).toHaveBeenCalledExactlyOnceWith(["WT-1", "WT-2", "WT-3", "WT-4", "WT-7"]);
+    expect(store.remove).toHaveBeenCalledExactlyOnceWith(["WT-1", "WT-2", "WT-3", "WT-4", "WT-7"], { team: "WT" });
     expect([...store.rows.keys()].sort()).toEqual(["WT-5", "WT-6"]);
     // WT-5 and WT-6 did not change, so the sync does not write them again.
     expect(store.upsert).not.toHaveBeenCalled();
@@ -851,7 +851,7 @@ describe("the Linear project of the team", () => {
     const { sync: restarted } = createSync({ team: "WT", client: store.client, linear, project: () => project.ref });
     await restarted();
     expect(linear.listIssues).toHaveBeenCalledWith(expect.objectContaining({ updatedSince: null, project: Q }));
-    expect(store.remove).toHaveBeenCalledExactlyOnceWith(["WT-5", "WT-6"]);
+    expect(store.remove).toHaveBeenCalledExactlyOnceWith(["WT-5", "WT-6"], { team: "WT" });
     expect([...store.rows.keys()]).toEqual(["WT-7"]);
     expect(store.synced).toHaveBeenLastCalledWith({ team: "WT", project: Q });
 
@@ -905,7 +905,7 @@ describe("the Linear project of the team", () => {
     project.ref = P;
     await sync();
     expect(linear.listIssues.mock.calls.map(([input]) => input.updatedSince)).toEqual([null]);
-    expect(store.remove).toHaveBeenCalledExactlyOnceWith(["WT-1", "WT-2", "WT-3", "WT-4", "WT-7"]);
+    expect(store.remove).toHaveBeenCalledExactlyOnceWith(["WT-1", "WT-2", "WT-3", "WT-4", "WT-7"], { team: "WT" });
     expect([...store.rows.keys()].sort()).toEqual(["WT-5", "WT-6"]);
     expect((await store.cursor({ team: "WT" })).rescoping).toBeUndefined();
   });

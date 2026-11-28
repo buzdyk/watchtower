@@ -14,7 +14,7 @@ import {
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { asks, checks, extractions, fields, releases, type Row, runs, watchFields, watches } from "../db/schema.ts";
-import { conflict, notFound, now, readBody, teamOfKey, teamQuery, validate } from "../http.ts";
+import { conflict, notFound, now, readBody, teamQuery, validate } from "../http.ts";
 import { requireRowTeam, requireRunTeam } from "../row-team.ts";
 import { hasRunnerReport } from "./runner.ts";
 import { requireRun } from "./runs.ts";
@@ -155,12 +155,11 @@ async function facts(tx: Reader, check: CheckRow): Promise<string> {
   ].join("\n");
 }
 
-// The team of the issue of the watch of the check when it has a runner report (ADR 0033), else WT: only the runner of
-// the team of an extraction files it.
+// The team of the watch of the check when it has a runner report (ADR 0033), else WT: only the runner of the team of an
+// extraction files it.
 async function teamOf(tx: Reader, check: CheckRow): Promise<Team> {
-  const { issue } = await requireWatch(tx, check.watchId);
-  const team = issue === null ? undefined : teamOfKey(issue);
-  return team !== undefined && (await hasRunnerReport(tx, team)) ? team : "WT";
+  const { team } = await requireWatch(tx, check.watchId);
+  return (await hasRunnerReport(tx, team)) ? team : "WT";
 }
 
 // An ask on the watch of the check run, for a check that needs the user. page: the url and the label of the page of

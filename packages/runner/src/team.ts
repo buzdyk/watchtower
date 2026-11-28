@@ -11,7 +11,7 @@ export function teamFromEnv(env: NodeJS.ProcessEnv): Team {
   const team = teamIfSet(env);
   if (team === undefined) {
     throw new Error(
-      `${TEAM_ENV} is not set, and ${TOKEN_ENV} is not a team token. Set ${TEAM_ENV} to the key of the Linear team of the runner, for example WT.`,
+      `${TEAM_ENV} is not set, and ${TOKEN_ENV} is not a team token. Set ${TEAM_ENV} to the team key of the runner, for example WT.`,
     );
   }
   return team;
@@ -24,7 +24,7 @@ export function teamIfSet(env: NodeJS.ProcessEnv): Team | undefined {
   const token = tokenPayload(env);
   if (!value) return token?.team;
   const team = Team.safeParse(value);
-  if (!team.success) throw new Error(`${TEAM_ENV} must be the key of a Linear team, such as WT, not ${JSON.stringify(value)}.`);
+  if (!team.success) throw new Error(`${TEAM_ENV} must be a team key, such as WT, not ${JSON.stringify(value)}.`);
   if (token && token.team !== team.data) {
     throw new Error(`${TEAM_ENV} is ${team.data}, but ${TOKEN_ENV} is a team token of team ${token.team}.`);
   }
@@ -40,6 +40,8 @@ type TeamCalls = {
   disk: "report" | "get";
   stacks: "put" | "get";
   runs: "claim" | "list" | "listReadable";
+  // The team of a watch on an issue that the store has no row of (WT-1076).
+  watches: "create";
   wakeups: "pending";
   issues: "cursor" | "setBlockers" | "synced" | "syncStatus";
   extractions: "pendingHints";
@@ -94,6 +96,9 @@ export function teamClient(client: Client, team: Team): TeamClient {
       claim: (params = {}) => client.runs.claim({ ...params, team }),
       list: (params = {}) => client.runs.list({ ...params, team }),
       listReadable: (params = {}) => client.runs.listReadable({ ...params, team }),
+    },
+    watches: {
+      create: (input, options = {}) => client.watches.create(input, { ...options, team }),
     },
     wakeups: {
       pending: (params = {}) => client.wakeups.pending({ ...params, team }),

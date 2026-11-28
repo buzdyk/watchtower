@@ -12,8 +12,8 @@ export const Timestamp = z
 // The key of a team can have a digit after its first letter, for example AB2-3.
 export const IssueKey = z.string().regex(/^[A-Z][A-Z0-9]*-\d+$/, "Linear issue key, for example WT-12");
 
-// The key of a Linear team. The teams of the api are the teams that have a runner report (ADR 0033), not a fixed
-// list: the web app reads them from GET /runners.
+// The key of a team. Its Linear team is linear_team of its settings, else this key (ADR 0033). The teams of the api
+// are the teams that have a runner report (ADR 0033), not a fixed list: the web app reads them from GET /runners.
 export const Team = z.string().regex(/^[A-Z][A-Z0-9]*$/);
 
 // The optional team of a list query: only the items of the team. No team: the items of all the teams.
@@ -703,8 +703,8 @@ export const Actor = z.enum(["user", "agent", "watchtower", "overseer"]);
 export const Watch = z.object({
   id: Id,
   issue: IssueKey.nullable(),
-  // The team of the watch (ADR 0033): the prefix of the key of its issue, the team that the user picked for a chat,
-  // and WT for an ops or a check watch. Only the runner of the team claims the runs of the watch. It does not change:
+  // The team of the watch (ADR 0033): the team of the row of its issue when the watch started, else the team of the
+  // request, the team that the user picked for a chat, and WT for an ops or a check watch. Only the runner of the team claims the runs of the watch. It does not change:
   // when the issue leaves the team, the watch ends. WT when the body has none, for example from an older api.
   team: Team.default("WT"),
   createdAt: Timestamp,
@@ -1380,8 +1380,8 @@ export const CreateWatch = z
     kind: StartKind.optional(),
     // Who starts the watch. Without it: the user. The overseer is not a value: the headers name it (ADR 0040).
     startedBy: Actor.exclude(["overseer"]).default("user"),
-    // The team of the watch. With an issue: the prefix of its key, and another team gives 400. Without it: the team
-    // of the issue, else WT. A team other than WT with no runner report gives 400, also for a watch with an issue.
+    // The team of the watch when the store has no row of the issue. With a row: the team of the row, and another team
+    // gives 400. A team other than WT with no runner report gives 400.
     team: Team.optional(),
     // The branch of the first run. A handoff, a merge or an answer run of the watch then works on the open PR of this
     // branch, not of the branch of the issue.
@@ -1393,10 +1393,6 @@ export const CreateWatch = z
   .refine((w) => !w.stopFirstRun || w.branch !== undefined, {
     message: "only a watch with a branch stops its first run",
     path: ["stopFirstRun"],
-  })
-  .refine((w) => w.team === undefined || w.issue === null || w.issue.startsWith(`${w.team}-`), {
-    message: "the team of a watch with an issue is the team of the issue",
-    path: ["team"],
   })
   .refine((w) => w.issue !== null, { message: START_A_CHAT, path: ["issue"] })
   .transform((w) => ({ ...w, issue: w.issue!, kind: w.kind ?? "scoping" }) satisfies { issue: string; kind: StartKind });
@@ -2055,16 +2051,23 @@ export const SetIssueBlockers = z.array(IssueBlocking);
 // project: the Linear project of the last sync of the team with no error, as the sync resolved it. Null for the
 // whole team, and before the first such sync. rescoping: a sync of a new scope started to remove or write issues, and no
 // sync ended with no error after it. The store can then hold the issues of two scopes. An api from before it gives none.
+// linearTeam: the key of the Linear team of the last sync of the team with no error. Null before the first such sync of
+// a runner that sends it.
 export const IssueCursor = z.object({
   at: Timestamp.nullable(),
   keys: z.array(IssueKey),
   noSpans: z.array(IssueKey),
   project: z.string().nullable().default(null),
   rescoping: z.boolean().default(false),
+  linearTeam: z.string().nullable().default(null),
 });
 
 // The body of POST /issues/sync: the project of the sync, as the sync resolved it. Null or no body: the whole team.
-export const SyncIssues = z.strictObject({ project: z.string().min(1).nullable().default(null) });
+// linearTeam: the key of the Linear team that the sync read. Null or none: a runner from before it.
+export const SyncIssues = z.strictObject({
+  linearTeam: Team.nullable().default(null),
+  project: z.string().min(1).nullable().default(null),
+});
 
 // The most keys in IssueCursor.noSpans.
 export const ISSUE_NO_SPANS_MAX = 50;
@@ -3191,7 +3194,7 @@ export const Sighting = z.object({
   hint: SightingHint.nullable(),
 });
 
-// GET /sightings. status: only the sightings with this status. team: the prefix of the issue key.
+// GET /sightings. status: only the sightings with this status. team: the team of the sighting.
 export const SightingListQuery = Sighting.pick({ status: true }).partial().extend(TeamFilter.shape);
 
 // Scope starts a watch on the issue with a scoping run, and dev with a dev run. A dev run needs the issue in

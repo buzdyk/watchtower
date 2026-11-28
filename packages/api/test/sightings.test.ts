@@ -40,7 +40,7 @@ async function nsSynced(db: Awaited<ReturnType<typeof setup>>["db"]) {
 async function orphan(db: Awaited<ReturnType<typeof synced>>["db"], issue: string) {
   await db
     .insert(sightings)
-    .values({ id: randomUUID(), issue, status: "open", message: null, watchId: null, createdAt: LATER_SYNC, decidedAt: null });
+    .values({ id: randomUUID(), issue, team: issue.split("-")[0]!, status: "open", message: null, watchId: null, createdAt: LATER_SYNC, decidedAt: null });
 }
 
 describe("sightings", () => {
@@ -257,7 +257,7 @@ describe("sightings", () => {
 
   it("opens no sighting for an issue with a watch", async () => {
     const { client } = await synced();
-    await client.watches.create({ issue: "WT-2" });
+    await client.watches.create({ issue: "WT-2" }, { team: "WT" });
     await client.issues.upsert([issueInput({ key: "WT-2", updatedAt: after() })]);
 
     expect(await client.sightings.list()).toEqual([]);
@@ -404,7 +404,7 @@ describe("sightings", () => {
     await client.issues.upsert([issueInput({ key: "WT-2", status: "Scoping", title: "New title", updatedAt: after(2) })]);
     expect(await client.sightings.list({ status: "open" })).toEqual([]);
 
-    const started = await client.watches.create({ issue: "WT-2" });
+    const started = await client.watches.create({ issue: "WT-2" }, { team: "WT" });
     expect(started.run.issue).toBe("WT-2");
     expect((await client.sightings.list())[0]).toMatchObject({ status: "dismissed", watchId: null });
   });
@@ -413,7 +413,7 @@ describe("sightings", () => {
     const { client } = await synced();
     await client.issues.upsert([issueInput({ key: "WT-2", updatedAt: after() })]);
 
-    const { watch } = await client.watches.create({ issue: "WT-2", kind: "dev", prompt: "Go." });
+    const { watch } = await client.watches.create({ issue: "WT-2", kind: "dev", prompt: "Go." }, { team: "WT" });
     expect(await client.sightings.list()).toMatchObject([{ status: "watched", watchId: watch.id, message: "Go." }]);
   });
 
@@ -432,7 +432,7 @@ describe("sightings", () => {
   it("opens a sighting for an issue with a watch that moved to another team: its watch ended", async () => {
     const { client } = await synced();
     await client.issues.upsert([issueInput({ key: "WT-2", status: "In Progress", updatedAt: after(1) })]);
-    await client.watches.create({ issue: "WT-2" });
+    await client.watches.create({ issue: "WT-2" }, { team: "WT" });
 
     await client.issues.upsert([
       issueInput({ key: "NS-9", team: "NS", status: "Todo", previousKeys: ["WT-2"], updatedAt: after(2) }),
@@ -465,7 +465,7 @@ describe("sightings", () => {
       await client.sightings.decide(sighting!.id, { action: "scope", message: "Go." });
       expect(await client.sightings.list()).toMatchObject([{ issue: "WT-2", status: "watched", watchId: expect.any(String) }]);
 
-      const remove = () => client.issues.remove(["WT-2"]);
+      const remove = () => client.issues.remove(["WT-2"], { team: "WT" });
       const upsert = () =>
         client.issues.upsert([issueInput({ key: "NS-9", team: "NS", previousKeys: ["WT-2"], movedIn: true, updatedAt: after(2) })]);
       if (order === "remove first") {
@@ -495,7 +495,7 @@ describe("sightings", () => {
       vi.setSystemTime(LATER_SYNC);
       expect(await client.sightings.list()).toEqual([]);
 
-      const remove = () => client.issues.remove(["WT-1"]);
+      const remove = () => client.issues.remove(["WT-1"], { team: "WT" });
       const upsert = () =>
         client.issues.upsert([
           issueInput({ key: "NS-9", team: "NS", status: "Backlog", previousKeys: ["WT-1"], movedIn: true, updatedAt: after() }),
@@ -519,7 +519,7 @@ describe("sightings", () => {
     const first = (await client.sightings.list())[0]!.watchId!;
     await client.runs.update((await client.runs.list({ issue: "WT-2" }))[0]!.id, { status: "done" });
     await client.watches.done(first);
-    await client.watches.create({ issue: "WT-2" });
+    await client.watches.create({ issue: "WT-2" }, { team: "WT" });
     expect(await client.sightings.list()).toMatchObject([{ issue: "WT-2", status: "watched", watchId: first }]);
 
     await client.issues.upsert([issueInput({ key: "NS-9", team: "NS", previousKeys: ["WT-2"], updatedAt: after(2) })]);
@@ -1010,3 +1010,35 @@ describe("sighting hints", () => {
   });
 });
 
+
+// WT-1076: a sighting has its own team: the team of the row of its issue. NS has issues with DEV-n keys.
+describe("the team of a sighting", () => {
+  it("opens a sighting of the row team, filters the lists and the pending hints by it, and keeps it after the row goes", async () => {
+    const { client, db, call } = await synced();
+    await client.runner.report({ claimStop: null, usageLimit: null }, { team: "NS" });
+    await client.issues.upsert([issueInput({ key: "DEV-1", team: "NS", updatedAt: after(1) }), issueInput({ key: "WT-2", updatedAt: after(1) })]);
+    expect((await db.select({ issue: sightings.issue, team: sightings.team }).from(sightings).orderBy(sightings.issue))).toEqual([
+      { issue: "DEV-1", team: "NS" },
+      { issue: "WT-2", team: "WT" },
+    ]);
+    expect((await client.sightings.list({ team: "NS" })).map((s) => s.issue)).toEqual(["DEV-1"]);
+    const pending = async (team: string) => (await call("GET", `/sightings/hints/pending?team=${team}`)).body.map((p: { issue: string }) => p.issue);
+    expect(await pending("NS")).toEqual(["DEV-1"]);
+    expect(await pending("WT")).toEqual(["WT-2"]);
+
+    // A decided sighting keeps its team after its issue row goes.
+    const [sighting] = await client.sightings.list({ team: "NS" });
+    await client.sightings.decide(sighting!.id, { action: "dismiss", message: null });
+    await client.issues.remove(["DEV-1"], { team: "NS" });
+    expect((await client.sightings.list({ team: "NS" })).map((s) => [s.issue, s.status])).toEqual([["DEV-1", "dismissed"]]);
+  });
+
+  it("starts the watch of a decision on the team of the sighting when the issue has no row", async () => {
+    const { client, db } = await synced();
+    await client.runner.report({ claimStop: null, usageLimit: null }, { team: "NS" });
+    const id = randomUUID();
+    await db.insert(sightings).values({ id, issue: "DEV-7", team: "NS", status: "open", message: null, watchId: null, createdAt: LATER_SYNC, decidedAt: null });
+    const decided = await client.sightings.decide(id, { action: "scope", message: "Go." });
+    expect((await client.watches.get(decided.watchId!)).team).toBe("NS");
+  });
+});

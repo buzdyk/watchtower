@@ -247,7 +247,7 @@ describe("POST /runs/:id/usage", () => {
 
   it("gives 201 for a run in each status: queued, waiting, done, failed, and stopped by the user", async () => {
     const { call, client } = await setup();
-    const queued = (await client.watches.create({ issue: "WT-1" })).run;
+    const queued = (await client.watches.create({ issue: "WT-1" }, { team: "WT" })).run;
     const waiting = await agentRun(client, "WT-2");
     await client.runs.update(waiting.id, { status: "waiting" });
     const done = await agentRun(client, "WT-3");

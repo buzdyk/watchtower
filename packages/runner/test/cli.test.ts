@@ -98,19 +98,24 @@ describe("cli run", () => {
     expect(paths).toEqual(["POST /chats"]);
   }, 120_000);
 
-  // ADR 0033: a chat goes to the team of the runner of the devcontainer. A run on an issue takes the team of the issue.
-  it("starts a chat in the team of WATCHTOWER_TEAM, and a run on an issue with no team", async () => {
+  // ADR 0033: a chat goes to the team of the runner of the devcontainer. A run on an issue takes the team of the row of
+  // the issue. With no row, the api takes the team of the request: the team of the runner.
+  it("starts a chat in the team of WATCHTOWER_TEAM, and sends that team with a run on an issue", async () => {
     expect(await cli(["run", "--prompt", "Write an ADR"], { WATCHTOWER_TEAM: "NS" })).toEqual([
       { prompt: "Write an ADR", startedBy: "user", team: "NS" },
     ]);
-    expect(await cli(["run", "WT-1"], { WATCHTOWER_TEAM: "NS" })).toEqual([{ issue: "WT-1", prompt: "", kind: "scoping", startedBy: "user" }]);
+    expect(await cli(["run", "DEV-1"], { WATCHTOWER_TEAM: "NS" })).toEqual([{ issue: "DEV-1", prompt: "", kind: "scoping", startedBy: "user" }]);
+    expect(paths).toEqual(["POST /watches?team=NS"]);
+    // With no WATCHTOWER_TEAM, no team.
+    await cli(["run", "DEV-1"]);
+    expect(paths).toEqual(["POST /watches"]);
   }, 120_000);
 
   it("starts no chat with a WATCHTOWER_TEAM that is not a team key", async () => {
     await expect(cli(["run", "--prompt", "Write an ADR"], { WATCHTOWER_TEAM: "wt" })).rejects.toMatchObject({
       code: 1,
       killed: false,
-      stderr: 'WATCHTOWER_TEAM must be the key of a Linear team, such as WT, not "wt".\n',
+      stderr: 'WATCHTOWER_TEAM must be a team key, such as WT, not "wt".\n',
     });
   }, 60_000);
 
@@ -163,9 +168,9 @@ describe("cli serve", () => {
 
   // ADR 0033: a runner with no team, or a bad one, takes no lease. The api is a fake that counts the requests.
   it.each([
-    ["", "WATCHTOWER_TEAM is not set, and WATCHTOWER_TOKEN is not a team token. Set WATCHTOWER_TEAM to the key of the Linear team of the runner, for example WT.\n"],
-    ["wt", 'WATCHTOWER_TEAM must be the key of a Linear team, such as WT, not "wt".\n'],
-    ["W-T", 'WATCHTOWER_TEAM must be the key of a Linear team, such as WT, not "W-T".\n'],
+    ["", "WATCHTOWER_TEAM is not set, and WATCHTOWER_TOKEN is not a team token. Set WATCHTOWER_TEAM to the team key of the runner, for example WT.\n"],
+    ["wt", 'WATCHTOWER_TEAM must be a team key, such as WT, not "wt".\n'],
+    ["W-T", 'WATCHTOWER_TEAM must be a team key, such as WT, not "W-T".\n'],
   ])("fails with WATCHTOWER_TEAM %j, says why and sends no request to the api", async (team, stderr) => {
     let requests = 0;
     const server = createServer((_req, res) => {
@@ -645,7 +650,7 @@ describe("cli supervise", () => {
     for (const team of ["ns", "1N", "N-1"]) {
       expect(await supervise({ WATCHTOWER_RUN: "", WATCHTOWER_TEAM: team })).toEqual({
         code: 1,
-        stderr: `supervise: WATCHTOWER_TEAM must be the key of a Linear team, such as WT, not ${JSON.stringify(team)}.\n`,
+        stderr: `supervise: WATCHTOWER_TEAM must be a team key, such as WT, not ${JSON.stringify(team)}.\n`,
       });
     }
   }, 120_000);
@@ -669,7 +674,7 @@ describe("cli supervise", () => {
     for (const team of [undefined, ""]) {
       expect(await supervise({ WATCHTOWER_RUN: "", WATCHTOWER_TEAM: team })).toEqual({
         code: 1,
-        stderr: "supervise: WATCHTOWER_TEAM is not set, and WATCHTOWER_TOKEN is not a team token. Set WATCHTOWER_TEAM to the key of the Linear team of the runner, for example WT.\n",
+        stderr: "supervise: WATCHTOWER_TEAM is not set, and WATCHTOWER_TOKEN is not a team token. Set WATCHTOWER_TEAM to the team key of the runner, for example WT.\n",
       });
     }
   }, 120_000);
@@ -963,7 +968,7 @@ describe("cli drain", () => {
       }),
     ).rejects.toMatchObject({
       code: 1,
-      stderr: "drain: WATCHTOWER_TEAM is not set, and WATCHTOWER_TOKEN is not a team token. Set WATCHTOWER_TEAM to the key of the Linear team of the runner, for example WT.\n",
+      stderr: "drain: WATCHTOWER_TEAM is not set, and WATCHTOWER_TOKEN is not a team token. Set WATCHTOWER_TEAM to the team key of the runner, for example WT.\n",
     });
   }, 60_000);
 });

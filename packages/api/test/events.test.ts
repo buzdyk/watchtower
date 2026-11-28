@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChangeFeed, type Listen } from "../src/changes.ts";
 import type { Db } from "../src/db/index.ts";
-import { agentRun, setup, TOKEN } from "./helpers.ts";
+import { agentRun, issueInput, setup, TOKEN } from "./helpers.ts";
 
 type Frame = { event: string; data: string } | { comment: string };
 
@@ -88,7 +88,7 @@ describe("GET /events", () => {
     const { app, db, client } = await setup();
     const stream = await connect(app);
     expect(await stream.next()).toEqual([ready]);
-    await client.watches.create({ issue: "WT-1" });
+    await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     await mark(db);
     const topics: string[] = [];
     while (topics.at(-1) !== "issue_sync") topics.push(...(await stream.next()).map((f) => JSON.parse((f as { data: string }).data).topic));
@@ -340,7 +340,7 @@ async function topicsOf(app: Awaited<ReturnType<typeof setup>>["app"], db: Db, s
 describe("POST /watches/:id/full-handoff on GET /events", () => {
   it("sends no watches change for a second POST /watches/:id/full-handoff of the same value", async () => {
     const { app, db, client } = await setup();
-    const { watch } = await client.watches.create({ issue: "WT-1" });
+    const { watch } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     expect(await topicsOf(app, db, () => client.watches.setFullHandoff(watch.id, { fullHandoff: false }))).toEqual(["issue_sync"]);
     expect(await topicsOf(app, db, () => client.watches.setFullHandoff(watch.id, { fullHandoff: true }))).toContain("watches");
     expect(await topicsOf(app, db, () => client.watches.setFullHandoff(watch.id, { fullHandoff: true }))).toEqual(["issue_sync"]);
@@ -350,7 +350,7 @@ describe("POST /watches/:id/full-handoff on GET /events", () => {
 describe("POST /watches/:id/pr-state on GET /events", () => {
   it("sends a watch_prs change for the first close only: an open PR that opens, or a closed PR that closes, sends none", async () => {
     const { app, db, client } = await setup();
-    const { watch } = await client.watches.create({ issue: "WT-1" });
+    const { watch } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
     await client.watches.setPr(watch.id, { prUrl });
     const state = (state: "open" | "closed", at: string) => () => client.watches.prState(watch.id, { prUrl, state, at });
@@ -410,6 +410,7 @@ describe("PUT /issues/blockers on GET /events", () => {
 
   it("deletes a stored relation that is not in the input, and sends a change", async () => {
     const { app, db, client } = await setup();
+    await client.issues.upsert([issueInput({ key: "WT-1" }), issueInput({ key: "WT-3" })]);
     await client.issues.setBlockers([{ issue: "WT-1", blocker: open }, { issue: "WT-3", blocker: other }], { team: "WT" });
     let stored: unknown;
     const set = async () => (stored = await client.issues.setBlockers([{ issue: "WT-1", blocker: open }], { team: "WT" }));
@@ -421,6 +422,7 @@ describe("PUT /issues/blockers on GET /events", () => {
 
   it("updates a stored relation with another status or closedAt, and sends a change", async () => {
     const { app, db, client } = await setup();
+    await client.issues.upsert([issueInput({ key: "WT-1" }), issueInput({ key: "WT-3" })]);
     await client.issues.setBlockers([{ issue: "WT-1", blocker: open }, { issue: "WT-1", blocker: done }], { team: "WT" });
     let stored: unknown;
     const closed = { ...open, status: "Done", closedAt: "2026-10-05T00:00:00.000Z" };
@@ -458,6 +460,7 @@ describe("PUT /issues/blockers on GET /events", () => {
 
   it("inserts, deletes and updates in one set, and sends one change", async () => {
     const { app, db, client } = await setup();
+    await client.issues.upsert([issueInput({ key: "WT-1" }), issueInput({ key: "WT-3" })]);
     await client.issues.setBlockers([{ issue: "WT-1", blocker: open }, { issue: "WT-1", blocker: done }], { team: "WT" });
     const reopened = { ...done, status: "Todo", closedAt: null };
     let stored: unknown;

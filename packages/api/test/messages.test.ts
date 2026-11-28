@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { wakeups } from "../src/db/schema.ts";
-import { END_RUNNER, issueInput, setup, syncTodo, TOKEN } from "./helpers.ts";
+import { END_RUNNER, issueInput, setup, syncTodo, TOKEN, prefixTeam } from "./helpers.ts";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 
@@ -24,7 +24,7 @@ async function watchWithRun(
   issue = "WT-1",
 ) {
   await syncTodo(client, issue);
-  const { watch, run } = await client.watches.create({ issue, kind: "dev" });
+  const { watch, run } = await client.watches.create({ issue, kind: "dev" }, { team: prefixTeam(issue) });
   await start(client, run.id);
   // The run is running already: a second change to running is a 409.
   const { status, ...rest } = state;
@@ -142,7 +142,7 @@ describe("watch messages", () => {
 
   it("makes a chat-reply wakeup for a message from the start of the run when its agent gets a session", async () => {
     const { client, db } = await setup();
-    const { watch } = await client.watches.create({ issue: "WT-91", prompt: "Look into the logs" });
+    const { watch } = await client.watches.create({ issue: "WT-91", prompt: "Look into the logs" }, { team: "WT" });
     // A message before the run, to the earlier run, keeps its one wakeup.
     const earlier = await client.runs.claim({ team: "WT" });
     await client.runs.update(earlier!.id, { sdkSessionId: "sdk-1" });
@@ -167,7 +167,7 @@ describe("watch messages", () => {
 
   it("gives a message to a run that failed before its agent started to the next run that starts", async () => {
     const { client, db } = await setup();
-    const { watch, run } = await client.watches.create({ issue: "WT-92", prompt: "Look into the logs" });
+    const { watch, run } = await client.watches.create({ issue: "WT-92", prompt: "Look into the logs" }, { team: "WT" });
     const message = await client.watches.addMessage(watch.id, { text: "And the API." });
     await client.runs.update(run.id, { status: "failed", error: "no worktree" });
     expect(await client.wakeups.pending({ team: "WT" })).toEqual([]);
@@ -279,7 +279,7 @@ describe("watch messages", () => {
 
   it("makes no wakeup when the agent of a run that is not the latest starts", async () => {
     const { client, db } = await setup();
-    const { watch, run } = await client.watches.create({ issue: "WT-93", prompt: "Look into the logs" });
+    const { watch, run } = await client.watches.create({ issue: "WT-93", prompt: "Look into the logs" }, { team: "WT" });
     await client.runs.update(run.id, { status: "failed", error: "boom" });
     await client.runs.create({ watchId: watch.id, kind: "scoping", prompt: "Again." });
     await client.watches.addMessage(watch.id, { text: "And the API." });
@@ -314,7 +314,7 @@ describe("watch messages", () => {
     vi.setSystemTime(new Date("2026-10-21T10:04:00.000Z"));
     await client.runs.addMessage(next.id, { text: "Second run." });
     // A message of another watch does not show.
-    const other = await client.watches.create({ issue: "WT-94", prompt: "Other" });
+    const other = await client.watches.create({ issue: "WT-94", prompt: "Other" }, { team: "WT" });
     await client.runs.addMessage(other.run.id, { text: "Other run." });
 
     expect(
@@ -382,7 +382,7 @@ describe("watch messages", () => {
 
   it("rejects an empty message, and a message for an unknown watch or run", async () => {
     const { call, client, db } = await setup();
-    const { watch, run } = await client.watches.create({ issue: "WT-95", prompt: "Look" });
+    const { watch, run } = await client.watches.create({ issue: "WT-95", prompt: "Look" }, { team: "WT" });
     expect((await call("POST", `/watches/${watch.id}/messages`, { text: "  " })).status).toBe(400);
     expect((await call("POST", `/runs/${run.id}/messages`, { text: "" })).status).toBe(400);
     expect((await call("POST", "/watches/missing/messages", { text: "x" })).status).toBe(404);
@@ -403,7 +403,7 @@ describe("messageWaits of a watch whose issue is closed in the store", () => {
   // A watch on WT-1 whose latest run failed at the claim before its agent started: a message to it waits for no run.
   async function messageForNoRun(client: Client) {
     await syncTodo(client);
-    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "dev" });
+    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "dev" }, { team: "WT" });
     await client.runs.update(run.id, { status: "failed", error: "issue WT-1 is Done" });
     const message = await client.watches.addMessage(watch.id, { text: "One more thing." });
     expect(await client.wakeups.pending({ team: "WT" })).toEqual([]);
@@ -422,7 +422,7 @@ describe("messageWaits of a watch whose issue is closed in the store", () => {
 
   it("counts a message with no wakeup when the issue is not in the store", async () => {
     const { client } = await setup();
-    const { watch, run } = await client.watches.create({ issue: "WT-1" });
+    const { watch, run } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     await client.runs.update(run.id, { status: "failed", error: "no worktree" });
     await client.watches.addMessage(watch.id, { text: "One more thing." });
     expect(await waits(client, watch.id)).toBe(true);

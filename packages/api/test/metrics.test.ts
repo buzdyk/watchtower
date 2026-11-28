@@ -21,7 +21,7 @@ import {
   WRITER_HEADERS,
 } from "@watchtower/contract";
 import { bundles, bundleVersions, extractionHints, extractions, findings, reviews, runs, runTurns, teamSettingsVersions, wakeups, watches } from "../src/db/schema.ts";
-import { agentRun, decisionInput, findingInput, questionInput, setup, syncTodo, TOKEN } from "./helpers.ts";
+import { agentRun, decisionInput, findingInput, questionInput, setup, syncTodo, TOKEN, prefixTeam } from "./helpers.ts";
 
 const RUNNER = randomUUID();
 const PR = (n: number) => `https://github.com/buzdyk/watchtower/pull/${n}`;
@@ -210,7 +210,7 @@ describe("GET /metrics/prs", () => {
       .update(teamSettingsVersions)
       .set({ settings: { ...DEFAULT_TEAM_SETTINGS, runModels: { dev: { model: 7, effort: "high" }, scoping: { model: "claude-opus-5-5", effort: null } } } as never })
       .where(eq(teamSettingsVersions.id, v1!.id));
-    const { run } = await client.watches.create({ issue: "WT-1" });
+    const { run } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     await db.update(runs).set({ status: "done", settingsVersionId: v1!.id }).where(eq(runs.id, run.id));
     // A dev run on version 1: its entry does not parse, so it gets the defaults.
     await syncTodo(client);
@@ -227,7 +227,7 @@ describe("GET /metrics/prs", () => {
   it("leaves out a PR that is not merged, a new PR after a merge, a merge out of the range and a watch of another team, and puts the newest merge first", async () => {
     const { client, db } = await setup();
     const [older, newer, open, again, early, other] = await Promise.all(
-      ["WT-1", "WT-2", "WT-3", "WT-4", "WT-5", "WT-6"].map((issue) => client.watches.create({ issue }).then((r) => r.run)),
+      ["WT-1", "WT-2", "WT-3", "WT-4", "WT-5", "WT-6"].map((issue) => client.watches.create({ issue }, { team: prefixTeam(issue) }).then((r) => r.run)),
     );
     await merge(client, older!.watchId!, 1, "2026-11-09T10:00:00.000Z");
     await merge(client, newer!.watchId!, 2, "2026-11-10T10:00:00.000Z");
@@ -250,9 +250,9 @@ describe("GET /metrics/prs", () => {
 
   it("defaults to the last 30 days up to now", async () => {
     const { client } = await setup();
-    const recent = (await client.watches.create({ issue: "WT-1" })).run;
-    const old = (await client.watches.create({ issue: "WT-2" })).run;
-    const future = (await client.watches.create({ issue: "WT-3" })).run;
+    const recent = (await client.watches.create({ issue: "WT-1" }, { team: "WT" })).run;
+    const old = (await client.watches.create({ issue: "WT-2" }, { team: "WT" })).run;
+    const future = (await client.watches.create({ issue: "WT-3" }, { team: "WT" })).run;
     await merge(client, recent.watchId!, 1, new Date(Date.now() - 29 * 86_400_000).toISOString());
     await merge(client, old.watchId!, 2, new Date(Date.now() - 31 * 86_400_000).toISOString());
     // A merge after now is out of the range.
@@ -262,7 +262,7 @@ describe("GET /metrics/prs", () => {
 
   it("a run that failed in the queue has no claim, no slot wait and no span, and keeps its usage", async () => {
     const { client, db } = await setup();
-    const { run } = await client.watches.create({ issue: "WT-1" });
+    const { run } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     await client.runs.addUsage(run.id, usage(0.25));
     await times(db, run.id, { createdAt: "2026-11-10T08:00:00.000Z", claimedAt: null, statusAt: "2026-11-10T08:30:00.000Z" }, { status: "failed", error: "no slot" });
     await merge(client, run.watchId!, 1, "2026-11-10T10:00:00.000Z");
@@ -295,8 +295,8 @@ describe("GET /metrics/prs", () => {
 
   it("marks resumed a run whose runner gave a turn wakeup after the claim and before the end", async () => {
     const { client } = await setup();
-    await client.watches.create({ issue: "WT-1" });
-    await client.watches.create({ issue: "WT-2" });
+    await client.watches.create({ issue: "WT-1" }, { team: "WT" });
+    await client.watches.create({ issue: "WT-2" }, { team: "WT" });
     const resumed = (await client.runs.claim({ runner: RUNNER, team: "WT" }))!;
     await client.runs.interrupt(resumed.id, drainedError("Next: open the PR."), { drained: true, runner: RUNNER });
     const [wakeup] = await client.wakeups.pending({ team: "WT" });
@@ -317,8 +317,8 @@ describe("GET /metrics/prs", () => {
 
   it("gives the turns of a run in order, and null for a claimed run from before the turn log", async () => {
     const { client, db } = await setup();
-    await client.watches.create({ issue: "WT-1" });
-    await client.watches.create({ issue: "WT-2" });
+    await client.watches.create({ issue: "WT-1" }, { team: "WT" });
+    await client.watches.create({ issue: "WT-2" }, { team: "WT" });
     const logged = (await client.runs.claim({ runner: RUNNER, team: "WT" }))!;
     const interrupted = await client.runs.interrupt(logged.id, drainedError("Next: open the PR."), { drained: true, runner: RUNNER });
     const [wakeup] = await client.wakeups.pending({ team: "WT" });
@@ -353,7 +353,7 @@ describe("GET /metrics/prs", () => {
     // Each run: claimed at 08:01, done at 08:50. Each has one drained wakeup at its time.
     const ids: string[] = [];
     for (const [i, c] of cases.entries()) {
-      const { run } = await client.watches.create({ issue: c.issue });
+      const { run } = await client.watches.create({ issue: c.issue }, { team: prefixTeam(c.issue) });
       await times(db, run.id, { createdAt: "2026-11-10T08:00:00.000Z", claimedAt: "2026-11-10T08:01:00.000Z", statusAt: "2026-11-10T08:50:00.000Z" }, { status: "done" });
       await db.insert(wakeups).values({ id: randomUUID(), runId: run.id, reason: "drained", refId: run.id, createdAt: c.at, ackedAt: c.ackedAt, delivered: c.delivered });
       await merge(client, run.watchId!, i + 1, "2026-11-10T10:00:00.000Z");
@@ -433,7 +433,7 @@ describe("GET /metrics/prs", () => {
 
     it("counts the rounds and the blocking findings of the PR, also a round from before the current PR URL, and not a round of another PR", async () => {
       const { client, db } = await setup();
-      const { run } = await client.watches.create({ issue: "WT-1" });
+      const { run } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
       const watchId = run.watchId!;
       const handoff = await doneRun(db, watchId, "handoff");
       await round(db, handoff, "buzdyk/watchtower", 1, ["B1", "B2", "N1"]);
@@ -449,7 +449,7 @@ describe("GET /metrics/prs", () => {
 
     it("gives no rounds for a PR number above the range of a Postgres integer", async () => {
       const { call, client } = await setup();
-      const { run } = await client.watches.create({ issue: "WT-1" });
+      const { run } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
       const prUrl = "https://github.com/buzdyk/watchtower/pull/3000000000";
       await client.watches.setPr(run.watchId!, { prUrl });
       await client.watches.merged(run.watchId!, { prUrl, mergedAt: new Date().toISOString() });
@@ -460,8 +460,8 @@ describe("GET /metrics/prs", () => {
 
     it("counts a round of the PR from a run of another watch", async () => {
       const { client, db } = await setup();
-      const { run } = await client.watches.create({ issue: "WT-1" });
-      const other = (await client.watches.create({ issue: "WT-2" })).run;
+      const { run } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
+      const other = (await client.watches.create({ issue: "WT-2" }, { team: "WT" })).run;
       await round(db, await doneRun(db, other.watchId!, "handoff"), "buzdyk/watchtower", 1, ["B1"]);
       await merge(client, run.watchId!, 1, new Date().toISOString());
       expect(await reworkOf(client)).toMatchObject({ rounds: 1, blockingFindings: 1 });
@@ -469,7 +469,7 @@ describe("GET /metrics/prs", () => {
 
     it("counts each handoff, merge and answer run, the hand-backs, and the sums of the handoff outcomes", async () => {
       const { client, db } = await setup();
-      const { run } = await client.watches.create({ issue: "WT-1" });
+      const { run } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
       const watchId = run.watchId!;
       const outcome = (regrillBlocking: number, proofDefects: number) => ({
         sliceBlocking: null,
@@ -500,7 +500,7 @@ describe("GET /metrics/prs", () => {
 
     it("gives null sums of the handoff outcomes for a PR whose handoff runs have no outcome", async () => {
       const { client, db } = await setup();
-      const { run } = await client.watches.create({ issue: "WT-1" });
+      const { run } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
       await doneRun(db, run.watchId!, "handoff", { handedBack: true });
       await merge(client, run.watchId!, 1, new Date().toISOString());
       expect(await reworkOf(client)).toMatchObject({ handoffRuns: 1, outcomes: 0, regrillBlocking: null, proofDefects: null });
@@ -508,9 +508,9 @@ describe("GET /metrics/prs", () => {
 
     it("counts the extractions of the watch by status", async () => {
       const { client, db } = await setup();
-      const { run } = await client.watches.create({ issue: "WT-1" });
+      const { run } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
       const watchId = run.watchId!;
-      const other = (await client.watches.create({ issue: "WT-2" })).run;
+      const other = (await client.watches.create({ issue: "WT-2" }, { team: "WT" })).run;
       const extraction = (watch: string, runId: string, status: "unfiled" | "filed" | "dropped" | "fixing" | "fixed") =>
         db.insert(extractions).values({ id: randomUUID(), watchId: watch, runId, title: "T", body: "", team: "WT", status, createdAt: at });
       for (const status of ["unfiled", "filed", "filed", "dropped", "fixing", "fixed"] as const) await extraction(watchId, run.id, status);
@@ -610,7 +610,7 @@ const outcomes = {
 
 // A handoff run on a new watch of the issue, created at createdAt, with the shape and the outcome.
 async function handoff(client: Client, db: Db, issue: string, createdAt: string, shape: HandoffShape | null, outcome: HandoffOutcome | null) {
-  const { run } = await client.watches.create({ issue, kind: "handoff" });
+  const { run } = await client.watches.create({ issue, kind: "handoff" }, { team: prefixTeam(issue) });
   await db.update(runs).set({ createdAt, handoffShape: shape, handoffOutcome: outcome }).where(eq(runs.id, run.id));
   return run;
 }
@@ -769,7 +769,7 @@ describe("GET /metrics/jev", () => {
 
   it("an output proof shows no shot-only defect: the outcome PATCH refuses one", async () => {
     const { client } = await setup();
-    const { run } = await client.watches.create({ issue: "WT-1", kind: "handoff" });
+    const { run } = await client.watches.create({ issue: "WT-1", kind: "handoff" }, { team: "WT" });
     await client.runs.claim({ runner: RUNNER, team: "WT" });
     await client.runs.update(run.id, { handoffShape: shapes.outputLight, runner: RUNNER });
     const outcome = { ...outcomes.defect, shotOnlyDefects: 1 };

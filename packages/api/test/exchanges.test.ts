@@ -53,7 +53,7 @@ async function addWakeup(db: Db, runId: string, reason: "review-answered" | "rev
 
 // A claimed run of a new watch on WT-1. Its agent has a session, so a user message gets a chat-reply wakeup.
 async function claimed(client: Client, prompt?: string) {
-  await client.watches.create({ issue: "WT-1", ...(prompt !== undefined && { prompt }) });
+  await client.watches.create({ issue: "WT-1", ...(prompt !== undefined && { prompt }) }, { team: "WT" });
   const run = (await client.runs.claim({ runner: RUNNER, team: "WT" }))!;
   await client.runs.update(run.id, { sdkSessionId: "sdk-1" });
   return run;
@@ -234,7 +234,7 @@ describe("the exchanges of a run", () => {
     await client.questions.answer(second.id, { optionKey: null, text: "5432" });
     const [wakeup, acked] = await pendingOf(db, run.id);
     await client.wakeups.ack(acked!.id);
-    await client.watches.create({ issue: "WT-2" });
+    await client.watches.create({ issue: "WT-2" }, { team: "WT" });
     const other = (await client.runs.claim({ runner: RUNNER, team: "WT" }))!;
     const foreign = await client.questions.create({ ...questionInput(other.id), question: "Which host?" });
     await client.runs.update(other.id, { status: "waiting", runner: RUNNER });
@@ -661,7 +661,7 @@ describe("the exchanges of a run", () => {
     const closed = await claimed(client);
     await client.runs.addActivity(closed.id, tool());
     await client.runs.update(closed.id, { status: "done", runner: RUNNER });
-    await client.watches.create({ issue: "WT-2" });
+    await client.watches.create({ issue: "WT-2" }, { team: "WT" });
     const cut = (await client.runs.claim({ runner: RUNNER, team: "WT" }))!;
     await client.runs.addActivity(cut.id, tool({ summary: "before the cut" }));
     await client.runs.addActivity(cut.id, tool({ summary: "also before the cut" }));

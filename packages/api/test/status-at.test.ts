@@ -37,7 +37,7 @@ describe("statusAt of a new run", () => {
   it("is the createdAt of the queued run of a watch, of POST /runs, of a chat and of an ops run", async () => {
     const { client } = await setup();
     await syncTodo(client);
-    const { watch, run } = await client.watches.create({ issue: "WT-1" });
+    const { watch, run } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     expect(run).toMatchObject({ status: "queued", statusAt: run.createdAt });
     tick();
     await client.runs.update(run.id, { status: "done" });
@@ -55,7 +55,7 @@ describe("statusAt of a new run", () => {
 describe("statusAt on a change of status", () => {
   it("is the time of the claim, of each PATCH that changes the status, and of an interrupt", async () => {
     const { client } = await setup();
-    const { run } = await client.watches.create({ issue: "WT-1" });
+    const { run } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     let at = tick();
     const claimed = await client.runs.claim({ team: "WT" });
     expect(claimed).toMatchObject({ id: run.id, status: "running", statusAt: at });
@@ -116,7 +116,7 @@ describe("statusAt on a change of status", () => {
 describe("statusAt on a write that keeps the status", () => {
   it("does not change on a heartbeat, a stack report, a start now or a PATCH with no status", async () => {
     const { client } = await setup();
-    const { watch, run: first } = await client.watches.create({ issue: "WT-1" });
+    const { watch, run: first } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     tick();
     await client.runs.update(first.id, { status: "done" });
     const queued = await client.runs.create({ watchId: watch.id, kind: "scoping" });
@@ -246,7 +246,7 @@ describe("statusAt at the end of a turn that changes the status", () => {
 
   it("is the time of the end of a turn of a claim, after a chat turn that ended in the status of chatBefore", async () => {
     const { client } = await setup();
-    const { run } = await client.watches.create({ issue: "WT-1" });
+    const { run } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     await client.runs.claim({ team: "WT" });
     tick();
     await client.runs.update(run.id, { status: "done" });

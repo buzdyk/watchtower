@@ -101,7 +101,7 @@ export function createSync({ client, linear, team, project = () => null }: SyncD
     // sync gets these issues again. Their blocker rows go with the setBlockers below.
     if (gone.length) {
       signal?.throwIfAborted();
-      await client.issues.remove([...new Set(gone)]);
+      await client.issues.remove([...new Set(gone)], { team });
     }
 
     const fresh = fetched.filter(

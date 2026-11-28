@@ -388,12 +388,9 @@ describe("CreateWatch", () => {
     expect(CreateWatch.safeParse({ issue: "WT-12", startedBy: "jev" }).success).toBe(false);
   });
 
-  it("refuses a team that is not the team of the issue, and takes the team of the issue or a team for a chat", () => {
-    const result = CreateWatch.safeParse({ issue: "WT-4", team: "NS" });
-    expect(result.success).toBe(false);
-    expect(result.error?.issues).toEqual([
-      expect.objectContaining({ path: ["team"], message: "the team of a watch with an issue is the team of the issue" }),
-    ]);
+  // The api checks the team against the row of the issue (WT-1076): the key prefix is not the team.
+  it("takes a team that is not the prefix of the key of the issue", () => {
+    expect(CreateWatch.parse({ issue: "DEV-4", team: "NS" }).team).toBe("NS");
     expect(CreateWatch.parse({ issue: "NS-4", team: "NS" }).team).toBe("NS");
   });
 });
@@ -610,7 +607,7 @@ describe("the status spans of an issue", () => {
 
   it("needs noSpans in the cursor, as issue keys", () => {
     const cursor = { at: null, keys: [], noSpans: ["WT-1", "AB2-3"] };
-    expect(IssueCursor.parse(cursor)).toEqual({ ...cursor, project: null, rescoping: false });
+    expect(IssueCursor.parse(cursor)).toEqual({ ...cursor, project: null, rescoping: false, linearTeam: null });
     expect(IssueCursor.safeParse({ at: null, keys: [] }).success).toBe(false);
     expect(IssueCursor.safeParse({ ...cursor, noSpans: ["wt-1"] }).success).toBe(false);
   });
@@ -620,9 +617,18 @@ describe("the status spans of an issue", () => {
     const cursor = { at: null, keys: [], noSpans: [] };
     expect(IssueCursor.parse({ ...cursor, project: "p1" }).project).toBe("p1");
     expect(IssueCursor.parse(cursor).project).toBeNull();
-    expect(SyncIssues.parse({})).toEqual({ project: null });
-    expect(SyncIssues.parse({ project: "p1" })).toEqual({ project: "p1" });
+    expect(SyncIssues.parse({})).toEqual({ linearTeam: null, project: null });
+    expect(SyncIssues.parse({ project: "p1" })).toEqual({ linearTeam: null, project: "p1" });
     for (const bad of [{ project: "" }, { project: 1 }, { project: "p1", team: "WT" }]) expect(SyncIssues.safeParse(bad).success).toBe(false);
+  });
+
+  // The Linear team of the last sync with no error (WT-1076). An api or a runner from before it gives none.
+  it("gives the cursor and the sync the Linear team, null with none", () => {
+    const cursor = { at: null, keys: [], noSpans: [] };
+    expect(IssueCursor.parse(cursor).linearTeam).toBeNull();
+    expect(IssueCursor.parse({ ...cursor, linearTeam: "DEV" }).linearTeam).toBe("DEV");
+    expect(SyncIssues.parse({ linearTeam: "DEV", project: null })).toEqual({ linearTeam: "DEV", project: null });
+    for (const bad of [{ linearTeam: "" }, { linearTeam: "dev" }, { linearTeam: 1 }]) expect(SyncIssues.safeParse(bad).success).toBe(false);
   });
 
   // An api from before the mark of a sync of a new scope gives none: no such sync.
