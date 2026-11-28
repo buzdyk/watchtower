@@ -736,8 +736,17 @@ esac
 STUB
 chmod +x "$tmp/pnpmbin/pnpm"
 pm() { PATH="$tmp/pnpmbin:$PATH" WORKTREE_SKIP_INSTALL= mw "$@"; }
-# wait_for <file> <text>: at most 10 s.
-wait_for() { local i=0; until grep -qF "$2" "$1" 2>/dev/null || [ $i -ge 100 ]; do sleep 0.1; i=$((i + 1)); done; }
+# wait_for <file> <text>: at most 10 s. Returns 1 when the text is not in the file after 10 s.
+wait_for() {
+  local i=0
+  until grep -qF "$2" "$1" 2>/dev/null; do
+    [ $i -lt 100 ] || return 1
+    sleep 0.1; i=$((i + 1))
+  done
+}
+# no_signal <case> <file> <text>: a signal case fails with one line when wait_for runs out of time.
+# The case then sends no signal: the step of the run at the signal is not known.
+no_signal() { echo "FAIL $1: no '$3' in $2 after 10 s, so the case sends no signal"; fails=$((fails + 1)); }
 # The failed installs above have no store path: they left a lock in the common git dir.
 rm -f "$repo/.git/worktree-install.lock"
 : >"$tmp/install-log"
@@ -937,29 +946,51 @@ rm -f "$tmp/install-gate"
 : >"$tmp/install-log"
 PATH="$tmp/pnpmbin:$PATH" WORKTREE_SKIP_INSTALL= setsid bash -c 'cd "$1" && exec make --no-print-directory worktree NAME=term' _ "$repo" \
   >"$tmp/term.out" 2>&1 & pterm=$!
-wait_for "$tmp/install-log" "start term"
-started=$([ -d "$repo/.worktrees/term" ] && git -C "$repo" show-ref --verify --quiet refs/heads/term && echo yes)
-kill -TERM -- -"$pterm"
-wait "$pterm"; rc=$?
-check "a SIGTERM during the install: make exits, not 0" '[ "$started" = yes ] && [ $rc -ne 0 ]'
-check "a SIGTERM during the install: the undo removes the worktree and the branch" \
-  '[ ! -e "$repo/.worktrees/term" ] && ! git -C "$repo" show-ref --verify --quiet refs/heads/term && grep -qF "removing .worktrees/term" "$tmp/term.out"'
-check "a SIGTERM during the install: the worktree is not in git worktree list" \
-  '! git -C "$repo" worktree list | grep -qF "/.worktrees/term"'
-touch "$tmp/install-gate"
+if wait_for "$tmp/install-log" "start term"; then
+  started=$([ -d "$repo/.worktrees/term" ] && git -C "$repo" show-ref --verify --quiet refs/heads/term && echo yes)
+  kill -TERM -- -"$pterm"
+  wait "$pterm"; rc=$?
+  check "a SIGTERM during the install: make exits, not 0" '[ "$started" = yes ] && [ $rc -ne 0 ]'
+  check "a SIGTERM during the install: the undo removes the worktree and the branch" \
+    '[ ! -e "$repo/.worktrees/term" ] && ! git -C "$repo" show-ref --verify --quiet refs/heads/term && grep -qF "removing .worktrees/term" "$tmp/term.out"'
+  check "a SIGTERM during the install: the worktree is not in git worktree list" \
+    '! git -C "$repo" worktree list | grep -qF "/.worktrees/term"'
+  touch "$tmp/install-gate"
+else
+  no_signal "a SIGTERM during the install" "$tmp/install-log" "start term"
+  touch "$tmp/install-gate"
+  wait "$pterm"
+fi
 
 # A SIGHUP during the install: the trap of HUP runs the same undo.
 rm -f "$tmp/install-gate"
 : >"$tmp/install-log"
 PATH="$tmp/pnpmbin:$PATH" WORKTREE_SKIP_INSTALL= setsid bash -c 'cd "$1" && exec make --no-print-directory worktree NAME=hup' _ "$repo" \
   >"$tmp/hup.out" 2>&1 & phup=$!
-wait_for "$tmp/install-log" "start hup"
-started=$([ -d "$repo/.worktrees/hup" ] && git -C "$repo" show-ref --verify --quiet refs/heads/hup && echo yes)
-kill -HUP -- -"$phup"
-wait "$phup"; rc=$?
-check "a SIGHUP during the install: the undo removes the worktree and the branch" \
-  '[ "$started" = yes ] && [ $rc -ne 0 ] && [ ! -e "$repo/.worktrees/hup" ] && ! git -C "$repo" show-ref --verify --quiet refs/heads/hup'
-touch "$tmp/install-gate"
+if wait_for "$tmp/install-log" "start hup"; then
+  started=$([ -d "$repo/.worktrees/hup" ] && git -C "$repo" show-ref --verify --quiet refs/heads/hup && echo yes)
+  kill -HUP -- -"$phup"
+  wait "$phup"; rc=$?
+  # One check for each condition. When a check fails, the case prints the output of make.
+  fails_before=$fails
+  check "a SIGHUP during the install: the worktree and the branch are there at the signal" '[ "$started" = yes ]'
+  check "a SIGHUP during the install: make exits, not 0" '[ $rc -ne 0 ]'
+  check "a SIGHUP during the install: the undo removes the worktree" '[ ! -e "$repo/.worktrees/hup" ]'
+  check "a SIGHUP during the install: the undo deletes the branch" '! git -C "$repo" show-ref --verify --quiet refs/heads/hup'
+  check "a SIGHUP during the install: the output says that the undo removes the worktree" \
+    'grep -qF "removing .worktrees/hup" "$tmp/hup.out"'
+  check "a SIGHUP during the install: the worktree is not in git worktree list" \
+    '! git -C "$repo" worktree list | grep -qF "/.worktrees/hup"'
+  if [ $fails -ne $fails_before ]; then
+    echo "     the output of make (exit $rc):"
+    sed 's/^/     | /' "$tmp/hup.out"
+  fi
+  touch "$tmp/install-gate"
+else
+  no_signal "a SIGHUP during the install" "$tmp/install-log" "start hup"
+  touch "$tmp/install-gate"
+  wait "$phup"
+fi
 
 # A SIGTERM while git worktree add runs for a new branch: the script made the branch, and the
 # worktree can be there. A git on PATH runs the real git worktree add, then waits for a gate file.
@@ -978,13 +1009,18 @@ chmod +x "$tmp/addgatebin/git"
 rm -f "$tmp/git-gate" "$tmp/git-log"
 PATH="$tmp/addgatebin:$PATH" setsid bash -c 'cd "$1" && exec make --no-print-directory worktree NAME=termadd' _ "$repo" \
   >"$tmp/termadd.out" 2>&1 & padd=$!
-wait_for "$tmp/git-log" added
-started=$(git -C "$repo" show-ref --verify --quiet refs/heads/termadd && echo yes)
-kill -TERM -- -"$padd"
-wait "$padd"; rc=$?
-check "a SIGTERM during git worktree add of a new branch: the undo removes the worktree and the branch" \
-  '[ "$started" = yes ] && [ $rc -ne 0 ] && [ ! -e "$repo/.worktrees/termadd" ] && ! git -C "$repo" show-ref --verify --quiet refs/heads/termadd'
-touch "$tmp/git-gate"
+if wait_for "$tmp/git-log" added; then
+  started=$(git -C "$repo" show-ref --verify --quiet refs/heads/termadd && echo yes)
+  kill -TERM -- -"$padd"
+  wait "$padd"; rc=$?
+  check "a SIGTERM during git worktree add of a new branch: the undo removes the worktree and the branch" \
+    '[ "$started" = yes ] && [ $rc -ne 0 ] && [ ! -e "$repo/.worktrees/termadd" ] && ! git -C "$repo" show-ref --verify --quiet refs/heads/termadd'
+  touch "$tmp/git-gate"
+else
+  no_signal "a SIGTERM during git worktree add of a new branch" "$tmp/git-log" added
+  touch "$tmp/git-gate"
+  wait "$padd"
+fi
 
 # A signal other than HUP, INT or TERM stops git worktree add, e.g. SIGUSR1: git exits with
 # 128 + the signal, and the undo removes the worktree and the branch. A git on PATH runs the real
