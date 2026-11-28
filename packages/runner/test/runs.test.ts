@@ -2824,6 +2824,29 @@ describe("dev runs", () => {
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null, handBack: { reason: null, gap: "No store chosen." } }]);
   });
 
+  it("stores the handBack of a dev run at the hand_back call, so that a failed end write does not lose it (WT-1083)", async () => {
+    // The writes of the run up to the end of the hand_back call.
+    let inCall: unknown[] = [];
+    const { fake, runner, runUpdates } = setup({
+      queue: [run()],
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("hand_back", { gap: "No store chosen." });
+        inCall = runUpdates().map(([, body]) => body);
+        yield result({ subtype: "error_during_execution" });
+      },
+    });
+    // The end of the turn fails.
+    fake.runs.update.mockImplementation(async (id: string, input: unknown) => {
+      if ((input as { status?: string }).status === "done") throw new Error("HTTP 502");
+      return run({ id });
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(inCall).toContainEqual({ handBack: { reason: null, gap: "No store chosen." }, runner: RUNNER_ID });
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null, handBack: { reason: null, gap: "No store chosen." } }]);
+  });
+
   // The drain request and drain_stop (WT-847). The drain record names the runner from the middle of the turn: a drain
   // at the claim claims no run.
   describe("a drain of the runner during the turn", () => {

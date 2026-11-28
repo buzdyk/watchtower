@@ -293,9 +293,14 @@ export function createIssueTools(
               throw new Error(`${err.message} Call ${HAND_BACK} again: it adds no second comment.`);
             });
             await linear.setStatus(issue, "Scoping");
-            // A dev run has no reason. The end of the turn sends the hand back with the status.
+            // A dev run has no reason. The run stores the hand back now, as in the hand_back of a handoff run, and the
+            // end of the turn sends it again with the status. A failed write does not fail the call.
             handBack = { reason: null, gap };
-            return { status: "handed back to Scoping" };
+            const stored = await client.runs.update(r.id, { handBack, runner: r.runner }).then(
+              () => true,
+              () => false,
+            );
+            return { status: "handed back to Scoping", ...(stored ? {} : { run: "the end of the run records the hand back" }) };
           }),
       ),
     );
