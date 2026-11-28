@@ -10,6 +10,7 @@ import { CheckoutLine } from "./CheckoutLine.tsx";
 import { ClaimLine } from "./ClaimLine.tsx";
 import { CopySha } from "./CopyButton.tsx";
 import { DiskLine } from "./DiskLine.tsx";
+import { LinearLine } from "./LinearLine.tsx";
 import { TargetRepoLine } from "./TargetRepoLine.tsx";
 import { Time } from "./Time.tsx";
 import { ownerPath, teamOf } from "../owner.ts";
@@ -118,7 +119,7 @@ export function TeamRunnerRow({ team: picked }: { team?: string }) {
 }
 
 // The runner of one team: the team, the repo, the host, the code, Online or Offline, the lease and the contract
-// version, then the state of the target repo, the running runs of an online runner and the lines of the checkout, the
+// version, then the state of the target repo, the check of the Linear team, the running runs of an online runner and the lines of the checkout, the
 // disks and the claim. Each line has its own load, so a failed load names its part only.
 function RunnerRow({ team }: { team: string }) {
   const id = useId();
@@ -129,6 +130,7 @@ function RunnerRow({ team }: { team: string }) {
     <article className="runner-row" aria-labelledby={`${id}-team`}>
       <RunnerHead id={`${id}-team`} team={team} />
       <TargetRepoLine team={team} />
+      <LinearLine team={team} />
       {online && <RunningRuns team={team} />}
       <CheckoutLine team={team} />
       <DiskLine team={team} />
