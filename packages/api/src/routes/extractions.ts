@@ -448,6 +448,7 @@ async function pendingHint(store: Reader, row: Pick<ExtractionRow, "id" | "watch
   const issue = watch?.key ? { key: watch.key, title: watch.title, description: watch.description } : null;
   // The newest DIALOG_MESSAGES messages, whole: the runner cuts them after its secret filter. A subagent message
   // is not in the dialog. A withdrawn message is not in the dialog: no agent got it, so it is not a request.
+  // A note of the runner is not in the dialog: no agent wrote it.
   const before = await store
     .select({ author: messages.author, text: messages.text })
     .from(messages)
@@ -456,6 +457,7 @@ async function pendingHint(store: Reader, row: Pick<ExtractionRow, "id" | "watch
         byOwner(messages, owner),
         isNull(messages.subagentId),
         isNull(messages.withdrawnAt),
+        eq(messages.note, false),
         lt(messages.createdAt, row.createdAt),
       ),
     )
