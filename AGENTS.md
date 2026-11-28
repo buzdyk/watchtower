@@ -26,7 +26,8 @@ A run of the runner runs only the tests of what it changed, plus the type check.
 
 Issues, specs and plans live in Linear, team `WT`. See `docs/agents/issue-tracker.md`.
 Ground rules are ADRs in `docs/adrs/`. Create and update them through the skill
-(`docs/skills/adr/SKILL.md`, Claude: `/adr`).
+(`docs/skills/adr/SKILL.md`, Claude: `/adr`), and only when a ground rule changes. The
+mechanism stays in the code, the tests and the specs, not in an ADR.
 
 ## Agent skills
 

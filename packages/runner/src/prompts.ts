@@ -428,7 +428,7 @@ const SPEC_TEMPLATE = [
   "",
   "## Scope",
   "One line for each surface that changes. The implementer finds the files.",
-  "Then a line that starts with \"Paths:\": the files and the directories (with a trailing /) that the change rewrites in large parts, for example docs, routes and their tests, each in backticks and separated by commas. Do not list a shared file where the change only adds an entry, for example packages/contract/src/schemas.ts.",
+  "Then a line that starts with \"Paths:\": the files and the directories (with a trailing /) that the change rewrites in large parts, for example docs, routes and their tests, each in backticks and separated by commas. Do not list a shared file where the change only adds an entry, for example packages/contract/src/schemas.ts. Do not put an ADR in the Scope or in the Paths: line, unless the change alters the rule that the ADR states.",
   "Then a line that starts with \"Out:\".",
   "",
   "## Done when",
