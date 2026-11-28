@@ -35,6 +35,7 @@ describe("a route of one team with no team", () => {
     ["PUT", "/issues/blockers", []],
     ["GET", "/issues/sync", undefined],
     ["POST", "/issues/sync", undefined],
+    ["POST", "/issues/rescope", undefined],
   ] as const)("gives 400 for %s %s", async (method, path, body) => {
     const { call } = await setup();
     const res = await call(method, path, body);

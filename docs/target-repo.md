@@ -91,8 +91,9 @@ The runner report (`PUT /runner`, see [runner.md](runner.md)) has `targetRepo`: 
 | `missing` | the missing targets of `partial`, as the start log gives them. Else `[]` |
 | `error` | the masked error of the read of `unreadable`, at most 2000 characters. Else null |
 | `worktreeFailure` | the last `make worktree` that broke the contract (see above), or null. Its `error` is the masked stderr of make, at most 2000 characters |
+| `unmatchedPaths` | the entries of `merge_hold_paths` and `full_review_paths` of the current settings that match no file of the base ref (`WATCHTOWER_BASE_REF`, else `origin/main`), by `globRegex` as the merge check matches them, with the `settingsVersionId` of the check. Null when the git call fails, and from an older runner |
 
-Each report of the claim reads the Makefile again, so a change of the Makefile shows in the next report. A change of `targetRepo` sends a report. The api gives the state in `RunnerState.report.targetRepo` of `GET /runners`. A report of an older runner has none: the api gives null.
+Each report of the claim reads the Makefile again, so a change of the Makefile shows in the next report. Each report also checks the hold and full review paths again against the files of the base ref, so a new settings version or a fetch that moves the base ref shows in the next report. A change of `targetRepo` sends a report. The api gives the state in `RunnerState.report.targetRepo` of `GET /runners`. A report of an older runner has none: the api gives null.
 
 ## The start log
 

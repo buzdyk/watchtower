@@ -22,6 +22,7 @@ import { stackSweepFromEnv } from "./stacks.ts";
 import { patientClient, readPackageDigest, superviseFromEnv, WAIT_OPS_IDLE_MS, waitOpsIdle } from "./supervisor.ts";
 import { teamClient, teamFromEnv, teamIfSet } from "./team.ts";
 import { checkToken, ensureTokenClone } from "./token.ts";
+import { createUnmatchedPaths } from "./unmatched-paths.ts";
 import { createWorktrees, repoRoot } from "./worktree.ts";
 
 const usage = `Usage:
@@ -153,9 +154,12 @@ async function serve(): Promise<void> {
   // One line: the stack mode of the target repo, or the error of its Makefile (docs/target-repo.md).
   console.error(await targetRepoLine(repo));
   const prBase = process.env.WATCHTOWER_PR_BASE || "main";
+  // The ref that a new worktree starts from. The check of the hold and full review paths reads the files of the same ref.
+  const base = process.env.WATCHTOWER_BASE_REF || "origin/main";
   const worktrees = createWorktrees({
     repo,
-    base: process.env.WATCHTOWER_BASE_REF || "origin/main",
+    base,
+    unmatchedPaths: createUnmatchedPaths({ repo, base, settings }),
   });
   // The sweep never stops the stack of the main checkout, or the stack of this cli, whose api the runner uses.
   // Its make down runs in a slot of the queue of make worktree.
