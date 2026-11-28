@@ -37,7 +37,7 @@ export function createUnmatchedPaths({
   log = console.error,
 }: {
   repo: string;
-  // The ref of the files of the check: WATCHTOWER_BASE_REF, else origin/main, as createWorktrees gets it.
+  // The ref whose files the check reads: WATCHTOWER_BASE_REF, else origin/main.
   base: string;
   settings: Pick<RunnerSettings, "current" | "versionId">;
   git?: GitFn;
