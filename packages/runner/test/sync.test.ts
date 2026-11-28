@@ -1058,7 +1058,7 @@ describe("the Linear team of the settings", () => {
 
   // Linear moves DEV-1 and DEV-2 to OPS, and the user sets linear_team to OPS. The new keys carry the old ones, so the
   // API ends their open watches (ADR 0033). DEV-1 and DEV-2 are not removed: the PUT of OPS-1 and OPS-2 moves their rows
-  // with the sightable flag, and movedIn false keeps the flag, as DEV was the Linear team of the stored issues.
+  // with the sightable flag, and movedIn false keeps the flag, as DEV-1 and DEV-2 were stored rows of NS.
   it("on a change of linear_team, reads all of the new Linear team, removes the keys of NS that the read does not give, and records the new Linear team", async () => {
     const settings = { linearTeam: "DEV" as string | null };
     const { state, linear, store, sync } = setup(settings);
@@ -1092,6 +1092,50 @@ describe("the Linear team of the settings", () => {
     // The next sync is incremental again.
     await sync();
     expect(linear.listIssues).toHaveBeenLastCalledWith(expect.objectContaining({ teams: ["OPS"], updatedSince: at("07") }));
+  });
+
+  // movedIn by the stored rows of NS, not by the prefix of the old Linear team: DEV-9 is a row of OPS, a Watch Tower team
+  // that shares DEV, and DEV-8 is a DEV key that NS never stored. Their moves to OPS are moves in.
+  it("on a change of linear_team, sends movedIn false only for an issue with a previous key of a stored row of NS", async () => {
+    const settings = { linearTeam: "DEV" as string | null };
+    const other = { ...dev(9), team: "OPS", syncedAt: at("09"), blockers: [] };
+    const { state, store, sync } = setup(settings, [other]);
+    await sync();
+    state.issues = [
+      linearIssue({ key: "OPS-1", team: "OPS", previousKeys: ["DEV-1"], updatedAt: at("01") }),
+      linearIssue({ key: "OPS-8", team: "OPS", previousKeys: ["DEV-8"], updatedAt: at("08") }),
+      linearIssue({ key: "OPS-9", team: "OPS", previousKeys: ["DEV-9"], updatedAt: at("09") }),
+    ];
+    vi.clearAllMocks();
+    settings.linearTeam = "OPS";
+    await sync();
+    expect(store.upsert.mock.calls.flatMap(([issues]) => issues.map((i) => [i.key, i.movedIn]))).toEqual([
+      ["OPS-1", false],
+      ["OPS-8", true],
+      ["OPS-9", true],
+    ]);
+  });
+
+  // A failed full read of OPS stores OPS-1 in NS and keeps DEV in the cursor. Linear then moves OPS-1 to QA, and the user
+  // sets linear_team to QA. QA-1 gives each previous key, also DEV-1, which has no row: OPS-1 is a stored row of NS.
+  it("after a failed full read of a new Linear team, sends movedIn false for an issue that moves from a stored row of NS", async () => {
+    const settings = { linearTeam: "DEV" as string | null };
+    const { state, linear, store, sync } = setup(settings);
+    await sync();
+    state.issues = [linearIssue({ key: "OPS-1", team: "OPS", previousKeys: ["DEV-1"], updatedAt: at("04") })];
+    settings.linearTeam = "OPS";
+    linear.listBlockings.mockRejectedValueOnce(new Error("Linear is down"));
+    await expect(sync()).rejects.toThrow("Linear is down");
+    expect(store.rows.get("OPS-1")?.team).toBe("NS");
+    expect((await store.cursor({ team: "NS" })).linearTeam).toBe("DEV");
+    state.issues = [linearIssue({ key: "QA-1", team: "QA", previousKeys: ["DEV-1", "OPS-1"], updatedAt: at("05") })];
+    vi.clearAllMocks();
+    settings.linearTeam = "QA";
+    await sync();
+    expect(store.upsert).toHaveBeenCalledExactlyOnceWith(
+      [expect.objectContaining({ key: "QA-1", team: "NS", previousKeys: ["DEV-1", "OPS-1"], movedIn: false })],
+      {},
+    );
   });
 
   it("reads all of the new scope after a stop of the runner during the change, also back to the Linear team of the team key", async () => {

@@ -73,14 +73,6 @@ export function createSync({ client, linear, team, linearTeam = () => null, proj
     // during the fetch comes after the first sync. The full read of a new scope is not a first sync: the first sync of
     // the team stays.
     const opts = cursor.at ? {} : { fetchStartedAt: new Date().toISOString() };
-    // The Linear team of the stored issues of the team: the one of the cursor. Before a first sync, the store has no
-    // issue of the team.
-    const storedFrom = cursor.at === null ? linearKey : (cursor.linearTeam ?? team);
-    // Linear sets movedIn for a previous key outside the Linear team of the sync. A previous key of the Linear team of
-    // the stored issues is not a move in: the issue moved within the old scope of the team, and the API keeps the
-    // sightable flag of its stored row.
-    const movedIn = (i: UpsertIssue) =>
-      (i.previousKeys ?? []).some((k) => !k.startsWith(`${linearKey}-`) && !k.startsWith(`${storedFrom}-`));
     const movedSince =
       from.at && lastStart !== null ? new Date(Math.max(time(from.at), lastStart - MOVED_SKEW_MS)).toISOString() : from.at;
     let fetched: UpsertIssue[] = [];
@@ -95,7 +87,7 @@ export function createSync({ client, linear, team, linearTeam = () => null, proj
       const goneNow = new Set(page.gone);
       fetched = fetched.filter((i) => !goneNow.has(i.key));
       // The row of each issue is of the Watch Tower team, not of the Linear team of the issue.
-      fetched.push(...page.issues.map((i) => ({ ...i, team, ...(i.movedIn ? { movedIn: movedIn(i) } : {}) })));
+      fetched.push(...page.issues.map((i) => ({ ...i, team })));
       gone.push(...page.gone);
       after = page.next;
     } while (after);
@@ -103,11 +95,21 @@ export function createSync({ client, linear, team, linearTeam = () => null, proj
     // A full read of a new scope: each stored issue of the team that the read did not give is out of the scope, and is
     // gone. A stored key that a read issue gives as a previous key is not gone: the PUT of the read issue moves its row,
     // with its sightable flag and its decided sighting. An issue that the read gives with the stored updatedAt did not
-    // change, so it is not written again.
+    // change, so it is not written again. Linear sets movedIn for a previous key outside the Linear team of the sync. An
+    // issue with a previous key of a stored row of the team is not a move in: the issue moved within the old scope of
+    // the team, and the API keeps the sightable flag of the row. Linear gives each previous key of the issue, so the
+    // other previous keys do not count. With no previous key of a stored row of the team, the movedIn of Linear stays,
+    // also for a previous key of the old Linear team.
     let unchanged = new Set<string>();
     if (rescope) {
       signal?.throwIfAborted();
       const stored = (await client.issues.list({ team })).filter((i) => i.team === team);
+      const storedKeys = new Set(stored.map((i) => i.key));
+      fetched = fetched.map((i) =>
+        i.movedIn
+          ? { ...i, movedIn: !(i.previousKeys ?? []).some((k) => storedKeys.has(k)) }
+          : i,
+      );
       const read = new Map(fetched.map((i) => [i.key, i]));
       const moving = new Set(fetched.flatMap((i) => i.previousKeys ?? []));
       gone.push(...stored.filter((i) => !read.has(i.key) && !moving.has(i.key)).map((i) => i.key));
