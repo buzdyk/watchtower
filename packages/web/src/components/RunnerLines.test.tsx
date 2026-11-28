@@ -1,5 +1,5 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
-import type { CheckoutReport, RunnerReport, RunnerState, TargetRepo } from "@watchtower/contract";
+import type { CheckoutReport, LinearCheck, RunnerReport, RunnerState, TargetRepo } from "@watchtower/contract";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -555,5 +555,99 @@ describe("the target repo of the runner (WT-1060)", () => {
     await waitFor(() => expect(r).toHaveTextContent("Could not refresh the lease."));
     expect(r).toHaveTextContent("Target repo: the Makefile misses the make targets down.");
     expect(r).toHaveTextContent("make worktree NAME=wt-12 failed on the ready worktree of feat/wt-12");
+  });
+});
+
+describe("the check of the Linear team of the runner (WT-1074)", () => {
+  const at = (ms: number) => new Date(Date.now() + ms).toISOString();
+  const lease = () => ({ runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: at(30_000) });
+  const check = (problem: LinearCheck["problem"]): LinearCheck => ({ key: "NS", problem, checkedAt: at(-60_000) });
+  const state = (linear: LinearCheck | null): RunnerState => ({
+    team: "WT",
+    lease: lease(),
+    drain: null,
+    heartbeatAt: null,
+    report: { claimStop: null, usageLimit: null, repo: null, contract: null, slots: null, host: null, code: null, openPrs: null, targetRepo: null, linear, reportedAt: at(0) },
+  });
+  const withLinear = (linear: LinearCheck | null) => fakeClient({ runners: async () => [state(linear)] });
+  const row = async () => (await within(await screen.findByRole("list", { name: "Runners" })).findByText("WT")).closest("article")!;
+  const line = async () => (await within(await row()).findByText(/^Linear:/)).closest("p")!;
+  const teamWarning =
+    "Linear: LINEAR_TOKEN sees no team NS. The team does not exist, or the token cannot read it. The runner syncs no issues.";
+  const tokenWarning = "Linear: Linear refuses LINEAR_TOKEN. The runner syncs no issues.";
+
+  it("shows no line for a team with no report", async () => {
+    renderApp(fakeClient({ runners: async () => [{ ...state(check(null)), report: null }] }));
+    const r = await row();
+    await waitFor(() => expect(r).toHaveTextContent("Runner pid 40 holds the lease."));
+    expect(r).not.toHaveTextContent(/Linear/);
+  });
+
+  it("shows no line before the first load", async () => {
+    renderApp(fakeClient({ runners: () => new Promise(() => {}) }));
+    const r = await row();
+    expect(r).not.toHaveTextContent(/Linear/);
+  });
+
+  it("says that the check is unknown for an older runner, or before an answer of Linear", async () => {
+    renderApp(withLinear(null));
+    const p = await line();
+    expect(p).toHaveTextContent(/^Linear: unknown\.$/);
+    expect(p).not.toHaveClass("runner-warn");
+    expect(within(p).getByRole("status")).toBeEmptyDOMElement();
+  });
+
+  it("says that LINEAR_TOKEN reads the team, with no warning", async () => {
+    renderApp(withLinear(check(null)));
+    const p = await line();
+    expect(p).toHaveTextContent(/^Linear: LINEAR_TOKEN reads the team NS\.$/);
+    expect(p).not.toHaveClass("runner-warn");
+    expect(within(p).getByRole("status")).toBeEmptyDOMElement();
+  });
+
+  it("comes after the target repo line", async () => {
+    renderApp(withLinear(check(null)));
+    const p = await line();
+    const target = within(await row()).getByText(/^Target repo:/).closest("p")!;
+    expect(target.compareDocumentPosition(p) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it.each([
+    ["team", teamWarning],
+    ["token", tokenWarning],
+  ] as const)("warns for the problem %s", async (problem, text) => {
+    renderApp(withLinear(check(problem)));
+    const p = await line();
+    expect(p).toHaveTextContent(text);
+    expect(p.textContent).toBe(text);
+    expect(p).toHaveClass("runner-warn");
+    expect(within(p).getByRole("status")).toHaveTextContent(text);
+  });
+
+  it("adds the warning of a later report into the status that the row already has", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let load: () => Promise<RunnerState[]> = async () => [state(check(null))];
+    renderApp(fakeClient({ runners: () => load() }));
+    const p = await line();
+    const status = within(p).getByRole("status");
+    expect(status).toBeEmptyDOMElement();
+    const added = watchAdditions(status);
+    load = async () => [state(check("token"))];
+    await reload();
+    await waitFor(() => expect(status).toHaveTextContent(tokenWarning));
+    expect(status).toBeInTheDocument();
+    expect(added()).toBeGreaterThan(0);
+  });
+
+  it("keeps the line of the last load after a failed refresh", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let load: () => Promise<RunnerState[]> = async () => [state(check("team"))];
+    renderApp(fakeClient({ runners: () => load() }));
+    const r = await row();
+    await waitFor(() => expect(r).toHaveTextContent(teamWarning));
+    load = down;
+    await reload();
+    await waitFor(() => expect(r).toHaveTextContent("Could not refresh the lease."));
+    expect(r).toHaveTextContent(teamWarning);
   });
 });

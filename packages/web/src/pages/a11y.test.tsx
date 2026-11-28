@@ -478,8 +478,8 @@ describe.each(Object.keys(states) as State[])("each page, %s", (state) => {
 });
 
 // A runner whose target repo misses make targets, with a make worktree that broke the contract: two warning lines and
-// the error in a details block (WT-1060).
-it("the Runners tab with the warnings of the target repo has no axe violations, its headings have no gaps, each item of a stack is a row and no paragraph holds a block", async () => {
+// the error in a details block (WT-1060). LINEAR_TOKEN sees no Linear team: a third warning line (WT-1074).
+it("the Runners tab with the warnings of the target repo and of Linear has no axe violations, its headings have no gaps, each item of a stack is a row and no paragraph holds a block", async () => {
   const at = (ms: number) => new Date(Date.now() + ms).toISOString();
   const worktreeFailure = { at: at(-60_000), runId: "r2", name: "wt-12", branch: "feat/wt-12", path: "/w/.worktrees/wt-12", error: "make: *** [worktree] Error 1" };
   const runners = async () => [
@@ -498,7 +498,7 @@ it("the Runners tab with the warnings of the target repo has no axe violations, 
         code: null,
         openPrs: null,
         targetRepo: { mode: "partial" as const, missing: ["up" as const, "down" as const], error: null, worktreeFailure, unmatchedPaths: null },
-        linear: null,
+        linear: { key: "WT", problem: "team" as const, checkedAt: at(-60_000) },
         reportedAt: at(0),
       },
     },
@@ -506,6 +506,7 @@ it("the Runners tab with the warnings of the target repo has no axe violations, 
   renderApp(fakeClient({ ...states.data, runners }), "/ops?tab=runners");
   await within(main()).findByText(/^Target repo: the Makefile misses/);
   await within(main()).findByText(/failed on the ready worktree of/);
+  await within(main()).findByText(/^Linear: LINEAR_TOKEN sees no team WT\./);
   await waitFor(() => expect(screen.queryByText("Loading…")).not.toBeInTheDocument());
   await checkA11y();
 });
