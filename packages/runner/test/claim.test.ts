@@ -1,7 +1,7 @@
 import type { TeamClient } from "../src/team.ts";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { ApiRequestError, type Client, isContractStop, DEFAULT_TEAM_SETTINGS, DRAIN_MS, type InProgressWatch, type RunnerDrain, type HandoffShape, RUN_IS_STOPPED, RUN_TURN_OF_OTHER_RUNNER, type Run, UnreadableBodyError, UnreadableRunError, type WatchWithRuns } from "@watchtower/contract";
+import { ApiRequestError, type Client, isContractStop, DEFAULT_TEAM_SETTINGS, DRAIN_MS, type InProgressWatch, type RunnerDrain, type HandoffShape, RUN_IS_STOPPED, RUN_TURN_OF_OTHER_RUNNER, type Run, type TargetRepo, UnreadableBodyError, UnreadableRunError, type WatchWithRuns } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { CONTRACT_STOP, contractStop, createClaim, PROJECT_CONTRACT_STOP } from "../src/claim.ts";
 import { brief } from "../src/errors.ts";
@@ -68,6 +68,9 @@ function claimOf({
   // The open watches of GET /in-progress.
   inProgress = (async () => []) as () => Promise<InProgressWatch[]>,
   maxHandoffRounds = 2,
+  // The state of the target repo, read at each report. Undefined: the claim has none.
+  targetRepo = undefined as (() => Promise<TargetRepo>) | undefined,
+  ensureWorktree = (async () => "/repo/.worktrees/wt-12") as (input: { key: string; branch: string; runId?: string }) => Promise<string>,
 } = {}) {
   const client = {
     watches: { get: vi.fn(async () => watch) },
@@ -120,8 +123,9 @@ function claimOf({
     diskHeld: async () => diskFull,
     updateCheckout: async () => {},
     fetchOrigin,
-    ensureWorktree: async () => "/repo/.worktrees/wt-12",
+    ensureWorktree,
     targets: async () => STACK_TARGETS,
+    ...(targetRepo && { targetRepo }),
     watchPr: async () => ({ url: "https://github.com/buzdyk/watchtower/pull/9", base: "main", createdAt: iso(T0) }) as never,
     mergeBaseError: () => null,
     handoffShape,
@@ -521,6 +525,55 @@ describe("createClaim", () => {
       await disk.claim.claim();
       expect(disk.client.runs.claim).not.toHaveBeenCalled();
       for (const end of [...ends, ...pausedEnds, ...diskEnds]) end();
+      await settled();
+    });
+
+    // The state of the target repo (WT-1059): each report reads it again, and a change of it sends a report.
+    it("reports the state of the target repo, reads it at each report, and reports again when it changes", async () => {
+      const stack: TargetRepo = { mode: "stack", missing: [], error: null, worktreeFailure: null };
+      let state = stack;
+      const targetRepo = vi.fn(async () => state);
+      const { claim, client } = claimOf({ targetRepo });
+      await claim.claim();
+      expect(client.runner.report).toHaveBeenCalledTimes(1);
+      expect(client.runner.report).toHaveBeenLastCalledWith(expect.objectContaining({ targetRepo: stack }));
+      expect(targetRepo).toHaveBeenCalledTimes(2);
+      // The same state: no report.
+      await claim.claim();
+      expect(client.runner.report).toHaveBeenCalledTimes(1);
+      const failure = { at: iso(T0), runId: "r1", name: "wt-12", branch: "b", path: "/repo/.worktrees/wt-12", error: "no" };
+      for (const next of [
+        { ...stack, mode: "no-stack" },
+        { ...stack, mode: "partial", missing: ["down"] },
+        { ...stack, mode: "unreadable", error: "The Makefile of /repo does not read: EISDIR" },
+        { ...stack, worktreeFailure: failure },
+        stack,
+      ] as TargetRepo[]) {
+        state = next;
+        const reports = client.runner.report.mock.calls.length;
+        await claim.claim();
+        expect(client.runner.report).toHaveBeenCalledTimes(reports + 1);
+        expect(client.runner.report).toHaveBeenLastCalledWith(expect.objectContaining({ targetRepo: next }));
+      }
+    });
+
+    it("reports targetRepo null with no state of the target repo, and when the read of it fails", async () => {
+      const { claim, client } = claimOf();
+      await claim.claim();
+      expect(client.runner.report).toHaveBeenLastCalledWith(expect.objectContaining({ targetRepo: null }));
+      const failed = claimOf({ targetRepo: async () => Promise.reject(new Error("boom")) });
+      await failed.claim.claim();
+      expect(failed.client.runner.report).toHaveBeenLastCalledWith(expect.objectContaining({ targetRepo: null }));
+      expect(failed.lines).toContain("claim: the runner cannot read the state of the target repo: boom");
+    });
+
+    // The worktree failure of targetRepo names the run of the make worktree.
+    it("gives the ID of the run to make worktree", async () => {
+      const dev = run({ kind: "dev", forcedAt: iso(T0) });
+      const ensureWorktree = vi.fn(async (_input: { key: string; branch: string; runId?: string }) => "/repo/.worktrees/wt-12");
+      const { claim } = claimOf({ claims: [dev], ensureWorktree });
+      await claim.claim();
+      await vi.waitFor(() => expect(ensureWorktree).toHaveBeenCalledWith(expect.objectContaining({ runId: dev.id })));
       await settled();
     });
 

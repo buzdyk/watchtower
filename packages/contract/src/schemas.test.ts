@@ -33,6 +33,7 @@ import {
   RecordAsk,
   ReportRunner,
   RunnerReport,
+  TargetRepo,
   RunnerList,
   RunnerState,
   isRunnerState,
@@ -1321,6 +1322,29 @@ describe("runner report", () => {
     expect(ReportRunner.parse(base)).toMatchObject({ host: null, code: null });
     for (const code of [{ commit, digest }, { commit, digest: null }, { commit: null, digest }, { commit: null, digest: null }, null]) {
       expect(ReportRunner.parse({ ...base, host: "devbox", code })).toMatchObject({ host: "devbox", code });
+    }
+  });
+
+  it("gives targetRepo null for an older runner that sends none, in the report and in the stored report (WT-1059)", () => {
+    expect(ReportRunner.parse(base).targetRepo).toBeNull();
+    expect(RunnerReport.parse({ ...base, reportedAt: "2026-11-28T09:00:00.000Z" }).targetRepo).toBeNull();
+    const targetRepo = { mode: "partial", missing: ["down"], error: null, worktreeFailure: null };
+    expect(ReportRunner.parse({ ...base, targetRepo }).targetRepo).toEqual(targetRepo);
+  });
+
+  it("TargetRepo takes each mode and a worktree failure, and rejects a long error or another target (WT-1059)", () => {
+    const state = { mode: "stack", missing: [], error: null, worktreeFailure: null };
+    for (const mode of ["stack", "no-stack", "partial", "unreadable"]) expect(TargetRepo.safeParse({ ...state, mode }).success, mode).toBe(true);
+    const worktreeFailure = { at: "2026-11-28T09:00:00.000Z", runId: "r1", name: "wt-1", branch: "b", path: "/r/.worktrees/wt-1", error: "e" };
+    expect(TargetRepo.parse({ ...state, worktreeFailure }).worktreeFailure).toEqual(worktreeFailure);
+    for (const bad of [
+      { mode: "other" },
+      { missing: ["install"] },
+      { error: "e".repeat(2001) },
+      { worktreeFailure: { ...worktreeFailure, error: "e".repeat(2001) } },
+      { worktreeFailure: { ...worktreeFailure, runId: "" } },
+    ]) {
+      expect(TargetRepo.safeParse({ ...state, ...bad }).success, JSON.stringify(bad).slice(0, 80)).toBe(false);
     }
   });
 
