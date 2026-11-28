@@ -10,8 +10,8 @@ import { agentRun, issueInput, setup } from "./helpers.ts";
 const extraction = { title: "Retry the Linear sync", body: "It stops after one error.", team: "WT" } as const;
 
 // A watch on WT-1 with a running run.
-async function running() {
-  const t = await setup();
+async function running(opts: { isolated?: boolean } = {}) {
+  const t = await setup(opts);
   const run = await agentRun(t.client, "WT-1");
   return { ...t, run };
 }
@@ -518,7 +518,8 @@ describe("scope and dev", () => {
   // The rival is in a watch with no issue. The default rival has the issue of the run and breaks only
   // runs_active_issue_unique. A rival with id "NEW.id" and issue "NULL" breaks only runs_pkey.
   async function race({ id = "'rival'", issue = "NEW.issue" } = {}) {
-    const t = await running();
+    // A fresh store: the trigger stays after the reset of the shared store.
+    const t = await running({ isolated: true });
     await t.db.execute(sql`INSERT INTO watches (id, issue, team, created_at) VALUES ('w2', NULL, 'WT', '2026-01-01T00:00:00.000Z')`);
     await t.db.execute(
       sql.raw(`CREATE FUNCTION rival() RETURNS trigger AS $$ BEGIN
