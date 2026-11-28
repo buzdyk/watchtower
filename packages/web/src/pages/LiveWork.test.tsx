@@ -1,7 +1,7 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it } from "vitest";
-import { inProgressWatch } from "../test/fixtures.ts";
+import { inProgressWatch, run } from "../test/fixtures.ts";
 import { TeamContext } from "../team.tsx";
 import { LiveWork } from "./LiveWork.tsx";
 
@@ -26,6 +26,28 @@ describe("LiveWork", () => {
     expect(within(live).queryByRole("combobox")).toBeNull();
     expect(within(live).getByRole("link", { name: "WT-1" })).toBeInTheDocument();
     expect(within(live).getByRole("link", { name: "NS-2" })).toBeInTheDocument();
+  });
+
+  // The watch of the test PR of the release checks is in no stage (ADR 0027).
+  it("shows the label of the test watch in the Stage cell, not Handoff", () => {
+    render(
+      <MemoryRouter>
+        <TeamContext.Provider value="WT">
+          <LiveWork
+            watches={[
+              inProgressWatch({ id: "w1", issue: "WT-1", latestRun: run({ kind: "handoff" }) }),
+              inProgressWatch({ id: "w8", issue: "WT-8", testPr: true, latestRun: run({ kind: "handoff" }) }),
+            ]}
+            sightings={[]}
+            stale={false}
+          />
+        </TeamContext.Provider>
+      </MemoryRouter>,
+    );
+    const live = screen.getByRole("region", { name: "Live work" });
+    const stage = (key: string) => within(within(live).getByRole("link", { name: key }).closest("tr")!).getByRole("cell", { name: /Handoff|Release checks/ });
+    expect(stage("WT-1")).toHaveTextContent("Handoff");
+    expect(stage("WT-8")).toHaveTextContent("Release checks: test PR, keep open");
   });
 
   it("links each row to the Path of its watch", () => {

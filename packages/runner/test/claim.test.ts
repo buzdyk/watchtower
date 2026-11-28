@@ -1,13 +1,14 @@
 import type { TeamClient } from "../src/team.ts";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { ApiRequestError, type Client, isContractStop, DEFAULT_TEAM_SETTINGS, DRAIN_MS, type InProgressWatch, type LinearCheck, type RunnerDrain, type HandoffShape, RUN_IS_STOPPED, RUN_TURN_OF_OTHER_RUNNER, type Run, type TargetRepo, UnreadableBodyError, UnreadableRunError, type WatchWithRuns } from "@watchtower/contract";
+import { ApiRequestError, type BundleVersion, type Client, type Digest, type DigestItem, type HandoffConfig, isContractStop, DEFAULT_TEAM_SETTINGS, DRAIN_MS, type InProgressWatch, type LinearCheck, type RunnerDrain, type HandoffShape, RUN_IS_STOPPED, RUN_TURN_OF_OTHER_RUNNER, type Run, type TargetRepo, UnreadableBodyError, UnreadableRunError, type WatchWithRuns } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { CONTRACT_STOP, contractStop, createClaim, PROJECT_CONTRACT_STOP } from "../src/claim.ts";
 import { brief } from "../src/errors.ts";
 import type { RunnerIdentity } from "../src/identity.ts";
 import type { GitHubPort } from "../src/github.ts";
-import { BLOCKS, fillBlock } from "../src/handoff/blocks.ts";
+import { BLOCKS, defaultHandoffFiles, fillBlock } from "../src/handoff/blocks.ts";
+import { createHandoffConfigs } from "../src/handoff/configs.ts";
 import { createHandoffShape } from "../src/handoff-shape.ts";
 import type { JevPort } from "../src/jev.ts";
 import type { LinearPort } from "../src/linear.ts";
@@ -57,6 +58,8 @@ function claimOf({
   maxRuns = 2,
   watch = watchWithRuns() as WatchWithRuns,
   pick = (async () => SHAPE) as PickShape,
+  // The bundle version of each handoff claim, with its handoff config. Undefined: the default handoff files.
+  handoffBundle = undefined as (() => Promise<{ version: BundleVersion; config: HandoffConfig }>) | undefined,
   drain = null as RunnerDrain | null,
   diskFull = false,
   heldBy = [] as string[],
@@ -72,10 +75,12 @@ function claimOf({
   targetRepo = undefined as (() => Promise<TargetRepo>) | undefined,
   // The last check of the Linear team, read at each report. Undefined: the claim has none.
   linearCheck = undefined as (() => LinearCheck | null) | undefined,
+  // The items of the digest of the watch (WT-948). None by default.
+  digest = [] as DigestItem[],
   ensureWorktree = (async () => "/repo/.worktrees/wt-12") as (input: { key: string; branch: string; runId?: string }) => Promise<string>,
 } = {}) {
   const client = {
-    watches: { get: vi.fn(async () => watch) },
+    watches: { get: vi.fn(async () => watch), digest: vi.fn(async (_id: string, _query: { before: string }): Promise<Digest> => ({ items: digest })) },
     // The rounds of the PR, the newest first: a handoff run reads them for its range (ADR 0031). No round by default.
     reviews: { list: vi.fn(async () => [] as Array<{ coversSha: string | null }>) },
     health: vi.fn(async () => ({ contract: CONTRACT_VERSION })),
@@ -132,6 +137,7 @@ function claimOf({
     watchPr: async () => ({ url: "https://github.com/buzdyk/watchtower/pull/9", base: "main", createdAt: iso(T0) }) as never,
     mergeBaseError: () => null,
     handoffShape,
+    ...(handoffBundle && { handoffBundle }),
     maxHandoffRounds: () => maxHandoffRounds,
     beat: () => () => {},
     startRun,
@@ -1143,6 +1149,47 @@ describe("createClaim", () => {
       expect(input.prompt).not.toContain(fillBlock(BLOCKS.shotsProof, 9, 2));
     });
 
+    // The blocks and the shape table come from the bundle version of each claim (WT-949): a new version changes the next
+    // run, with no restart of the runner, and the turn loads the version of the claim.
+    it("picks the shape and builds the first message from the handoff files of the bundle version of each claim", async () => {
+      const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.5 })) } satisfies JevPort;
+      const lineCounts = async () => ({ files: [{ path: "packages/runner/src/claim.ts", added: 3, removed: 1 }], paths: ["packages/runner/src/claim.ts"] });
+      const pick = createHandoffShape({ jev, maxRounds: () => 2, testPaths: () => DEFAULT_TEAM_SETTINGS.testPaths, reviewPaths: () => [], thresholds: () => ({ output: 0.8, light: 0.8, skimMaxLines: 50 }), lineCounts, log: () => {} });
+      const skills = ["grill-pr", "grill-pr-review", "proof-pr"].map((name) => ({ path: `docs/skills/${name}/SKILL.md`, content: "# skill\n", executable: false }));
+      const defaults = defaultHandoffFiles();
+      const table = JSON.parse(defaults.find((f) => f.path === "handoff/shapes.json")!.content);
+      // Version 2: a new close block. Version 3: the size rule also needs a sure light review.
+      const close = "## 6. Close\n\nClose the round of PR #{{pr}} and stop.";
+      const v2 = defaults.map((f) => (f.path === "handoff/close.md" ? { ...f, content: close } : f));
+      const sized = { ...table, rules: { ...table.rules, review: table.rules.review.map((r: { reason: string; when: string[] }) => (r.reason === "size" ? { ...r, when: [...r.when, "light"] } : r)) } };
+      const v3 = v2.map((f) => (f.path === "handoff/shapes.json" ? { ...f, content: JSON.stringify(sized) } : f));
+      const versions: BundleVersion[] = [v2, v3].map((files, i) => ({ id: `v${i + 2}`, bundle: "wt", number: i + 2, note: "", createdAt: iso(T0), files: [...files, ...skills] }));
+      const configs = createHandoffConfigs({ log: () => {} });
+      // The current version of the bundle of the team.
+      let current = versions[0]!;
+      const handoffBundle = async () => ({ version: current, config: configs.forVersion(current) });
+      const claims: Run[] = [run({ id: "r1", kind: "handoff", handoffShape: null })];
+      const out = claimOf({ claims, pick, handoffBundle });
+      await out.claim.claim();
+      await Promise.all(out.slots.claimTasks());
+      await settled();
+      // A person saves version 3, and the same runner claims the next run.
+      current = versions[1]!;
+      claims.push(run({ id: "r2", kind: "handoff", handoffShape: null, issue: "WT-13" }));
+      await out.claim.claim();
+      await Promise.all(out.slots.claimTasks());
+      await settled();
+      const starts = out.startRun.mock.calls as unknown as [Run, { prompt: string; bundle?: BundleVersion }][];
+      expect(starts.map(([r]) => [r.id, r.handoffShape?.review, r.handoffShape?.reviewReason])).toEqual([
+        ["r1", "skim", "size"],
+        ["r2", "full", "jev-unsure"],
+      ]);
+      expect(starts[0]![1].prompt).toContain("Close the round of PR #9 and stop.");
+      expect(starts[0]![1].prompt).not.toContain(fillBlock(BLOCKS.close, 9, 2));
+      expect(starts[1]![1].prompt).toContain(fillBlock(BLOCKS.fullReview, 9, 2));
+      expect(starts.map(([, input]) => input.bundle?.id)).toEqual(["v2", "v3"]);
+    });
+
     it("stores the code lines and the test lines of the pick in the handoff_shape of the run", async () => {
       const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.5 })) } satisfies JevPort;
       const files = [
@@ -1506,6 +1553,82 @@ describe("createClaim", () => {
           `origin has 2 commits that the branch does not have. Merge or rebase the branch in ${WORKTREE}, then start the run again.`,
         runner: RUNNER,
       });
+    });
+  });
+
+  // The first message of a run gets the digest of its watch (WT-948).
+  describe("the digest of the watch", () => {
+    const HEAD = "9f8e7d6c5b4a39281706f5e4d3c2b1a098765432";
+    const answer: DigestItem = {
+      kind: "answer",
+      at: "2026-11-15T14:02:00.000Z",
+      run: { id: "1a2b3c4d-0000-4000-8000-000000000000", kind: "merge" },
+      head: HEAD,
+      question: "Take unscoped?",
+      option: "unscoped",
+      text: "take unscoped",
+      answeredBy: "user",
+      via: "overseer",
+    };
+    const runEnd: DigestItem = { kind: "run-end", at: "2026-11-15T15:00:00.000Z", run: { id: "5e6f7a8b-0000-4000-8000-000000000000", kind: "dev" }, head: HEAD, status: "done", text: "Opened the PR." };
+    const claimDigest = async (claimed: Run, digest: DigestItem[] | Error) => {
+      const out = claimOf({ claims: [claimed], ...(Array.isArray(digest) ? { digest } : {}) });
+      if (digest instanceof Error) out.client.watches.digest.mockRejectedValueOnce(digest);
+      await out.claim.claim();
+      await Promise.all(out.slots.claimTasks());
+      await settled();
+      const calls = out.startRun.mock.calls as unknown as [Run, { prompt: string }][];
+      return { ...out, prompt: calls[0]?.[1].prompt ?? "" };
+    };
+
+    it("gives a merge run the answer of an earlier run, with the run and the head, after the steps and before the message of the user", async () => {
+      const claimed = run({ id: "run9", kind: "merge", prompt: "merge it" });
+      const { client, prompt } = await claimDigest(claimed, [answer]);
+      expect(client.watches.digest).toHaveBeenCalledWith("w1", { before: "run9" });
+      const line = '- 2026-11-15 14:02, merge run 1a2b3c4 at head 9f8e7d6: question "Take unscoped?". Answer: unscoped (user, via overseer): "take unscoped".';
+      expect(prompt).toContain(line);
+      expect(prompt.indexOf("Earlier on this watch:")).toBeGreaterThan(prompt.indexOf("#9"));
+      expect(prompt.indexOf(line)).toBeLessThan(prompt.indexOf("Message from the user:"));
+      expect(prompt.endsWith("merge it")).toBe(true);
+    });
+
+    it("gives a handoff run no run end", async () => {
+      const { prompt } = await claimDigest(run({ kind: "handoff" }), [answer, runEnd]);
+      expect(prompt).toContain("Take unscoped?");
+      expect(prompt).not.toContain("Opened the PR.");
+    });
+
+    for (const kind of ["dev", "scoping", "answer"] as const) {
+      it(`gives a ${kind} run the whole digest`, async () => {
+        const { prompt } = await claimDigest(run({ kind }), [answer, runEnd]);
+        expect(prompt).toContain("Take unscoped?");
+        expect(prompt).toContain('the run ended done. Last message: "Opened the PR."');
+      });
+    }
+
+    it("starts a run whose digest has no items with no section", async () => {
+      const { prompt, startRun } = await claimDigest(run({ kind: "merge" }), []);
+      expect(startRun).toHaveBeenCalledOnce();
+      expect(prompt).not.toContain("Earlier on this watch");
+    });
+
+    it("logs one line at a failed read, and starts the run with no section", async () => {
+      const claimed = run({ kind: "merge" });
+      const { prompt, startRun, lines } = await claimDigest(claimed, new Error("api down"));
+      expect(startRun).toHaveBeenCalledOnce();
+      expect(prompt).not.toContain("Earlier on this watch");
+      expect(lines.filter((l) => l.includes("digest"))).toEqual([
+        `run ${claimed.id}: the read of the digest of the watch failed: api down. The run starts with no digest.`,
+      ]);
+    });
+
+    it("keeps a stop by the user during the read as a stop: no failed line, no turn, no fail write", async () => {
+      const claimed = run({ kind: "merge" });
+      const { client, startRun, lines } = await claimDigest(claimed, new ApiRequestError(409, { error: RUN_IS_STOPPED }));
+      expect(startRun).not.toHaveBeenCalled();
+      expect(lines.filter((l) => l.includes("digest"))).toEqual([]);
+      expect(lines).toContain(`run ${claimed.id}: the user stopped the run before its turn. The runner starts no turn.`);
+      expect(client.runs.update).not.toHaveBeenCalledWith(claimed.id, expect.objectContaining({ status: "failed" }));
     });
   });
 });

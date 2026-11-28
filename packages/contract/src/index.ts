@@ -6,3 +6,4 @@ export * from "./events.ts";
 export * from "./merge.ts";
 export * from "./team-token.ts";
 export * from "./failed-line.ts";
+export * from "./handoff-table.ts";

@@ -21,6 +21,7 @@ import {
   Team,
   UpdateQuestion,
   type Client,
+  type HandBack,
   type Review,
   type RunKind,
 } from "@watchtower/contract";
@@ -96,6 +97,8 @@ export type Toolset = {
   asked: () => boolean;
   // True after hand_back moved the issue to Scoping. The run must then end.
   handedBack: () => boolean;
+  // The reason and the gap of the hand_back of the turn (Run.handBack), or null.
+  handBack: () => HandBack | null;
   // The note of the drain_stop call of this turn that a drain took, or null. The turn must then end.
   drained: () => string | null;
   // The result of the last open_pr call of this turn. An error after the push has `pushed`, and the PR that gh
@@ -315,6 +318,7 @@ export function createToolset(context: ToolContext): Toolset {
       tools: mask ? tools.map((t) => masking(t, mask)) : tools,
       asked: () => false,
       handedBack: () => false,
+      handBack: () => null,
       drained: () => drained,
       pr: () => null,
       documented: () => false,
@@ -337,6 +341,7 @@ export function createToolset(context: ToolContext): Toolset {
       tools: mask ? tools.map((t) => masking(t, mask)) : tools,
       asked: () => asked,
       handedBack: () => false,
+      handBack: () => null,
       drained: () => drained,
       pr: () => null,
       documented: () => false,
@@ -545,6 +550,7 @@ export function createToolset(context: ToolContext): Toolset {
     tools: mask ? tools.map((t) => masking(t, mask)) : tools,
     asked: () => asked,
     handedBack: () => issueTools?.handedBack() ?? false,
+    handBack: () => issueTools?.handBack() ?? null,
     drained: () => drained,
     pr: () => issueTools?.pr() ?? null,
     documented: () => issueTools?.documented() ?? false,

@@ -1,4 +1,4 @@
-import { type Client, drainedError, type EpicMember, type ExchangeCommit, type HandoffAfterDev, type Run, RunKind, samePr, STOPPED_BY_USER, UnreadableBodyError, UnreadableRunError } from "@watchtower/contract";
+import { type BundleVersion, type Client, drainedError, type EpicMember, type ExchangeCommit, type HandoffAfterDev, type Run, RunKind, samePr, STOPPED_BY_USER, UnreadableBodyError, UnreadableRunError } from "@watchtower/contract";
 import { type createAgentTurn, type Outcome, STOPPED, type TurnEnd, type TurnOptions, type Working } from "./agent-turn.ts";
 import { isStopped, message, rawKind, unreadableLine } from "./errors.ts";
 import type { GitHubPort } from "./github.ts";
@@ -28,6 +28,8 @@ export type StartInput = {
   // A scoping run on an issue opens the draft of the epic with these members: the issue first,
   // then its children.
   epic?: EpicMember[];
+  // The bundle version that the claim of a handoff run read for its shape and its first message: the turn loads it.
+  bundle?: BundleVersion;
 };
 
 // The runs of the agent: the start of a claimed run, the end of each turn with the status of the run, the handoff
@@ -75,7 +77,7 @@ export function createTurns({
   // turn stops them at its end. Without it, the turn starts its own beats.
   async function startRun(
     claimed: Run,
-    { kind, prompt, cwd, branch, worktree, prUrl, baseSha, base, epic }: StartInput,
+    { kind, prompt, cwd, branch, worktree, prUrl, baseSha, base, epic, bundle }: StartInput,
     stopBeats?: () => void,
   ): Promise<Outcome> {
     return exclusive(claimed.id, async () => {
@@ -85,7 +87,7 @@ export function createTurns({
       // cwd: the directory of the session, for the command on the run card that resumes it in a terminal.
       await client.runs.update(claimed.id, { worktree, branch, cwd, ...set, ...(head ? { head } : {}) });
       await client.runs.heartbeat(claimed.id);
-      const r: Working = { ...claimed, kind, worktree, branch, ...set, exchangeHead: head, ...(prUrl ? { checkedPr: prUrl } : {}) };
+      const r: Working = { ...claimed, kind, worktree, branch, ...set, exchangeHead: head, ...(prUrl ? { checkedPr: prUrl } : {}), ...(bundle ? { bundle } : {}) };
       if (r.issue && epic) await client.drafts.open(r.issue, { runId: r.id, members: epic });
       return run(r, prompt, cwd, { stopBeats });
     });
@@ -133,7 +135,7 @@ export function createTurns({
     } finally {
       stop();
     }
-    const { outcome, error, usageLimit, prUrl, handedBack, stoppedBeforeStart, stoppedByUser, drained, leaseLapsed, closeQuestions, putBack, activityPartial } = ended;
+    const { outcome, error, usageLimit, prUrl, handedBack, handBack, stoppedBeforeStart, stoppedByUser, drained, leaseLapsed, closeQuestions, putBack, activityPartial } = ended;
     // No status and no interrupt: the api failed the run at the stop, and each such write gets 409 RUN_IS_STOPPED.
     // afterStop kills the processes of the run before it reads the commits.
     if (stoppedByUser || userStop?.reason === STOPPED_BY_USER) return afterStop(r);
@@ -199,8 +201,9 @@ export function createTurns({
       return stored?.status === "failed" ? "failed" : outcome;
     }
     // The end carries this runner: 409 when another runner resumed the run. A handoff run that handed back says so, so
-    // the queue of a later handoff does not count it (ADR 0039).
-    const handBack = r.kind === "handoff" && handedBack ? { handedBack: true as const } : {};
+    // the queue of a later handoff does not count it (ADR 0039). A dev run and a handoff run that handed back send the
+    // reason and the gap of the hand_back (Run.handBack).
+    const handBackKeys = { ...(r.kind === "handoff" && handedBack ? { handedBack: true as const } : {}), ...(handBack ? { handBack } : {}) };
     // The commits of the exchange that the end closes: null when they are not known.
     const commits = await exchangeCommits(r);
     // A failed end with closeQuestions answers the open questions of the run in the same write. A refused turn whose
@@ -211,7 +214,7 @@ export function createTurns({
     const update =
       outcome === "failed"
         ? { status: outcome, error, runner: runner, ...(closeQuestions !== undefined ? { closeQuestions } : {}), ...exchangeEnd, commits }
-        : { status: outcome, runner: runner, ...handBack, ...exchangeEnd, commits };
+        : { status: outcome, runner: runner, ...handBackKeys, ...exchangeEnd, commits };
     let stoppedNow = false;
     // The client throws UnreadableRunError and UnreadableBodyError only on a 2xx: the api stored the end, and only its
     // reply is not readable, for example a run with a field value that a newer release of the api added.

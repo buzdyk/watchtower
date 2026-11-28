@@ -214,6 +214,7 @@ function StartDevRun({ issue }: { issue: string }) {
     setError(null);
     try {
       const watch = (await client.watches.list({ issue })).find((w) => !w.doneAt);
+      // No team: a dev start needs the row of the issue (409 without it), and the watch takes the team of the row.
       const newWatch = async () => (await client.watches.create({ issue, kind: "dev" })).watch.id;
       let watchId: string;
       try {

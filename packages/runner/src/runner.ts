@@ -415,6 +415,7 @@ export function createRunner({
     watchPr: agentTurn.watchPr,
     mergeBaseError: agentTurn.mergeBaseError,
     handoffShape: teamHandoffShape({ jev, settings: settings.current, log }),
+    handoffBundle: bundles.handoff,
     maxHandoffRounds: () => settings.current().maxHandoffRounds,
     beat: turns.beat,
     startRun: turns.startRun,

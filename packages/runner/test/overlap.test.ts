@@ -520,6 +520,17 @@ describe("the overlap hold of a queued dev run (ADR 0042)", () => {
     expect((await t.order((id) => id === "w-WT-14").check()(r)).heldByPaths).toEqual([]);
   });
 
+  // The test PR of the release checks never merges (ADR 0027): a hold for it would last for ever.
+  it("does not hold a run for open work of the test watch (testPr)", async () => {
+    const t = setup({
+      open: [watchOf("WT-993", { testPr: true })],
+      remote: ["main", branchOf("WT-993")],
+      diffs: { [branchOf("WT-993")]: ["docs/a.md"] },
+      issues: { "WT-12": { description: spec("docs/") } },
+    });
+    expect((await t.order().check()(queuedOf("WT-12"))).heldByPaths).toEqual([]);
+  });
+
   describe("the check of the queue frees the run, and the claim starts it off origin/main", () => {
     const heldByPaths = [{ issue: "WT-993", paths: ["docs/team-tokens.md"] }];
     const ends: [string, (w: InProgressWatch) => InProgressWatch][] = [

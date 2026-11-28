@@ -20,6 +20,12 @@ export function latestKindOf(watch: InProgressWatch): RunKind | null {
   return run.kind ?? (run.branch ? "dev" : "scoping");
 }
 
+// True when the watch is in the section: the watch of the test PR of the release checks (testPr) is in no section, and
+// shows in one line above them (TestWatchLine).
+export function inStage(watch: InProgressWatch, stage: Stage): boolean {
+  return !watch.testPr && stageOf(watch) === stage;
+}
+
 export function stageOf(watch: InProgressWatch): Stage {
   if (!watch.issue) return "scoping";
   const kind = latestKindOf(watch) ?? "scoping";

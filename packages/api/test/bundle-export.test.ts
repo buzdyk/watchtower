@@ -139,6 +139,20 @@ describe("make skills", () => {
     expect(readlinkSync(join(dir, ".claude/skills/adr"))).toBe("../../docs/skills/adr");
   });
 
+  it("writes no handoff file and does not list it as skipped (ADR 0031)", () => {
+    const dir = repo();
+    const skill = { path: "docs/skills/adr/SKILL.md", content: "---\nname: adr\n---\n", executable: false };
+    const v1 = version([
+      { path: ".env", content: "SECRET=bundle\n", executable: false },
+      { path: "handoff/close.md", content: "Close PR #{{pr}}.\n", executable: false },
+      skill,
+    ]);
+    const result = writeSkills(dir, v1);
+    expect(existsSync(join(dir, "handoff/close.md"))).toBe(false);
+    expect(result.outside).toEqual([".env"]);
+    expect(skillsReport(v1, result).filter((line) => line.includes("handoff/"))).toEqual([]);
+  });
+
   it("names each written path that git does not ignore", () => {
     const dir = repo();
     const v = version([...v1Files, { path: "scripts/new", content: "x\n", executable: false }]);

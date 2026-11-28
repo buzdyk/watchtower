@@ -83,7 +83,7 @@ describe("watches", () => {
   it("starts a watch whose first run holds the branch and is stopped, so the watch has no active run and takes a new run", async () => {
     const { call, client, db } = await setup();
     const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "handoff", branch: "watchtower/release-checks", stopFirstRun: true, startedBy: "watchtower" }, { team: "WT" });
-    expect(watch).toMatchObject({ issue: "WT-1", doneAt: null, startedBy: "watchtower" });
+    expect(watch).toMatchObject({ issue: "WT-1", doneAt: null, startedBy: "watchtower", testPr: true });
     expect(run).toMatchObject({ kind: "handoff", branch: "watchtower/release-checks", status: "failed", error: TEST_WATCH_FIRST_RUN });
     expect(run.stoppedAt).not.toBeNull();
     // Watch Tower stopped the first run: the stopper and the actor of its feed event are watchtower, not the user.
@@ -97,6 +97,7 @@ describe("watches", () => {
     // A branch with no stop queues the run with the branch.
     const queued = await client.watches.create({ issue: "WT-2", kind: "handoff", branch: "feature/x" }, { team: "WT" });
     expect(queued.run).toMatchObject({ status: "queued", branch: "feature/x", stoppedAt: null });
+    expect(queued.watch.testPr).toBe(false);
 
     const bad = await call("POST", "/watches?team=WT", { issue: "WT-3", kind: "handoff", stopFirstRun: true });
     expect(bad.status).toBe(400);
@@ -743,6 +744,19 @@ describe("mark a watch done on the merge of its PR", () => {
     const merged = await client.watches.merged(watch.id, { prUrl: other, mergedAt: "2026-10-28T10:00:00.000Z" });
     expect(merged.watch).toMatchObject({ prMergedAt: "2026-10-28T10:00:00.000Z", doneAt: merged.watch.mergeDoneAt });
     expect(merged.watch.mergeDoneAt).not.toBeNull();
+  });
+
+  // The runner gives the test PR to an open watch of the test issue that it did not start (ADR 0027).
+  it("gives the watch testPr on a PR with testPr, also with the same URL, and keeps testPr on a PR with no testPr", async () => {
+    const { client, watch } = await withPr();
+    expect(watch.testPr).toBe(false);
+    expect(await client.watches.setPr(watch.id, { prUrl: pr })).toMatchObject({ prUrl: pr, testPr: false });
+    expect(await client.watches.setPr(watch.id, { prUrl: pr, testPr: true })).toMatchObject({ prUrl: pr, testPr: true });
+    const other = "https://github.com/buzdyk/watchtower/pull/11";
+    expect(await client.watches.setPr(watch.id, { prUrl: other })).toMatchObject({ prUrl: other, testPr: true });
+    expect(await client.watches.get(watch.id)).toMatchObject({ prUrl: other, testPr: true });
+    const fresh = await client.watches.create({ issue: "WT-2", kind: "handoff" }, { team: "WT" });
+    expect(await client.watches.setPr(fresh.watch.id, { prUrl: other, testPr: true })).toMatchObject({ prUrl: other, testPr: true });
   });
 
   it("keeps prMergedAt and mergeDoneAt on a new URL of the same PR", async () => {

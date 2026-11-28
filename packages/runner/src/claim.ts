@@ -1,9 +1,11 @@
 import {
   ApiRequestError,
   atPrLimit,
+  type BundleVersion,
   type Client,
   CONTRACT_STOP_LEAD,
   DEV_STATUSES,
+  type HandoffConfig,
   type HeldByPaths,
   isClosed,
   type LinearCheck,
@@ -25,6 +27,7 @@ import {
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { abortable, type SetupStep } from "./abort.ts";
 import { contractReader } from "./contract-check.ts";
+import { digestSection, withDigest } from "./digest.ts";
 import { brief, isStopped, message, unparsed } from "./errors.ts";
 import { failUnfailed as failUnreadable, unreadableSkipper } from "./unreadable.ts";
 import type { GitHubPort, OpenPr } from "./github.ts";
@@ -114,6 +117,7 @@ export function createClaim({
   watchPr,
   mergeBaseError,
   handoffShape,
+  handoffBundle,
   maxHandoffRounds,
   beat,
   startRun,
@@ -169,6 +173,10 @@ export function createClaim({
   mergeBaseError: (open: { url: string; base: string }) => string | null;
   // Picks the shape of a handoff run (ADR 0031).
   handoffShape: ReturnType<typeof createHandoffShape>;
+  // The current version of the bundle of the team, with its handoff files (ADR 0034): the pick of the shape and the
+  // first message of a handoff run read them, and the turn loads the same version. Without it, the default handoff
+  // files, and the turn reads the version.
+  handoffBundle?: () => Promise<{ version: BundleVersion; config: HandoffConfig }>;
   // The maxHandoffRounds of the current settings of the team: the round cap of a run whose stored shape has no cap, a
   // shape from before WT-921.
   maxHandoffRounds: () => number;
@@ -299,6 +307,16 @@ export function createClaim({
       started = true;
       return startRun(...args);
     };
+    // The prompt of the steps of the kind with the digest of the watch after it (WT-948): the facts of the runs of the
+    // watch before this run. A read that fails logs one line, and the run starts with no digest.
+    const withEarlier = async (kind: RunKind, prompt: string): Promise<string> => {
+      const digest = await step("the read of the digest of the watch", client.watches.digest(r.watchId!, { before: r.id })).catch((err: unknown) => {
+        if (setup.aborted || isStopped(err)) throw err;
+        log(`run ${r.id}: the read of the digest of the watch failed: ${masked(message(err), env)}. The run starts with no digest.`);
+        return null;
+      });
+      return withDigest(prompt, digest && digestSection(kind, digest.items));
+    };
     try {
       if (r.kind === "review") throw new Error("The runner does not start a review run.");
       if (r.kind === "chat") {
@@ -337,6 +355,9 @@ export function createClaim({
         // The pick and the turn read the files of HEAD (ADR 0031), so the branch moves to origin/<branch> first, also
         // for a run with a stored shape, as for an answer run (ADR 0025).
         await step("the fast-forward of the branch", fastForward(cwd, branch));
+        // The blocks and the shape table of the turn: of the current version of the bundle, read at each claim, so that
+        // a new version applies with no restart of the runner. A run that has its shape keeps it (below).
+        const pinned = handoffBundle ? await step("the read of the instruction bundle", handoffBundle()) : undefined;
         // A run that has its shape keeps it, and Jev gets no second call (ADR 0031), apart from a run with no Agent SDK
         // session whose stored range, or skim of the size rule with no range, is from before HEAD: the shape misses the
         // commits of a push after the pick, and the agent did not run on it. The claim then picks again, also when it
@@ -389,7 +410,7 @@ export function createClaim({
             if (checked.dropped) log(`run ${r.id}: ${checked.dropped}. The handoff reads the branch against ${base}.`);
             range = checked.range;
           }
-          const input = { fullHandoff: watch.fullHandoff, worktree: cwd, base: `origin/${base}`, title: issue.title, description: issue.description, range };
+          const input = { fullHandoff: watch.fullHandoff, worktree: cwd, base: `origin/${base}`, title: issue.title, description: issue.description, range, ...(pinned ? { table: pinned.config.table } : {}) };
           let picked = await step("the pick of the handoff shape", handoffShape(r.id, input, setup));
           // A skim of the size rule with no range keeps the HEAD that it read, for the compare of a later claim.
           if (picked.reviewReason === "size" && !picked.range) {
@@ -417,8 +438,8 @@ export function createClaim({
         // The shape gives the steps of the first message, and the turn gives the skills and the lines of the shape. The
         // claimed run has no shape on a first start: the run gets the picked shape, so that the blocks and the stored
         // shape agree.
-        const prompt = withUserMessage(handoffPrompt(prNumber(prUrl), { ...shape, maxRounds }), r.prompt);
-        const input = { kind: "handoff", prompt, cwd, branch: branch, worktree: cwd, prUrl } as const;
+        const prompt = withUserMessage(await withEarlier("handoff", handoffPrompt(prNumber(prUrl), { ...shape, maxRounds }, pinned?.config)), r.prompt);
+        const input = { kind: "handoff", prompt, cwd, branch: branch, worktree: cwd, prUrl, ...(pinned ? { bundle: pinned.version } : {}) } as const;
         await start({ ...r, handoffShape: shape }, input, stopBeats);
         return;
       }
@@ -432,7 +453,7 @@ export function createClaim({
         const cwd = await worktreeOf({ key: issue.key, branch: branch });
         await fetched(cwd);
         await step("the fast-forward of the branch", fastForward(cwd, branch));
-        const prompt = withUserMessage(answerPrompt(prNumber(prUrl)), r.prompt);
+        const prompt = withUserMessage(await withEarlier("answer", answerPrompt(prNumber(prUrl))), r.prompt);
         await start(r, { kind: "answer", prompt, cwd, branch: branch, worktree: cwd, prUrl }, stopBeats);
         return;
       }
@@ -451,7 +472,7 @@ export function createClaim({
         await step("the fast-forward of the branch", fastForward(cwd, branch));
         // The runner queues no second merge run on this commit.
         const baseSha = (await step("the read of the base", github.head({ cwd, ref: `origin/${prBase}` }))) ?? undefined;
-        const prompt = withUserMessage(mergePrompt(prNumber(prUrl), prBase), r.prompt);
+        const prompt = withUserMessage(await withEarlier("merge", mergePrompt(prNumber(prUrl), prBase)), r.prompt);
         await start(r, { kind: "merge", prompt, cwd, branch: branch, worktree: cwd, prUrl, baseSha }, stopBeats);
         return;
       }
@@ -466,7 +487,7 @@ export function createClaim({
         if (isClosed(issue)) throw new Error(`${issue.key} is ${issue.status || "closed"}. A scoping run needs an open issue.`);
         // The epic: the issue and its children, one level. A child is an epic without children.
         const children = await step("the Linear read of the children", linear.children(issue.key));
-        const prompt = withUserMessage(issuePrompt(kind, issue, { children }), r.prompt);
+        const prompt = withUserMessage(await withEarlier(kind, issuePrompt(kind, issue, { children })), r.prompt);
         const epic = [issue, ...children].map(epicMember);
         await step("the update of the checkout", updateCheckout(true));
         await start(r, { kind, prompt, cwd: root, branch: null, worktree: null, epic }, stopBeats);
@@ -510,7 +531,7 @@ export function createClaim({
       }
       // A Makefile that does not read fails the run here with the error of the read: make worktree would fail too.
       const { install } = await step("the read of the Makefile", targets());
-      const prompt = withUserMessage(issuePrompt(kind, issue, { install }), r.prompt);
+      const prompt = withUserMessage(await withEarlier(kind, issuePrompt(kind, issue, { install })), r.prompt);
       // The run keeps its branch and its base before make worktree makes the branch. make does not move an existing
       // branch to a new base, so a later dev run of the issue takes this base also when this run fails.
       await step("the write of the branch", client.runs.update(r.id, { branch: branch, base }));

@@ -1,5 +1,5 @@
 import { tool, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
-import { GitHubPrUrl, type Client, type Finding, type Question } from "@watchtower/contract";
+import { GitHubPrUrl, HandBackReason, type Client, type Finding, type HandBack, type Question } from "@watchtower/contract";
 import { z } from "zod";
 import type { GitHubPort } from "./github.ts";
 import { LinearLastingError, type LinearPort } from "./linear.ts";
@@ -41,9 +41,6 @@ type Run = (send: () => Promise<unknown>) => Promise<CallToolResult>;
 export const HAND_BACK = "hand_back";
 export const SAVE_ISSUE_DOCUMENT = "save_issue_document";
 export const HAND_BACK_PREFIX = "Handed back by Watch Tower: ";
-// The reasons of the hand back of a handoff run (ADR 0039): the spec does not cover the work of the PR, or the fixes of
-// the grill are too much for one PR.
-export const HandBackReason = z.enum(["underscoped", "too-big"]);
 // The text of the comment when each finding of the round is accepted.
 export const NO_OPEN_FINDINGS = "No open findings.";
 // The text of the comment when the run opened no review round of the PR.
@@ -56,7 +53,7 @@ const indent = (text: string) => text.split(/\r?\n/).join("\n  ");
 // The comment of the hand back of a handoff run: the reason, the gap, and each finding of the newest round of the run
 // that is not accepted, with its status. An answered finding is not done: its verdict is still to come. Null findings:
 // the run opened no round.
-export function handoffHandBackComment(reason: z.infer<typeof HandBackReason>, gap: string, findings: Finding[] | null): string {
+export function handoffHandBackComment(reason: HandBackReason, gap: string, findings: Finding[] | null): string {
   const open = findings?.filter((f) => f.status !== "accepted") ?? [];
   const list =
     findings === null
@@ -103,7 +100,8 @@ export function createIssueTools(
   { inReview = false, documents = true, handBackPr }: { inReview?: boolean; documents?: boolean; handBackPr?: string } = {},
 ) {
   const { client, issue, run: r, linear, github } = ctx;
-  let handedBack = false;
+  // The reason and the gap of the hand_back of this turn (Run.handBack), or null before a hand_back.
+  let handBack: HandBack | null = null;
   // The result of the last open_pr call of this turn: the PR URL, or the error of the tool. An error after the
   // push has `pushed`, and the PR that gh gave before the error.
   let pr: { url: string } | { error: string; pushed?: true; opened?: string } | null = null;
@@ -270,11 +268,11 @@ export function createIssueTools(
                   : `Call ${HAND_BACK} again, or ask the user with ask_question.`;
               throw new Error(`${describeError(err)} The PR is a draft now, but the issue can still be In Review. ${next}`);
             }
-            handedBack = true;
+            handBack = { reason, gap };
             // The run stores the hand back now, so that a failed end of the turn, a stop of the runner or a question
             // after the call does not lose it. The end of the turn sends it again. A failed write does not fail the
             // call: the issue is in Scoping, and the call stops the turn.
-            const stored = await client.runs.update(r.id, { handedBack: true, runner: r.runner }).then(
+            const stored = await client.runs.update(r.id, { handedBack: true, handBack, runner: r.runner }).then(
               () => true,
               () => false,
             );
@@ -295,8 +293,14 @@ export function createIssueTools(
               throw new Error(`${err.message} Call ${HAND_BACK} again: it adds no second comment.`);
             });
             await linear.setStatus(issue, "Scoping");
-            handedBack = true;
-            return { status: "handed back to Scoping" };
+            // A dev run has no reason. The run stores the hand back now, as in the hand_back of a handoff run, and the
+            // end of the turn sends it again with the status. A failed write does not fail the call.
+            handBack = { reason: null, gap };
+            const stored = await client.runs.update(r.id, { handBack, runner: r.runner }).then(
+              () => true,
+              () => false,
+            );
+            return { status: "handed back to Scoping", ...(stored ? {} : { run: "the end of the run records the hand back" }) };
           }),
       ),
     );
@@ -304,7 +308,7 @@ export function createIssueTools(
 
   const dropped = new Set([...(inReview ? ["open_pr"] : []), ...(documents ? [] : [SAVE_ISSUE_DOCUMENT])]);
   const kept = tools.filter((t) => !dropped.has(t.name));
-  return { tools: kept, handedBack: () => handedBack, pr: () => pr, documented: () => documented };
+  return { tools: kept, handedBack: () => handBack !== null, handBack: () => handBack, pr: () => pr, documented: () => documented };
 }
 
 function errorText(result: CallToolResult): string {

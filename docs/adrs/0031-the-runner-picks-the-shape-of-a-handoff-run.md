@@ -76,7 +76,8 @@ also when the run has a stored shape, the runner first fast-forwards the branch 
 `origin/<branch>`, as for an answer run
 ([ADR 0025](0025-answer-runs-draft-the-replies-of-a-review-round.md)). When the two diverged,
 the run fails, and the runner picks no shape, apart from the branch of the test PR
-([ADR 0027](0027-a-check-run-writes-to-one-test-pr-through-the-runner.md)). These rules apply in this order:
+([ADR 0027](0027-a-check-run-writes-to-one-test-pr-through-the-runner.md)). The default shape table
+([The instructions of a handoff run](#the-instructions-of-a-handoff-run)) applies these rules in this order:
 
 1. User override: when `Watch.fullHandoff` is true, the shape is `shots` and `full`, each with
    the reason `user`. The runner does not call Jev. `POST /watches/:id/full-handoff` sets the
@@ -255,19 +256,69 @@ range gets `output` proof, and the size rule gives `skim` on the lines of the ra
 
 ### The instructions of a handoff run
 
-The runner package (`packages/runner`) holds the instruction blocks of a handoff run. Each value
-of each axis has one block. The `output` value has a second block for a shape with a range
-([The range after a closed round](#the-range-after-a-closed-round)). Three more blocks go to each run: step 0 (merge the base), step 4
-(the outstanding items) and step 6 (close the records and close the round) of `/handoff-pr`.
-The runner builds the first message of each handoff run from the blocks of its shape, in the order
-of the steps. The first message is not `/handoff-pr <PR number>`.
+The bundle of the team ([ADR 0034](0034-the-store-holds-the-instructions-of-the-runs.md)) holds
+the instruction blocks of a handoff run and the shape table, in `handoff/`:
 
-The instructions come from the runner, not from the repo of the PR. The skills that the blocks
-call (`grill-pr`, `grill-pr-review` and `proof-pr`) and the review lens still come from the repo
-until WT-111 moves them into the runner. The session of a handoff run with a shape lists only
-the skills that the blocks of its shape call. It does not list `handoff-pr`. A `skim` session
-lists only `proof-pr`, and the system prompt of a `skim` run says that the main agent holds the
-two seats.
+- The blocks: `handoff/<name>.md`. The header, the range block, the round-cap block, one block for
+  each value of each axis, a second block of each proof for a shape with a range
+  ([The range after a closed round](#the-range-after-a-closed-round)), and the blocks of step 0
+  (merge the base), step 4 (the outstanding items) and step 6 (close the records and close the
+  round) of `/handoff-pr`.
+- The shape table: `handoff/shapes.json`. It names the header, the range block, the round-cap
+  block and the steps in order, with the slots `review` and `proof`. For each review it names the
+  block and the skills that the block calls. For each proof it names the block and the block for a
+  shape with a range. It holds the rules of each axis as two ordered lists: each rule has a list
+  of predicates, all of which must hold, and the value and the reason that it gives. The first
+  rule that holds wins. The last rule of each list has no predicate: the default.
+
+The names of the values are the values of `HandoffReview` and `HandoffProof`: the stored shape,
+the Jev hint and `scripts/handoff-stats` read them. A new value needs a contract change.
+
+The predicates are runner code, with fixed names: `fullHandoff`, `noJev`, `reviewPath`, `output`,
+`light`, `small`, `range`, `rangeRead` and `merge`. The table orders and combines them, and has no
+expression language. The numbers that the predicates read stay settings of the team
+([ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md)): a change of a threshold
+and a change of the rules are two kinds of change. The facts that the shape records stay in code.
+The default table gives rules 1 to 4, the size rule and the merge rule of this ADR.
+
+A block has the placeholders `{{pr}}`, `{{rounds}}`, `{{roundCap}}`, `{{proof}}` and `{{review}}`.
+The range block also has `{{from}}` and `{{commits}}`. The runner fills them.
+
+At each claim of a handoff run, the runner reads the current version of the bundle and its
+handoff files, with a cache of the parsed files by the ID of the version. The pick and the first
+message use them, and the turn loads the same version. A new version applies to the next claim,
+with no restart of the runner. A run that has its shape keeps it, and its session keeps its first
+message. A resume of a run with a shape loads the version that the run recorded. The turn lists
+the skills of the shape from the table of the version that it loads.
+
+The api refuses a version with handoff files (400), and the runner does not use the handoff files
+of such a version, when:
+
+- a block that the table names is missing;
+- a block has an unknown placeholder;
+- a rule names an unknown predicate or value;
+- a list of rules has no default last rule;
+- a review lists a skill that the version does not have;
+- for a case of a pick, the rules give a shape that `HandoffShape` refuses;
+- for a case of a pick, a rule gives a reason whose predicates do not hold, for example `size`
+  without `small`, or `merge` without `merge`;
+- a block calls a skill (`/<name>`) that a review that can use the block does not list.
+
+The runner then uses the handoff files of the last version of the same bundle that passed the
+checks since the runner started; before that, the default files. It logs it. The runner package
+keeps the default handoff files (`packages/runner/src/handoff/`). A version with no handoff files
+gets the default files. `pnpm --filter @watchtower/api bundle:handoff` writes a new version of the
+`wt` bundle: the files of the current version and the default handoff files.
+
+The merge check stays in code: a PR merges only when a review round covers its head
+([ADR 0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md)). A table or a block that
+drops the review can leave a PR on hold with no round. It cannot merge a PR with no review. The
+runner tools and their contracts stay in code too.
+
+The instructions come from the bundle, not from the repo of the PR. The session of a handoff run
+with a shape lists only the skills that its review lists. It does not list `handoff-pr`. In the
+default table a `skim` review lists only `proof-pr`, and the system prompt of a `skim` run says
+that the main agent holds the two seats.
 
 A handoff run that started with `/handoff-pr <PR number>`, before the runner picked shapes, has no
 shape. The runner does not pick a shape for it, and on each resume its session keeps the skill
@@ -362,7 +413,10 @@ Rejected:
   `pLight` and `pOutput`, and the count of the runs for each review reason and for each matched
   full review path. A change of a threshold, of `skimMaxLines` or of `fullReviewPaths` goes to
   the settings of the team.
-- A change to the steps of `/handoff-pr` goes to the instruction blocks in the runner too.
+- A change to the steps of `/handoff-pr` goes to the handoff blocks of the bundle too. A change of a
+  block or of a rule is a bundle version. The run records the version that it loaded
+  (`bundleVersionId`).
+- A step that needs a new runner tool, or a new predicate, needs a runner PR and a bundle version.
 - A handoff run does at most `maxHandoffRounds` review rounds after its first review, unless the
   user picks fix for a blocker at the cap. The shape records the cap, and the outcome record the
   rounds that the run did.
@@ -386,4 +440,5 @@ Rejected:
   WT-814 (the thresholds in the team settings), WT-834 (the limit of the size rule in the team
   settings), WT-845 (the full review paths of rule 4), WT-916 (the test files out of the size),
   WT-921 (the round cap), WT-895 (the range after a merge run), WT-1012 (the merge rule),
-  WT-1022 (the range after each closed round).
+  WT-1022 (the range after each closed round), WT-949 (the blocks and the shape table in the
+  bundle).

@@ -8,6 +8,7 @@ import { formatDate } from "../time.ts";
 import { Time } from "../components/Time.tsx";
 import { unknownStartText } from "./startError.ts";
 import { watchPath } from "../owner.ts";
+import { useTeam } from "../team.tsx";
 
 // What the rows need besides the list: the synced issues, the watch that is not done of each issue, and the issues
 // with a watch in any state. keys: the keys of the load. loadId: each load gives a new id. A copy of the facts, for
@@ -124,6 +125,7 @@ type CardProps = {
 // mean that the issue is not in Todo or In Progress.
 function SuggestionCard({ item, issue, openWatch: watch, facts, onStarted, onFailed }: CardProps) {
   const client = useClient();
+  const team = useTeam();
   const link = useRef<HTMLAnchorElement>(null);
   const startButton = useRef<HTMLButtonElement>(null);
   const [sending, setSending] = useState(false);
@@ -179,7 +181,8 @@ function SuggestionCard({ item, issue, openWatch: watch, facts, onStarted, onFai
     setError(null);
     setFocusLinkAfter409(false);
     try {
-      onStarted((await client.watches.create({ issue: item.issue, kind })).watch);
+      // The team of the page is the team of the watch when the store has no row of the issue.
+      onStarted((await client.watches.create({ issue: item.issue, kind }, { team })).watch);
       setFocusLink(true);
     } catch (err) {
       // A watch of an issue is in Watches.
