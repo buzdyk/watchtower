@@ -195,6 +195,17 @@ describe("questions", () => {
     expect(ids).toEqual([q2.id, q1.id]);
   });
 
+  it("lists by time before the insert order", async () => {
+    const { call, client, db, run } = await withRun();
+    const q1 = (await call("POST", "/questions", questionInput(run.id))).body;
+    const q2 = (await call("POST", "/questions", questionInput((await agentRun(client, "WT-2")).id))).body;
+    await db.update(questions).set({ createdAt: "2026-10-21T12:00:01.000Z" }).where(eq(questions.id, q1.id));
+    await db.update(questions).set({ createdAt: "2026-10-21T12:00:00.000Z" }).where(eq(questions.id, q2.id));
+
+    const ids = (await call("GET", "/questions")).body.map((q: { id: string }) => q.id);
+    expect(ids).toEqual([q1.id, q2.id]);
+  });
+
   it("filters by run", async () => {
     const { call, client, run } = await withRun();
     const other = await agentRun(client, "WT-2");
