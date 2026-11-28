@@ -3,7 +3,6 @@ import {
   ForbiddenLinearError,
   InvalidInputLinearError,
   LinearClient,
-  LinearError,
   LinearGraphQLClient,
   UsageLimitExceededLinearError,
 } from "@linear/sdk";
@@ -381,9 +380,11 @@ const TEAM_QUERY = `
 type TeamData = { teams: { nodes: { id: string }[] } };
 
 // True for the "Entity not found" answer of Linear (code INPUT_ERROR) in the cause of an error of request().
+// The SDK puts extensions.userPresentableMessage ("Could not find referenced Team.") in the message of each
+// GraphQL error, but the message of the LinearError starts with the raw message ("Entity not found: Team").
 const entityNotFound = (err: unknown): boolean => {
   const cause = err instanceof Error ? err.cause : undefined;
-  return cause instanceof LinearError && (cause.errors ?? []).some((e) => /entity not found/i.test(e.message));
+  return cause instanceof InvalidInputLinearError && /entity not found/i.test(cause.message);
 };
 
 // One request. The SDK createIssue gets the created issue with a second, lazy request.

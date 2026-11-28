@@ -1393,6 +1393,21 @@ describe("readTeam", () => {
   it.each([
     ["no team with the key", 200, { data: { teams: { nodes: [] } } }],
     ["Entity not found", 400, { data: null, errors: [{ message: "Entity not found: Team", extensions: { type: "invalid input", code: "INPUT_ERROR" } }] }],
+    // The answer of real Linear. The SDK puts userPresentableMessage in the message of its GraphQL error.
+    [
+      "Entity not found with a userPresentableMessage",
+      400,
+      {
+        data: null,
+        errors: [
+          {
+            message: "Entity not found: Team",
+            path: ["teams"],
+            extensions: { type: "invalid input", code: "INPUT_ERROR", userPresentableMessage: "Could not find referenced Team." },
+          },
+        ],
+      },
+    ],
   ])("gives false for %s", async (_name, status, body) => {
     stubTeam(status, body);
     expect(await createLinear("lin_api_test").readTeam("NS")).toBe(false);
