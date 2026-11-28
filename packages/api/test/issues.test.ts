@@ -963,6 +963,18 @@ describe("the row team of an issue", () => {
     expect((await client.sightings.list({ team: "NS" })).map((s) => s.id)).toEqual([decided]);
   });
 
+  it("ends the open watch of another team on a key with no row when a team syncs the first row of the key", async () => {
+    const { client, db } = await shared();
+    // The watch starts from the WT page on DEV-7 before any sync: the team of the request.
+    const run = (await client.watches.create({ issue: "DEV-7" }, { team: "WT" })).run;
+    await db.insert(sightings).values({ id: randomUUID(), issue: "DEV-7", team: "WT", status: "watched", watchId: run.watchId, message: null, createdAt: at, decidedAt: at });
+
+    await client.issues.upsert([dev(7, "NS")], { fetchStartedAt: "2026-09-01T00:00:00.000Z" });
+    expect(await ended(db, run.watchId!)).toEqual({ doneBy: "watchtower", doneReason: "left-team" });
+    // The watched sighting goes, and NS sees the issue as a new issue.
+    expect(await db.select({ team: sightings.team, status: sightings.status }).from(sightings)).toEqual([{ team: "NS", status: "open" }]);
+  });
+
   it("removes only the rows of the team, skips a row of another team, and ends only the open watch of the team on a key with no row", async () => {
     const { client, db } = await shared();
     await client.issues.upsert([dev(1, "NS"), dev(2, "WT")]);
