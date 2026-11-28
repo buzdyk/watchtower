@@ -575,7 +575,9 @@ it("the settings form with globs that match no file has no axe violations, its h
   const unmatchedPaths = { settingsVersionId: "sv2", mergeHoldPaths: ["infra/**"], fullReviewPaths: ["packages/gate/**", "gate.ts"] };
   const targetRepo = { mode: "stack" as const, missing: [], error: null, worktreeFailure: null, unmatchedPaths };
   const report = { claimStop: null, usageLimit: null, repo: null, contract: null, slots: null, host: null, code: null, openPrs: null, targetRepo, reportedAt: new Date().toISOString() };
-  const runners = async () => [{ team: "WT", lease: null, drain: null, heartbeatAt: null, report }];
+  // The page warns only from the report of a runner that holds the lease.
+  const lease = { runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: new Date(Date.now() + 10 * 60_000).toISOString() };
+  const runners = async () => [{ team: "WT", lease, drain: null, heartbeatAt: null, report }];
   renderApp(fakeClient({ ...states.data, runners }), "/wt/settings");
   await waitFor(() => expect(within(main()).getAllByText(/^In version 2, these globs match no file of the target repo:/)).toHaveLength(2));
   await waitFor(() => expect(screen.queryByText("Loading…")).not.toBeInTheDocument());

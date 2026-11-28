@@ -19,7 +19,7 @@ import { PageState } from "../components/PageBody.tsx";
 import { SettingsTabs } from "../components/SettingsTabs.tsx";
 import { CodeList } from "../components/TargetRepoLine.tsx";
 import { Time } from "../components/Time.tsx";
-import { MAIN_TEAM, useRunners } from "../runners.tsx";
+import { MAIN_TEAM, useLiveReports } from "../runners.tsx";
 import {
   CHOICE_LABELS,
   changedKeys,
@@ -362,8 +362,10 @@ function SettingsForm({
   };
 
   // The entries of each list of the base that match no file of the target repo, from the last report of the runner of
-  // the team. None when the runner checked another version: it did not check the base yet.
-  const unmatched = useRunners().live.data?.find((r) => r.team === team)?.report?.targetRepo?.unmatchedPaths;
+  // the team. Only while the runner holds the lease, from a load with no error: a stopped runner does not check the
+  // lists, and its released lease keeps its last report. None when the runner checked another version: it did not check
+  // the base yet.
+  const unmatched = useLiveReports().find((r) => r.team === team)?.report.targetRepo?.unmatchedPaths;
   const checked = unmatched && unmatched.settingsVersionId === base.id ? unmatched : null;
   const warningOf = (key: SettingKey): ReactNode | undefined => {
     if (key !== "mergeHoldPaths" && key !== "fullReviewPaths") return undefined;
