@@ -1,5 +1,5 @@
 import { Link } from "react-router";
-import { type InProgressWatch, type Run, TEST_WATCH_FIRST_RUN } from "@watchtower/contract";
+import { type InProgressWatch, isCanceled, type Run, TEST_WATCH_FIRST_RUN } from "@watchtower/contract";
 import { watchPath } from "../owner.ts";
 import { PrLink } from "./PrLink.tsx";
 
@@ -17,6 +17,20 @@ export function holdsBranch(run: Pick<Run, "status" | "error">, testPr: boolean)
   return testPr && run.status === "failed" && run.error === TEST_WATCH_FIRST_RUN;
 }
 
+// The status of the newest run of an open test watch, when the user must see it: active, failed or waiting. The first
+// run that only holds the branch, a done run and a canceled run show nothing: the stage pages do not show the test
+// watch, so this line is the only place of its runs there.
+function LatestRun({ watch }: { watch: InProgressWatch }) {
+  const run = watch.latestRun;
+  if (!run || run.status === "done" || isCanceled(run) || holdsBranch(run, watch.testPr)) return null;
+  return (
+    <span className={`badge badge-${run.status}`}>
+      <span className="visually-hidden">Newest run </span>
+      {run.kind ?? "run"} {run.status}
+    </span>
+  );
+}
+
 // One line above the watches of the stages: the open test watches, with no stage of their own.
 export function TestWatchLine({ watches }: { watches: readonly InProgressWatch[] }) {
   const tests = watches.filter((w) => w.testPr);
@@ -32,7 +46,8 @@ export function TestWatchLine({ watches }: { watches: readonly InProgressWatch[]
               {" "}
               <PrLink url={w.prUrl} />
             </>
-          )}
+          )}{" "}
+          <LatestRun watch={w} />
         </span>
       ))}
     </div>

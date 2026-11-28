@@ -77,6 +77,8 @@ describe("watches in progress", () => {
       expect(line).toHaveTextContent("Release checks: test PR, keep open");
       expect(within(line).getByRole("link", { name: "WT-8" })).toHaveAttribute("href", "/wt/watches/w8");
       expect(within(line).getByRole("link", { name: "Pull request #130" })).toBeInTheDocument();
+      // The first run only holds the branch: nothing failed.
+      expect(line).not.toHaveTextContent(/failed/);
       if (stage === "handoff") {
         expect(cardLabels(await v.findAllByRole("article"))).toEqual(["WT-3: Sync the issues"]);
         const side = v.getByRole("navigation", { name: "Main" });
@@ -86,6 +88,19 @@ describe("watches in progress", () => {
       }
       cleanup();
     }
+  });
+
+  // The stage pages do not show the test watch: its line shows the newest run when the run is active, failed or waiting.
+  it("shows the newest run of the test watch in its line when the run failed, waits or is active, and not when it is done", async () => {
+    const testWatch = (id: string, status: "failed" | "waiting" | "running" | "done") =>
+      inProgressWatch({ id, issue: id.toUpperCase(), testPr: true, latestRun: run({ kind: "handoff", status, error: status === "failed" ? "The agent crashed." : null }) });
+    const rows = [testWatch("wt-1", "failed"), testWatch("wt-2", "waiting"), testWatch("wt-3", "running"), testWatch("wt-4", "done")];
+    const v = view(fakeClient({ inProgress: async () => rows }), "/watches/handoff");
+    const line = await v.findByRole("group", { name: "Release checks: test PR, keep open" });
+    expect(within(line).getByText("handoff failed")).toHaveClass("badge-failed");
+    expect(within(line).getByText("handoff waiting")).toHaveClass("badge-waiting");
+    expect(within(line).getByText("handoff running")).toHaveClass("badge-running");
+    expect(line).not.toHaveTextContent(/handoff done/);
   });
 
   it("shows no line of the test watch when no open watch has testPr", async () => {
