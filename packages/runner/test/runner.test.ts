@@ -5324,6 +5324,35 @@ describe("restarts", () => {
       expect(ends[0]![1]).not.toHaveProperty("putBack");
     });
 
+    // The read of the digest of the watch is a step of the setup (WT-948): a stop during it is a stop, not a failed read.
+    it("starts no first turn when stop comes during the read of the digest of the watch, and interrupts the run with STOPPED", async () => {
+      const { fake, client, run: current } = store(
+        run({ kind: "scoping", status: "running", lastHeartbeatAt: null, claimedAt: new Date().toISOString() }),
+        [],
+      );
+      fake.runs.claim.mockResolvedValueOnce(current());
+      const gate = deferred();
+      fake.watches.digest.mockImplementation(async () => {
+        await gate.promise;
+        return { items: [] };
+      });
+      const a = runner(client, async function* () {
+        yield init("sdk-1");
+        yield result();
+      });
+      await a.runner.claim();
+      await vi.waitFor(() => expect(fake.watches.digest).toHaveBeenCalled());
+      const stopping = a.runner.stop();
+      gate.resolve();
+      await stopping;
+      expect(a.calls).toHaveLength(0);
+      expect(fake.runs.interrupt).toHaveBeenCalledExactlyOnceWith(current().id, "The runner stopped before the turn ended.", { runner: a.id });
+      expect(a.logs.filter((l) => l.includes("the read of the digest of the watch failed"))).toEqual([]);
+      expect(a.logs).toContain(
+        `run ${current().id}: the runner stopped during the read of the digest of the watch of the setup (abort). The runner interrupts the run, and the next runner puts it back in the queue.`,
+      );
+    });
+
     // stop() aborts the setup of each claimed run with SETUP_RUNNER_STOP (WT-709). No turn starts, and the run is not
     // failed: the runner interrupts it, as a run that a restart cut, and the next runner puts it back in the queue.
     it("starts no first turn of a claimed run when stop comes during the setup of the work, interrupts the run with STOPPED, and writes no PATCH status", async () => {

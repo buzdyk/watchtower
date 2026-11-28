@@ -1,7 +1,7 @@
 import type { TeamClient } from "../src/team.ts";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { ApiRequestError, type BundleVersion, type Client, type HandoffConfig, isContractStop, DEFAULT_TEAM_SETTINGS, DRAIN_MS, type InProgressWatch, type LinearCheck, type RunnerDrain, type HandoffShape, RUN_IS_STOPPED, RUN_TURN_OF_OTHER_RUNNER, type Run, type TargetRepo, UnreadableBodyError, UnreadableRunError, type WatchWithRuns } from "@watchtower/contract";
+import { ApiRequestError, type BundleVersion, type Client, type Digest, type DigestItem, type HandoffConfig, isContractStop, DEFAULT_TEAM_SETTINGS, DRAIN_MS, type InProgressWatch, type LinearCheck, type RunnerDrain, type HandoffShape, RUN_IS_STOPPED, RUN_TURN_OF_OTHER_RUNNER, type Run, type TargetRepo, UnreadableBodyError, UnreadableRunError, type WatchWithRuns } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { CONTRACT_STOP, contractStop, createClaim, PROJECT_CONTRACT_STOP } from "../src/claim.ts";
 import { brief } from "../src/errors.ts";
@@ -75,10 +75,12 @@ function claimOf({
   targetRepo = undefined as (() => Promise<TargetRepo>) | undefined,
   // The last check of the Linear team, read at each report. Undefined: the claim has none.
   linearCheck = undefined as (() => LinearCheck | null) | undefined,
+  // The items of the digest of the watch (WT-948). None by default.
+  digest = [] as DigestItem[],
   ensureWorktree = (async () => "/repo/.worktrees/wt-12") as (input: { key: string; branch: string; runId?: string }) => Promise<string>,
 } = {}) {
   const client = {
-    watches: { get: vi.fn(async () => watch) },
+    watches: { get: vi.fn(async () => watch), digest: vi.fn(async (_id: string, _query: { before: string }): Promise<Digest> => ({ items: digest })) },
     // The rounds of the PR, the newest first: a handoff run reads them for its range (ADR 0031). No round by default.
     reviews: { list: vi.fn(async () => [] as Array<{ coversSha: string | null }>) },
     health: vi.fn(async () => ({ contract: CONTRACT_VERSION })),
@@ -1551,6 +1553,82 @@ describe("createClaim", () => {
           `origin has 2 commits that the branch does not have. Merge or rebase the branch in ${WORKTREE}, then start the run again.`,
         runner: RUNNER,
       });
+    });
+  });
+
+  // The first message of a run gets the digest of its watch (WT-948).
+  describe("the digest of the watch", () => {
+    const HEAD = "9f8e7d6c5b4a39281706f5e4d3c2b1a098765432";
+    const answer: DigestItem = {
+      kind: "answer",
+      at: "2026-11-15T14:02:00.000Z",
+      run: { id: "1a2b3c4d-0000-4000-8000-000000000000", kind: "merge" },
+      head: HEAD,
+      question: "Take unscoped?",
+      option: "unscoped",
+      text: "take unscoped",
+      answeredBy: "user",
+      via: "overseer",
+    };
+    const runEnd: DigestItem = { kind: "run-end", at: "2026-11-15T15:00:00.000Z", run: { id: "5e6f7a8b-0000-4000-8000-000000000000", kind: "dev" }, head: HEAD, status: "done", text: "Opened the PR." };
+    const claimDigest = async (claimed: Run, digest: DigestItem[] | Error) => {
+      const out = claimOf({ claims: [claimed], ...(Array.isArray(digest) ? { digest } : {}) });
+      if (digest instanceof Error) out.client.watches.digest.mockRejectedValueOnce(digest);
+      await out.claim.claim();
+      await Promise.all(out.slots.claimTasks());
+      await settled();
+      const calls = out.startRun.mock.calls as unknown as [Run, { prompt: string }][];
+      return { ...out, prompt: calls[0]?.[1].prompt ?? "" };
+    };
+
+    it("gives a merge run the answer of an earlier run, with the run and the head, after the steps and before the message of the user", async () => {
+      const claimed = run({ id: "run9", kind: "merge", prompt: "merge it" });
+      const { client, prompt } = await claimDigest(claimed, [answer]);
+      expect(client.watches.digest).toHaveBeenCalledWith("w1", { before: "run9" });
+      const line = '- 2026-11-15 14:02, merge run 1a2b3c4 at head 9f8e7d6: question "Take unscoped?". Answer: unscoped (user, via overseer): "take unscoped".';
+      expect(prompt).toContain(line);
+      expect(prompt.indexOf("Earlier on this watch:")).toBeGreaterThan(prompt.indexOf("#9"));
+      expect(prompt.indexOf(line)).toBeLessThan(prompt.indexOf("Message from the user:"));
+      expect(prompt.endsWith("merge it")).toBe(true);
+    });
+
+    it("gives a handoff run no run end", async () => {
+      const { prompt } = await claimDigest(run({ kind: "handoff" }), [answer, runEnd]);
+      expect(prompt).toContain("Take unscoped?");
+      expect(prompt).not.toContain("Opened the PR.");
+    });
+
+    for (const kind of ["dev", "scoping", "answer"] as const) {
+      it(`gives a ${kind} run the whole digest`, async () => {
+        const { prompt } = await claimDigest(run({ kind }), [answer, runEnd]);
+        expect(prompt).toContain("Take unscoped?");
+        expect(prompt).toContain('the run ended done. Last message: "Opened the PR."');
+      });
+    }
+
+    it("starts a run whose digest has no items with no section", async () => {
+      const { prompt, startRun } = await claimDigest(run({ kind: "merge" }), []);
+      expect(startRun).toHaveBeenCalledOnce();
+      expect(prompt).not.toContain("Earlier on this watch");
+    });
+
+    it("logs one line at a failed read, and starts the run with no section", async () => {
+      const claimed = run({ kind: "merge" });
+      const { prompt, startRun, lines } = await claimDigest(claimed, new Error("api down"));
+      expect(startRun).toHaveBeenCalledOnce();
+      expect(prompt).not.toContain("Earlier on this watch");
+      expect(lines.filter((l) => l.includes("digest"))).toEqual([
+        `run ${claimed.id}: the read of the digest of the watch failed: api down. The run starts with no digest.`,
+      ]);
+    });
+
+    it("keeps a stop by the user during the read as a stop: no failed line, no turn, no fail write", async () => {
+      const claimed = run({ kind: "merge" });
+      const { client, startRun, lines } = await claimDigest(claimed, new ApiRequestError(409, { error: RUN_IS_STOPPED }));
+      expect(startRun).not.toHaveBeenCalled();
+      expect(lines.filter((l) => l.includes("digest"))).toEqual([]);
+      expect(lines).toContain(`run ${claimed.id}: the user stopped the run before its turn. The runner starts no turn.`);
+      expect(client.runs.update).not.toHaveBeenCalledWith(claimed.id, expect.objectContaining({ status: "failed" }));
     });
   });
 });
