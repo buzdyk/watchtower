@@ -703,8 +703,8 @@ export const Actor = z.enum(["user", "agent", "watchtower", "overseer"]);
 export const Watch = z.object({
   id: Id,
   issue: IssueKey.nullable(),
-  // The team of the watch (ADR 0033): the prefix of the key of its issue, the team that the user picked for a chat,
-  // and WT for an ops or a check watch. Only the runner of the team claims the runs of the watch. It does not change:
+  // The team of the watch (ADR 0033): the team of the row of its issue when the watch started, else the team of the
+  // request, the team that the user picked for a chat, and WT for an ops or a check watch. Only the runner of the team claims the runs of the watch. It does not change:
   // when the issue leaves the team, the watch ends. WT when the body has none, for example from an older api.
   team: Team.default("WT"),
   createdAt: Timestamp,
@@ -3143,7 +3143,7 @@ export const Sighting = z.object({
   hint: SightingHint.nullable(),
 });
 
-// GET /sightings. status: only the sightings with this status. team: the prefix of the issue key.
+// GET /sightings. status: only the sightings with this status. team: the team of the sighting.
 export const SightingListQuery = Sighting.pick({ status: true }).partial().extend(TeamFilter.shape);
 
 // Scope starts a watch on the issue with a scoping run, and dev with a dev run. A dev run needs the issue in

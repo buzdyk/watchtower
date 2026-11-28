@@ -14,7 +14,7 @@ const at = (row: DoneRow) => (row.kind === "watch" ? (row.watch.doneAt ?? "") : 
 export function doneRoutes(db: Api) {
   // The done watches, and the closed issues that have no watch, newest first: a watch by its doneAt,
   // an issue by its closedAt. Each read takes limit rows at most, so the merge of the two is right
-  // for the first limit rows. team: the watches of the team, and the issues with the key prefix of the team.
+  // for the first limit rows. team: the watches of the team, and the issues whose row is of the team.
   return new Hono().get("/", async (c) => {
     const { limit, team } = validate(DoneQuery, teamQuery(c));
     // The limit newest done watches. The joins and the counts below read the facts of only these watches.
