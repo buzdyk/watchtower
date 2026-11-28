@@ -67,9 +67,9 @@ op_resolve: {} => {
   the supervisor pushes `main`. The session gets no token.
 - The session merges the commit of `origin/main` that the check of `op_execute` saw, and it does not
   fetch: the fetch step of the merge-base block does not apply to the session. The session
-  resolves each conflict with the rules of the merge-base block
-  (`packages/runner/src/handoff/merge-base.md`). Where a local commit only repeats a change of a
-  merged PR, the session keeps `origin/main`. The merge-base block and the prompt of a merge run
+  resolves each conflict with the rules of the merge-base block (`handoff/merge-base.md` of the
+  bundle, [ADR 0031](0031-the-runner-picks-the-shape-of-a-handoff-run.md)). Where a local commit
+  only repeats a change of a merged PR, the session keeps `origin/main`. The merge-base block and the prompt of a merge run
   get this rule too.
 - The session asks the user with `ask_question` on the ops watch only for a conflict that changes
   behavior. The run is `waiting` until the answer.

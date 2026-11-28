@@ -15,7 +15,7 @@ import { POST_TIMEOUT_MS } from "../src/post.ts";
 import { LEASE_RENEW_MS } from "../src/lease.ts";
 import type { QueryUsage } from "../src/usage.ts";
 import { chatReplyPrompt, drainRequest, handoffPrompt } from "../src/prompts.ts";
-import { handoffSkills } from "../src/handoff/blocks.ts";
+import { defaultHandoffFiles, handoffSkills } from "../src/handoff/blocks.ts";
 import { pluginSkill } from "../src/bundle.ts";
 import type { ChangeStream, StreamEvent } from "../src/events.ts";
 import { createWorktrees, type ExecFn } from "../src/worktree.ts";
@@ -56,6 +56,8 @@ import {
   modelUsage,
   fakeProcesses,
   fixedRepos,
+  bundleVersion,
+  BUNDLE_FILES,
 } from "./fakes.ts";
 
 // The first message of a handoff run that starts with no Jev: the blocks of the safe shape (ADR 0031).
@@ -5742,6 +5744,26 @@ describe("handoff runs", () => {
     expect((calls[0]!.options.systemPrompt as { append: string }).append).toContain("Follow the steps in your first message");
   });
 
+  it("a handoff turn loads the bundle version of its claim and lists the skills of the shape from its table", async () => {
+    // Version 7 of the claim: the full review runs /grill-pr-review. Version 8 is the current version.
+    const handoff = defaultHandoffFiles();
+    const table = JSON.parse(handoff.find((f) => f.path === "handoff/shapes.json")!.content);
+    table.reviews.full.skills = ["grill-pr-review", "proof-pr"];
+    const files = handoff.map((f) =>
+      f.path === "handoff/shapes.json" ? { ...f, content: JSON.stringify(table) } : f.path === "handoff/full-review.md" ? { ...f, content: "## 2. Review\n\nRun `/grill-pr-review` on PR #{{pr}}." } : f,
+    );
+    const v7 = bundleVersion({ id: "bv7", number: 7, files: [...BUNDLE_FILES, ...files] });
+    const shape = { proof: "shots", proofReason: "jev-unsure", review: "full", reviewReason: "jev-unsure", model: "jev@1", pOutput: 0.1, pLight: 0.1, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] as string[], codeLines: 40, testLines: 0, maxRounds: 2 } as const;
+    const { fake, runner, calls } = setup({ queue: [], found: inReview });
+    withPr(fake);
+    fake.teams.bundle.mockResolvedValue(bundleVersion({ id: "bv8", number: 8 }));
+    const cwd = "/repo/.worktrees/wt-12";
+    await runner.startRun(handoffRun({ handoffShape: shape }), { kind: "handoff", prompt: "Hand off PR #9.", cwd, branch: "greg/wt-12-store-the-runs", worktree: cwd, prUrl, bundle: v7 });
+    expect(fake.teams.bundle).not.toHaveBeenCalled();
+    expect(fake.runs.setBundle).toHaveBeenCalledWith("run1", expect.objectContaining({ bundleVersionId: "bv7" }), expect.anything());
+    expect(calls[0]!.options.skills).toEqual(["wt:grill-pr-review", "wt:proof-pr"]);
+  });
+
   it("run the steps of a skim shape with only proof-pr, and tell the main agent that it holds the two seats (WT-825)", async () => {
     const shape = { proof: "output", proofReason: "jev", review: "skim", reviewReason: "size", model: "jev@1", pOutput: 0.9, pLight: 0.5, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] as string[], codeLines: 40, testLines: 0, maxRounds: 2, head: "f".repeat(40) } as const;
     const { fake, runner, calls, github } = setup({ queue: [handoffRun({ handoffShape: shape })], found: inReview });
@@ -6015,6 +6037,45 @@ describe("handoff runs", () => {
     const append = (calls[0]!.options.systemPrompt as { append: string }).append;
     expect(append).toContain("Follow the steps in your first message");
     expect(append).toContain("close_review, as the steps say.");
+  });
+
+  it("load the bundle version that the run recorded on a resume of a run with a shape, not the current version (ADR 0034)", async () => {
+    // Version 10 of the claim: the full review also loads grill-pr-review. Version 11 is the current version, with the
+    // default skills.
+    const handoff = defaultHandoffFiles();
+    const table = JSON.parse(handoff.find((f) => f.path === "handoff/shapes.json")!.content);
+    table.reviews.full.skills = ["grill-pr", "grill-pr-review", "proof-pr"];
+    const v10 = bundleVersion({ id: "bv10", number: 10, files: [...BUNDLE_FILES, ...handoff.map((f) => (f.path === "handoff/shapes.json" ? { ...f, content: JSON.stringify(table) } : f))] });
+    const shape = { proof: "shots", proofReason: "jev-unsure", review: "full", reviewReason: "jev-unsure", model: "jev@1", pOutput: 0.1, pLight: 0.1, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] as string[], codeLines: 40, testLines: 0, maxRounds: 2 } as const;
+    const { fake, runner, calls } = resumeHandoff({ handoffShape: shape, bundleVersionId: "bv10", bundleVersion: { bundle: "wt", number: 10 } });
+    fake.bundles.version.mockResolvedValue(v10);
+    fake.teams.bundle.mockResolvedValue(bundleVersion({ id: "bv11", number: 11, files: [...BUNDLE_FILES, ...handoff] }));
+    await runner.poll();
+    await runner.idle();
+    expect(fake.bundles.version).toHaveBeenCalledWith("wt", 10);
+    expect(fake.teams.bundle).not.toHaveBeenCalled();
+    expect(fake.runs.setBundle).toHaveBeenCalledWith("run1", expect.objectContaining({ bundleVersionId: "bv10" }), expect.anything());
+    expect(calls[0]!.options.skills).toEqual(["wt:grill-pr", "wt:grill-pr-review", "wt:proof-pr"]);
+  });
+
+  it("send the recorded bundle version with the change to running of a run with a shape, so a turn that fails before it records a version keeps it (ADR 0034)", async () => {
+    const shape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev@1", pOutput: 0.9, pLight: 0.9, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] as string[], codeLines: 40, testLines: 0, maxRounds: 2 } as const;
+    const { fake, runner, calls, runUpdates } = resumeHandoff({ handoffShape: shape, bundleVersionId: "bv10", bundleVersion: { bundle: "wt", number: 10 } });
+    fake.bundles.version.mockRejectedValue(new Error("api down"));
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(fake.runs.setBundle).not.toHaveBeenCalled();
+    expect(runUpdates().find(([, change]) => (change as { status?: string }).status === "running")).toEqual(["run1", expect.objectContaining({ bundleVersionId: "bv10" })]);
+  });
+
+  it("send no bundle version with the change to running of a handoff run with no shape: its turn loads the current version", async () => {
+    const { runner, runUpdates } = resumeHandoff({ handoffShape: null, bundleVersionId: "bv10", bundleVersion: { bundle: "wt", number: 10 } });
+    await runner.poll();
+    await runner.idle();
+    const running = runUpdates().find(([, change]) => (change as { status?: string }).status === "running");
+    expect(running).toBeDefined();
+    expect(running![1]).not.toHaveProperty("bundleVersionId");
   });
 
   it("resume a handoff run with the shape that it stored, and ask Jev no second time (ADR 0031)", async () => {

@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -16,6 +16,8 @@ import {
   RUN_TURN_OF_OTHER_RUNNER,
 } from "@watchtower/contract";
 import {
+  addHandoffFiles,
+  readHandoffFiles,
   readSeedFile,
   readSeedFiles,
   readSeedSource,
@@ -835,5 +837,75 @@ describe("waitForApi", () => {
   it("fails after the timeout with the last error when GET /health does not answer", async () => {
     const health = () => Promise.reject(new Error("connection refused"));
     await expect(waitForApi({ health }, 20, 5)).rejects.toThrow("the api did not answer GET /health in 0.02 s: connection refused");
+  });
+});
+
+describe("the handoff files of a version (ADR 0031, ADR 0034)", () => {
+  // The default handoff files of the runner, and the skills that its table loads.
+  const handoff = readdirSync(join(import.meta.dirname, "../../runner/src/handoff"))
+    .filter((name) => name.endsWith(".md") || name === "shapes.json")
+    .map((name) => ({ path: `handoff/${name}`, content: readFileSync(join(import.meta.dirname, "../../runner/src/handoff", name), "utf8"), executable: false }));
+  const skills = ["grill-pr", "grill-pr-review", "proof-pr"].map((name) => ({ path: `docs/skills/${name}/SKILL.md`, content: "# skill\n", executable: false }));
+
+  it("a write with handoff files that pass the checks gives 201", async () => {
+    const { call } = await setup();
+    await call("POST", "/bundles", { name: "wt" });
+    expect((await call("POST", "/bundles/wt/versions", { base: null, note: "", files: [...handoff, ...skills] })).status).toBe(201);
+  });
+
+  it("a write whose handoff files fail a check gives 400 that names it, and makes no version", async () => {
+    const { call } = await setup();
+    await call("POST", "/bundles", { name: "wt" });
+    const table = JSON.parse(handoff.find((f) => f.path === "handoff/shapes.json")!.content);
+    const withTable = (t: unknown) => handoff.map((f) => (f.path === "handoff/shapes.json" ? { ...f, content: JSON.stringify(t) } : f));
+    const cases: [typeof handoff, RegExp][] = [
+      [handoff.filter((f) => f.path !== "handoff/full-review.md"), /the block handoff\/full-review\.md is missing/],
+      [handoff.map((f) => (f.path === "handoff/close.md" ? { ...f, content: "{{sha}}" } : f)), /unknown placeholder \{\{sha\}\}/],
+      [withTable({ ...table, rules: { ...table.rules, proof: [{ when: ["tiny"], value: "output", reason: "jev" }, ...table.rules.proof] } }), /rules\.proof\.0\.when\.0/],
+      [withTable({ ...table, rules: { ...table.rules, review: table.rules.review.slice(0, -1) } }), /the last review rule has a condition/],
+      [
+        withTable({ ...table, rules: { ...table.rules, review: table.rules.review.map((r: { reason: string }) => (r.reason === "size" ? { when: ["output"], value: "skim", reason: "size" } : r)) } }),
+        /gives the reason size also when small does not hold: size needs output and small/,
+      ],
+      [
+        withTable({ ...table, rules: { ...table.rules, review: table.rules.review.map((r: { reason: string; when: string[] }) => (r.reason === "merge" && r.when.length === 1 ? { ...r, when: ["range"] } : r)) } }),
+        /gives the reason merge also when merge does not hold: merge needs merge/,
+      ],
+      [withTable({ ...table, reviews: { ...table.reviews, skim: { ...table.reviews.skim, skills: [] } } }), /the block handoff\/output-proof\.md calls \/proof-pr, which the skim review does not load/],
+      [handoff.map((f) => (f.path === "handoff/light-review.md" ? { ...f, content: "Run `/grill-pr` on PR #{{pr}}." } : f)), /the block handoff\/light-review\.md calls \/grill-pr, which the light review does not load/],
+    ];
+    for (const [files, error] of cases) {
+      const res = await call("POST", "/bundles/wt/versions", { base: null, note: "", files: [...files, ...skills] });
+      expect(res.status).toBe(400);
+      expect(res.body.error).toMatch(error);
+    }
+    const noSkill = await call("POST", "/bundles/wt/versions", { base: null, note: "", files: [...handoff, ...skills.filter((s) => !s.path.includes("/grill-pr/"))] });
+    expect(noSkill.status).toBe(400);
+    expect(noSkill.body.error).toMatch(/loads the skill grill-pr, which the bundle does not have/);
+    expect((await call("GET", "/bundles/wt/versions")).body).toEqual([]);
+  });
+});
+
+describe("bundle:handoff (WT-949)", () => {
+  const skills = ["grill-pr", "grill-pr-review", "proof-pr"].map((name) => ({ path: `docs/skills/${name}/SKILL.md`, content: "# skill\n", executable: false }));
+
+  it("adds the default handoff files to the current version as a new version, and adds them once", async () => {
+    const { call, client, app } = await setup();
+    await call("POST", "/bundles", { name: "wt" });
+    await call("POST", "/bundles/wt/versions", { base: null, note: "", files: skills });
+    const read = () => readHandoffFiles(join(import.meta.dirname, "../../.."));
+    const writer = writerOf(app);
+    expect(await addHandoffFiles({ client, writer, read })).toEqual({ added: read().length });
+    const version = await client.bundles.version("wt", 2);
+    expect(version.files.map((f) => f.path)).toEqual([...skills, ...read()].map((f) => f.path).sort());
+    expect(version.files.map((f) => f.path)).toContain("handoff/shapes.json");
+    expect(await addHandoffFiles({ client, writer, read })).toBe("exists");
+    expect((await call("GET", "/bundles/wt/versions")).body).toHaveLength(2);
+  });
+
+  it("fails for a bundle with no version", async () => {
+    const { call, client, app } = await setup();
+    await call("POST", "/bundles", { name: "wt" });
+    await expect(addHandoffFiles({ client, writer: writerOf(app), read: () => [] })).rejects.toThrow("bundle wt has no version");
   });
 });

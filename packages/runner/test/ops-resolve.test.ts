@@ -951,7 +951,7 @@ describe("the resolver session", () => {
 });
 
 describe("the rule for a repeated change", () => {
-  it("is in the merge run, the merge-base block and the resolver session (ADR 0041)", () => {
+  it("is in the merge run, the default merge-base block and the resolver session", () => {
     expect(mergePrompt(42, "main")).toContain(REPEATED_CHANGE);
     expect(BLOCKS.mergeBase.replace(/\n\s*/g, " ")).toContain(REPEATED_CHANGE);
     const prompt = resolverPrompt({ head: "a".repeat(40), origin: "b".repeat(40), files: ["ops.ts"], branch: "release-merge-ops1" });

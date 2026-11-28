@@ -1,13 +1,14 @@
 import type { TeamClient } from "../src/team.ts";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { ApiRequestError, type Client, isContractStop, DEFAULT_TEAM_SETTINGS, DRAIN_MS, type InProgressWatch, type LinearCheck, type RunnerDrain, type HandoffShape, RUN_IS_STOPPED, RUN_TURN_OF_OTHER_RUNNER, type Run, type TargetRepo, UnreadableBodyError, UnreadableRunError, type WatchWithRuns } from "@watchtower/contract";
+import { ApiRequestError, type BundleVersion, type Client, type HandoffConfig, isContractStop, DEFAULT_TEAM_SETTINGS, DRAIN_MS, type InProgressWatch, type LinearCheck, type RunnerDrain, type HandoffShape, RUN_IS_STOPPED, RUN_TURN_OF_OTHER_RUNNER, type Run, type TargetRepo, UnreadableBodyError, UnreadableRunError, type WatchWithRuns } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { CONTRACT_STOP, contractStop, createClaim, PROJECT_CONTRACT_STOP } from "../src/claim.ts";
 import { brief } from "../src/errors.ts";
 import type { RunnerIdentity } from "../src/identity.ts";
 import type { GitHubPort } from "../src/github.ts";
-import { BLOCKS, fillBlock } from "../src/handoff/blocks.ts";
+import { BLOCKS, defaultHandoffFiles, fillBlock } from "../src/handoff/blocks.ts";
+import { createHandoffConfigs } from "../src/handoff/configs.ts";
 import { createHandoffShape } from "../src/handoff-shape.ts";
 import type { JevPort } from "../src/jev.ts";
 import type { LinearPort } from "../src/linear.ts";
@@ -57,6 +58,8 @@ function claimOf({
   maxRuns = 2,
   watch = watchWithRuns() as WatchWithRuns,
   pick = (async () => SHAPE) as PickShape,
+  // The bundle version of each handoff claim, with its handoff config. Undefined: the default handoff files.
+  handoffBundle = undefined as (() => Promise<{ version: BundleVersion; config: HandoffConfig }>) | undefined,
   drain = null as RunnerDrain | null,
   diskFull = false,
   heldBy = [] as string[],
@@ -132,6 +135,7 @@ function claimOf({
     watchPr: async () => ({ url: "https://github.com/buzdyk/watchtower/pull/9", base: "main", createdAt: iso(T0) }) as never,
     mergeBaseError: () => null,
     handoffShape,
+    ...(handoffBundle && { handoffBundle }),
     maxHandoffRounds: () => maxHandoffRounds,
     beat: () => () => {},
     startRun,
@@ -1141,6 +1145,47 @@ describe("createClaim", () => {
       expect(input.prompt).toContain(fillBlock(BLOCKS.outputProof, 9, 2));
       expect(input.prompt).not.toContain(fillBlock(BLOCKS.fullReview, 9, 2));
       expect(input.prompt).not.toContain(fillBlock(BLOCKS.shotsProof, 9, 2));
+    });
+
+    // The blocks and the shape table come from the bundle version of each claim (WT-949): a new version changes the next
+    // run, with no restart of the runner, and the turn loads the version of the claim.
+    it("picks the shape and builds the first message from the handoff files of the bundle version of each claim", async () => {
+      const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.5 })) } satisfies JevPort;
+      const lineCounts = async () => ({ files: [{ path: "packages/runner/src/claim.ts", added: 3, removed: 1 }], paths: ["packages/runner/src/claim.ts"] });
+      const pick = createHandoffShape({ jev, maxRounds: () => 2, testPaths: () => DEFAULT_TEAM_SETTINGS.testPaths, reviewPaths: () => [], thresholds: () => ({ output: 0.8, light: 0.8, skimMaxLines: 50 }), lineCounts, log: () => {} });
+      const skills = ["grill-pr", "grill-pr-review", "proof-pr"].map((name) => ({ path: `docs/skills/${name}/SKILL.md`, content: "# skill\n", executable: false }));
+      const defaults = defaultHandoffFiles();
+      const table = JSON.parse(defaults.find((f) => f.path === "handoff/shapes.json")!.content);
+      // Version 2: a new close block. Version 3: the size rule also needs a sure light review.
+      const close = "## 6. Close\n\nClose the round of PR #{{pr}} and stop.";
+      const v2 = defaults.map((f) => (f.path === "handoff/close.md" ? { ...f, content: close } : f));
+      const sized = { ...table, rules: { ...table.rules, review: table.rules.review.map((r: { reason: string; when: string[] }) => (r.reason === "size" ? { ...r, when: [...r.when, "light"] } : r)) } };
+      const v3 = v2.map((f) => (f.path === "handoff/shapes.json" ? { ...f, content: JSON.stringify(sized) } : f));
+      const versions: BundleVersion[] = [v2, v3].map((files, i) => ({ id: `v${i + 2}`, bundle: "wt", number: i + 2, note: "", createdAt: iso(T0), files: [...files, ...skills] }));
+      const configs = createHandoffConfigs({ log: () => {} });
+      // The current version of the bundle of the team.
+      let current = versions[0]!;
+      const handoffBundle = async () => ({ version: current, config: configs.forVersion(current) });
+      const claims: Run[] = [run({ id: "r1", kind: "handoff", handoffShape: null })];
+      const out = claimOf({ claims, pick, handoffBundle });
+      await out.claim.claim();
+      await Promise.all(out.slots.claimTasks());
+      await settled();
+      // A person saves version 3, and the same runner claims the next run.
+      current = versions[1]!;
+      claims.push(run({ id: "r2", kind: "handoff", handoffShape: null, issue: "WT-13" }));
+      await out.claim.claim();
+      await Promise.all(out.slots.claimTasks());
+      await settled();
+      const starts = out.startRun.mock.calls as unknown as [Run, { prompt: string; bundle?: BundleVersion }][];
+      expect(starts.map(([r]) => [r.id, r.handoffShape?.review, r.handoffShape?.reviewReason])).toEqual([
+        ["r1", "skim", "size"],
+        ["r2", "full", "jev-unsure"],
+      ]);
+      expect(starts[0]![1].prompt).toContain("Close the round of PR #9 and stop.");
+      expect(starts[0]![1].prompt).not.toContain(fillBlock(BLOCKS.close, 9, 2));
+      expect(starts[1]![1].prompt).toContain(fillBlock(BLOCKS.fullReview, 9, 2));
+      expect(starts.map(([, input]) => input.bundle?.id)).toEqual(["v2", "v3"]);
     });
 
     it("stores the code lines and the test lines of the pick in the handoff_shape of the run", async () => {

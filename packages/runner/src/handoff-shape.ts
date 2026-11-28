@@ -1,6 +1,16 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { globRegex, type HandoffShape, REVIEW_PATHS_MAX, REVIEW_RANGE_FILES_MAX, type ReviewRange, type TeamSettings } from "@watchtower/contract";
+import {
+  globRegex,
+  type HandoffShape,
+  type HandoffTable,
+  type PickFacts,
+  pickHandoffShape,
+  REVIEW_RANGE_FILES_MAX,
+  type ReviewRange,
+  type TeamSettings,
+} from "@watchtower/contract";
+import { DEFAULT_HANDOFF } from "./handoff/blocks.ts";
 import { type BranchFile, type HandoffAnswer, type HandoffFile, type JevPort, lineTotals } from "./jev.ts";
 import { message } from "./errors.ts";
 import type { ExecFn } from "./worktree.ts";
@@ -91,20 +101,6 @@ function parseNumstat(out: string): BranchFile[] {
 // skimMaxLines of the settings of the team.
 export type ShapeThresholds = { output: number; light: number; skimMaxLines: number };
 
-const SAFE = {
-  proof: "shots",
-  review: "full",
-  model: null,
-  pOutput: null,
-  pLight: null,
-  outputThreshold: null,
-  lightThreshold: null,
-  skimMaxLines: null,
-  reviewPaths: null,
-  codeLines: null,
-  testLines: null,
-} as const;
-
 // Each file of the branch, and whether its path matches one of the test globs (testPaths of the settings).
 export function markTests(files: BranchFile[], globs: string[]): HandoffFile[] {
   const regexes = globs.map(globRegex);
@@ -130,70 +126,9 @@ export function smallBranch(files: HandoffFile[], maxLines: number): boolean {
   return lines <= maxLines;
 }
 
-// The shape of the rules of ADR 0031 in their order. answer: the Jev answer, null with no token or a failed call.
-// small: the size rule passes. reviewPaths: the matched full review paths (rule 4). range: the range after a closed round.
-// mergeOnly: each commit of the range is a merge of the base, so the merge rule (skim) replaces rule 3 and the size
-// rule. With no answer, only a merge-only range that the pick read gets rule 4 or the merge rule: else the safe shape.
-// maxRounds: the maxHandoffRounds of the settings, and each shape records it.
-export function pickShape({
-  fullHandoff,
-  answer,
-  small = false,
-  reviewPaths = [],
-  thresholds,
-  lines = { code: 0, test: 0 },
-  range,
-  mergeOnly = false,
-  maxRounds,
-}: {
-  fullHandoff: boolean;
-  answer: HandoffAnswer | null;
-  maxRounds: number;
-  small?: boolean;
-  reviewPaths?: string[];
-  thresholds?: ShapeThresholds;
-  lines?: BranchLines;
-  range?: ReviewRange;
-  mergeOnly?: boolean;
-}): HandoffShape {
-  if (fullHandoff) return { ...SAFE, proofReason: "user", reviewReason: "user", maxRounds };
-  const ranged = range ? { range } : {};
-  const paths = reviewPaths.slice(0, REVIEW_PATHS_MAX);
-  const mergeRule = range !== undefined && mergeOnly;
-  const fixed =
-    reviewPaths.length > 0
-      ? ({ review: "full", reviewReason: "review-path" } as const)
-      : mergeRule
-        ? ({ review: "skim", reviewReason: "merge" } as const)
-        : null;
-  if (!answer || !thresholds) {
-    if (!fixed || !mergeRule || !range?.files) return { ...SAFE, proofReason: "no-jev", reviewReason: "no-jev", maxRounds, ...ranged };
-    return { ...SAFE, proofReason: "no-jev", ...fixed, reviewPaths: paths, codeLines: lines.code, testLines: lines.test, maxRounds, range };
-  }
-  const { model, pOutput, pLight } = answer;
-  const output = pOutput >= thresholds.output;
-  const review =
-    fixed ??
-    (output && small
-      ? ({ review: "skim", reviewReason: "size" } as const)
-      : pLight >= thresholds.light
-        ? ({ review: "light", reviewReason: "jev" } as const)
-        : ({ review: "full", reviewReason: "jev-unsure" } as const));
-  return {
-    ...(output ? { proof: "output", proofReason: "jev" } : { proof: "shots", proofReason: "jev-unsure" }),
-    ...review,
-    model,
-    pOutput,
-    pLight,
-    outputThreshold: thresholds.output,
-    lightThreshold: thresholds.light,
-    skimMaxLines: thresholds.skimMaxLines,
-    reviewPaths: paths,
-    maxRounds,
-    codeLines: lines.code,
-    testLines: lines.test,
-    ...ranged,
-  };
+// The shape of the facts by a shape table, the default table when none (ADR 0031).
+export function pickShape(facts: PickFacts, table: HandoffTable = DEFAULT_HANDOFF.table): HandoffShape {
+  return pickHandoffShape(table, facts);
 }
 
 // The paths that match one of the globs, sorted, with no repeats (rule 4).
@@ -215,6 +150,8 @@ export type HandoffShapeInput = {
   // The range of a handoff run after a closed review round. With a range, the pick reads only the own changes of its commits, and
   // the shape records the files that it read.
   range?: RangeInput;
+  // The shape table of the bundle version of the run (ADR 0034). The default table when none.
+  table?: HandoffTable;
 };
 
 // The pick of the shape at the start of a handoff run (ADR 0031). With no token and no range, the runner reads no
@@ -247,7 +184,8 @@ export function createHandoffShape({
   mergesOnly?: (worktree: string, commits: string[], base: string) => Promise<boolean>;
   log: (message: string) => void;
 }) {
-  return async (runId: string, { fullHandoff, worktree, base, title, description, range }: HandoffShapeInput, signal?: AbortSignal): Promise<HandoffShape> => {
+  return async (runId: string, { fullHandoff, worktree, base, title, description, range, table }: HandoffShapeInput, signal?: AbortSignal): Promise<HandoffShape> => {
+    const pickShape = (facts: PickFacts) => pickHandoffShape(table ?? DEFAULT_HANDOFF.table, facts);
     // The user override: no git read and no Jev call.
     if (fullHandoff) return pickShape({ fullHandoff, answer: null, maxRounds: maxRounds() });
     // No token and no range: the pick ends at rule 2, so the runner reads no branch files.

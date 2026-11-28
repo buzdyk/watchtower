@@ -56,6 +56,11 @@ type Block = { owner: string; issue: string | null; seen: number | null; noted: 
 // The id of the watch or the chat of the run (ADR 0038). The ids are UUIDs, so a watch and a chat never share one.
 const ownerKey = (r: { watchId: string | null; chatId: string | null }) => (r.watchId ?? r.chatId)!;
 
+// A handoff run with a shape loads the bundle version that it recorded on each resume (ADR 0031, ADR 0034). The change
+// to running sends that version again, as the api clears a version that the change does not send: a turn that fails
+// before it records its version keeps the version for the next resume. Each other run loads the current version.
+const pinsVersion = (r: Run) => r.kind === "handoff" && !!r.handoffShape && r.bundleVersionId !== null;
+
 // The log line of the stop of a run by the user.
 export function haltLine(runId: string, { killed, left }: KillResult): string {
   if (left.length > 0) {
@@ -460,6 +465,7 @@ export function createPoll({
         runner: runner,
         ...(before ? { chatBefore: before } : {}),
         ...(head ? { head } : {}),
+        ...(pinsVersion(r) ? { bundleVersionId: r.bundleVersionId } : {}),
       });
       exchangeHead = started?.exchangeHead ?? null;
       readBefore.delete(wakeups[0]!.id);
