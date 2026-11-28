@@ -736,8 +736,7 @@ export const Watch = z.object({
   // does not call Jev (ADR 0031). POST /watches/:id/full-handoff sets it. False for a watch from before the flag.
   fullHandoff: z.boolean(),
   // True for the watch of the test PR of the release checks (ADR 0027): POST /watches with stopFirstRun, or
-  // POST /watches/:id/pr with testPr, sets it. Nothing clears it. The open PRs (max_open_prs) leave the watch out, and
-  // the web app shows it with a label. False for each other watch. False when the body has none, for example from an
+  // POST /watches/:id/pr with testPr, sets it. Nothing clears it. False when the body has none, for example from an
   // older api.
   testPr: z.boolean().default(false),
 });

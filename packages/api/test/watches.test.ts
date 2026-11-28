@@ -98,7 +98,6 @@ describe("watches", () => {
     // A branch with no stop queues the run with the branch.
     const queued = await client.watches.create({ issue: "WT-2", kind: "handoff", branch: "feature/x" });
     expect(queued.run).toMatchObject({ status: "queued", branch: "feature/x", stoppedAt: null });
-    // Each other watch is not the test watch.
     expect(queued.watch.testPr).toBe(false);
 
     const bad = await call("POST", "/watches", { issue: "WT-3", kind: "handoff", stopFirstRun: true });

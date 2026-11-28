@@ -56,7 +56,7 @@ describe("openPrWatches", () => {
     expect(count([watch("8", { testPr: true, prUrl: null, latestRun: run({ kind: "dev", status: "running" }) })])).toBe(0);
   });
 
-  // The branch rule is gone: a watch with no testPr counts, also on the branch of the test PR.
+  // A watch with no testPr counts, also with a run on the branch of the test PR.
   it("counts a watch with no testPr whose run is on the branch of the test PR", () => {
     expect(count([watch("8", { branch: RELEASE_TEST_BRANCH, latestRun: run({ kind: "handoff", status: "done", branch: RELEASE_TEST_BRANCH }) })])).toBe(1);
   });

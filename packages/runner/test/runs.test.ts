@@ -248,8 +248,7 @@ describe("claim", () => {
       expect(fake.runner.report).toHaveBeenLastCalledWith(expect.objectContaining({ openPrs: { count: 2, limit: 3 } }), WT);
     });
 
-    // The watch of the test PR of the release checks does not count: it has testPr. A PR of another watch counts. The
-    // newest run of the test watch is queued and has no branch yet.
+    // The watch of the test PR of the release checks does not count: it has testPr. A PR of another watch counts.
     it("does not count the watch of the test PR of the release checks", async () => {
       const store = await storeSettings({ maxOpenPrs: 2 });
       const { fake, runner } = setup({ queue: [], settings: store.settings });
