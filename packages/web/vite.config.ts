@@ -1,5 +1,5 @@
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 import { apiProxy } from "./proxy.ts";
 import { maxWorkers, report } from "../../vitest.shared.ts";
 
@@ -31,5 +31,25 @@ export default defineConfig({
     testTimeout: 15_000,
     maxWorkers,
     ...report,
+    // vmThreads gives each file a new VM context, with no new jsdom for each file. src/proxy.test.ts starts a real
+    // Vite dev server, which fails in a VM, so it runs on forks.
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: "web",
+          pool: "vmThreads",
+          exclude: [...configDefaults.exclude, "src/proxy.test.ts"],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "web-forks",
+          pool: "forks",
+          include: ["src/proxy.test.ts"],
+        },
+      },
+    ],
   },
 });
