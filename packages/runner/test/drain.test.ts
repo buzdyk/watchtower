@@ -277,12 +277,16 @@ describe("drainRunner", () => {
   it("ends stopped when a person stops the drain in the wait before until", async () => {
     const r1 = run({ id: "r1", issue: "WT-1", kind: "dev", status: "running" });
     const { fake, state, client } = fakeApi({ lists: [[r1]], lengthMs: 50 });
+    // Stop right after the write: the write gives the record with no stopAt, as the api gave it before the stop.
+    const write = fake.runner.drain.getMockImplementation()!;
+    fake.runner.drain.mockImplementationOnce(async (...args) => {
+      const record = await write(...args);
+      state.drain = { ...record, stopAt: iso(Date.now()) };
+      return record;
+    });
     const { said, say } = lines();
     // The poll is longer than the record, so the drain reads no record before until.
-    const drained = drainRunner({ client, team: "WT", opsRunId: OPS_RUN, say, pollMs: 60_000 });
-    await vi.waitFor(() => expect(state.drain).not.toBeNull());
-    state.drain = { ...state.drain!, stopAt: iso(Date.now()) };
-    expect(await drained).toEqual({ end: "stopped" });
+    expect(await drainRunner({ client, team: "WT", opsRunId: OPS_RUN, say, pollMs: 60_000 })).toEqual({ end: "stopped" });
     expect(fake.runner.get).toHaveBeenCalledTimes(1);
     expect(fake.runner.endDrain).toHaveBeenCalledTimes(1);
     expect(state.drain).toBeNull();

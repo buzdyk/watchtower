@@ -356,6 +356,8 @@ describe("questions", () => {
     // The eye button of the chat boxes is not on the cards of the inbox.
     expect(within(open).queryByRole("button", { name: /^(Minimize|Show)$/ })).not.toBeInTheDocument();
     expect(within(open).getByRole("button", { name: "Confirm answer" })).toBeDisabled();
+    // The link of the watch shows after the load of the runs, which can end after the card shows.
+    await within(open).findByRole("link", { name: "Open the watch" });
     expectWatchIcon(open, "Open the watch", "/wt/watches/w1");
     expect(within(open).getByRole("link", { name: "Open the watch" }).querySelector("svg")).toHaveClass("lucide-tower-control");
   });
