@@ -12,7 +12,7 @@ function staticImports(file: string, root = src, seen = new Set<string>()): Set<
   if (seen.has(file)) return seen;
   seen.add(file);
   const text = readFileSync(join(root, file), "utf8");
-  for (const [, spec = ""] of text.matchAll(/^(?:import|export)\s+(?!type\s)(?:[^;"]*?\sfrom\s+)?"([^"]+)";/gms)) {
+  for (const [, spec = ""] of text.matchAll(/^(?:import|export)\s+(?!type\s)(?:[^;"]*?\sfrom\s+)?"([^"]+)";?/gms)) {
     if (spec.startsWith(".")) staticImports(join(dirname(file), spec), root, seen);
     else seen.add(spec);
   }
@@ -28,11 +28,12 @@ describe("cli.ts", () => {
     }
   });
 
-  it("staticImports follows a relative import over lines and skips an import type", () => {
+  it("staticImports follows a relative import over lines, with or without a semicolon, and skips an import type", () => {
     const root = mkdtempSync(join(tmpdir(), "wt-imports-"));
     writeFileSync(join(root, "a.ts"), 'import type { T } from "./t.ts";\nimport {\n  b,\n  type B,\n} from "./b.ts";\n');
-    writeFileSync(join(root, "b.ts"), 'export { c } from "./c.ts";\nimport "pkg";\n');
+    writeFileSync(join(root, "b.ts"), 'export { c } from "./c.ts";\nimport "pkg";\nimport { d } from "./d.ts"\n');
     writeFileSync(join(root, "c.ts"), 'import { a } from "./a.ts";\n');
-    expect([...staticImports("a.ts", root)].sort()).toEqual(["a.ts", "b.ts", "c.ts", "pkg"]);
+    writeFileSync(join(root, "d.ts"), "");
+    expect([...staticImports("a.ts", root)].sort()).toEqual(["a.ts", "b.ts", "c.ts", "d.ts", "pkg"]);
   });
 });
