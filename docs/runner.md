@@ -13,6 +13,19 @@ WATCHTOWER_TEAM=WT pnpm dev:runner serve  # claim the runs of the team WT, and r
 pnpm dev:runner run WT-12 --prompt "..."  # start a watch with a scoping run; the key is optional
 ```
 
+### The check of the Linear team
+
+At its start and before each sync, the runner asks Linear with `LINEAR_TOKEN` for the Linear team of the runner. The first sync runs on the first tick that holds the lease, so the first check runs then. Linear gives the same answer for a team that does not exist and for a team that a team-scoped key cannot read: no team, or "Entity not found". The runner logs a change of the result in one line:
+
+| Answer of Linear | `linear.problem` of the report | The log line | The sync |
+| -- | -- | -- | -- |
+| The token reads the team. | null | `linear: LINEAR_TOKEN reads the Linear team NS.` | It runs. |
+| No team with the key, or "Entity not found". | `team` | `linear: LINEAR_TOKEN sees no Linear team NS: the team does not exist, or the token cannot read it. The runner syncs no issues.` | It does not run. |
+| Linear refuses the token, or the workspace is over a limit of its plan. | `token` | `linear: Linear refuses LINEAR_TOKEN for the team NS: <masked error>. The runner syncs no issues.` | It does not run. |
+| No answer, a timeout, a 5xx or a rate limit. | No change. Null before the first answer. | `linear: the check of the Linear team NS failed: <error>. It runs again before the next sync.`, once until an answer. | It runs. |
+
+A sync that the check skips gives false to a forced sync, as a failed sync does. The start goes on in each case: the runner takes the lease, claims, and runs chats and ops. The runner report has the result in `linear` (see [The limit of the turns](#the-limit-of-the-turns)).
+
 ## The team of the runner
 
 A runner works only for one Linear team, `WATCHTOWER_TEAM`, in one repo, `WATCHTOWER_REPO` ([ADR 0033](adrs/0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md)). `make runner` and `make up` give the runner `WT` when the shell and the command line have no `WATCHTOWER_TEAM`. The runner itself has no default: `cli serve` with no `WATCHTOWER_TEAM` and no team token, or with a value that is not a team key of the `Team` schema of the contract, exits 1 with the reason and takes no lease. Only `packages/runner/src/team.ts` reads the variable. When it is not set, the team of a team token is the team (see [below](#the-team-and-the-repo-with-a-team-token)).
@@ -104,6 +117,8 @@ The claim reports the turns of the runner at its start and at its end, when they
 The report also has `openPrs`: the count of the open PRs of the team and the limit of `max_open_prs`. It is null when the team has no limit, or when the runner has no count yet. The process page shows the count of each team, and the card of a queued dev run that waits at the limit shows why. Both show the count only while a runner holds the lease and the last refresh of `GET /runners` did not fail.
 
 The report also has `targetRepo`: the mode of the Makefile of `WATCHTOWER_REPO`, the error of a Makefile that does not read, and the last `make worktree` that failed on a ready worktree of its `BRANCH`. Each report reads the Makefile again, and a change of `targetRepo` sends a report. An older runner sends none: the api stores and gives null. See [target-repo.md](target-repo.md#the-runner-report).
+
+The report also has `linear`: the last check of the Linear team with `LINEAR_TOKEN` ([The check of the Linear team](#the-check-of-the-linear-team)). `key` is the team key that the runner checks, `problem` is null, `team` or `token`, and `checkedAt` is the time of the last answer of Linear. A change of `key` or `problem` sends a report. A new answer with the same result sends none. It is null before the first answer of Linear. An older runner sends none: the api stores and gives null.
 
 ### The source of the limit
 
