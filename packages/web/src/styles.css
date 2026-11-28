@@ -779,8 +779,31 @@ a {
   color: var(--gray-12);
 }
 
-.runner-head.runner-warn {
+.runner-head.runner-warn,
+.runner-target.runner-warn {
   color: var(--attention-fg);
+}
+
+/* The state of the target repo, under the head of its row. */
+.runner-target {
+  margin: var(--space-2) 0 0;
+}
+
+/* The error of a make worktree that broke the contract, closed at first. */
+.runner-target-error {
+  margin-top: var(--space-1);
+}
+
+.runner-target-error > summary {
+  font-size: var(--text-sm);
+  color: var(--gray-11);
+  cursor: pointer;
+}
+
+.runner-target-error > pre {
+  margin: var(--space-2) 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* The running runs of an online runner, under the head of its row. */

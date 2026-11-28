@@ -1,5 +1,5 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
-import type { CheckoutReport, RunnerReport } from "@watchtower/contract";
+import type { CheckoutReport, RunnerReport, RunnerState, TargetRepo } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fakeClient, renderApp as renderAt, reload } from "../test/render.tsx";
 import { mockClipboard } from "../test/clipboard.ts";
@@ -419,5 +419,102 @@ describe("the turns of the runner", () => {
     await reload();
     await waitFor(() => expect(p).toHaveTextContent("Could not refresh the lease."));
     expect(p).not.toHaveTextContent(/turns/);
+  });
+});
+
+describe("the target repo of the runner (WT-1060)", () => {
+  const at = (ms: number) => new Date(Date.now() + ms).toISOString();
+  const lease = () => ({ runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: at(30_000) });
+  const target = (over: Partial<TargetRepo> = {}): TargetRepo => ({ mode: "stack", missing: [], error: null, worktreeFailure: null, ...over });
+  const state = (targetRepo: TargetRepo | null): RunnerState => ({
+    team: "WT",
+    lease: lease(),
+    drain: null,
+    heartbeatAt: null,
+    report: { claimStop: null, usageLimit: null, repo: null, contract: null, slots: null, host: null, code: null, openPrs: null, targetRepo, reportedAt: at(0) },
+  });
+  const withTarget = (targetRepo: TargetRepo | null) => fakeClient({ runners: async () => [state(targetRepo)] });
+  const row = async () => (await within(await screen.findByRole("list", { name: "Runners" })).findByText("WT")).closest("article")!;
+  const line = async () => (await within(await row()).findByText(/^Target repo:/)).closest("p")!;
+  const failure = { at: at(-3 * 60_000), runId: "r7", name: "wt-12", branch: "feat/wt-12", path: "/w/.worktrees/wt-12", error: "make: *** [worktree] Error 1" };
+
+  it("shows no line for a team with no report", async () => {
+    renderApp(fakeClient({ runners: async () => [{ ...state(target()), report: null }] }));
+    const r = await row();
+    await waitFor(() => expect(r).toHaveTextContent("Runner pid 40 holds the lease."));
+    expect(r).not.toHaveTextContent(/Target repo/);
+  });
+
+  it("shows no line before the first load", async () => {
+    renderApp(fakeClient({ runners: () => new Promise(() => {}) }));
+    const r = await row();
+    expect(r).not.toHaveTextContent(/Target repo/);
+  });
+
+  it("says that the target repo is unknown for an older runner", async () => {
+    renderApp(withTarget(null));
+    const p = await line();
+    expect(p).toHaveTextContent(/^Target repo: unknown\.$/);
+    expect(p).not.toHaveClass("runner-warn");
+  });
+
+  it.each([
+    ["stack", "Target repo: stack mode (make worktree, up and down)."],
+    ["no-stack", "Target repo: no-stack mode (make worktree only)."],
+  ] as const)("shows the %s mode with no warning", async (mode, text) => {
+    renderApp(withTarget(target({ mode })));
+    const p = await line();
+    expect(p).toHaveTextContent(new RegExp(`^${text.replace(/[().]/g, "\\$&")}$`));
+    expect(p).not.toHaveClass("runner-warn");
+    expect(p).not.toHaveAttribute("role");
+  });
+
+  it("warns with the missing targets of a partial set", async () => {
+    renderApp(withTarget(target({ mode: "partial", missing: ["up", "down"] })));
+    const p = await line();
+    expect(p).toHaveTextContent(
+      /^Target repo: the Makefile misses the make targets up, down\. Each run in a worktree fails\. See docs\/target-repo\.md\.$/,
+    );
+    expect(p).toHaveClass("runner-warn");
+    expect(p).toHaveAttribute("role", "status");
+  });
+
+  it("warns with the error of a Makefile that does not read", async () => {
+    renderApp(withTarget(target({ mode: "unreadable", error: "make: Makefile:3: missing separator" })));
+    const p = await line();
+    expect(p).toHaveTextContent(/^Target repo: the Makefile does not read: make: Makefile:3: missing separator\. Each run in a worktree fails\.$/);
+    expect(p).toHaveClass("runner-warn");
+    expect(p).toHaveAttribute("role", "status");
+  });
+
+  it("warns a second time with the make worktree that broke the contract, a link to its run and its error", async () => {
+    renderApp(withTarget(target({ worktreeFailure: failure })));
+    const r = await row();
+    const p = (await within(r).findByText(/failed on the ready worktree of/)).closest("p")!;
+    expect(p).toHaveTextContent(
+      /^make worktree NAME=wt-12 failed on the ready worktree of feat\/wt-12 3 minutes ago: a target repo exits 0 there\. Open the run$/,
+    );
+    expect(p).toHaveClass("runner-warn");
+    // The status holds the failure with no time, so a screen reader does not read it again each minute.
+    expect(within(p).getByRole("status")).toHaveTextContent(/^make worktree NAME=wt-12 failed on the ready worktree of feat\/wt-12$/);
+    expect(within(p).getByRole("link", { name: "Open the run" })).toHaveAttribute("href", "/wt/runs/r7");
+    expect(await line()).toHaveTextContent("Target repo: stack mode");
+    const details = r.querySelector("details")!;
+    expect(within(details).getByText("The error of make worktree")).toBeInTheDocument();
+    expect(details).toHaveTextContent("make: *** [worktree] Error 1");
+    expect(details).not.toHaveAttribute("open");
+  });
+
+  it("keeps the line of the last load after a failed refresh", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let load: () => Promise<RunnerState[]> = async () => [state(target({ mode: "partial", missing: ["down"], worktreeFailure: failure }))];
+    renderApp(fakeClient({ runners: () => load() }));
+    const r = await row();
+    await waitFor(() => expect(r).toHaveTextContent("Target repo: the Makefile misses the make targets down."));
+    load = down;
+    await reload();
+    await waitFor(() => expect(r).toHaveTextContent("Could not refresh the lease."));
+    expect(r).toHaveTextContent("Target repo: the Makefile misses the make targets down.");
+    expect(r).toHaveTextContent("make worktree NAME=wt-12 failed on the ready worktree of feat/wt-12");
   });
 });
