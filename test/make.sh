@@ -1217,6 +1217,11 @@ check "test FOO=1 gives pnpm no state of make and no FOO, and the WATCHTOWER_ na
   '! grep -E "^env (MAKEFLAGS|MFLAGS|MAKELEVEL|MAKEOVERRIDES|WORKTREE|FOO)=" "$tmp/pnpm.log" && grep -qx "env WATCHTOWER_RUN=1" "$tmp/pnpm.log" && grep -qx "env WATCHTOWER_TEAM=NS" "$tmp/pnpm.log"' \
   'grep -E "^env (MAKE|MFLAGS|WORKTREE|FOO|WATCHTOWER_)" "$tmp/pnpm.log"'
 : > "$tmp/pnpm.log"
+t test VITEST_MAX_WORKERS=6 SHELL_TEST_JOBS=8 >/dev/null 2>&1
+check "test VITEST_MAX_WORKERS=6 SHELL_TEST_JOBS=8 gives pnpm both caps" \
+  'grep -qx "env VITEST_MAX_WORKERS=6" "$tmp/pnpm.log" && grep -qx "env SHELL_TEST_JOBS=8" "$tmp/pnpm.log"' \
+  'grep -E "^env (VITEST_MAX_WORKERS|SHELL_TEST_JOBS)=" "$tmp/pnpm.log"'
+: > "$tmp/pnpm.log"
 WORKTREE=1 WORKTREE_RUNNER=1 t test >/dev/null 2>&1
 check "test in a worktree gives pnpm no WORKTREE" \
   'grep -qx "args test" "$tmp/pnpm.log" && ! grep -E "^env (MAKEFLAGS|MAKELEVEL|MAKEOVERRIDES|WORKTREE|WORKTREE_RUNNER)=" "$tmp/pnpm.log"' \

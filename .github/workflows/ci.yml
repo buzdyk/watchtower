@@ -79,8 +79,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r typecheck
-      # pnpm test runs the tests of each package, then the shell tests in test/. With VITEST_REPORT_DIR set, vitest
-      # also writes a time report of each package (vitest.shared.ts).
+      # pnpm test runs the tests of each package, then the shell tests (scripts/test-shell), also when a package
+      # fails. No VITEST_MAX_WORKERS and no SHELL_TEST_JOBS: 2 vitest workers and at most 4 shell tests at a time
+      # (docs/ci.md). With VITEST_REPORT_DIR set, vitest also writes a time report of each package (vitest.shared.ts).
       - run: pnpm test
         env:
           VITEST_REPORT_DIR: ${{ runner.temp }}/vitest

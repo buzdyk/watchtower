@@ -7,8 +7,34 @@ job, so the job uses no GitHub-hosted minutes.
 
 The check runs on each PR and on each push to `main`. It runs `pnpm install --frozen-lockfile`,
 `pnpm -r typecheck` and `pnpm test`, with Node 22 and pnpm 12. A failed test makes the check red.
-`pnpm test` runs 2 packages at a time, each with at most 2 vitest workers (`VITEST_MAX_WORKERS=2`).
 `make test` runs the same `pnpm test` in a checkout, without the state of make in its env.
+
+`pnpm test` has two parts, one after the other:
+
+1. Vitest: 2 packages at a time, each with at most `VITEST_MAX_WORKERS` vitest workers. With
+   `VITEST_MAX_WORKERS` unset or empty, the cap is 2. A local run on a free host can set more,
+   for example `make test VITEST_MAX_WORKERS=6`.
+2. The shell tests: `scripts/test-shell` runs them in parallel, at most `SHELL_TEST_JOBS` at a
+   time. With `SHELL_TEST_JOBS` unset or empty, the cap is 4. A positive integer sets the cap.
+   Another value stops the script with exit code 2 before a test starts.
+
+The cap of the shell tests is there because `test/make.sh` and `test/worktree.sh` flake under
+load. The list of the shell tests is in `scripts/test-shell`, the longest tests first. Each test
+runs with the env that it needs, for example `WATCHTOWER_RUN=1` for `test/make.sh`.
+
+The shell tests start after vitest, also when vitest fails. Thus one run reports each failure,
+and the load of vitest and the load of the shell tests do not add up. `pnpm test` exits 1 when
+one of the two parts failed.
+
+The output of a shell test prints as one block when the test ends, with its name, its exit code
+and its time. At the end, a summary gives the time of the shell part and lists each failed test.
+Each test runs in its own process group. HUP, INT, QUIT or TERM to `scripts/test-shell` sends
+TERM to the process group of each running test. Then the script prints the block of each running
+test, with its output so far. `test/test-shell.sh` checks the script and the test script of
+`package.json`.
+
+The CI job sets no `VITEST_MAX_WORKERS` and no `SHELL_TEST_JOBS`: it keeps 2 workers and a cap
+of 4.
 
 After `pnpm test`, the step "Test report" writes the cost of the tests to the job summary: the
 wall time of each package and its 10 slowest test files. `pnpm test` runs with

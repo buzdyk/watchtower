@@ -19,8 +19,8 @@ A run of the runner runs only the tests of what it changed, plus the type check.
 
 - The tests of `packages/<name>`: `pnpm --filter @watchtower/<name> test`.
 - The type check: `pnpm typecheck`.
-- A shell test of the root `pnpm test` list: `bash <test>`, with the environment that the list
-  gives it. For the `Makefile`: `WATCHTOWER_RUN=1 bash test/make.sh`.
+- A shell test of the list in `scripts/test-shell`: `bash <test>`, with the environment that the
+  list gives it. For the `Makefile`: `WATCHTOWER_RUN=1 bash test/make.sh`.
 
 ## Test cost
 
