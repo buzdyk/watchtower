@@ -335,7 +335,7 @@ describe("send-replies", () => {
     slot = undefined;
     await runner.idle();
     expect(worktrees.present).toHaveBeenCalledWith(WORKTREE);
-    expect(worktrees.ensureWorktree).toHaveBeenCalledExactlyOnceWith({ key: "WT-12", branch: BRANCH, fetched: true });
+    expect(worktrees.ensureWorktree).toHaveBeenCalledExactlyOnceWith({ key: "WT-12", runId: expect.any(String), branch: BRANCH, fetched: true });
     expect(github.prHead).toHaveBeenCalledWith({ cwd: WORKTREE, url: PR_URL });
     await runner.stop();
   });
@@ -349,7 +349,7 @@ describe("send-replies", () => {
     await poll();
     expect(worktrees.present).toHaveBeenCalledWith(WORKTREE);
     // A send of replies gives make worktree and the fetch no signal (WT-709).
-    expect(worktrees.ensureWorktree).toHaveBeenCalledExactlyOnceWith({ key: "WT-12", branch: BRANCH, fetched: true });
+    expect(worktrees.ensureWorktree).toHaveBeenCalledExactlyOnceWith({ key: "WT-12", runId: expect.any(String), branch: BRANCH, fetched: true });
     expect(github.fetch.mock.calls.map(([input]) => input)).toContainEqual({ cwd: "/repo" });
     expect(github.fetch.mock.calls.every(([input]) => !("signal" in input))).toBe(true);
     expect(worktrees.ensureWorktree.mock.invocationCallOrder[0]).toBeLessThan(github.prHead.mock.invocationCallOrder[0]!);

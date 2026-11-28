@@ -39,7 +39,8 @@ make worktree   required. cwd: the main checkout. Env in: NAME, BRANCH, BASE, WO
                 .worktrees/$NAME by hand.
                 stdout: the last WORKTREE=<absolute path> line names the worktree. With no such line, the runner uses .worktrees/$NAME.
                 stderr: WARN: lines are logged, and the run starts.
-                Non-zero exit: the run fails with stderr. A stack repo writes COMPOSE_PROJECT_NAME, one for each worktree, to the .env of the worktree.
+                Non-zero exit: the run fails with stderr. On a ready worktree of BRANCH, the error names this contract:
+                see "A make worktree that breaks the contract" below. A stack repo writes COMPOSE_PROJECT_NAME, one for each worktree, to the .env of the worktree.
                 Time limit: 10 min (WORKTREE_TIMEOUT_MS). Then the runner kills make and its child processes, the run fails with
                 an error that names the limit, and the next make worktree in the queue starts.
                 A stop of the run, or a stop of the runner during the setup of a claimed run, also kills make and its child
@@ -70,9 +71,32 @@ A scoping run and a chat need no target: they run in each mode. A run in a workt
 
 The snapshot of `PUT /stacks` ([ADR 0032](adrs/0032-the-runner-reports-each-worktree-stack-of-the-host-in-a-read-only-snapshot.md)) is the same in each mode.
 
+## A make worktree that breaks the contract
+
+Before each `make worktree`, the runner runs `git worktree list --porcelain` in `WATCHTOWER_REPO`. A ready worktree of `BRANCH` is a worktree that the list gives in `.worktrees/` on `refs/heads/BRANCH`, and that has its `.git`. When the runner finds one and `make worktree` exits non-zero, the run fails with this error (`packages/runner/src/worktree.ts`):
+
+```
+make worktree NAME=<name> exited <code> on the ready worktree <path> of <branch>. A target repo exits 0 there: see docs/target-repo.md of Watch Tower. <stderr>
+```
+
+The runner keeps that failure, with the time, the run, the name, the branch, the path and the masked stderr, for the runner report. A later `make worktree` that exits 0 on a ready worktree clears it, and a new runner process starts with none. A failure with no ready worktree, a time limit and a stop of the run fail the run with their own errors, and do not change the failure that the runner keeps. When `git worktree list` fails, the runner finds no ready worktree.
+
+## The runner report
+
+The runner report (`PUT /runner`, see [runner.md](runner.md)) has `targetRepo`: the state of the target repo.
+
+| Field | Value |
+| -- | -- |
+| `mode` | `stack`, `no-stack`, `partial` (a partial set, or no `Makefile`), or `unreadable` (the Makefile does not read) |
+| `missing` | the missing targets of `partial`, as the start log gives them. Else `[]` |
+| `error` | the masked error of the read of `unreadable`, at most 2000 characters. Else null |
+| `worktreeFailure` | the last `make worktree` that broke the contract (see above), or null. Its `error` is the masked stderr of make, at most 2000 characters |
+
+Each report of the claim reads the Makefile again, so a change of the Makefile shows in the next report. A change of `targetRepo` sends a report. The api gives the state in `RunnerState.report.targetRepo` of `GET /runners`. A report of an older runner has none: the api gives null.
+
 ## The start log
 
-At its start, the runner logs one line: the mode of the repo, the error of a partial set, or the error of a Makefile that does not read. Examples:
+At its start, the runner logs one line: the mode of the repo, the error of a partial set, or the error of a Makefile that does not read. The Ops page shows the same state from the runner report (see [The runner report](#the-runner-report)). Examples:
 
 ```
 target repo: /workspace/repos/side is in no-stack mode: make worktree only. The runner reports no stack to a run, and the sweep runs no make down.

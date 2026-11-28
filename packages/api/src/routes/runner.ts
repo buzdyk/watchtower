@@ -61,7 +61,8 @@ function stateOf(team: Team, row: typeof runnerReport.$inferSelect | undefined):
   const code = row.codeCommit !== null || row.codeDigest !== null ? { commit: row.codeCommit, digest: row.codeDigest } : null;
   const { openPrsCount, openPrsLimit } = row;
   const openPrs = openPrsCount !== null && openPrsLimit !== null ? { count: openPrsCount, limit: openPrsLimit } : null;
-  const report = { claimStop, usageLimit, repo, contract, slots, host, code, openPrs, reportedAt } satisfies RunnerReport;
+  const targetRepo = row.targetRepo ?? null;
+  const report = { claimStop, usageLimit, repo, contract, slots, host, code, openPrs, targetRepo, reportedAt } satisfies RunnerReport;
   return { team, report, lease, drain, heartbeatAt };
 }
 
@@ -150,7 +151,7 @@ export function runnerRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTI
       // 409 with the holder. A report with no runner, from an older runner, has no check.
       .put("/", async (c) => {
         const team = teamOf(c);
-        const { claimStop, usageLimit, repo, contract, slots, host, code, runner, openPrs } = await readBody(c, ReportRunner);
+        const { claimStop, usageLimit, repo, contract, slots, host, code, runner, openPrs, targetRepo } = await readBody(c, ReportRunner);
         const row = {
           claimStopReason: claimStop?.reason ?? null,
           claimStopSince: claimStop?.since ?? null,
@@ -169,6 +170,7 @@ export function runnerRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTI
           codeDigest: code?.digest ?? null,
           openPrsCount: openPrs?.count ?? null,
           openPrsLimit: openPrs?.limit ?? null,
+          targetRepo,
         };
         // The lease can expire between the upsert and the check of the holder. Then the report runs again.
         for (;;) {

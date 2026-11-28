@@ -10,7 +10,7 @@ export type MakeTargets = { makefile: boolean } & Record<Target, boolean>;
 
 // The stack mode of a repo. stack: worktree, up and down. no-stack: worktree only. partial: any other set: missing
 // names the targets that the repo needs for the nearest mode.
-export type StackMode = { mode: "stack" } | { mode: "no-stack" } | { mode: "partial"; missing: Target[] };
+export type StackMode = { mode: "stack" } | { mode: "no-stack" } | { mode: "partial"; missing: Exclude<Target, "install">[] };
 
 export const TARGET_REPO_DOC = "docs/target-repo.md";
 
@@ -67,7 +67,7 @@ export async function readMakeTargets(repo: string): Promise<MakeTargets> {
 }
 
 export function stackMode(targets: MakeTargets): StackMode {
-  const missing: Target[] = [];
+  const missing: Exclude<Target, "install">[] = [];
   if (!targets.worktree) missing.push("worktree");
   if (targets.up && !targets.down) missing.push("down");
   if (targets.down && !targets.up) missing.push("up");

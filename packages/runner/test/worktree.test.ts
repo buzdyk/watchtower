@@ -525,6 +525,251 @@ describe("ensureWorktree and the targets of the repo", () => {
   });
 });
 
+// The state of the target repo in the runner report, and a make worktree that breaks the contract (WT-1059).
+describe("targetRepo", () => {
+  const stack = { mode: "stack", missing: [], error: null, worktreeFailure: null };
+
+  // The porcelain of git worktree list: the main checkout, and the worktree at path on branch.
+  const porcelain = (repo: string, path: string, branch: string) =>
+    `worktree ${repo}\nHEAD ${"a".repeat(40)}\nbranch refs/heads/main\n\nworktree ${path}\nHEAD ${"b".repeat(40)}\nbranch refs/heads/${branch}\n\n`;
+
+  // A repo with a ready worktree of branch b at .worktrees/wt-12: git lists it, and it has its .git.
+  function readyRepo() {
+    const repo = tempRepo();
+    const path = join(repo, ".worktrees", "wt-12");
+    mkdirSync(path, { recursive: true });
+    writeFileSync(join(path, ".git"), "gitdir: x\n");
+    const git = vi.fn<ExecFn>(async () => ({ stdout: porcelain(repo, path, "b"), stderr: "" }));
+    return { repo, path, git };
+  }
+
+  const failing = (code = 2) =>
+    vi.fn<ExecFn>(async () => {
+      throw Object.assign(new Error("Command failed"), { stderr: "scripts/worktree: no bins.\n", exitCode: code });
+    });
+
+  it("gives the mode of the Makefile: stack, no-stack, partial with the missing targets, and partial with no Makefile", async () => {
+    for (const [makefile, state] of [
+      ["worktree:\nup:\ndown:\n", stack],
+      ["worktree:\n", { ...stack, mode: "no-stack" }],
+      ["worktree:\nup:\n", { ...stack, mode: "partial", missing: ["down"] }],
+      ["down:\n", { ...stack, mode: "partial", missing: ["worktree", "up"] }],
+    ] as const) {
+      const worktrees = createWorktrees({ repo: tempRepo(makefile), base: "origin/main", exec: vi.fn<ExecFn>() });
+      expect(await worktrees.targetRepo(), makefile).toEqual(state);
+    }
+    const repo = tempRepo();
+    rmSync(join(repo, "Makefile"));
+    expect(await createWorktrees({ repo, base: "origin/main" }).targetRepo()).toEqual({ ...stack, mode: "partial", missing: ["worktree"] });
+  });
+
+  it("gives unreadable with the masked error of the read when the Makefile does not read", async () => {
+    const repo = tempRepo();
+    rmSync(join(repo, "Makefile"));
+    mkdirSync(join(repo, "Makefile"));
+    const env = { GH_TOKEN: "gh-secret-1" };
+    const worktrees = createWorktrees({ repo, base: "origin/main", env, targets: () => readMakeTargets(repo).catch((err: Error) => Promise.reject(Object.assign(err, { message: `${err.message} gh-secret-1` }))) });
+    const state = await worktrees.targetRepo();
+    expect(state).toMatchObject({ mode: "unreadable", missing: [], worktreeFailure: null });
+    expect(state.error).toContain(`The Makefile of ${repo} does not read:`);
+    expect(state.error).toContain("[redacted]");
+    expect(state.error).not.toContain("gh-secret-1");
+  });
+
+  it("reads the Makefile again on each call: a change of the Makefile gives the new mode", async () => {
+    const repo = tempRepo();
+    const worktrees = createWorktrees({ repo, base: "origin/main" });
+    expect((await worktrees.targetRepo()).mode).toBe("stack");
+    writeFileSync(join(repo, "Makefile"), "worktree:\n");
+    expect((await worktrees.targetRepo()).mode).toBe("no-stack");
+  });
+
+  it("fails a make worktree that exits non-zero on a ready worktree of BRANCH with the error of the contract, and sets worktreeFailure", async () => {
+    const { repo, path, git } = readyRepo();
+    const worktrees = createWorktrees({ repo, base: "origin/main", exec: failing(2), git, now: () => Date.parse("2026-11-28T09:00:00.000Z") });
+    const error = await worktrees.ensureWorktree({ key: "WT-12", branch: "b", runId: "r1" }).catch((err: Error) => err.message);
+    expect(error).toBe(
+      `make worktree NAME=wt-12 exited 2 on the ready worktree ${path} of b. A target repo exits 0 there: see docs/target-repo.md of Watch Tower. scripts/worktree: no bins.`,
+    );
+    expect(git.mock.calls[0]!.slice(0, 2)).toEqual(["git", ["worktree", "list", "--porcelain"]]);
+    expect(git.mock.calls[0]![2].cwd).toBe(repo);
+    expect((await worktrees.targetRepo()).worktreeFailure).toEqual({
+      at: "2026-11-28T09:00:00.000Z",
+      runId: "r1",
+      name: "wt-12",
+      branch: "b",
+      path,
+      error: "scripts/worktree: no bins.",
+    });
+    // A new runner process starts with no failure.
+    expect((await createWorktrees({ repo, base: "origin/main", git }).targetRepo()).worktreeFailure).toBeNull();
+  });
+
+  it("finds the ready worktree in a real git repo", async () => {
+    const repo = tempRepo();
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: repo, stdio: "pipe" });
+    git("init", "-q", "-b", "main");
+    git("commit", "-q", "--allow-empty", "-m", "init");
+    git("worktree", "add", "-q", "-b", "b", join(".worktrees", "wt-12"));
+    const worktrees = createWorktrees({ repo, base: "origin/main", exec: failing(1) });
+    await expect(worktrees.ensureWorktree({ key: "WT-12", branch: "b", runId: "r1" })).rejects.toThrow(/exited 1 on the ready worktree .*wt-12 of b\./);
+    expect((await worktrees.targetRepo()).worktreeFailure).toMatchObject({ runId: "r1", branch: "b" });
+    // Another branch has no ready worktree: the error of today.
+    await expect(worktrees.ensureWorktree({ key: "WT-13", branch: "c", runId: "r2" })).rejects.toThrow("make worktree NAME=wt-13 failed: scripts/worktree: no bins.");
+  });
+
+  it("masks a token and clips a long stderr in worktreeFailure", async () => {
+    const { repo, git } = readyRepo();
+    const exec = vi.fn<ExecFn>(async () => {
+      throw Object.assign(new Error("Command failed"), { stderr: `gh-secret-1 ${"x".repeat(3000)}`, exitCode: 2 });
+    });
+    const worktrees = createWorktrees({ repo, base: "origin/main", exec, git, env: { GH_TOKEN: "gh-secret-1" } });
+    const error = await worktrees.ensureWorktree({ key: "WT-12", branch: "b", runId: "r1" }).catch((err: Error) => err.message);
+    expect(error).not.toContain("gh-secret-1");
+    const failure = (await worktrees.targetRepo()).worktreeFailure!;
+    expect(failure.error.startsWith("[redacted] x")).toBe(true);
+    expect(failure.error).toHaveLength(2000);
+  });
+
+  it("keeps the error of make and sets no worktreeFailure when make does not start on a ready worktree", async () => {
+    const { repo, git } = readyRepo();
+    const exec = vi.fn<ExecFn>(async () => {
+      throw Object.assign(new Error("Command failed"), { stderr: "spawn make ENOENT\n", exitCode: 127, code: "ENOENT" });
+    });
+    const worktrees = createWorktrees({ repo, base: "origin/main", exec, git });
+    await expect(worktrees.ensureWorktree({ key: "WT-12", branch: "b", runId: "r1" })).rejects.toThrow(
+      new Error("make worktree NAME=wt-12 failed: spawn make ENOENT"),
+    );
+    expect((await worktrees.targetRepo()).worktreeFailure).toBeNull();
+    // The make of the runner, with no make on PATH.
+    const real = createWorktrees({ repo, base: "origin/main", git, env: { PATH: join(repo, "no-bin") } });
+    await expect(real.ensureWorktree({ key: "WT-12", branch: "b", runId: "r1" })).rejects.toThrow("make worktree NAME=wt-12 failed: spawn make ENOENT");
+    expect((await real.targetRepo()).worktreeFailure).toBeNull();
+    // A recipe that exits 127 started: it breaks the contract.
+    const recipe = createWorktrees({ repo, base: "origin/main", exec: failing(127), git });
+    await expect(recipe.ensureWorktree({ key: "WT-12", branch: "b", runId: "r1" })).rejects.toThrow("exited 127 on the ready worktree");
+    expect((await recipe.targetRepo()).worktreeFailure).toMatchObject({ runId: "r1" });
+  });
+
+  it("changes nothing when make worktree fails with no ready worktree: not listed, not in .worktrees, another branch, no .git, or git fails", async () => {
+    const repo = tempRepo();
+    const path = join(repo, ".worktrees", "wt-12");
+    mkdirSync(path, { recursive: true });
+    const outside = mkdtempSync(join(tmpdir(), "runner-outside-"));
+    writeFileSync(join(outside, ".git"), "gitdir: x\n");
+    // A worktree of another branch, with its .git: only the branch rejects it.
+    const other = join(repo, ".worktrees", "wt-13");
+    mkdirSync(other, { recursive: true });
+    writeFileSync(join(other, ".git"), "gitdir: x\n");
+    const gits: ExecFn[] = [
+      // Only the main checkout.
+      async () => ({ stdout: `worktree ${repo}\nHEAD ${"a".repeat(40)}\nbranch refs/heads/main\n\n`, stderr: "" }),
+      async () => ({ stdout: porcelain(repo, outside, "b"), stderr: "" }),
+      async () => ({ stdout: porcelain(repo, other, "other"), stderr: "" }),
+      // The worktree has no .git.
+      async () => ({ stdout: porcelain(repo, path, "b"), stderr: "" }),
+      async () => {
+        throw new Error("not a git repository");
+      },
+    ];
+    for (const git of gits) {
+      const worktrees = createWorktrees({ repo, base: "origin/main", exec: failing(), git });
+      await expect(worktrees.ensureWorktree({ key: "WT-12", branch: "b", runId: "r1" })).rejects.toThrow("make worktree NAME=wt-12 failed: scripts/worktree: no bins.");
+      expect(await worktrees.targetRepo()).toEqual(stack);
+    }
+  });
+
+  it("changes nothing at a timeout or a stop of make worktree on a ready worktree", async () => {
+    vi.useFakeTimers();
+    try {
+      const { repo, git } = readyRepo();
+      const exec = vi.fn<ExecFn>(() => new Promise(() => {}));
+      const worktrees = createWorktrees({ repo, base: "origin/main", exec, git });
+      const hung = worktrees.ensureWorktree({ key: "WT-12", branch: "b", runId: "r1" }).catch((err: Error) => err.message);
+      await vi.waitFor(() => expect(exec).toHaveBeenCalledTimes(1));
+      await vi.advanceTimersByTimeAsync(WORKTREE_TIMEOUT_MS + WORKTREE_KILL_GRACE_MS + 1_000);
+      expect(await hung).toContain("did not end in 10 min");
+      expect((await worktrees.targetRepo()).worktreeFailure).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+    const { repo, git } = readyRepo();
+    const stop = new AbortController();
+    const exec = vi.fn<ExecFn>(async (_file, _args, { signal }) => {
+      stop.abort("stopped");
+      throw Object.assign(new Error("killed"), { stderr: "", exitCode: null, signal });
+    });
+    const worktrees = createWorktrees({ repo, base: "origin/main", exec, git });
+    await expect(worktrees.ensureWorktree({ key: "WT-12", branch: "b", runId: "r1", signal: stop.signal })).rejects.toBe("stopped");
+    expect((await worktrees.targetRepo()).worktreeFailure).toBeNull();
+  });
+
+  it("keeps a held worktreeFailure when a later make worktree fails with no ready worktree, times out, or stops", async () => {
+    const { repo, git } = readyRepo();
+    let ready = true;
+    const listed: ExecFn = async (...args) => (ready ? git(...args) : { stdout: `worktree ${repo}\nHEAD ${"a".repeat(40)}\nbranch refs/heads/main\n\n`, stderr: "" });
+    const stop = new AbortController();
+    let make: ExecFn = failing(2);
+    const exec = vi.fn<ExecFn>((...args) => make(...args));
+    const worktrees = createWorktrees({ repo, base: "origin/main", exec, git: listed });
+    await expect(worktrees.ensureWorktree({ key: "WT-12", branch: "b", runId: "r1" })).rejects.toThrow("on the ready worktree");
+    // No ready worktree.
+    ready = false;
+    await expect(worktrees.ensureWorktree({ key: "WT-12", branch: "b", runId: "r2" })).rejects.toThrow("make worktree NAME=wt-12 failed");
+    expect((await worktrees.targetRepo()).worktreeFailure).toMatchObject({ runId: "r1" });
+    ready = true;
+    // A timeout.
+    make = async () => {
+      throw Object.assign(new Error("timed out"), { timedOut: true });
+    };
+    await expect(worktrees.ensureWorktree({ key: "WT-12", branch: "b", runId: "r3" })).rejects.toThrow("did not end in");
+    expect((await worktrees.targetRepo()).worktreeFailure).toMatchObject({ runId: "r1" });
+    // A stop.
+    make = async () => {
+      stop.abort("stopped");
+      throw Object.assign(new Error("killed"), { stderr: "", exitCode: null });
+    };
+    await expect(worktrees.ensureWorktree({ key: "WT-12", branch: "b", runId: "r4", signal: stop.signal })).rejects.toBe("stopped");
+    expect((await worktrees.targetRepo()).worktreeFailure).toMatchObject({ runId: "r1" });
+  });
+
+  it("records no worktreeFailure for a make worktree with no run", async () => {
+    const { repo, git } = readyRepo();
+    const worktrees = createWorktrees({ repo, base: "origin/main", exec: failing(2), git });
+    await expect(worktrees.ensureWorktree({ key: "WT-12", branch: "b" })).rejects.toThrow("exited 2 on the ready worktree");
+    expect((await worktrees.targetRepo()).worktreeFailure).toBeNull();
+  });
+
+  it("names a make worktree with no exit code as exited non-zero", async () => {
+    const { repo, path, git } = readyRepo();
+    const exec = vi.fn<ExecFn>(async () => {
+      throw Object.assign(new Error("Command failed"), { stderr: "no", exitCode: null });
+    });
+    const worktrees = createWorktrees({ repo, base: "origin/main", exec, git });
+    await expect(worktrees.ensureWorktree({ key: "WT-12", branch: "b", runId: "r1" })).rejects.toThrow(
+      `make worktree NAME=wt-12 exited non-zero on the ready worktree ${path} of b.`,
+    );
+  });
+
+  it("clears worktreeFailure when a later make worktree on a ready worktree exits 0, and keeps it after a success with no ready worktree", async () => {
+    const { repo, path, git } = readyRepo();
+    let fail = true;
+    const exec = vi.fn<ExecFn>(async (_file, _args, { env }) => {
+      if (fail) throw Object.assign(new Error("Command failed"), { stderr: "no", exitCode: 2 });
+      mkdirSync(join(repo, ".worktrees", env.NAME!), { recursive: true });
+      return { stdout: "", stderr: "" };
+    });
+    const worktrees = createWorktrees({ repo, base: "origin/main", exec, git });
+    await expect(worktrees.ensureWorktree({ key: "WT-12", branch: "b", runId: "r1" })).rejects.toThrow("on the ready worktree");
+    fail = false;
+    // A new worktree of another branch: no ready worktree, the failure stays.
+    await worktrees.ensureWorktree({ key: "WT-13", branch: "c", runId: "r2" });
+    expect((await worktrees.targetRepo()).worktreeFailure).toMatchObject({ runId: "r1" });
+    expect(await worktrees.ensureWorktree({ key: "WT-12", branch: "b", runId: "r3" })).toBe(path);
+    expect((await worktrees.targetRepo()).worktreeFailure).toBeNull();
+  });
+});
+
 describe("repoRoot", () => {
   it("is the parent of the common git dir", async () => {
     const exec = vi.fn<ExecFn>(async () => ({ stdout: "/srv/app/.git\n", stderr: "" }));

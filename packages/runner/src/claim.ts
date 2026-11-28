@@ -15,6 +15,7 @@ import {
   RunnerLease,
   SCOPED_STATUS,
   SIGHTING_DEV_STATUSES,
+  type TargetRepo,
   type Team,
   UnreadableBodyError,
   UnreadableRunError,
@@ -107,6 +108,7 @@ export function createClaim({
   fetchOrigin,
   ensureWorktree,
   targets,
+  targetRepo,
   watchPr,
   mergeBaseError,
   handoffShape,
@@ -149,11 +151,15 @@ export function createClaim({
     key: string;
     branch: string;
     base?: string;
+    runId?: string;
     signal?: AbortSignal;
     onStep?: (step: SetupStep) => void;
   }) => Promise<string>;
   // The make targets of the target repo. The prompt of a dev run names make install only for a repo that has it.
   targets: () => Promise<MakeTargets>;
+  // The state of the target repo for the runner report, read again at each report (docs/target-repo.md). Without it,
+  // the report has none.
+  targetRepo?: () => Promise<TargetRepo>;
   watchPr: (watchId: string, cwd: string, branch: string, kind: RunKind) => Promise<OpenPr>;
   mergeBaseError: (open: { url: string; base: string }) => string | null;
   // Picks the shape of a handoff run (ADR 0031).
@@ -280,7 +286,7 @@ export function createClaim({
     };
     const worktreeOf = (input: { key: string; branch: string; base?: string }) => {
       at = { name: "the wait for make worktree", signal: null };
-      return ensureWorktree({ ...input, signal: setup, onStep });
+      return ensureWorktree({ ...input, runId: r.id, signal: setup, onStep });
     };
     // True from the start of the turn: an error after it is not an error of the setup.
     let started = false;
@@ -855,7 +861,7 @@ export function createClaim({
 
   // Tells the API the state of the claim, the pause at a usage limit and the turns of the slots, with the repo, the
   // contract version, the host and the code version of the runner, when the API does not have it yet. Each claim
-  // sends the turns at its start and at its end, when they or the repo changed.
+  // sends the report at its start and at its end, when the turns, the repo or the state of the target repo changed.
   // A failed report logs, and the next claim tries again. A 409 log gives the pid of the holder and the end of its
   // lease. A runner that lost the lease sends no report. The state of the claim still changes.
   async function reportClaim(stopped: () => boolean): Promise<void> {
@@ -873,7 +879,15 @@ export function createClaim({
     };
     const turns = slots.counts();
     const target = repo();
-    const json = JSON.stringify([claimStopReport, usageLimit, turns, target, prs]);
+    // Each report reads the Makefile again, so a change of the Makefile or a new worktree failure sends a report.
+    const targetState = targetRepo
+      ? await targetRepo().catch((err: unknown) => {
+          log(`claim: the runner cannot read the state of the target repo: ${message(err)}`);
+          return null;
+        })
+      : null;
+    if (leaseGone() || stopped()) return;
+    const json = JSON.stringify([claimStopReport, usageLimit, turns, target, prs, targetState]);
     if (json === reportedClaim) return;
     try {
       await client.runner.report({
@@ -886,6 +900,7 @@ export function createClaim({
         code: identity?.code ?? null,
         runner,
         openPrs: prs,
+        targetRepo: targetState,
       });
       reportedClaim = json;
     } catch (err) {

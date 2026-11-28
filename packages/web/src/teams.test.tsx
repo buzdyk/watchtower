@@ -33,6 +33,7 @@ const runner = (
       host: null,
       code: null,
       openPrs: null,
+      targetRepo: null,
       reportedAt: ago(60_000),
       ...report,
     },

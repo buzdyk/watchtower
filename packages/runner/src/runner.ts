@@ -393,6 +393,7 @@ export function createRunner({
     fetchOrigin,
     ensureWorktree,
     targets: worktrees.targets,
+    targetRepo: worktrees.targetRepo,
     watchPr: agentTurn.watchPr,
     mergeBaseError: agentTurn.mergeBaseError,
     handoffShape: teamHandoffShape({ jev, settings: settings.current, log }),

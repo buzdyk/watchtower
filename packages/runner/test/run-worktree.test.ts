@@ -44,13 +44,14 @@ describe("createRunWorktree with the signal of the stop of the run", () => {
     expect(onStep.mock.calls).toEqual([[{ name: "the wait for git fetch", signal: null }], [{ name: "the wait for make worktree", signal: null }]]);
   });
 
-  it("liveWorktree passes the signal to make worktree of a gone worktree", async () => {
+  it("liveWorktree passes the signal and the ID of the run to make worktree of a gone worktree", async () => {
     const { liveWorktree, worktrees } = setup();
     worktrees.present.mockResolvedValue(false);
     const stop = new AbortController();
     const r = run({ issue: "WT-12", branch: "b", worktree: "/repo/.worktrees/wt-12" });
     expect(await liveWorktree(r, "/repo/.worktrees/wt-12", stop.signal)).toEqual({ path: "/repo/.worktrees/wt-12", made: true });
     expect(worktrees.ensureWorktree.mock.calls[0]![0].signal).toBe(stop.signal);
+    expect(worktrees.ensureWorktree.mock.calls[0]![0].runId).toBe(r.id);
   });
 
   it("liveWorktree: a stop while it waits for the slot of the sweep rejects at once, with no make", async () => {
