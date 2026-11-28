@@ -22,6 +22,7 @@ import { feedRoutes } from "./routes/feed.ts";
 import { findingRoutes } from "./routes/findings.ts";
 import { inProgressRoutes } from "./routes/in-progress.ts";
 import { issueRoutes } from "./routes/issues.ts";
+import { exchangeRoutes } from "./routes/labels.ts";
 import { opsRoutes, supervisorRoutes } from "./routes/ops.ts";
 import { releaseRoutes } from "./routes/releases.ts";
 import { questionRoutes } from "./routes/questions.ts";
@@ -97,6 +98,7 @@ export function createApp({ db: store, changes, token, activityRetentionDays, ev
   app.route("/watches", watchRoutes(db, { activityRetentionDays }));
   app.route("/chats", chatRoutes(db, { activityRetentionDays }));
   app.route("/runs", runRoutes(db, { activityRetentionDays }));
+  app.route("/exchanges", exchangeRoutes(db));
   app.route("/issues", issueRoutes(db));
   app.route("/extractions", extractionRoutes(db, { auto: extractionAuto }));
   app.route("/asks", askRoutes(db));

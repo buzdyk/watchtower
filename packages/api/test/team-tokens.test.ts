@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { createClient, createTokenWriter, DEFAULT_TEAM_SETTINGS, EXTRACTION_QUESTION, isRunnerState, readTeamToken } from "@watchtower/contract";
 import { eq, isNull } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { extractions, issues, releases, replies, replyRounds, sightings, teamTokens, wakeups, watches } from "../src/db/schema.ts";
+import { exchanges, extractions, issues, releases, replies, replyRounds, sightings, teamTokens, wakeups, watches } from "../src/db/schema.ts";
 import {
   agentRun,
   asHandoff,
@@ -488,7 +488,44 @@ async function rowsOfWt(ctx: Awaited<ReturnType<typeof withToken>>) {
     .values({ id: crypto.randomUUID(), roundId: round!.id, threadId: "t", pr: 1, triage: "answer", body: "Done.", resolve: false })
     .returning();
   const [sighting] = await db.insert(sightings).values({ id: crypto.randomUUID(), issue: "WT-7", status: "open", createdAt: at }).returning();
-  return { run, nsRun, nsFinding, chat, chatRun, question, ask, check, extraction, review, finding, wakeup: wakeup!, release: release!, round: round!, reply: reply!, sighting: sighting! };
+  // A closed exchange of the run.
+  const [exchange] = await db
+    .insert(exchanges)
+    .values({
+      id: crypto.randomUUID(),
+      runId: run.id,
+      watchId: run.watchId,
+      n: 99,
+      input: "message",
+      inputText: "Go on",
+      activitySeq: 0,
+      messageSeq: 0,
+      questionSeq: 0,
+      durationMs: 0,
+      end: "reply",
+      startedAt: at,
+      endedAt: at,
+    })
+    .returning();
+  return {
+    run,
+    nsRun,
+    nsFinding,
+    chat,
+    chatRun,
+    question,
+    ask,
+    check,
+    extraction,
+    review,
+    finding,
+    wakeup: wakeup!,
+    release: release!,
+    round: round!,
+    reply: reply!,
+    sighting: sighting!,
+    exchange: exchange!,
+  };
 }
 
 // Each row of the store, to show that a refused request changed nothing.
@@ -528,6 +565,8 @@ describe("team tokens on the routes by ID", () => {
       ["POST", `/findings/${r.finding.id}/answers`, { authorRunId: r.nsRun.id, triage: "answer", body: "No." }],
       ["POST", `/extractions/${r.extraction.id}/drop`, {}],
       ["POST", `/sightings/${r.sighting.id}/decision`, { decision: "dismissed" }],
+      ["PUT", `/exchanges/${r.exchange.id}/mark`, { value: "right" }],
+      ["DELETE", `/exchanges/${r.exchange.id}/mark`],
       ["GET", "/drafts/WT-1"],
       ["POST", "/drafts/WT-2", { runId: r.nsRun.id, members: [{ key: "WT-2", updatedAt: new Date().toISOString() }] }],
     ] as const) {

@@ -31,6 +31,8 @@ import type {
   ExchangeEnd,
   ExchangeFacts,
   ExchangeInput,
+  LabelSource,
+  LabelValue,
   ExtractionAction,
   ExtractionDecider,
   ExtractionStatus,
@@ -701,7 +703,41 @@ export const exchanges = pgTable(
     unique("exchanges_run_n_unique").on(t.runId, t.n),
     // At most one open exchange for a run.
     uniqueIndex("exchanges_open_unique").on(t.runId).where(sql`${t.endedAt} is null`),
+    // The finding label reads the closed exchanges of a watch by endedAt.
+    index("exchanges_watch_idx").on(t.watchId, t.endedAt),
     oneOwner("exchanges_one_owner", t),
+  ],
+);
+
+// The labels of the exchanges (ExchangeLabel): what happened after the turn. A drop of the exchange drops its
+// labels. A put back that reopens the exchange keeps them. No retention limit, as for the exchanges.
+export const exchangeLabels = pgTable(
+  "exchange_labels",
+  {
+    seq,
+    id: text("id").primaryKey(),
+    exchangeId: text("exchange_id")
+      .notNull()
+      .references(() => exchanges.id, { onDelete: "cascade" }),
+    // The run of the exchange.
+    runId: text("run_id")
+      .notNull()
+      .references(() => runs.id),
+    source: text("source").$type<LabelSource>().notNull(),
+    value: text("value").$type<LabelValue>().notNull(),
+    // Set for a finding label only.
+    findingId: text("finding_id").references(() => findings.id),
+    createdAt: timestamptz("created_at").notNull(),
+  },
+  (t) => [
+    index("exchange_labels_run_idx").on(t.runId),
+    // The cascade of a drop of the exchange, and the mark routes.
+    index("exchange_labels_exchange_idx").on(t.exchangeId),
+    // One mark for each exchange.
+    uniqueIndex("exchange_labels_mark_unique").on(t.exchangeId).where(sql`${t.source} = 'mark'`),
+    // One label for each finding.
+    unique("exchange_labels_finding_unique").on(t.findingId),
+    check("exchange_labels_finding_source", sql`(${t.source} = 'finding') = (${t.findingId} is not null)`),
   ],
 );
 
@@ -745,7 +781,7 @@ export const messages = pgTable(
     // message and for the main agent.
     subagentId: text("subagent_id"),
     subagentLabel: text("subagent_label"),
-    // True for a line of the runner in an agent message, not a reply of the agent. Message does not show it.
+    // True for a line of the runner in an agent message, not a reply of the agent.
     note: boolean("note").notNull().default(false),
     createdAt: timestamptz("created_at").notNull(),
     // When Back to unfiled withdrew the Fix here message before an agent got it. No run gets a withdrawn

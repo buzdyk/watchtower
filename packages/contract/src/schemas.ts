@@ -57,6 +57,8 @@ export const Message = z.object({
   text: z.string(),
   // Null for a user message and for the main agent.
   subagent: MessageSubagent.nullable(),
+  // A line of the runner in an agent message, not a reply of the agent. False for a user message.
+  note: z.boolean(),
   createdAt: Timestamp,
   // When Back to unfiled withdrew the Fix here message before an agent got it. Null for each other message.
   withdrawnAt: Timestamp.nullable(),
@@ -869,6 +871,32 @@ export const Exchange = z.object({
   startedAt: Timestamp,
   endedAt: Timestamp,
 });
+
+// --- Exchange labels ---------------------------------------------------------
+
+// A label says what happened after an exchange. mark: the user marked the agent turn in the Messages tab of a
+// watch. finding: the author fixed a review finding on a file that a commit of the exchange changed.
+export const LabelSource = z.enum(["mark", "finding"]);
+// right: the turn did the right thing. missed: the turn missed something.
+export const LabelValue = z.enum(["right", "missed"]);
+
+// One mark for each exchange, and one label for each finding. A new mark replaces the value and the createdAt of the
+// old mark. The labels stay after the retention of the activity, as the exchanges do. A drop of the exchange drops its
+// labels.
+export const ExchangeLabel = z.object({
+  id: Id,
+  exchangeId: Id,
+  // The run of the exchange.
+  runId: Id,
+  source: LabelSource,
+  value: LabelValue,
+  // The finding of a finding label. Null for a mark.
+  findingId: Id.nullable(),
+  createdAt: Timestamp,
+});
+
+// The mark of the user on a closed exchange. It replaces the mark of the exchange.
+export const PutMark = z.object({ value: LabelValue });
 
 // --- Runs --------------------------------------------------------------------
 
@@ -3566,6 +3594,10 @@ export type ExchangeEnd = z.infer<typeof ExchangeEnd>;
 export type ExchangeCommit = z.infer<typeof ExchangeCommit>;
 export type ExchangeFacts = z.infer<typeof ExchangeFacts>;
 export type Exchange = z.infer<typeof Exchange>;
+export type LabelSource = z.infer<typeof LabelSource>;
+export type LabelValue = z.infer<typeof LabelValue>;
+export type ExchangeLabel = z.infer<typeof ExchangeLabel>;
+export type PutMark = z.infer<typeof PutMark>;
 export type UsageSource = z.infer<typeof UsageSource>;
 export type CostBasis = z.infer<typeof CostBasis>;
 export type ModelUsage = z.infer<typeof ModelUsage>;

@@ -56,7 +56,7 @@ The routes with the team in their path (`/teams/:team/...`) check it with `pathT
 
 ## The team of a row
 
-A route that reads or changes a row by its ID checks the team of the row against a team token (WT-1017), for example `PATCH /runs/:id`, `POST /wakeups/:id/ack`, `POST /questions/:id/answer` and `/drafts/:root/...`. The routes by ID are the routes of `/runs`, `/watches`, `/chats`, `/questions`, `/wakeups`, `/reviews`, `/findings`, `/reply-rounds`, `/replies`, `/asks`, `/checks`, `/extractions`, `/sightings`, `/releases` and `/drafts`. The check reads the path that the router matches (`c.req.path`), and decodes the ID as the route does. A write with a run ID in its body checks the team of the run: `POST /questions`, `/questions/decisions`, `/asks`, `/checks`, `/extractions`, `/searches` and `/reviews`, the `authorRunId` of `POST /findings/:id/answers`, and each write of `/drafts/:root` with a `runId` (`POST /drafts/:root`, `PUT` and `DELETE /drafts/:root/docs/:ref`, `POST /drafts/:root/docs/:ref/publish` and `POST /drafts/:root/publish/fail`, `/read` and `/done`). `POST /runs` checks the team of the watch of its `watchId`. `rowTeams` of `packages/api/src/row-team.ts` gives the team of a row:
+A route that reads or changes a row by its ID checks the team of the row against a team token (WT-1017), for example `PATCH /runs/:id`, `POST /wakeups/:id/ack`, `POST /questions/:id/answer` and `/drafts/:root/...`. The routes by ID are the routes of `/runs`, `/watches`, `/chats`, `/questions`, `/wakeups`, `/reviews`, `/findings`, `/reply-rounds`, `/replies`, `/asks`, `/checks`, `/extractions`, `/sightings`, `/releases`, `/drafts` and `/exchanges`. The check reads the path that the router matches (`c.req.path`), and decodes the ID as the route does. A write with a run ID in its body checks the team of the run: `POST /questions`, `/questions/decisions`, `/asks`, `/checks`, `/extractions`, `/searches` and `/reviews`, the `authorRunId` of `POST /findings/:id/answers`, and each write of `/drafts/:root` with a `runId` (`POST /drafts/:root`, `PUT` and `DELETE /drafts/:root/docs/:ref`, `POST /drafts/:root/docs/:ref/publish` and `POST /drafts/:root/publish/fail`, `/read` and `/done`). `POST /runs` checks the team of the watch of its `watchId`. `rowTeams` of `packages/api/src/row-team.ts` gives the team of a row:
 
 | Row | Team |
 | -- | -- |
@@ -65,6 +65,7 @@ A route that reads or changes a row by its ID checks the team of the row against
 | question, ask, check, search, suggestion, release, reply round | the team of its run |
 | wakeup | the team of its run. A file-extraction wakeup: the teams of its extraction |
 | reply | the team of its reply round |
+| exchange | the team of its run |
 | review | the team of its reviewer run |
 | finding | the team of its review |
 | draft (`/drafts/:root`) | the team of the root key, also when the draft does not exist |

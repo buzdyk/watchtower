@@ -8,6 +8,7 @@ import {
   asks,
   chats,
   checks,
+  exchanges,
   extractions,
   findings,
   questions,
@@ -42,7 +43,8 @@ export type RowKind =
   | "finding"
   | "extraction"
   | "sighting"
-  | "draft";
+  | "draft"
+  | "exchange";
 
 // The first part of the path of the routes by ID, with the kind of the row of the second part.
 const routeKinds: Record<string, RowKind> = {
@@ -61,6 +63,7 @@ const routeKinds: Record<string, RowKind> = {
   extractions: "extraction",
   sightings: "sighting",
   drafts: "draft",
+  exchanges: "exchange",
 };
 
 // The rows that have the run in runId.
@@ -72,6 +75,7 @@ const runRows = {
   suggestion: suggestions,
   release: releases,
   replyRound: replyRounds,
+  exchange: exchanges,
 } satisfies Partial<Record<RowKind, PgTable & { id: AnyPgColumn; runId: AnyPgColumn }>>;
 
 // The value of one column of the row with the ID, or undefined for no row.

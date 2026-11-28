@@ -271,6 +271,13 @@ export function createClient(options: ClientOptions) {
       verdict: (findingId: string, input: s.CreateFindingVerdict) =>
         call("POST", `/findings/${id(findingId)}/verdicts`, s.Finding, input),
     },
+    // The marks of the user on the exchanges.
+    exchanges: {
+      // The mark replaces the mark of the exchange. 404 when the exchange does not exist, 409 when it is open.
+      putMark: (exchangeId: string, input: s.PutMark) => call("PUT", `/exchanges/${id(exchangeId)}/mark`, s.ExchangeLabel, input),
+      // 204, also when the exchange has no mark. 404 when the exchange does not exist.
+      clearMark: (exchangeId: string) => call("DELETE", `/exchanges/${id(exchangeId)}/mark`, z.undefined()),
+    },
     // The chats (ADR 0038).
     chats: {
       // Starts the chat and its first run, a queued chat run. 400 for a team other than WT with no runner report.
@@ -590,6 +597,8 @@ export function createClient(options: ClientOptions) {
       // RUN_TURN_OF_OTHER_RUNNER when the turn is of another runner. 404 when the run does not exist.
       exchangeCommits: (runId: string, input: s.PutExchangeCommits) =>
         call("PUT", `/runs/${id(runId)}/exchange-commits`, s.Exchange, input),
+      // The labels of the exchanges of the run, by createdAt. 404 when the run does not exist.
+      labels: (runId: string) => call("GET", `/runs/${id(runId)}/labels`, z.array(s.ExchangeLabel)),
       // The runner reports the stack of the worktree of the run. The report replaces the last one. 409 when
       // the run has no worktree.
       putStack: (runId: string, report: s.PutRunStack) => call("PUT", `/runs/${id(runId)}/stack`, s.Run, report),

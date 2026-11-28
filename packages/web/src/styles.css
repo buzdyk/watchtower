@@ -1130,6 +1130,30 @@ button.icon-button:disabled {
   opacity: 0.5;
 }
 
+/* The mark of the user on an agent turn, in the box of the message, below its text. */
+.mark-control {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  align-items: center;
+}
+
+.mark-control button.icon-button[aria-pressed="true"] {
+  color: var(--accent-fg);
+  background: var(--accent-muted);
+}
+
+/* A press while the mark is sending does nothing: the button keeps the focus, so it is aria-disabled, not disabled. */
+.mark-control button.icon-button[aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.mark-control .state-error {
+  flex-basis: 100%;
+  margin: 0;
+}
+
 /* The title of a watch row or a chat row, on its header line. A long title wraps on a narrow screen. */
 .row-title {
   min-width: 0;
