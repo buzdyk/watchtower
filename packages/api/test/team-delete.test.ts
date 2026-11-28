@@ -230,7 +230,7 @@ describe("DELETE /teams/:team", () => {
     const ctx = await teamNs();
     const lease = { leaseRunner: "r", leasePid: 1, leaseExpiresAt: new Date(Date.now() + 60_000).toISOString() };
     await ctx.db.update(runnerReport).set(lease).where(eq(runnerReport.team, "WT"));
-    await ctx.db.update(runnerReport).set({ leaseRunner: "r", leasePid: 1, leaseExpiresAt: new Date(Date.now() + 60_000).toISOString() }).where(eq(runnerReport.team, "NS"));
+    await ctx.db.update(runnerReport).set(lease).where(eq(runnerReport.team, "NS"));
     expect(await del(ctx)).toEqual({ status: 409, body: { error: "the runner of the team holds its lease" } });
     await ctx.db.update(runnerReport).set({ leaseExpiresAt: new Date(Date.now() - 1000).toISOString() }).where(eq(runnerReport.team, "NS"));
     expect((await del(ctx)).status).toBe(200);
