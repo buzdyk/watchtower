@@ -202,7 +202,9 @@ describe("GET /feed with a team", () => {
 const LISTS = ["/sightings", "/questions", "/extractions", "/asks", "/in-progress", "/watches", "/done", "/chats", "/feed", "/issues"];
 
 describe("a list endpoint with a team", () => {
-  it.each(LISTS)("%s gives 200 and an empty list for a team with no item", async (path) => {
+  const itemsOf = (body: any): unknown[] => (Array.isArray(body) ? body : (body.items ?? body.events));
+
+  it("gives 200 and an empty list for a team with no item, on each list", async () => {
     const { call, client, db, wtRun, nsRun } = await twoTeams();
     // An item of WT and of NS in each list. The store has no feed event with no watch and no chat: such an event is
     // in each team, also in QA.
@@ -215,18 +217,21 @@ describe("a list endpoint with a team", () => {
       await db.insert(sightings).values({ id: randomUUID(), issue: `${team}-7`, team, status: "open", message: null, watchId: null, createdAt: AT, decidedAt: null });
     }
     await db.update(watches).set({ doneAt: AT }).where(eq(watches.id, wtRun.watchId!));
-    const all = await call("GET", path);
-    const itemsOf = (body: any): unknown[] => (Array.isArray(body) ? body : (body.items ?? body.events));
-    expect(itemsOf(all.body).length).toBeGreaterThan(0);
-    const res = await call("GET", `${path}?team=QA`);
-    expect(res.status).toBe(200);
-    expect(itemsOf(res.body)).toEqual([]);
+    for (const path of LISTS) {
+      const all = await call("GET", path);
+      expect.soft(itemsOf(all.body).length, path).toBeGreaterThan(0);
+      const res = await call("GET", `${path}?team=QA`);
+      expect.soft(res.status, path).toBe(200);
+      expect.soft(itemsOf(res.body), path).toEqual([]);
+    }
   });
 
-  it.each(LISTS)("%s gives 400 for a team that is not a valid Team", async (path) => {
+  it("gives 400 for a team that is not a valid Team, on each list", async () => {
     const { call } = await setup();
-    const res = await call("GET", `${path}?team=wt`);
-    expect(res.status).toBe(400);
-    expect((res.body as { issues: { path: string }[] }).issues[0]?.path).toBe("team");
+    for (const path of LISTS) {
+      const res = await call("GET", `${path}?team=wt`);
+      expect.soft(res.status, path).toBe(400);
+      expect.soft((res.body as { issues?: { path: string }[] }).issues?.[0]?.path, path).toBe("team");
+    }
   });
 });

@@ -228,21 +228,17 @@ describe("POST /runs/:id/usage", () => {
     expect(await db.select().from(runUsage)).toHaveLength(2);
   });
 
-  it("takes the same key on another run as a new query", async () => {
-    const { call, client } = await setup();
+  it("takes the same key on another run as a new query, and gives 404 for an unknown run", async () => {
+    const { call, client, db } = await setup();
+    const { status, body } = await call("POST", "/runs/nope/usage", usage());
+    expect(status).toBe(404);
+    expect(body.error).toMatch(/run/);
+    expect(await db.select().from(runUsage)).toEqual([]);
     const a = await agentRun(client, "WT-1");
     const b = await agentRun(client, "WT-2");
     const input = usage();
     expect((await call("POST", `/runs/${a.id}/usage`, input)).status).toBe(201);
     expect((await call("POST", `/runs/${b.id}/usage`, input)).status).toBe(201);
-  });
-
-  it("gives 404 for an unknown run", async () => {
-    const { call, db } = await setup();
-    const { status, body } = await call("POST", "/runs/nope/usage", usage());
-    expect(status).toBe(404);
-    expect(body.error).toMatch(/run/);
-    expect(await db.select().from(runUsage)).toEqual([]);
   });
 
   it("gives 201 for a run in each status: queued, waiting, done, failed, and stopped by the user", async () => {

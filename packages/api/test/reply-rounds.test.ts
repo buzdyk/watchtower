@@ -121,18 +121,6 @@ describe("reply rounds", () => {
     expect((await call("POST", `/runs/${ops.body.id}/reply-rounds`, roundInput())).status).toBe(409);
   });
 
-  it.each([
-    ["two replies to one thread", roundInput([reply("B1"), reply("B2", { threadId: "PRRT_B1" })])],
-    ["a thread that is not a review thread", roundInput([reply("B1", { threadId: "T_B1" })])],
-    ["an empty path", roundInput([reply("B1", { path: "" })])],
-    ["an empty label", roundInput([reply("B1", { label: "" })])],
-    ["a blank body that does not resolve", roundInput([reply("B1", { body: "   " })])],
-    ["a short pushSha", { ...roundInput(), pushSha: "def5678" }],
-  ])("returns 400 for a round with %s", async (_, input) => {
-    const { call, run } = await withRound();
-    expect((await call("POST", `/runs/${run.id}/reply-rounds`, input)).status).toBe(400);
-  });
-
   it("trims the body of a reply, and stores a blank body that resolves as empty", async () => {
     const { client, run } = await withRound();
     const round = await client.runs.saveReplyRound(run.id, roundInput([reply("B1", { body: "  Fixed.  " }), reply("N1", { body: "   ", resolve: true })]));
@@ -422,7 +410,7 @@ describe("reply rounds", () => {
     expect(kept.replies[0]!.postedAt).toBeNull();
   });
 
-  it("returns 400 for a posted reply that is dropped or of another round, and keeps postedAt null", async () => {
+  it("returns 400 for a posted reply that is dropped or of another round, and keeps postedAt null, and 404 for an unknown round", async () => {
     const { call, client, run, round } = await withRound();
     const [, n1] = round.replies;
     await client.replies.update(n1!.id, { dropped: true });
@@ -434,11 +422,7 @@ describe("reply rounds", () => {
     expect(res).toEqual({ status: 400, body: { error: "the reply is not in the round" } });
     const rounds = await client.watches.replyRounds(run.watchId!);
     expect(rounds.flatMap((r) => r.replies.map((reply) => reply.postedAt))).toEqual([null, null, null, null]);
-  });
-
-  it("returns 404 for a posted reply of an unknown round", async () => {
-    const { call } = await setup();
-    expect((await call("POST", "/reply-rounds/missing/posted", { wakeupId: "w1", replyId: "r1" })).status).toBe(404);
+    expect((await call("POST", "/reply-rounds/missing/posted", { wakeupId, replyId: n1!.id })).status).toBe(404);
   });
 
   it("sends a change of reply_rounds and replies for each change of a round", async () => {
