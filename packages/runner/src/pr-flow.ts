@@ -458,11 +458,9 @@ export function createPrFlow({
     return landing(pr.base, { url: prUrl, mergedAt: pr.mergedAt }, at);
   }
 
-  // One pass at the start of the runner over the done watches of the team whose current PR has no merge and no close
-  // in the PR log (WT-1056). The merged check reads only the PRs of open watches, and the poll of waiting checks only
-  // the PRs of done watches with waiting release checks, so these PRs stay open in the Path without the pass. A merge
-  // goes to POST /watches/:id/merged with the rule of pollWaiting, a close to the PR log with the close time of
-  // GitHub. An open PR gets no write. A failure for one watch logs, and the pass goes on with the next watch.
+  // One pass over the done watches of the team whose current PR has no merge and no close in the PR log (WT-1056).
+  // The merged check reads only open watches, and pollWaiting only done watches with waiting checks. A merge takes
+  // the rule of pollWaiting, a close the close time of GitHub. The pass counts as done after its list (listed).
   async function settlePrs(signal: AbortSignal): Promise<void> {
     const items = await client.watches.unsettledPrs({ team });
     listed = true;

@@ -640,8 +640,7 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
       return c.json(rows satisfies Watch[]);
     })
     // The done watches of the team whose row of their current PR in the PR log has no merge and no close, the oldest
-    // watch first. The runner reads each of these PRs from GitHub once at its start. Before /:id, which matches the
-    // same path.
+    // watch first. Before /:id, which matches the same path.
     .get("/unsettled-prs", async (c) => {
       const team = teamOf(c);
       const rows = await db

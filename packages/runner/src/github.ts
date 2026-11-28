@@ -653,7 +653,7 @@ export function createGitHub({
       // gh keeps the time of the last close of a PR that opened again, so an open PR gets null.
       if (parsed.state === "OPEN") return { ...parsed, closedAt: null };
       const read = typeof pr.closedAt === "string" && !Number.isNaN(Date.parse(pr.closedAt)) ? pr.closedAt : null;
-      // A merge closes the PR. The merged check reads only mergedAt, so a merged PR with no close time takes it.
+      // A merge closes the PR, so a merged PR with no close time takes its merge time.
       if (parsed.state === "MERGED") return { ...parsed, closedAt: read ?? parsed.mergedAt };
       // The close time goes into the PR log for good, so a closed PR with no time that Date.parse reads is an error.
       if (read === null) throw new Error(`gh pr view gave the close time ${JSON.stringify(pr.closedAt)} for the closed PR ${url}`);

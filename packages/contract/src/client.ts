@@ -355,7 +355,7 @@ export function createClient(options: ClientOptions) {
       prState: (watchId: string, input: s.SetWatchPrState) =>
         call("POST", `/watches/${id(watchId)}/pr-state`, s.WatchPr, input),
       // The done watches of the team whose current PR has a row in the PR log with no mergedAt and no closedAt, the
-      // oldest watch first. The runner reads each of these PRs from GitHub once at its start.
+      // oldest watch first.
       unsettledPrs: ({ team }: TeamOption) => call("GET", `/watches/unsettled-prs${query({ team })}`, z.array(s.UnsettledPr)),
       // The Path of the watch: a lane for its issue, each PR and each run, with the time in each state. 404 for an
       // unknown watch.
