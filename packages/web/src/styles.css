@@ -1596,6 +1596,23 @@ button.primary:disabled {
   opacity: 0.5;
 }
 
+/* An action that removes data, for example Delete team. */
+button.danger {
+  padding: var(--space-2) var(--space-4);
+  font: inherit;
+  font-weight: 600;
+  color: var(--fg-on-emphasis);
+  cursor: pointer;
+  background: var(--danger-emphasis);
+  border: 0;
+  border-radius: 8px;
+}
+
+button.danger:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
 .facts {
   display: grid;
   grid-template-columns: max-content 1fr;
@@ -2771,6 +2788,11 @@ a.secondary {
 .settings-main,
 .settings-side {
   min-width: 0;
+}
+
+/* The Delete team section under the form and the versions. */
+.settings-delete {
+  max-width: 44rem;
 }
 
 /* A group of the form: a box with its heading. */

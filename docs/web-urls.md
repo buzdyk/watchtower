@@ -55,6 +55,8 @@ A link to an item uses the team of the item: `/ns/watches/w1` from a page of `WT
 
 The settings of a team (`/:team/settings`) and a version of them (`/:team/settings/versions/:number`) show under each valid lowercase key, as the pages of items. Thus the user can write the settings of a new team before its first runner report. The settings page has no team picker: the URL gives the team. The lists under the settings (`/:team/settings/tokens`, `/:team/settings/bundles`) show the not found page for a team that is not in the teams.
 
+The settings page of a team that is not `WT` has a Delete team section. The person types the team key, and the page sends `DELETE /teams/:team`. After the delete, the page loads the teams of `GET /runners` again and goes to the Dashboard of the last team in `localStorage`, or of `WT` when the last team is the deleted team. A 409 shows the message of the API under the button.
+
 ## The old URLs
 
 The old URLs have no team. Each one goes to a URL with a team, except an issue key that is not valid. The page of an old URL has the nav of the last team: the first segment of an old URL (`/issues/-1`, `/watches/w1`) is not a team.

@@ -27,7 +27,7 @@ export const issuePath = (issue: string): string => teamPath(teamOfIssue(issue),
 // The last team of the URL in this browser. The store can throw (blocked), then the browser keeps no team.
 export const LAST_TEAM_KEY = "watchtower.team";
 
-function readLastTeam(): Team | null {
+export function readLastTeam(): Team | null {
   try {
     const value = localStorage.getItem(LAST_TEAM_KEY);
     return value !== null && TeamSchema.safeParse(value).success ? value : null;
