@@ -702,6 +702,8 @@ export const exchanges = pgTable(
     unique("exchanges_run_n_unique").on(t.runId, t.n),
     // At most one open exchange for a run.
     uniqueIndex("exchanges_open_unique").on(t.runId).where(sql`${t.endedAt} is null`),
+    // The finding label reads the closed exchanges of a watch by endedAt.
+    index("exchanges_watch_idx").on(t.watchId, t.endedAt),
     oneOwner("exchanges_one_owner", t),
   ],
 );
@@ -728,6 +730,8 @@ export const exchangeLabels = pgTable(
   },
   (t) => [
     index("exchange_labels_run_idx").on(t.runId),
+    // The cascade of a drop of the exchange, and the mark routes.
+    index("exchange_labels_exchange_idx").on(t.exchangeId),
     // One mark for each exchange.
     uniqueIndex("exchange_labels_mark_unique").on(t.exchangeId).where(sql`${t.source} = 'mark'`),
     // One label for each finding.

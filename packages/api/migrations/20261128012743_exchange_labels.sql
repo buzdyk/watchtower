@@ -21,6 +21,10 @@ ALTER TABLE "exchange_labels" ADD CONSTRAINT "exchange_labels_finding_id_finding
 --> statement-breakpoint
 CREATE INDEX "exchange_labels_run_idx" ON "exchange_labels" USING btree ("run_id");
 --> statement-breakpoint
+CREATE INDEX "exchange_labels_exchange_idx" ON "exchange_labels" USING btree ("exchange_id");
+--> statement-breakpoint
+CREATE INDEX "exchanges_watch_idx" ON "exchanges" USING btree ("watch_id","ended_at");
+--> statement-breakpoint
 CREATE UNIQUE INDEX "exchange_labels_mark_unique" ON "exchange_labels" USING btree ("exchange_id") WHERE "exchange_labels"."source" = 'mark';
 --> statement-breakpoint
 CREATE TRIGGER "exchange_labels_notify_insert" AFTER INSERT ON "exchange_labels" REFERENCING NEW TABLE AS "changed" FOR EACH STATEMENT EXECUTE FUNCTION "watchtower_notify_change"();
