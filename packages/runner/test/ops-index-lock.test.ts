@@ -641,8 +641,8 @@ async function slowMerge() {
 }
 
 describe.runIf(process.platform === "linux")("the removal of the lock after a real git merge that timed out", () => {
-  // The exec gives the merge step SIGKILL once the driver runs, thus while git holds the lock of the merge, as the timeout does to a git that does not end on its
-  // SIGTERM, and exits 124. The work tree then has a change of the killed merge to a tracked file.
+  // The exec gives the merge step SIGKILL once the driver runs, thus while git holds the lock of the merge, as the
+  // timeout does to a git that does not end on its SIGTERM, and exits 124. The work tree then has a change of the killed merge to a tracked file.
   it("removes the lock of a git that got SIGKILL, then restores the tracked file, and leaves HEAD", async () => {
     const { cwd, g, ours, lockFile, driverStarted } = await slowMerge();
     const killed: Exec = async (file, args, options) => {
