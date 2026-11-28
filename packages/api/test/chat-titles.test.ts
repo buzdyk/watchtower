@@ -270,6 +270,37 @@ describe("GET /runner/chat-titles/pending", () => {
     expect(all).toMatchObject({ prompt: "q".repeat(4000), replies: [] });
   });
 
+  it("does not list a chat with only notes of the runner as a chat with no summary title", async () => {
+    const { client } = await setup();
+    const { run } = await client.chats.start({ prompt: "Look into the logs" });
+    await client.runs.addMessage(run.id, { text: "Your message waits: the run is running.", note: true });
+    expect(await client.chats.pendingTitles({ team: "WT" })).toEqual([]);
+  });
+
+  it("gives the first 3 main-agent replies with no note of the runner in them", async () => {
+    const { client } = await setup();
+    const { chat, run } = await client.chats.start({ prompt: "Look into the logs" });
+    await client.runs.addMessage(run.id, { text: "Your message waits: the run is running.", note: true });
+    await client.runs.addMessage(run.id, { text: "One" });
+    await client.runs.addMessage(run.id, { text: "Your message waits: the run is running.", note: true });
+    await client.runs.addMessage(run.id, { text: "Two" });
+    await client.runs.addMessage(run.id, { text: "Three" });
+    expect(await client.chats.pendingTitles({ team: "WT" })).toEqual([
+      { chatId: chat.id, runId: run.id, requestedAt: null, prompt: "Look into the logs", replies: ["One", "Two", "Three"] },
+    ]);
+  });
+
+  it("lists a chat with a request and only notes of the runner, with no replies", async () => {
+    const { client } = await setup();
+    const { chat, run } = await client.chats.start({ prompt: "Look into the logs" });
+    await client.runs.addMessage(run.id, { text: "Your message waits: the run is running.", note: true });
+    await client.chats.setTitle(chat.id, { title: "Logs", model: "m", requestedAt: null });
+    await client.chats.refreshTitle(chat.id);
+    expect(await client.chats.pendingTitles({ team: "WT" })).toEqual([
+      { chatId: chat.id, runId: run.id, requestedAt: expect.any(String), prompt: "Look into the logs", replies: [] },
+    ]);
+  });
+
   it("does not cut a surrogate pair in two, in the prompt or in a reply", async () => {
     const { client } = await setup();
     const prompt = await client.chats.start({ prompt: `${"a".repeat(3999)}😀 end` });

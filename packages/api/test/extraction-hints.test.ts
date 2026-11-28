@@ -151,6 +151,35 @@ describe("extraction hints", () => {
     expect(pending!.dialog.map((m) => m.text)).toEqual(Array.from({ length: 20 }, (_, i) => `m${i + 5}`));
   });
 
+  it("gives no note of the runner in the dialog of a watch", async () => {
+    const t = await setup();
+    await t.client.issues.upsert([issueInput({ key: "WT-1" })]);
+    const run = await agentRun(t.client, "WT-1");
+    tick();
+    await t.client.runs.addMessage(run.id, { text: "I read the sync." });
+    tick();
+    await t.client.runs.addMessage(run.id, { text: "Your message waits: the run is running.", note: true });
+    tick();
+    await t.client.extractions.record({ runId: run.id, ...extraction });
+    const [pending] = await t.client.extractions.pendingHints(EXTRACTION_QUESTION, "WT");
+    expect(pending!.dialog).toEqual([{ author: "agent", text: "I read the sync." }]);
+  });
+
+  it("gives the last 20 messages of the dialog of a chat, and a note of the runner uses up no slot", async () => {
+    const t = await setup();
+    const run = await agentRun(t.client, null);
+    for (let i = 0; i < 25; i++) {
+      tick();
+      await t.client.runs.addMessage(run.id, { text: `m${i}` });
+      tick();
+      await t.client.runs.addMessage(run.id, { text: `note ${i}`, note: true });
+    }
+    tick();
+    await t.client.extractions.record({ runId: run.id, ...extraction });
+    const [pending] = await t.client.extractions.pendingHints(EXTRACTION_QUESTION, "WT");
+    expect(pending!.dialog.map((m) => m.text)).toEqual(Array.from({ length: 20 }, (_, i) => `m${i + 5}`));
+  });
+
   // The runner cuts the dialog after its secret filter, so a cut here can not split a secret.
   it("gives each message whole, also over 8,000 characters", async () => {
     const t = await setup();
