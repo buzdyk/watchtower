@@ -718,16 +718,21 @@ export function toIssue(node: IssueNode, teams: readonly Team[]): UpsertIssue {
   };
 }
 
-// The port with each new issue of the team in its Linear project: createIssue resolves project, the ref of
-// linear_project of the settings, at each call. Null: no project. An issue of another team, or
-// with a project, goes as it is.
-export function inProject(linear: LinearPort, team: Team, project: () => string | null): LinearPort {
+// linear_team and linear_project of the settings of a team. A null linearTeam is the Linear team whose key is the team key.
+export type LinearScope = { linearTeam: Team | null; linearProject: string | null };
+
+// The port with each new issue of the team in its Linear team and Linear project, read from scope at each call. An
+// input of the Watch Tower team or of its Linear team goes to the Linear team, and to the resolved project of
+// linear_project when it has no project. An issue of another team goes as it is.
+export function ofTeam(linear: LinearPort, team: Team, scope: () => LinearScope): LinearPort {
   return {
     ...linear,
     async createIssue(input) {
-      const ref = project();
-      if (!ref || input.team !== team || input.project) return linear.createIssue(input);
-      return linear.createIssue({ ...input, project: await linear.resolveProject(team, ref) });
+      const { linearTeam, linearProject: ref } = scope();
+      const target = linearTeam ?? team;
+      if (input.team !== team && input.team !== target) return linear.createIssue(input);
+      const project = input.project ?? (ref ? await linear.resolveProject(target, ref) : undefined);
+      return linear.createIssue({ ...input, team: target, ...(project ? { project } : {}) });
     },
   };
 }

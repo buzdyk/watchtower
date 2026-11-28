@@ -700,6 +700,18 @@ describe("wakeups.pending", () => {
   });
 });
 
+describe("sightings.pendingHints", () => {
+  it("sends the team as ?team=, and no query with no team", async () => {
+    const { fetch, api } = client(200, []);
+    expect(await api.sightings.pendingHints({ team: "NS" })).toEqual([]);
+    await api.sightings.pendingHints();
+    expect(fetch.mock.calls.map((c) => [c[0], c[1]?.method])).toEqual([
+      ["http://api/sightings/hints/pending?team=NS", "GET"],
+      ["http://api/sightings/hints/pending", "GET"],
+    ]);
+  });
+});
+
 describe("the team of a route", () => {
   const state = { team: "NS", report: null, lease: null, drain: null, heartbeatAt: null };
   const lease = { runner: "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01", pid: 101 };

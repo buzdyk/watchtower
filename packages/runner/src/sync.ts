@@ -9,14 +9,16 @@ const CHUNK = 100;
 // Linear and the clock of the runner can differ.
 const MOVED_SKEW_MS = 60_000;
 
-// team: the team of the runner (ADR 0033). The sync reads and stores only the issues of the team. project: linear_project
-// of the settings of the team at each sync, the ref of the Linear project of the team. Null or no project: the
-// whole team.
+// team: the Watch Tower team of the runner (ADR 0033). Each store write goes to it. linearTeam: linear_team of the settings
+// of the team at each sync, the key of its Linear team. Null or none: the Linear team whose key is the team key. Each
+// Linear request reads the Linear team. project: linear_project of the settings of the team at each sync, the ref of the
+// Linear project of the team. Null or no project: the whole Linear team.
 export type SyncDeps = {
   client: Client;
   // resolveProject: needed only with a project.
   linear: Pick<LinearPort, "listIssues" | "listBlockings" | "listStatusSpans"> & Partial<Pick<LinearPort, "resolveProject">>;
   team: Team;
+  linearTeam?: () => Team | null;
   project?: () => string | null;
 };
 
@@ -32,30 +34,38 @@ type Cursor = { at: string | null; keys: Set<string> };
 // Then it reads all the "blocks" relations and replaces the stored ones: a change to a relation does not
 // always change the updatedAt of the issue.
 // With a project, the sync keeps only the issues of the team in the project, and an issue that leaves the project is
-// gone. When the resolved project is not the project of the last sync with no error (IssueCursor.project), or a sync of
-// a new scope did not end (IssueCursor.rescoping), the sync reads all the issues of the scope, and removes each stored
-// issue of the team that the read did not give.
-export function createSync({ client, linear, team, project = () => null }: SyncDeps) {
-  const teams = [team];
+// gone. When the Linear team or the resolved project is not the one of the last sync with no error (IssueCursor.linearTeam,
+// IssueCursor.project), or a sync of a new scope did not end (IssueCursor.rescoping), the sync reads all the issues of
+// the scope, and removes each stored issue of the team that the read did not give.
+export function createSync({ client, linear, team, linearTeam = () => null, project = () => null }: SyncDeps) {
   // The start of the last sync of this process that ended with no error. After it, the pages of the other teams get
   // the later of this time and the cursor of the team: the cursor of a team with no change stays old, and the
   // other teams change all the time. A restart reads the pages of the other teams from the cursor again.
   let lastStart: number | null = null;
-  // When the signal aborts, the sync stops at once. It does not wait for a Linear request.
-  async function sync(signal?: AbortSignal): Promise<void> {
+  // When the signal aborts, the sync stops at once. It does not wait for a Linear request. checked: linear_team of the
+  // settings that the caller read for this sync, for example before the check of the Linear team, so that the check
+  // and the sync use the same Linear team. Without it, the sync reads linearTeam once at its start. The sync does not
+  // read linearTeam again during the sync.
+  async function sync(signal?: AbortSignal, checked?: Team | null): Promise<void> {
     const started = Date.now();
+    // The key of the Linear team, read at each sync, so a change of the setting applies to the next sync.
+    const setting = checked === undefined ? linearTeam() : checked;
+    const linearKey = setting ?? team;
+    const teams = [linearKey];
     // The project is resolved at each sync, so a change of the setting or in Linear applies to the next sync. A ref that
     // Linear does not give throws here, before the sync removes or writes anything.
     const ref = project();
     signal?.throwIfAborted();
-    const scope = ref ? await abortable(resolve(ref), signal) : null;
+    const scope = ref ? await abortable(resolve(linearKey, ref), signal) : null;
     // Each call reads the cursor of the team from the API, so a restart or an emptied store continues from it.
     const cursor = await client.issues.cursor({ team });
-    // A new scope: a change of the setting, also during a stop of the runner. Until a full read of the new scope ends
-    // with no error, the cursor keeps the old project, so the next sync reads it all again. A full read that removed or
-    // wrote issues and then failed leaves the mark of the cursor: the store can hold the issues of two scopes, so the
-    // next sync reads it all again, also when the setting went back to the project of the cursor.
-    const rescope = cursor.at !== null && (scope !== (cursor.project ?? null) || cursor.rescoping);
+    // A new scope: a change of linear_team or linear_project, also during a stop of the runner. Until a full read of the
+    // new scope ends with no error, the cursor keeps the old Linear team and project, so the next sync reads it all again.
+    // A full read that removed or wrote issues and then failed leaves the mark of the cursor: the store can hold the
+    // issues of two scopes, so the next sync reads it all again, also when the setting went back to the scope of the
+    // cursor. A cursor with no Linear team is of the Linear team whose key is the team key.
+    const rescope =
+      cursor.at !== null && (scope !== (cursor.project ?? null) || linearKey !== (cursor.linearTeam ?? team) || cursor.rescoping);
     const from: Cursor = rescope ? { at: null, keys: new Set() } : { at: cursor.at, keys: new Set(cursor.keys) };
     // With no project, the requests carry no project key.
     const inScope = scope ? { project: scope } : {};
@@ -76,19 +86,33 @@ export function createSync({ client, linear, team, project = () => null }: SyncD
       // it out after those pages. A copy on a later page is newer, for example after a restore, and stays.
       const goneNow = new Set(page.gone);
       fetched = fetched.filter((i) => !goneNow.has(i.key));
-      fetched.push(...page.issues);
+      // The row of each issue is of the Watch Tower team, not of the Linear team of the issue.
+      fetched.push(...page.issues.map((i) => ({ ...i, team })));
       gone.push(...page.gone);
       after = page.next;
     } while (after);
 
     // A full read of a new scope: each stored issue of the team that the read did not give is out of the scope, and is
-    // gone. An issue that the read gives with the stored updatedAt did not change, so it is not written again.
+    // gone. A stored key that a read issue gives as a previous key is not gone: the PUT of the read issue moves its row,
+    // with its sightable flag and its decided sighting. An issue that the read gives with the stored updatedAt did not
+    // change, so it is not written again. Linear sets movedIn for a previous key outside the Linear team of the sync. An
+    // issue with a previous key of a stored row of the team is not a move in: the issue moved within the old scope of
+    // the team, and the API keeps the sightable flag of the row. Linear gives each previous key of the issue, so the
+    // other previous keys do not count. With no previous key of a stored row of the team, the movedIn of Linear stays,
+    // also for a previous key of the old Linear team.
     let unchanged = new Set<string>();
     if (rescope) {
       signal?.throwIfAborted();
       const stored = (await client.issues.list({ team })).filter((i) => i.team === team);
+      const storedKeys = new Set(stored.map((i) => i.key));
+      fetched = fetched.map((i) =>
+        i.movedIn
+          ? { ...i, movedIn: !(i.previousKeys ?? []).some((k) => storedKeys.has(k)) }
+          : i,
+      );
       const read = new Map(fetched.map((i) => [i.key, i]));
-      gone.push(...stored.filter((i) => !read.has(i.key)).map((i) => i.key));
+      const moving = new Set(fetched.flatMap((i) => i.previousKeys ?? []));
+      gone.push(...stored.filter((i) => !read.has(i.key) && !moving.has(i.key)).map((i) => i.key));
       unchanged = new Set(stored.filter((i) => read.has(i.key) && time(read.get(i.key)!.updatedAt) === time(i.updatedAt)).map((i) => i.key));
       // Before the first remove or write. synced clears the mark.
       if (!cursor.rescoping) {
@@ -113,7 +137,7 @@ export function createSync({ client, linear, team, project = () => null }: SyncD
     fresh.sort((a, b) => time(a.updatedAt) - time(b.updatedAt));
     for (let i = 0; i < fresh.length; i += CHUNK) {
       const chunk = fresh.slice(i, i + CHUNK);
-      const spans = await readSpans(chunk.map((issue) => issue.key), signal);
+      const spans = await readSpans(linearKey, chunk.map((issue) => issue.key), signal);
       signal?.throwIfAborted();
       await client.issues.upsert(
         chunk.map((issue) => {
@@ -133,7 +157,7 @@ export function createSync({ client, linear, team, project = () => null }: SyncD
     const freshKeys = new Set(fresh.map((i) => i.key));
     const missing = cursor.noSpans.filter((key) => !freshKeys.has(key) && !goneKeys.has(key));
     if (missing.length) {
-      const spans = await readSpans(missing, signal);
+      const spans = await readSpans(linearKey, missing, signal);
       const stored = await client.issues.list({ keys: missing });
       const backfill: UpsertIssue[] = stored.map(({ syncedAt: _syncedAt, blockers: _blockers, ...issue }) => ({
         ...issue,
@@ -159,22 +183,23 @@ export function createSync({ client, linear, team, project = () => null }: SyncD
     await client.issues.setBlockers(blockings, { team });
     // Only a sync with no error gets here, so the stored time tells a reader how old the copy is.
     signal?.throwIfAborted();
-    await client.issues.synced({ team, ...inScope });
+    // With no setting, the call carries no Linear team: the store reads null, the Linear team of the team key.
+    await client.issues.synced({ team, ...(setting ? { linearTeam: setting } : {}), ...inScope });
     lastStart = started;
   }
 
-  function resolve(ref: string): Promise<string> {
+  function resolve(from: Team, ref: string): Promise<string> {
     if (!linear.resolveProject) throw new Error("The sync has no resolveProject for the Linear project of the team.");
-    return linear.resolveProject(team, ref);
+    return linear.resolveProject(from, ref);
   }
 
-  // The spans of the issues of the keys, a batch of SPANS_BATCH keys on each Linear request.
-  async function readSpans(keys: string[], signal?: AbortSignal): Promise<Map<string, IssueSpans>> {
+  // The spans of the issues of the keys of the Linear team, a batch of SPANS_BATCH keys on each Linear request.
+  async function readSpans(from: Team, keys: string[], signal?: AbortSignal): Promise<Map<string, IssueSpans>> {
     const spans = new Map<string, IssueSpans>();
     for (let i = 0; i < keys.length; i += SPANS_BATCH) {
       signal?.throwIfAborted();
       const batch = keys.slice(i, i + SPANS_BATCH);
-      for (const found of await abortable(linear.listStatusSpans({ team, keys: batch, signal }), signal)) spans.set(found.key, found);
+      for (const found of await abortable(linear.listStatusSpans({ team: from, keys: batch, signal }), signal)) spans.set(found.key, found);
     }
     return spans;
   }
