@@ -84,9 +84,7 @@ jobs:
       - run: pnpm test
         env:
           VITEST_REPORT_DIR: ${{ runner.temp }}/vitest
-      # The test report: the wall time of each package and its 10 slowest test files, in the job summary. It runs
-      # also after a failed test, and continue-on-error keeps it from failing the job: it only shows the cost.
-      # No time budget: load on the runner makes a budget flaky.
+      # The test report in the job summary (docs/ci.md). No time budget: load on the runner makes a budget flaky.
       - name: Test report
         if: always()
         continue-on-error: true
