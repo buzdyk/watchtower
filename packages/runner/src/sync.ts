@@ -71,8 +71,8 @@ export function createSync({ client, linear, team, linearTeam = () => null, proj
     const inScope = scope ? { project: scope } : {};
     // On a fetch of all the issues of the team, the API can set the first sync of the team to this time, so an issue that Linear creates
     // during the fetch comes after the first sync. The full read of a new scope is not a first sync: the first sync of
-    // the team stays.
-    const opts = cursor.at ? {} : { fetchStartedAt: new Date().toISOString() };
+    // the team stays. Each write of that read carries rescope, so a new issue of the new scope is not a sighting.
+    const opts = rescope ? { rescope: true } : cursor.at ? {} : { fetchStartedAt: new Date().toISOString() };
     const movedSince =
       from.at && lastStart !== null ? new Date(Math.max(time(from.at), lastStart - MOVED_SKEW_MS)).toISOString() : from.at;
     let fetched: UpsertIssue[] = [];

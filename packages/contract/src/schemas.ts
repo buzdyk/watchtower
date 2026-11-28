@@ -2043,8 +2043,13 @@ export const UpsertIssues = z.array(UpsertIssue);
 
 // The query of PUT /issues. fetchStartedAt: when the sync started to get all the issues from Linear. Each team has
 // its own first sync. The first PUT /issues with an issue of a team sets the first sync of the team to the earlier of
-// fetchStartedAt and the time of the PUT. With no fetchStartedAt, it sets it to the time of the PUT.
-export const UpsertIssuesQuery = z.object({ fetchStartedAt: Timestamp.optional() });
+// fetchStartedAt and the time of the PUT. With no fetchStartedAt, it sets it to the time of the PUT. rescope: the
+// sync reads all the issues of a new scope of the team. A new issue with no stored row of a previous key is then not
+// sightable: the issues that exist when the team starts to see them are not sightings (ADR 0002).
+export const UpsertIssuesQuery = z.object({
+  fetchStartedAt: Timestamp.optional(),
+  rescope: z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
+});
 
 // The keys of the issues that Linear deleted or moved out of the teams. The API deletes their rows, and the open watch
 // of each key ends (ISSUE_LEFT_TEAM).

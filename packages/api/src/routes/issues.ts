@@ -118,7 +118,7 @@ export function issueRoutes(db: Api) {
     // statusSpans replace the stored spans of the issue, also when the row does not change, and set spansReadAt. No
     // statusSpans: the spans and spansReadAt stay.
     .put("/", async (c) => {
-      const { fetchStartedAt } = validate(UpsertIssuesQuery, c.req.query());
+      const { fetchStartedAt, rescope } = validate(UpsertIssuesQuery, c.req.query());
       const input = await readBody(c, UpsertIssues);
       for (const issue of input) tokenTeamOf(c, issue.team);
       const at = now();
@@ -204,13 +204,18 @@ export function issueRoutes(db: Api) {
           // still has the row of the previous key: the runner of the old team can remove that row before or after
           // this PUT, and the two orders must give the same flag. A stored or moved issue becomes sightable when a
           // change after the first sync of its team gives it another status, and never stops being sightable. A moved
-          // issue keeps the flag of its previous rows.
-          const sightable = movedIn
-            ? goneRows.some((r) => r.sightable) || row.updatedAt > firstSyncAt
-            : goneRows.length
-              ? goneRows.some((r) => r.sightable) ||
-                (row.updatedAt > firstSyncAt && goneRows.every((r) => r.status !== row.status))
-              : iso(createdAt) > firstSyncAt;
+          // issue keeps the flag of its previous rows. On a rescope, a new issue with no stored row of a previous key is
+          // not sightable: the team starts to see it now (ADR 0002). A later change of its status still counts. Thus on a
+          // rescope the two orders can give different flags: before the remove, the flag of the previous row stays.
+          const sightable =
+            rescope && !goneRows.length
+              ? false
+              : movedIn
+                ? goneRows.some((r) => r.sightable) || row.updatedAt > firstSyncAt
+                : goneRows.length
+                  ? goneRows.some((r) => r.sightable) ||
+                    (row.updatedAt > firstSyncAt && goneRows.every((r) => r.status !== row.status))
+                  : iso(createdAt) > firstSyncAt;
           const rows = await tx
             .insert(issues)
             .values({ ...row, sightable })
