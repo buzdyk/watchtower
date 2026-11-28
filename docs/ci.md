@@ -17,7 +17,8 @@ wall time of each package and its 10 slowest test files. `pnpm test` runs with
 package is from the start of vitest to the end of the run. The time of a test file is the sum of
 its environment setup, its `setupFiles`, its import and collection (top-level `await` included),
 and its tests and hooks (`beforeAll` and `afterAll` included). `scripts/test-report` reads the
-reports. The step also runs after a failed test, and it cannot fail the job. The report has no
+reports. A package with a vitest config and no report gets a "no report" row: `pnpm -r` stops
+after a failed package, and a vitest that crashes writes no report. The step also runs after a failed test, and it cannot fail the job. The report has no
 time budget: load on the runner makes a budget flaky. See the "Test cost" section of
 `AGENTS.md`. `test/test-report.sh` checks the script and the reports.
 

@@ -7,8 +7,11 @@
 // includes its environment setup, its setupFiles, its import and collection, and its tests and hooks.
 // Prints Markdown: the CI job appends it to the job summary (docs/ci.md). The report only shows the cost of the
 // tests: a slow file does not fail it. A report that does not parse gets a line of its own, and the exit code is 1.
-import { readdirSync, readFileSync } from "node:fs";
-import { join, relative } from "node:path";
+// Each package of this repo with a vitest config (packages/*/vitest.config.ts or vite.config.ts) and no report gets
+// a "no report" row: pnpm -r stops after a failed package, and a vitest that crashes writes no report.
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const [dir, count = "10"] = process.argv.slice(2);
 if (!dir || !/^[1-9]\d*$/.test(count)) {
@@ -29,12 +32,25 @@ const seconds = (ms) => `${(ms / 1000).toFixed(2)} s`;
 const lines = ["## Test time", ""];
 let failed = false;
 
-if (names.length === 0) lines.push(`No vitest reports in ${dir}.`);
+if (names.length === 0) lines.push(`No vitest reports in ${dir}.`, "");
+
+// The packages that have a vitest config, from the packages dir next to the dir of this script.
+const packagesDir = join(dirname(fileURLToPath(import.meta.url)), "..", "packages");
+const expected = readdirSync(packagesDir, { withFileTypes: true })
+  .filter((d) => d.isDirectory())
+  .map((d) => d.name)
+  .filter((pkg) => ["vitest.config.ts", "vite.config.ts"].some((f) => existsSync(join(packagesDir, pkg, f))));
+const reported = names.map((name) => name.replace(/\.json$/, ""));
+const packages = [...new Set([...reported, ...expected])].sort();
 
 const rows = [];
 const sections = [];
-for (const name of names) {
-  const pkg = name.replace(/\.json$/, "");
+for (const pkg of packages) {
+  if (!reported.includes(pkg)) {
+    rows.push(`| ${pkg} | no report | |`);
+    continue;
+  }
+  const name = `${pkg}.json`;
   let report;
   try {
     report = JSON.parse(readFileSync(join(dir, name), "utf8"));

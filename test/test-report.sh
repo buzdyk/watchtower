@@ -42,6 +42,12 @@ out=$(scripts/test-report "$tmp/reports"); rc=$?
 check "a report that does not parse: a row of its own, the other packages stay, exit 1" \
   '[ "$rc" = 1 ] && grep -q "^| web | the report does not parse" <<<"$out" && grep -qxF "| api | 1.20 s | 12 |" <<<"$out"'
 
+mkdir -p "$tmp/api-only"
+cp "$tmp/reports/api.json" "$tmp/api-only/"
+out=$(scripts/test-report "$tmp/api-only"); rc=$?
+check "a package with a vitest config and no report: a no report row, the other packages stay, exit 0" \
+  '[ "$rc" = 0 ] && grep -qxF "| web | no report | |" <<<"$out" && grep -qxF "| runner | no report | |" <<<"$out" && grep -qxF "| api | 1.20 s | 12 |" <<<"$out"'
+
 check "no reports: a line that says so" \
   'scripts/test-report "$tmp/empty" | grep -qF "No vitest reports in"'
 check "no dir: exit 1" '! scripts/test-report "$tmp/none" 2>/dev/null'
