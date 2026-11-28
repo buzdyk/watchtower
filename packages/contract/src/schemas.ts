@@ -1559,8 +1559,9 @@ export const StartChatRun = z.object({ prompt: z.string().trim().min(1) });
 export const MergedWatch = z.object({ prUrl: SetWatchPr.shape.prUrl, mergedAt: Timestamp });
 
 // A PR of a watch in its PR log: one row for each PR that the watch had, with the time that it opened, merged and
-// closed with no merge. closedAt is the close time of GitHub. closedAt goes back to null when the PR opens again. The
-// runner checks only the PR of the watch: a null mergedAt or closedAt of a PR that a later PR replaced is not known.
+// closed with no merge. closedAt is the close time of GitHub. A closedAt that a runner before WT-1056 wrote is the
+// time of its check. closedAt goes back to null when the PR opens again. The runner checks only the PR of the watch: a
+// null mergedAt or closedAt of a PR that a later PR replaced is not known.
 // The runner reports the close or merge of a done watch while the watch has waiting release checks, and once at each
 // start of the runner for its current PR (UnsettledPr): a null mergedAt or closedAt of a done watch with no waiting
 // release checks is known only as of the last start of the runner.
