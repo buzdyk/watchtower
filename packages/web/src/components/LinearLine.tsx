@@ -18,13 +18,13 @@ export function LinearLine({ team }: { team: string }) {
 }
 
 function linearText(linear: LinearCheck | null) {
-  return linear ? `Linear: LINEAR_TOKEN reads the team ${linear.key}.` : "Linear: unknown.";
+  return linear ? `Linear: LINEAR_TOKEN reads the Linear team ${linear.key}.` : "Linear: unknown.";
 }
 
 function linearWarning(linear: LinearCheck) {
   switch (linear.problem) {
     case "team":
-      return `Linear: LINEAR_TOKEN sees no team ${linear.key}. The team does not exist, or the token cannot read it. The runner syncs no issues.`;
+      return `Linear: LINEAR_TOKEN sees no Linear team ${linear.key}. The Linear team does not exist, or the token cannot read it. The runner syncs no issues.`;
     case "token":
       return "Linear: Linear refuses LINEAR_TOKEN. The runner syncs no issues.";
     default:
