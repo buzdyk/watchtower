@@ -25,10 +25,10 @@ A run of the runner runs only the tests of what it changed, plus the type check.
 ## Test cost
 
 Add a case as a row of an existing table, at the cheapest level that can fail on it: a schema or
-a pure function gets a unit test, not an HTTP or render test. A spawn, a real git repo, a fresh
-store or a real wait needs a reason. The rules are in review lens §3.9a
-(`docs/agents/review-lens.md`). The CI job shows the wall time of each package and its 10
-slowest test files in the job summary (`docs/ci.md`).
+a pure function gets a unit test, not an HTTP or render test. No real waits: inject the delay or
+use fake timers. A spawn, a real git repo or a fresh store needs a reason. The rules are in
+review lens §3.9a (`docs/agents/review-lens.md`). The CI job shows the wall time of each package
+and its 10 slowest test files in the job summary (`docs/ci.md`).
 
 ## Work tracking
 
