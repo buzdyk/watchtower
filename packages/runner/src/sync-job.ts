@@ -47,22 +47,24 @@ export function createSyncJob({
   let noAnswerLogged = false;
 
   // Asks Linear for the Linear team (linear_team of the settings, else the team key) before a sync, and logs a change
-  // of the answer in one line. Gives true when the sync runs: the token reads the team, or Linear gave no answer (a
-  // timeout, a 5xx, a rate limit). An answer that the token cannot read the team, or a refused token, gives false: the
-  // sync does not read Linear then.
-  async function checkTeam(signal: AbortSignal): Promise<boolean> {
-    const key = linearTeam?.() ?? team;
+  // of the answer in one line. When the sync runs, it gives linear_team as it read it (null: the team key), and the
+  // sync uses that value, not a later read of the settings: the check and the sync use the same Linear team. The sync
+  // runs when the token reads the team, or Linear gave no answer (a timeout, a 5xx, a rate limit). An answer that the
+  // token cannot read the team, or a refused token, gives undefined: the sync does not read Linear then.
+  async function checkTeam(signal: AbortSignal): Promise<{ linearTeam: Team | null } | undefined> {
+    const setting = linearTeam?.() ?? null;
+    const key = setting ?? team;
     let problem: LinearCheck["problem"];
     let error = "";
     try {
       problem = (await linear.readTeam(key, signal)) ? null : "team";
     } catch (err) {
-      if (signal.aborted) return false;
+      if (signal.aborted) return undefined;
       const text = mask(err instanceof Error ? err.message : String(err)).replace(/\.+$/, "");
       if (!(err instanceof LinearWorkspaceError)) {
         if (!noAnswerLogged) log(`linear: the check of the Linear team ${key} failed: ${text}. It runs again before the next sync.`);
         noAnswerLogged = true;
-        return true;
+        return { linearTeam: setting };
       }
       problem = "token";
       error = text;
@@ -75,7 +77,7 @@ export function createSyncJob({
       else log(`linear: Linear refuses LINEAR_TOKEN for the team ${key}: ${error}. The runner syncs no issues.`);
     }
     check = { key, problem, checkedAt: new Date(now()).toISOString() };
-    return problem === null;
+    return problem === null ? { linearTeam: setting } : undefined;
   }
 
   // The sync of the Linear issues, after the check of the team. stop() aborts it, so that the sync does not wait for
@@ -85,8 +87,9 @@ export function createSyncJob({
     name: "sync",
     every: syncMs,
     run: async (signal) => {
-      if (!(await checkTeam(signal))) return false;
-      return issueSync.sync(signal).then(
+      const checked = await checkTeam(signal);
+      if (!checked) return false;
+      return issueSync.sync(signal, checked.linearTeam).then(
         () => true,
         (err) => {
           if (!signal.aborted) log(`sync: ${err}`);

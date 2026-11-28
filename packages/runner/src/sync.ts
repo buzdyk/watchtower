@@ -42,11 +42,14 @@ export function createSync({ client, linear, team, linearTeam = () => null, proj
   // the later of this time and the cursor of the team: the cursor of a team with no change stays old, and the
   // other teams change all the time. A restart reads the pages of the other teams from the cursor again.
   let lastStart: number | null = null;
-  // When the signal aborts, the sync stops at once. It does not wait for a Linear request.
-  async function sync(signal?: AbortSignal): Promise<void> {
+  // When the signal aborts, the sync stops at once. It does not wait for a Linear request. checked: linear_team of the
+  // settings that the caller read for this sync, for example before the check of the Linear team, so that the check
+  // and the sync use the same Linear team. Without it, the sync reads linearTeam once at its start. The sync does not
+  // read linearTeam again during the sync.
+  async function sync(signal?: AbortSignal, checked?: Team | null): Promise<void> {
     const started = Date.now();
     // The key of the Linear team, read at each sync, so a change of the setting applies to the next sync.
-    const setting = linearTeam();
+    const setting = checked === undefined ? linearTeam() : checked;
     const linearKey = setting ?? team;
     const teams = [linearKey];
     // The project is resolved at each sync, so a change of the setting or in Linear applies to the next sync. A ref that
