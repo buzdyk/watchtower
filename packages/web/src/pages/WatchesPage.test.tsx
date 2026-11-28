@@ -1,6 +1,6 @@
 import { act, cleanup, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiRequestError, DONE_LIMIT, type DoneIssue, type DoneRow, TEST_WATCH_FIRST_RUN } from "@watchtower/contract";
+import { ApiRequestError, CANCELED_BY_USER, DONE_LIMIT, type DoneIssue, type DoneRow, TEST_WATCH_FIRST_RUN } from "@watchtower/contract";
 import { doneWatch, inProgressWatch, issue, run, stackRow, stackRun, stacks, watch } from "../test/fixtures.ts";
 import { STACK_REPORT_LIMIT_MS } from "./RunCard.tsx";
 import { formatDate, formatRelative } from "../time.ts";
@@ -91,16 +91,24 @@ describe("watches in progress", () => {
   });
 
   // The stage pages do not show the test watch: its line shows the newest run when the run is active, failed or waiting.
-  it("shows the newest run of the test watch in its line when the run failed, waits or is active, and not when it is done", async () => {
+  // A canceled run shows nothing.
+  it("shows the newest run of the test watch in its line when the run failed, waits or is active, and not when it is done or canceled", async () => {
     const testWatch = (id: string, status: "failed" | "waiting" | "running" | "done") =>
       inProgressWatch({ id, issue: id.toUpperCase(), testPr: true, latestRun: run({ kind: "handoff", status, error: status === "failed" ? "The agent crashed." : null }) });
-    const rows = [testWatch("wt-1", "failed"), testWatch("wt-2", "waiting"), testWatch("wt-3", "running"), testWatch("wt-4", "done")];
+    const canceled = inProgressWatch({
+      id: "wt-5",
+      issue: "WT-5",
+      testPr: true,
+      latestRun: run({ kind: "answer", status: "failed", error: CANCELED_BY_USER, stoppedAt: "2026-01-01T00:00:00.000Z" }),
+    });
+    const rows = [testWatch("wt-1", "failed"), testWatch("wt-2", "waiting"), testWatch("wt-3", "running"), testWatch("wt-4", "done"), canceled];
     const v = view(fakeClient({ inProgress: async () => rows }), "/watches/handoff");
     const line = await v.findByRole("group", { name: "Release checks: test PR, keep open" });
     expect(within(line).getByText("handoff failed")).toHaveClass("badge-failed");
     expect(within(line).getByText("handoff waiting")).toHaveClass("badge-waiting");
     expect(within(line).getByText("handoff running")).toHaveClass("badge-running");
     expect(line).not.toHaveTextContent(/handoff done/);
+    expect(line).not.toHaveTextContent(/answer failed/);
   });
 
   it("shows no line of the test watch when no open watch has testPr", async () => {
