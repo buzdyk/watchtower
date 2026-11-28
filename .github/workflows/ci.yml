@@ -70,9 +70,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      # An exact pnpm, not "12": pnpm 12.23.0 checks the lockfile against its supply-chain policy, and that check
+      # needs the package metadata, which the offline install of test/runner-package.sh does not have. Move
+      # this pin by hand, after the tests pass with the new version.
       - uses: pnpm/action-setup@v4
         with:
-          version: 12
+          version: 12.21.0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
