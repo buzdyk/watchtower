@@ -547,9 +547,11 @@ describe("the exchanges of a run", () => {
     const { client } = await setup();
     const run = await claimed(client);
     const note = await client.runs.addMessage(run.id, { text: "Your message waits: the run is running.", note: true });
-    // Message does not show the note.
-    expect(note).not.toHaveProperty("note");
-    await client.runs.addMessage(run.id, { text: "Done." });
+    // Message shows the note, so the web can leave it out of the mark control.
+    expect(note.note).toBe(true);
+    const reply = await client.runs.addMessage(run.id, { text: "Done." });
+    expect(reply.note).toBe(false);
+    expect((await client.watches.messages(run.watchId!)).map((m) => m.note)).toEqual([true, false]);
     await client.runs.update(run.id, { status: "waiting", runner: RUNNER });
     const [exchange] = await client.runs.exchanges(run.id);
     expect(exchange!.replyText).toBe("Done.");

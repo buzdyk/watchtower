@@ -57,6 +57,8 @@ export const Message = z.object({
   text: z.string(),
   // Null for a user message and for the main agent.
   subagent: MessageSubagent.nullable(),
+  // A line of the runner in an agent message, not a reply of the agent. False for a user message.
+  note: z.boolean(),
   createdAt: Timestamp,
   // When Back to unfiled withdrew the Fix here message before an agent got it. Null for each other message.
   withdrawnAt: Timestamp.nullable(),

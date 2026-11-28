@@ -5983,4 +5983,13 @@ describe("the mark control of a turn", () => {
     );
     expect(targets).toEqual(new Map());
   });
+
+  it("a note of the runner gets no control: the control goes on the last reply before it", () => {
+    const withNote = [...messages, message({ id: "m5", text: "The run stopped.", createdAt: "2026-10-20T09:59:50.000Z", note: true })];
+    const targets = markTargets(
+      withNote.map((m) => ({ kind: "message" as const, message: m })),
+      { exchanges: [exchange()], labels: [] },
+    );
+    expect(targets).toEqual(new Map([["m2", { exchangeId: "x1", value: null }]]));
+  });
 });

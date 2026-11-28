@@ -1488,9 +1488,12 @@ async function loadExchanges(client: WebClient, runIds: string[]): Promise<{ exc
 }
 
 // The mark target of each closed exchange, by the ID of the last message of the main agent of its run with createdAt
-// in (startedAt, endedAt]. A closed exchange with no such message gets no target. A subagent message is not a target.
+// in (startedAt, endedAt]. A closed exchange with no such message gets no target. A subagent message and a note of the
+// runner are not targets: the reply of the exchange leaves the notes out too.
 export function markTargets(entries: Entry[], { exchanges, labels }: { exchanges: Exchange[]; labels: ExchangeLabel[] }): Map<string, MarkTarget> {
-  const agent = entries.flatMap((e) => (e.kind === "message" && e.message.author === "agent" && !e.message.subagent ? [e.message] : []));
+  const agent = entries.flatMap((e) =>
+    e.kind === "message" && e.message.author === "agent" && !e.message.subagent && !e.message.note ? [e.message] : [],
+  );
   const targets = new Map<string, MarkTarget>();
   for (const x of exchanges) {
     const from = Date.parse(x.startedAt);

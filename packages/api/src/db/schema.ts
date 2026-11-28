@@ -776,7 +776,7 @@ export const messages = pgTable(
     // message and for the main agent.
     subagentId: text("subagent_id"),
     subagentLabel: text("subagent_label"),
-    // True for a line of the runner in an agent message, not a reply of the agent. Message does not show it.
+    // True for a line of the runner in an agent message, not a reply of the agent.
     note: boolean("note").notNull().default(false),
     createdAt: timestamptz("created_at").notNull(),
     // When Back to unfiled withdrew the Fix here message before an agent got it. No run gets a withdrawn

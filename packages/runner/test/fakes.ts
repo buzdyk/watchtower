@@ -310,6 +310,7 @@ export function message(over: Partial<Message> = {}): Message {
     runId: null,
     text: "Use SQLite.",
     subagent: null,
+    note: false,
     createdAt: now,
     withdrawnAt: null,
     ...over,
