@@ -1679,7 +1679,8 @@ export const UpdateRun = z
     commits: z.array(ExchangeCommit).nullable(),
     // The runner puts back a run that it set running for a turn whose agent did not start. Only with the change to
     // waiting, done or failed. The API drops the exchange that the change to running opened: the input waits for a
-    // later turn, and that turn opens it again.
+    // later turn, and that turn opens it again. The exchange that the change to running closed opens again, and
+    // Run.exchangeHead gets the HEAD at its start.
     putBack: z.literal(true),
   })
   .partial()
