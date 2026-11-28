@@ -229,7 +229,7 @@ export function createTokenWriter(options: ClientOptions) {
 
 export type TokenWriter = ReturnType<typeof createTokenWriter>;
 
-// The delete of a team. createClient has no delete, so a run cannot delete a team: only the web app uses this writer.
+// The delete of a team. createClient has no delete, so a run cannot delete a team.
 export function createTeamWriter(options: ClientOptions) {
   const { call, id } = createTransport(options);
   return {
