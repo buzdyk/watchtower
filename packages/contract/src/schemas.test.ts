@@ -25,6 +25,7 @@ import {
   REVIEW_RANGE_FILES_MAX,
   IssueCursor,
   IssueKey,
+  SyncIssues,
   IssueStatusSpan,
   UpsertIssue,
   OpsState,
@@ -581,9 +582,19 @@ describe("the status spans of an issue", () => {
 
   it("needs noSpans in the cursor, as issue keys", () => {
     const cursor = { at: null, keys: [], noSpans: ["WT-1", "AB2-3"] };
-    expect(IssueCursor.parse(cursor)).toEqual(cursor);
+    expect(IssueCursor.parse(cursor)).toEqual({ ...cursor, project: null });
     expect(IssueCursor.safeParse({ at: null, keys: [] }).success).toBe(false);
     expect(IssueCursor.safeParse({ ...cursor, noSpans: ["wt-1"] }).success).toBe(false);
+  });
+
+  // WT-1066: the project of the last sync with no error. An api from before it gives none: the whole team.
+  it("gives the cursor the project of the last sync, null with none", () => {
+    const cursor = { at: null, keys: [], noSpans: [] };
+    expect(IssueCursor.parse({ ...cursor, project: "p1" }).project).toBe("p1");
+    expect(IssueCursor.parse(cursor).project).toBeNull();
+    expect(SyncIssues.parse({})).toEqual({ project: null });
+    expect(SyncIssues.parse({ project: "p1" })).toEqual({ project: "p1" });
+    for (const bad of [{ project: "" }, { project: 1 }, { project: "p1", team: "WT" }]) expect(SyncIssues.safeParse(bad).success).toBe(false);
   });
 });
 

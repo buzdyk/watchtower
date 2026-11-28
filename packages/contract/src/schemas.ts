@@ -2001,7 +2001,17 @@ export const SetIssueBlockers = z.array(IssueBlocking);
 // Where the sync continues: the highest stored updatedAt of the issues of the team, and the keys of those issues
 // with that updatedAt. With no team, of all the issues. Null and no keys when no such issue is stored. noSpans: up to
 // ISSUE_NO_SPANS_MAX keys of the stored issues of the team whose spans were never read, the newest update first.
-export const IssueCursor = z.object({ at: Timestamp.nullable(), keys: z.array(IssueKey), noSpans: z.array(IssueKey) });
+// project: the Linear project of the last sync of the team with no error, as the sync resolved it (WT-1066). Null for the
+// whole team, and before the first such sync.
+export const IssueCursor = z.object({
+  at: Timestamp.nullable(),
+  keys: z.array(IssueKey),
+  noSpans: z.array(IssueKey),
+  project: z.string().nullable().default(null),
+});
+
+// The body of POST /issues/sync: the project of the sync, as the sync resolved it. Null or no body: the whole team.
+export const SyncIssues = z.strictObject({ project: z.string().min(1).nullable().default(null) });
 
 // The most keys in IssueCursor.noSpans.
 export const ISSUE_NO_SPANS_MAX = 50;
@@ -3658,6 +3668,7 @@ export type IssueStatusSpan = z.infer<typeof IssueStatusSpan>;
 export type UpsertIssue = z.input<typeof UpsertIssue>;
 export type IssueCursor = z.infer<typeof IssueCursor>;
 export type IssueSyncStatus = z.infer<typeof IssueSyncStatus>;
+export type SyncIssues = z.input<typeof SyncIssues>;
 export type CheckoutUpdateStatus = z.infer<typeof CheckoutUpdateStatus>;
 export type ReportCheckout = z.infer<typeof ReportCheckout>;
 export type CheckoutReport = z.infer<typeof CheckoutReport>;

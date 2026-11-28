@@ -28,7 +28,7 @@ function holder(api: ReturnType<typeof fakeApi>, maxRuns?: number) {
 
 describe("the settings of the team", () => {
   it("at the start, uses the version of the team and gives each setting with store vN as its source", async () => {
-    const { settings } = holder(fakeApi(version(3, { mergeMain: "always", autoMerge: "rules", mergeHoldPaths: ["docs/**", "Makefile"], fullReviewPaths: ["src/gate.ts"], outputProofThreshold: 0.7, skimMaxLines: 120, releaseCheckWrites: true, maxRuns: 3, runModels: { chat: { model: null, effort: "low" }, dev: { model: "claude-opus-5-5", effort: "high" } } })));
+    const { settings } = holder(fakeApi(version(3, { mergeMain: "always", autoMerge: "rules", mergeHoldPaths: ["docs/**", "Makefile"], fullReviewPaths: ["src/gate.ts"], outputProofThreshold: 0.7, skimMaxLines: 120, releaseCheckWrites: true, maxRuns: 3, linearProject: "5f0c1a2b3c4d", runModels: { chat: { model: null, effort: "low" }, dev: { model: "claude-opus-5-5", effort: "high" } } })));
     expect(await settings.start()).toEqual([
       "merge_main: always (store v3)",
       "handoff_after_dev: auto (store v3)",
@@ -44,6 +44,7 @@ describe("the settings of the team", () => {
       "run_models: dev claude-opus-5-5/high, chat default/low (store v3)",
       "release_check_writes: true (store v3)",
       "max_open_prs: 4 (store v3)",
+      "linear_project: 5f0c1a2b3c4d (store v3)",
       "max_runs: 3 (store v3)",
     ]);
     expect(settings.current()).toMatchObject({ mergeMain: "always", autoMerge: "rules", releaseCheckWrites: true, maxRuns: 3 });
@@ -66,6 +67,7 @@ describe("the settings of the team", () => {
       "run_models: none (default: no settings version)",
       "release_check_writes: false (default: no settings version)",
       "max_open_prs: 4 (default: no settings version)",
+      "linear_project: whole team (default: no settings version)",
       "max_runs: 5 (default: no settings version)",
     ]);
     expect(settings.current()).toEqual(DEFAULT_TEAM_SETTINGS);

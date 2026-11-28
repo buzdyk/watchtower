@@ -1056,10 +1056,12 @@ export const issueSync = pgTable("issue_sync", {
   firstSyncAt: timestamptz("first_sync_at").notNull(),
 });
 
-// One row for each team: when the last issue sync of the team ended with no error. No row before the first such sync.
+// One row for each team: when the last issue sync of the team ended with no error, and the Linear project that it read
+// (null: the whole team). No row before the first such sync.
 export const issueSyncStatus = pgTable("issue_sync_status", {
   team: text("team").primaryKey(),
   lastSyncAt: timestamptz("last_sync_at").notNull(),
+  project: text("project"),
 });
 
 // One row for each team: the last report of the update of the primary checkout of the runner of the team. No row

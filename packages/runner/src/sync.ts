@@ -9,8 +9,16 @@ const CHUNK = 100;
 // Linear and the clock of the runner can differ.
 const MOVED_SKEW_MS = 60_000;
 
-// team: the team of the runner (ADR 0033). The sync reads and stores only the issues of the team.
-export type SyncDeps = { client: Client; linear: Pick<LinearPort, "listIssues" | "listBlockings" | "listStatusSpans">; team: Team };
+// team: the team of the runner (ADR 0033). The sync reads and stores only the issues of the team. project: linear_project
+// of the settings of the team at each sync (WT-1066), the ref of the Linear project of the team. Null or no project: the
+// whole team.
+export type SyncDeps = {
+  client: Client;
+  // resolveProject: needed only with a project.
+  linear: Pick<LinearPort, "listIssues" | "listBlockings" | "listStatusSpans"> & Partial<Pick<LinearPort, "resolveProject">>;
+  team: Team;
+  project?: () => string | null;
+};
 
 // The highest stored updatedAt of the issues of the team, and the keys of those issues with that updatedAt.
 type Cursor = { at: string | null; keys: Set<string> };
@@ -23,7 +31,10 @@ type Cursor = { at: string | null; keys: Set<string> };
 // issues whose spans were never read (IssueCursor.noSpans), a batch on each sync.
 // Then it reads all the "blocks" relations and replaces the stored ones: a change to a relation does not
 // always change the updatedAt of the issue.
-export function createSync({ client, linear, team }: SyncDeps) {
+// With a project, the sync keeps only the issues of the team in the project, and an issue that leaves the project is
+// gone. When the resolved project is not the project of the last sync with no error (IssueCursor.project), the sync
+// reads all the issues of the new scope, and removes each stored issue of the team that the read did not give.
+export function createSync({ client, linear, team, project = () => null }: SyncDeps) {
   const teams = [team];
   // The start of the last sync of this process that ended with no error. After it, the pages of the other teams get
   // the later of this time and the cursor of the team: the cursor of a team with no change stays old, and the
@@ -32,12 +43,23 @@ export function createSync({ client, linear, team }: SyncDeps) {
   // When the signal aborts, the sync stops at once. It does not wait for a Linear request.
   async function sync(signal?: AbortSignal): Promise<void> {
     const started = Date.now();
+    // The project is resolved at each sync, so a change of the setting or in Linear applies to the next sync. A ref that
+    // Linear does not give throws here, before the sync removes or writes anything.
+    const ref = project();
+    signal?.throwIfAborted();
+    const scope = ref ? await abortable(resolve(ref), signal) : null;
     // Each call reads the cursor of the team from the API, so a restart or an emptied store continues from it.
     const cursor = await client.issues.cursor({ team });
-    const from: Cursor = { at: cursor.at, keys: new Set(cursor.keys) };
+    // A new scope: a change of the setting, also during a stop of the runner. Until a full read of the new scope ends
+    // with no error, the cursor keeps the old project, so the next sync reads it all again.
+    const rescope = cursor.at !== null && scope !== (cursor.project ?? null);
+    const from: Cursor = rescope ? { at: null, keys: new Set() } : { at: cursor.at, keys: new Set(cursor.keys) };
+    // The project goes to Linear only when it is set, so a sync of the whole team sends the requests of before WT-1066.
+    const inScope = scope ? { project: scope } : {};
     // On a fetch of all the issues of the team, the API can set the first sync of the team to this time, so an issue that Linear creates
-    // during the fetch comes after the first sync.
-    const opts = from.at ? {} : { fetchStartedAt: new Date().toISOString() };
+    // during the fetch comes after the first sync. The full read of a new scope is not a first sync: the first sync of
+    // the team stays.
+    const opts = cursor.at ? {} : { fetchStartedAt: new Date().toISOString() };
     const movedSince =
       from.at && lastStart !== null ? new Date(Math.max(time(from.at), lastStart - MOVED_SKEW_MS)).toISOString() : from.at;
     let fetched: UpsertIssue[] = [];
@@ -46,7 +68,7 @@ export function createSync({ client, linear, team }: SyncDeps) {
     do {
       signal?.throwIfAborted();
       const updatedSince = isMovedCursor(after) ? movedSince : from.at;
-      const page: IssuePage = await abortable(linear.listIssues({ teams, updatedSince, after, signal }), signal);
+      const page: IssuePage = await abortable(linear.listIssues({ teams, updatedSince, after, ...inScope, signal }), signal);
       // A gone key drops the copies of its issue from the earlier pages: Linear deleted the issue or moved
       // it out after those pages. A copy on a later page is newer, for example after a restore, and stays.
       const goneNow = new Set(page.gone);
@@ -56,6 +78,17 @@ export function createSync({ client, linear, team }: SyncDeps) {
       after = page.next;
     } while (after);
 
+    // A full read of a new scope: each stored issue of the team that the read did not give is out of the scope, and is
+    // gone. An issue that the read gives with the stored updatedAt did not change, so it is not written again.
+    let unchanged = new Set<string>();
+    if (rescope) {
+      signal?.throwIfAborted();
+      const stored = (await client.issues.list({ team })).filter((i) => i.team === team);
+      const read = new Map(fetched.map((i) => [i.key, i]));
+      gone.push(...stored.filter((i) => !read.has(i.key)).map((i) => i.key));
+      unchanged = new Set(stored.filter((i) => read.has(i.key) && time(read.get(i.key)!.updatedAt) === time(i.updatedAt)).map((i) => i.key));
+    }
+
     // Before the upserts, so that a failed remove stops the sync before the cursor moves, and the next
     // sync gets these issues again. Their blocker rows go with the setBlockers below.
     if (gone.length) {
@@ -63,7 +96,9 @@ export function createSync({ client, linear, team }: SyncDeps) {
       await client.issues.remove([...new Set(gone)]);
     }
 
-    const fresh = fetched.filter((i) => !(from.at && time(i.updatedAt) === time(from.at) && from.keys.has(i.key)));
+    const fresh = fetched.filter(
+      (i) => !unchanged.has(i.key) && !(from.at && time(i.updatedAt) === time(from.at) && from.keys.has(i.key)),
+    );
     // Oldest first, so that a failed PUT or a failed Linear request leaves the cursor before the issues it did not
     // store. Each chunk reads its spans before its PUT. Linear gives no spans of an issue that it deleted or moved
     // after the pages: the PUT of that issue has no statusSpans, and the stored spans stay.
@@ -108,7 +143,7 @@ export function createSync({ client, linear, team }: SyncDeps) {
     after = null;
     do {
       signal?.throwIfAborted();
-      const page: BlockingPage = await abortable(linear.listBlockings({ teams, after, signal }), signal);
+      const page: BlockingPage = await abortable(linear.listBlockings({ teams, after, ...inScope, signal }), signal);
       blockings.push(...page.blockings);
       after = page.next;
     } while (after);
@@ -116,8 +151,13 @@ export function createSync({ client, linear, team }: SyncDeps) {
     await client.issues.setBlockers(blockings, { team });
     // Only a sync with no error gets here, so the stored time tells a reader how old the copy is.
     signal?.throwIfAborted();
-    await client.issues.synced({ team });
+    await client.issues.synced({ team, ...inScope });
     lastStart = started;
+  }
+
+  function resolve(ref: string): Promise<string> {
+    if (!linear.resolveProject) throw new Error("The sync has no resolveProject for the Linear project of the team.");
+    return linear.resolveProject(team, ref);
   }
 
   // The spans of the issues of the keys, a batch of SPANS_BATCH keys on each Linear request.

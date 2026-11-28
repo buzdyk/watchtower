@@ -111,6 +111,8 @@ type Fields = {
   maxHandoffRounds: string;
   // The text of the model and the effort of each kind of the Run models table. "": the SDK default.
   runModels: Record<ModelKind, { model: string; effort: Effort | "" }>;
+  // "": the whole Linear team.
+  linearProject: string;
 };
 
 type ModelKind = (typeof MODEL_KINDS)[number];
@@ -133,6 +135,7 @@ const fieldsOf = (s: TeamSettings): Fields => ({
   runModels: Object.fromEntries(
     MODEL_KINDS.map((kind) => [kind, { model: s.runModels[kind]?.model ?? "", effort: s.runModels[kind]?.effort ?? "" }]),
   ) as Fields["runModels"],
+  linearProject: s.linearProject ?? "",
 });
 
 // The run models of the form. A kind with no model and no effort gets no entry: the SDK default.
@@ -180,6 +183,7 @@ const settingsOf = (fields: Fields): TeamSettings => ({
   skimMaxLines: wholeNumber(fields.skimMaxLines, 0)!,
   maxHandoffRounds: wholeNumber(fields.maxHandoffRounds, 0)!,
   runModels: runModelsOf(fields.runModels),
+  linearProject: fields.linearProject.trim() || null,
 });
 
 const THRESHOLDS = ["outputProofThreshold", "lightReviewThreshold"] as const;
@@ -210,6 +214,8 @@ const HINTS: Record<SettingKey, string> = {
     "A whole number of 0 or more. A handoff run with output proof gets skim review when the added and removed lines of the code files of its branch are at most this number (the lines of the test paths do not count), and the PR touches no full review path.",
   maxHandoffRounds:
     "A whole number of 0 or more. The most review rounds of a handoff run after its first review: each round fixes the open blockers and reviews the fixes again, and when the run fixes a blocker of the first review, those fixes are round 1. A fix of non-blocking findings alone is no round. After the last round, each open blocker goes to you as a question. With 0, the run fixes no blocker: each blocker of the first review goes to you as a question.",
+  linearProject:
+    "The project ID or the slug ID of a Linear project of the team: the last part of the project URL. The runner then syncs and runs only the issues of the team in the project, and puts each new issue in it. An issue that leaves the project leaves the store, and its watch ends. Each sync reads it: a project that is not in the team fails the sync. Empty: the whole team.",
   runModels:
     "The model and the effort of each turn of a run of the kind, and of its search session. An empty model or the default effort: the default of the Agent SDK. A model that the SDK does not know fails the turn. A change applies to the next turn.",
 };
@@ -407,6 +413,18 @@ function SettingsForm({
           value={fields[key]}
           onChange={(e) => edit(key, e.target.value)}
           autoComplete="off"
+        />
+      );
+    if (key === "linearProject")
+      return (
+        <input
+          {...control(key)}
+          className="mono"
+          placeholder="whole team"
+          value={fields.linearProject}
+          onChange={(e) => edit(key, e.target.value)}
+          autoComplete="off"
+          spellCheck={false}
         />
       );
     if (key === "runModels")
@@ -674,7 +692,7 @@ function VersionBody({ team, v, before, current }: { team: string; v: SettingsVe
             <div key={key}>
               <dt>{SETTING_LABELS[key]}</dt>
               <dd>
-                <Value value={v.settings[key]} />
+                <Value setting={key} value={v.settings[key]} />
               </dd>
             </div>
           ))}
@@ -705,14 +723,14 @@ function Changes({ before, after, number }: { before: TeamSettings | null; after
                 <div>
                   <dt>Old</dt>
                   <dd>
-                    <Value value={before[key]} />
+                    <Value setting={key} value={before[key]} />
                   </dd>
                 </div>
               )}
               <div>
                 <dt>New</dt>
                 <dd>
-                  <Value value={after[key]} />
+                  <Value setting={key} value={after[key]} />
                 </dd>
               </div>
             </dl>
@@ -724,7 +742,7 @@ function Changes({ before, after, number }: { before: TeamSettings | null; after
 }
 
 // The value of a key. A list shows each item on its own line, and run models each kind on its own line.
-function Value({ value }: { value: TeamSettings[SettingKey] }) {
+function Value({ setting, value }: { setting: SettingKey; value: TeamSettings[SettingKey] }) {
   if (value !== null && typeof value === "object" && !Array.isArray(value)) {
     const entries = runModelEntries(value);
     if (entries.length === 0) return <code>none</code>;
@@ -751,5 +769,5 @@ function Value({ value }: { value: TeamSettings[SettingKey] }) {
       </ul>
     );
   }
-  return <code>{Array.isArray(value) ? "none" : valueText(value)}</code>;
+  return <code>{Array.isArray(value) ? "none" : valueText(setting, value)}</code>;
 }

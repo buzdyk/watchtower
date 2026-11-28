@@ -13,6 +13,7 @@ import {
   type IssueTitle,
   RemoveIssues,
   SetIssueBlockers,
+  SyncIssues,
   type Team,
   TeamFilter,
   UpsertIssues,
@@ -20,7 +21,7 @@ import {
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { fields, issueBlockers, issues, issueStatusSpans, issueSync, issueSyncStatus, questions, runs, sightings, suggestions, watches } from "../db/schema.ts";
-import { notFound, now, readBody, teamOf, teamOfKey, teamQuery, tokenTeamOf, validate } from "../http.ts";
+import { notFound, now, parseJson, readBody, teamOf, teamOfKey, teamQuery, tokenTeamOf, validate } from "../http.ts";
 import { blockersOf, byKey } from "./blockers.ts";
 import { failPublishesOf } from "./drafts.ts";
 import { keyOfTeam } from "./owner.ts";
@@ -324,18 +325,23 @@ export function issueRoutes(db: Api) {
           .orderBy(...listOrder)
           .limit(ISSUE_NO_SPANS_MAX)
       ).map((r) => r.key);
-      return c.json({ at, keys, noSpans } satisfies IssueCursor);
+      const project =
+        (await first(db.select({ project: issueSyncStatus.project }).from(issueSyncStatus).where(eq(issueSyncStatus.team, teamOf(c))).limit(1)))
+          ?.project ?? null;
+      return c.json({ at, keys, noSpans, project } satisfies IssueCursor);
     })
     // The API stamps the time with its own clock, as it does for syncedAt.
-    // One sync status for each team.
+    // One sync status for each team. The body gives the Linear project of the sync. No body: the whole team.
     .post("/sync", async (c) => {
       const team = teamOf(c);
+      const text = await c.req.text();
+      const { project } = validate(SyncIssues, text ? parseJson(text) : {});
       const lastSyncAt = now();
       await db.write((tx) =>
         tx
           .insert(issueSyncStatus)
-          .values({ team, lastSyncAt })
-          .onConflictDoUpdate({ target: issueSyncStatus.team, set: { lastSyncAt } }),
+          .values({ team, lastSyncAt, project })
+          .onConflictDoUpdate({ target: issueSyncStatus.team, set: { lastSyncAt, project } }),
       );
       return c.json({ lastSyncAt } satisfies IssueSyncStatus);
     })

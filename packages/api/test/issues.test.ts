@@ -329,7 +329,7 @@ describe("issues", () => {
 
   it("gives no cursor when no issue is stored", async () => {
     const { client } = await setup();
-    expect(await client.issues.cursor({ team: "WT" })).toEqual({ at: null, keys: [], noSpans: [] });
+    expect(await client.issues.cursor({ team: "WT" })).toEqual({ at: null, keys: [], noSpans: [], project: null });
   });
 
   it("gives the highest stored updatedAt as the cursor, with the keys of the issues at it", async () => {
@@ -344,6 +344,7 @@ describe("issues", () => {
       at: "2026-10-05T00:00:00.000Z",
       keys: ["WT-9"],
       noSpans: ["WT-9", "WT-3", "WT-1"],
+      project: null,
     });
   });
 
@@ -364,6 +365,23 @@ describe("issues", () => {
     vi.setSystemTime(second.lastSyncAt);
     expect(await client.issues.synced({ team: "WT" })).toEqual(second);
     expect(await client.issues.syncStatus({ team: "WT" })).toEqual(second);
+  });
+
+  // WT-1066: the sync stores the Linear project that it read, and the cursor of the team gives it.
+  it("stores the project of each successful sync of the team, and the cursor of the team gives it", async () => {
+    const { client, call } = await setup();
+    const project = "8b3f6a7e-1c2d-4e5f-9a0b-1c2d3e4f5a6b";
+    expect((await client.issues.cursor({ team: "WT" })).project).toBeNull();
+    await client.issues.synced({ team: "WT", project });
+    expect((await client.issues.cursor({ team: "WT" })).project).toBe(project);
+    expect((await client.issues.cursor({ team: "NS" })).project).toBeNull();
+    // A sync of the whole team stores null, also with no body.
+    await client.issues.synced({ team: "WT", project: null });
+    expect((await client.issues.cursor({ team: "WT" })).project).toBeNull();
+    await client.issues.synced({ team: "WT", project });
+    expect((await call("POST", "/issues/sync?team=WT")).status).toBe(200);
+    expect((await client.issues.cursor({ team: "WT" })).project).toBeNull();
+    expect((await call("POST", "/issues/sync?team=WT", { project: 7 })).status).toBe(400);
   });
 
   it("gives one synced issue by its key", async () => {
@@ -577,7 +595,7 @@ describe("issues", () => {
     const { client } = await setup();
     await client.issues.upsert([issueInput({ key: "AB2-3", team: "AB2", updatedAt: "2026-10-05T00:00:00.000Z" })]);
     expect(await client.issues.get("AB2-3")).toMatchObject({ key: "AB2-3", team: "AB2" });
-    expect(await client.issues.cursor({ team: "AB2" })).toEqual({ at: "2026-10-05T00:00:00.000Z", keys: ["AB2-3"], noSpans: ["AB2-3"] });
+    expect(await client.issues.cursor({ team: "AB2" })).toEqual({ at: "2026-10-05T00:00:00.000Z", keys: ["AB2-3"], noSpans: ["AB2-3"], project: null });
   });
 
   it("rejects an issue whose team is not a team key", async () => {
@@ -602,9 +620,10 @@ describe("the issues of a team", () => {
       at: "2026-10-03T00:00:00.000Z",
       keys: ["NS-2", "NS-3"],
       noSpans: ["NS-3", "NS-2"],
+      project: null,
     });
-    expect(await client.issues.cursor({ team: "WT" })).toEqual({ at: "2026-10-05T00:00:00.000Z", keys: ["WT-1"], noSpans: ["WT-1"] });
-    expect(await client.issues.cursor({ team: "OPS" })).toEqual({ at: null, keys: [], noSpans: [] });
+    expect(await client.issues.cursor({ team: "WT" })).toEqual({ at: "2026-10-05T00:00:00.000Z", keys: ["WT-1"], noSpans: ["WT-1"], project: null });
+    expect(await client.issues.cursor({ team: "OPS" })).toEqual({ at: null, keys: [], noSpans: [], project: null });
   });
 
   // A runner of a second team must not act as WT, so each route of one team gives 400 with no team.
