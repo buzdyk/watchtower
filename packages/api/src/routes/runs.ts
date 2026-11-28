@@ -819,7 +819,8 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
               : head !== undefined
                 ? await fillExchangeHead(tx, row, head)
                 : undefined;
-        const exchangeHead = dropped !== undefined ? dropped : ended;
+        // The end writes after the drop: it can close the exchange that the drop reopened.
+        const exchangeHead = ended !== undefined ? ended : dropped;
         // The agent of the run has its first Agent SDK session: it can resume. Each user message of the
         // watch that waits then gets a chat-reply wakeup for the run. The wakeups come before the end of an
         // ops watch, so that its checks of Mark done see them and the watch stays open.
@@ -860,7 +861,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
             .where(eq(runs.id, run.id))
             .returning(fields(runs));
           const ended = await endTurn(tx, run.id, "failed", at, { stopped: true, commits });
-          const exchangeHead = dropped !== undefined ? dropped : ended;
+          const exchangeHead = ended !== undefined ? ended : dropped;
           // The open questions close in the same write, before the checks of Mark done of an ops watch.
           await closeRunQuestions(tx, run.id, `The run failed: ${error} No run reads this answer.`, at);
           if (!row!.sdkSessionId) await withdrawWaitingFixes(tx, row!);

@@ -406,7 +406,7 @@ describe("the exchanges of a run", () => {
     ]);
   });
 
-  it("an interrupt that puts back a message turn drops its exchange, and one that puts back a cut turn keeps the exchange open", async () => {
+  it("an interrupt that puts back a message turn drops its exchange and reopens the cut exchange, and one that puts back a cut turn keeps the exchange open", async () => {
     const { client, db } = await setup();
     const run = await claimed(client);
     await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER });
@@ -418,8 +418,9 @@ describe("the exchanges of a run", () => {
     const reply = (await pendingOf(db, run.id)).find((w) => w.reason === "chat-reply")!;
     await client.runs.update(run.id, { status: "running", error: null, wakeupId: reply.id, runner: RUNNER });
     expect((await openOf(db, run.id)).map((e) => e.input)).toEqual(["message"]);
+    // The change to running closed the cut exchange: the put back opens it again.
     await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER, putBack: true });
-    expect(await openOf(db, run.id)).toEqual([]);
+    expect((await openOf(db, run.id)).map((e) => e.input)).toEqual(["start"]);
   });
 
   it("a give-back ack of the wakeup of the running turn drops its exchange, with or without refused, and the failed end closes none", async () => {
@@ -858,5 +859,177 @@ describe("the exchanges of a run", () => {
     const { call } = await setup();
     expect((await call("PATCH", "/runs/x", { commits: [] })).status).toBe(400);
     expect((await call("PATCH", "/runs/x", { status: "done", head: HEAD })).status).toBe(400);
+  });
+});
+
+describe("a put back of a turn that closed a cut exchange", () => {
+  type Setup = Awaited<ReturnType<typeof setup>>;
+  // The routes of a drop: a put back with PATCH, a put back with an interrupt, and a give-back ack.
+  type Route = "patch" | "interrupt" | "ack";
+
+  // A run whose turn a cut left open on HEAD, then a chat-reply turn that closed the cut exchange and opened a message
+  // exchange on LATER.
+  async function cutThenMessage({ client, db }: Setup) {
+    const run = await claimed(client);
+    await client.runs.update(run.id, { head: HEAD });
+    await client.runs.addActivity(run.id, tool({ summary: "before the cut" }));
+    await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER });
+    const [cut] = await openOf(db, run.id);
+    const restart = await wakeupOf(db, run.id);
+    await client.watches.addMessage(run.watchId!, { text: "Use Postgres" });
+    const reply = (await pendingOf(db, run.id)).find((w) => w.reason === "chat-reply")!;
+    const running = await client.runs.update(run.id, { status: "running", error: null, wakeupId: reply.id, runner: RUNNER, head: LATER });
+    expect(running.exchangeHead).toBe(LATER);
+    expect((await openOf(db, run.id)).map((e) => e.input)).toEqual(["message"]);
+    return { run, cut: cut!, restart, reply };
+  }
+
+  // The drop through the route. The ack leaves the run running: the runner then interrupts it, as at the end of a refused
+  // turn of an interrupted run.
+  async function drop({ client }: Setup, runId: string, reply: { id: string }, route: Route) {
+    if (route === "patch") return client.runs.update(runId, { status: "waiting", error: null, runner: RUNNER, putBack: true });
+    if (route === "interrupt") return client.runs.interrupt(runId, "Restarted.", { runner: RUNNER, putBack: true });
+    await client.wakeups.ack(reply.id, { delivered: false });
+    return client.runs.get(runId);
+  }
+
+  it("drops the new exchange, reopens the cut exchange as before its close, and gives the run its HEAD back", async () => {
+    for (const route of ["interrupt", "ack"] as const) {
+      const s = await setup();
+      const { run, cut, reply } = await cutThenMessage(s);
+      const back = await drop(s, run.id, reply, route);
+      expect(back.exchangeHead, route).toBe(HEAD);
+      const [reopened, ...rest] = await openOf(s.db, run.id);
+      expect(rest, route).toEqual([]);
+      expect(reopened, route).toMatchObject({
+        id: cut.id,
+        input: "start",
+        end: null,
+        endedAt: null,
+        facts: null,
+        replyText: null,
+        durationMs: cut.durationMs,
+        partStartedAt: null,
+        head: HEAD,
+      });
+      // The list has only closed exchanges.
+      expect(await s.client.runs.exchanges(run.id), route).toEqual([]);
+    }
+  });
+
+  it("a PATCH put back reopens the cut exchange, and its status then closes it with the facts of the cut part", async () => {
+    const s = await setup();
+    const { run, cut } = await cutThenMessage(s);
+    const back = await drop(s, run.id, { id: "" }, "patch");
+    expect(back.exchangeHead).toBeNull();
+    expect(await openOf(s.db, run.id)).toEqual([]);
+    const list = await s.client.runs.exchanges(run.id);
+    expect(list).toMatchObject([{ id: cut.id, input: "start", end: "reply", endedAt: back.statusAt }]);
+    expect(list[0]!.facts).toMatchObject({ trail: ["Bash before the cut"], durationMs: cut.durationMs });
+  });
+
+  it("a later cut resume closes the reopened exchange with the facts of all its parts, and the commits from its start", async () => {
+    for (const route of ["interrupt", "ack"] as const) {
+      const s = await setup();
+      const { client } = s;
+      const { run, restart, reply } = await cutThenMessage(s);
+      await drop(s, run.id, reply, route);
+      if (route === "ack") await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER });
+      const resumed = await client.runs.update(run.id, { status: "running", error: null, wakeupId: restart.id, wakeupIds: [restart.id], runner: RUNNER, head: LATER });
+      expect(resumed.exchangeHead, route).toBe(HEAD);
+      await client.wakeups.ack(restart.id);
+      await client.runs.addActivity(run.id, tool({ summary: "after the cut" }));
+      const commits = [commit(LATER, "Store the runs")];
+      const done = await client.runs.update(run.id, { status: "done", runner: RUNNER, commits });
+      expect(done.exchangeHead, route).toBeNull();
+      const list = await client.runs.exchanges(run.id);
+      expect(list, route).toMatchObject([{ seq: 1, input: "start", end: "done", endedAt: done.statusAt }]);
+      expect(list[0]!.facts.trail, route).toEqual(["Bash before the cut", "Bash after the cut"]);
+      expect(list[0]!.facts.commits, route).toEqual(commits);
+    }
+  });
+
+  it("a later batch of the input closes the reopened exchange again, and opens the new exchange again", async () => {
+    for (const route of ["interrupt", "ack"] as const) {
+      const s = await setup();
+      const { client, db } = s;
+      const { run, cut, reply } = await cutThenMessage(s);
+      await drop(s, run.id, reply, route);
+      let again = reply.id;
+      if (route === "ack") {
+        await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER });
+        // The next message wakes the run for each message that waits: the given back one first.
+        await client.watches.addMessage(run.watchId!, { text: "And port 5432" });
+        again = (await pendingOf(db, run.id)).find((w) => w.reason === "chat-reply" && w.refId === reply.refId)!.id;
+      }
+      const resumed = await client.runs.update(run.id, { status: "running", error: null, wakeupId: again, runner: RUNNER, head: LATER });
+      expect(resumed.exchangeHead, route).toBe(LATER);
+      await client.wakeups.ack(again);
+      await client.runs.update(run.id, { status: "done", runner: RUNNER });
+      expect(await client.runs.exchanges(run.id), route).toMatchObject([
+        { seq: 1, id: cut.id, input: "start", end: "reply", endedAt: resumed.statusAt },
+        { seq: 2, input: "message", inputText: "Use Postgres", end: "done", startedAt: resumed.statusAt },
+      ]);
+    }
+  });
+
+  it("a drop after a change to running that closed no exchange reopens none, and the run has no HEAD", async () => {
+    for (const route of ["patch", "interrupt", "ack"] as const) {
+      const s = await setup();
+      const { client, db } = s;
+      const run = await claimed(client);
+      await client.runs.update(run.id, { head: HEAD });
+      await client.runs.update(run.id, { status: "waiting", runner: RUNNER });
+      await client.watches.addMessage(run.watchId!, { text: "Use Postgres" });
+      const reply = await wakeupOf(db, run.id);
+      const running = await client.runs.update(run.id, { status: "running", error: null, wakeupId: reply.id, runner: RUNNER, head: LATER });
+      expect(running.exchangeHead, route).toBe(LATER);
+      const back = await drop(s, run.id, reply, route);
+      expect(back.exchangeHead, route).toBeNull();
+      expect(await openOf(db, run.id), route).toEqual([]);
+      expect(await client.runs.exchanges(run.id), route).toMatchObject([{ seq: 1, input: "start", end: "reply" }]);
+    }
+  });
+
+  it("a put back of a turn that continued the cut exchange keeps it open with its HEAD, and a give-back ack of a cut wakeup changes nothing", async () => {
+    for (const route of ["patch", "interrupt", "ack"] as const) {
+      const { client, db } = await setup();
+      const run = await claimed(client);
+      await client.runs.update(run.id, { head: HEAD });
+      await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER });
+      const [cut] = await openOf(db, run.id);
+      const restart = await wakeupOf(db, run.id);
+      await client.runs.update(run.id, { status: "running", error: null, wakeupId: restart.id, runner: RUNNER, head: LATER });
+      if (route === "patch") {
+        // The put back drops nothing: the status of the PATCH then closes the exchange.
+        const back = await client.runs.update(run.id, { status: "waiting", error: null, runner: RUNNER, putBack: true });
+        expect(back.exchangeHead).toBeNull();
+        expect(await client.runs.exchanges(run.id)).toMatchObject([{ id: cut!.id, input: "start", end: "reply" }]);
+        continue;
+      }
+      const back =
+        route === "interrupt"
+          ? await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER, putBack: true })
+          : (await client.wakeups.ack(restart.id, { delivered: false }), await client.runs.get(run.id));
+      expect(back.exchangeHead, route).toBe(HEAD);
+      expect((await openOf(db, run.id)).map((e) => [e.id, e.head]), route).toEqual([[cut!.id, HEAD]]);
+    }
+  });
+
+  it("an exchange that gets its first HEAD after its open keeps it, and a reopen gives it back", async () => {
+    const { client, db } = await setup();
+    // The claim opens the start exchange with no HEAD: the runner sends it with a later write.
+    const run = await claimed(client);
+    expect((await openOf(db, run.id))[0]!.head).toBeNull();
+    await client.runs.update(run.id, { head: HEAD });
+    expect((await openOf(db, run.id))[0]!.head).toBe(HEAD);
+    // A cut exchange with no HEAD gets the HEAD of the resume.
+    const other = await setup();
+    const cutRun = await claimed(other.client);
+    await other.client.runs.interrupt(cutRun.id, "Restarted.", { runner: RUNNER });
+    const restart = await wakeupOf(other.db, cutRun.id);
+    const resumed = await other.client.runs.update(cutRun.id, { status: "running", error: null, wakeupId: restart.id, runner: RUNNER, head: LATER });
+    expect(resumed.exchangeHead).toBe(LATER);
+    expect((await openOf(other.db, cutRun.id))[0]!.head).toBe(LATER);
   });
 });
