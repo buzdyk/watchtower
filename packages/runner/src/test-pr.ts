@@ -176,7 +176,7 @@ export function createTestPr({
       log(`test PR: the runner started the watch ${watch.id} on ${issue}`);
     }
     const { id } = watch;
-    await step("the write of the PR of the test watch", () => client.watches.setPr(id, { prUrl: pr.url, ...(pr.openedAt ? { openedAt: pr.openedAt } : {}) }));
+    await step("the write of the PR of the test watch", () => client.watches.setPr(id, { prUrl: pr.url, testPr: true, ...(pr.openedAt ? { openedAt: pr.openedAt } : {}) }));
   }
 
   // The test PR of the check run: found, or opened with its issue and its watch.

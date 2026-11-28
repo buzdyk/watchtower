@@ -32,6 +32,7 @@ import { DiskHold } from "../components/DiskHold.tsx";
 import { RepoOf } from "../components/RunnerRow.tsx";
 import { FailedMark } from "../components/FailedMark.tsx";
 import { IssueHeader } from "../components/IssueHeader.tsx";
+import { holdsBranch, TestWatchNote } from "../components/TestWatch.tsx";
 import { UsageLine } from "../components/UsageLine.tsx";
 import { MergeVerdict } from "../components/MergeVerdict.tsx";
 import { LivePath } from "../components/WatchPath.tsx";
@@ -454,6 +455,8 @@ function WatchChat({ watchId }: { watchId: string }) {
   );
   // Only the runner of the team of the watch claims its runs (ADR 0033).
   const teamLine = state.data && <TeamLine team={state.data.watch.team} />;
+  // The watch of the test PR of the release checks (ADR 0027).
+  const testLine = state.data?.watch.testPr && <TestWatchNote />;
   // The sums of all the runs of the watch. Each load of the watch reads them again.
   const usageLine = <UsageLine usage={state.data?.watch.usage ?? null} label="Tokens of all runs" />;
   // A chat moved from the watches to its own page (ADR 0038): the watch id of a moved chat is its chat id.
@@ -470,6 +473,7 @@ function WatchChat({ watchId }: { watchId: string }) {
               <span>Started {startedWords(startedBy, startedVia)}</span>
             </p>
           )}
+          {testLine}
           {teamLine}
           {branchLine}
           {usageLine}
@@ -490,6 +494,7 @@ function WatchChat({ watchId }: { watchId: string }) {
               </span>
             </p>
           )}
+          {testLine}
           {teamLine}
           {branchLine}
           {usageLine}
@@ -564,6 +569,7 @@ function WatchChat({ watchId }: { watchId: string }) {
         {state.data && (
           <RunList
             runs={state.data.watch.runs}
+            testPr={state.data.watch.testPr}
             prUrl={prUrl}
             rounds={rounds.data ?? []}
             onRound={(round) => rounds.update((list) => list.map((r) => (r.id === round.id ? round : r)))}
@@ -818,6 +824,8 @@ function WatchPr({ prUrl, onSet }: { prUrl: string | null; onSet: (url: string) 
 
 type RunListProps = {
   runs: Run[];
+  // The watch is the watch of the test PR of the release checks: its first run holds the branch.
+  testPr: boolean;
   // The PR URL of the watch: the range of a handoff run links to the compare view of its repo.
   prUrl: string | null;
   rounds: ReplyRound[];
@@ -827,7 +835,7 @@ type RunListProps = {
 
 // The runs of the watch, newest first. Under an answer run, the newest reply round of the run. The api gives the stack
 // only on the newest run of a worktree, over all watches (Run.stack).
-function RunList({ runs, prUrl, rounds, onRound, onStopped }: RunListProps) {
+function RunList({ runs, testPr, prUrl, rounds, onRound, onStopped }: RunListProps) {
   if (runs.length === 0) return <p className="state">No runs yet.</p>;
   const running = runs.some(isActive);
   return (
@@ -837,7 +845,7 @@ function RunList({ runs, prUrl, rounds, onRound, onStopped }: RunListProps) {
         const round = rounds.find((x) => x.runId === r.id);
         return (
           <li key={r.id} className="run-item">
-            <RunCard run={r} onStopped={onStopped} prUrl={prUrl} />
+            <RunCard run={r} onStopped={onStopped} prUrl={prUrl} holdsBranch={holdsBranch(r, testPr)} />
             {round && <RepliesPanel round={round} running={running} onChange={onRound} />}
           </li>
         );

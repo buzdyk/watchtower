@@ -39,20 +39,26 @@ describe("openPrWatches", () => {
     expect(count([watch("7"), watch("8", { issue: null })])).toBe(1);
   });
 
-  // The test PR of the release checks never merges. Its watch has an issue, and its branch is the branch of the test PR.
+  // The test PR of the release checks never merges. Its watch has an issue and testPr (ADR 0027).
   it("does not count the watch of the test PR of the release checks", () => {
-    const test = watch("8", { branch: RELEASE_TEST_BRANCH, latestRun: run({ kind: "handoff", status: "failed", branch: RELEASE_TEST_BRANCH }) });
+    const test = watch("8", { testPr: true, branch: RELEASE_TEST_BRANCH, latestRun: run({ kind: "handoff", status: "failed", branch: RELEASE_TEST_BRANCH }) });
     const other = watch("9", { branch: "greg/wt-9-x", latestRun: run({ kind: "handoff", status: "done", branch: "greg/wt-9-x" }) });
     expect(count([watch("7"), test, other])).toBe(2);
   });
 
-  // A run of the test watch gets its branch only at the start of its turn: a queued run, or a run that failed in the
-  // claim before its turn, has no branch. The branch of the watch is the branch of the test PR.
-  it("does not count the watch of the test PR while its newest run is queued or failed before its turn", () => {
+  // A watch that got the test PR after its start has no run on the branch of the test PR, and a dev run on the test
+  // issue runs on its own branch: the flag of the watch, not a branch, leaves them out.
+  it("does not count a watch with testPr and no run on the branch of the test PR, also with a dev run that runs", () => {
     for (const status of ["queued", "failed"] as const) {
-      const test = watch("8", { branch: RELEASE_TEST_BRANCH, latestRun: run({ kind: "handoff", status, branch: null }) });
-      expect(count([test])).toBe(0);
+      expect(count([watch("8", { testPr: true, latestRun: run({ kind: "handoff", status, branch: null }) })])).toBe(0);
     }
+    expect(count([watch("8", { testPr: true, branch: "greg/wt-8-x", latestRun: run({ kind: "dev", status: "running", branch: "greg/wt-8-x" }) })])).toBe(0);
+    expect(count([watch("8", { testPr: true, prUrl: null, latestRun: run({ kind: "dev", status: "running" }) })])).toBe(0);
+  });
+
+  // The branch rule is gone: a watch with no testPr counts, also on the branch of the test PR.
+  it("counts a watch with no testPr whose run is on the branch of the test PR", () => {
+    expect(count([watch("8", { branch: RELEASE_TEST_BRANCH, latestRun: run({ kind: "handoff", status: "done", branch: RELEASE_TEST_BRANCH }) })])).toBe(1);
   });
 
   // The poll resumes an interrupted dev run. A failed resume ends the count of the runner, so the read must count it.

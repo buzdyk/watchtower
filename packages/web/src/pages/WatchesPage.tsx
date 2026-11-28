@@ -26,15 +26,17 @@ import { useOpenWatches } from "../openWatches.tsx";
 import { topicsOf } from "../topics.ts";
 import { doneStillUp, OPS_ACTIONS, stacksAreOld } from "./OpsPage.tsx";
 import { HeldBy, HeldByPaths, RunHeartbeat, WaitsForCheck, WaitsForPrs } from "./RunCard.tsx";
-import { STAGES, type Stage, stageOf } from "../stages.ts";
+import { inStage, STAGES, type Stage } from "../stages.ts";
+import { TestWatchBadge, TestWatchLine } from "../components/TestWatch.tsx";
 import { watchPath } from "../owner.ts";
 import { teamPath, useTeam } from "../team.tsx";
 
 // The watches of one section that are not done, newest first. The API picks the rows and their order.
-// The page reads the shared load of the nav counts, so a bulk action changes the page and the counts at once.
+// The page reads the shared load of the nav counts, so a bulk action changes the page and the counts at once. The watch
+// of the test PR of the release checks is in no section: each section shows it in one line above its watches.
 export function StagePage({ stage }: { stage: Stage }) {
   const open = useOpenWatches();
-  const data = useMemo(() => open.data?.filter((w) => stageOf(w) === stage), [open.data, stage]);
+  const data = useMemo(() => open.data?.filter((w) => inStage(w, stage)), [open.data, stage]);
   const state: Live<InProgressWatch[]> = { ...open, data };
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   // The result of the last bulk action. It stays when the action moved the last watch from the page.
@@ -45,7 +47,12 @@ export function StagePage({ stage }: { stage: Stage }) {
       title={title}
       state={state}
       empty={empty}
-      intro={result && <BulkMessage result={result} />}
+      intro={
+        <>
+          {open.data && <TestWatchLine watches={open.data} />}
+          {result && <BulkMessage result={result} />}
+        </>
+      }
     >
       {(rows) => {
         // A watch that left the page leaves the selection.
@@ -107,7 +114,7 @@ type BulkAction = {
 };
 
 // The row of the shared load with the new run of a bulk action. A load after the click can already have the run and
-// newer facts, so the row stays as it is. Else the new run is the newest run, so stageOf puts the watch in its stage
+// newer facts, so the row stays as it is. Else the new run is the newest run, so inStage puts the watch in its stage
 // before the next load. The other facts of the row stay as the load gave them.
 function withRun(w: InProgressWatch, run: Run): InProgressWatch {
   if (w.latestRun?.id === run.id) return w;
@@ -410,6 +417,7 @@ function InProgressCard({ watch }: { watch: InProgressWatch }) {
       <div className="card-meta">
         <IssueLink issue={watch.issue} />
         <RowTitle watch={facts} />
+        {watch.testPr && <TestWatchBadge />}
         {watch.issueStatus && (
           <span>
             <span className="visually-hidden">Linear status </span>
@@ -464,6 +472,7 @@ function DoneWatchCard({ watch }: { watch: DoneWatch }) {
       <div className="card-meta">
         <IssueLink issue={watch.issue} />
         <RowTitle watch={facts} />
+        {watch.testPr && <TestWatchBadge />}
         {watch.issueStatus && (
           <span className="badge">
             <span className="visually-hidden">Linear status </span>

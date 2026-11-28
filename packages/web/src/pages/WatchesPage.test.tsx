@@ -1,6 +1,6 @@
-import { act, waitFor, within } from "@testing-library/react";
+import { act, cleanup, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiRequestError, DONE_LIMIT, type DoneIssue, type DoneRow } from "@watchtower/contract";
+import { ApiRequestError, DONE_LIMIT, type DoneIssue, type DoneRow, TEST_WATCH_FIRST_RUN } from "@watchtower/contract";
 import { doneWatch, inProgressWatch, issue, run, stackRow, stackRun, stacks, watch } from "../test/fixtures.ts";
 import { STACK_REPORT_LIMIT_MS } from "./RunCard.tsx";
 import { formatDate, formatRelative } from "../time.ts";
@@ -56,6 +56,42 @@ describe("watches in progress", () => {
     const v = view(fakeClient({ inProgress: async () => rows }), `/watches/${stage}`);
     expect(await v.findByRole("heading", { level: 1, name: title })).toBeInTheDocument();
     expect(cardLabels(await v.findAllByRole("article"))).toEqual(labels);
+  });
+
+  // The watch of the test PR of the release checks (ADR 0027) is in no section: each section shows it in one line above
+  // its watches, with the label, and the nav counts leave it out.
+  it("shows the test watch in one line above the watches of each section, with the label, and not in Handoff or its count", async () => {
+    const rows = [
+      inProgressWatch({ id: "w3", issue: "WT-3", latestRun: run({ kind: "handoff" }) }),
+      inProgressWatch({
+        id: "w8",
+        issue: "WT-8",
+        testPr: true,
+        prUrl: "https://github.com/buzdyk/watchtower/pull/130",
+        latestRun: run({ kind: "handoff", status: "failed", error: TEST_WATCH_FIRST_RUN }),
+      }),
+    ];
+    for (const stage of ["handoff", "dev"]) {
+      const v = view(fakeClient({ inProgress: async () => rows }), `/watches/${stage}`);
+      const line = await v.findByRole("group", { name: "Release checks: test PR, keep open" });
+      expect(line).toHaveTextContent("Release checks: test PR, keep open");
+      expect(within(line).getByRole("link", { name: "WT-8" })).toHaveAttribute("href", "/wt/watches/w8");
+      expect(within(line).getByRole("link", { name: "Pull request #130" })).toBeInTheDocument();
+      if (stage === "handoff") {
+        expect(cardLabels(await v.findAllByRole("article"))).toEqual(["WT-3: Sync the issues"]);
+        const side = v.getByRole("navigation", { name: "Main" });
+        expect(await within(side).findByRole("link", { name: /^Handoff\s*1\s*open$/ })).toBeInTheDocument();
+      } else {
+        expect(await v.findByText("No watches in dev.")).toBeInTheDocument();
+      }
+      cleanup();
+    }
+  });
+
+  it("shows no line of the test watch when no open watch has testPr", async () => {
+    const v = view(fakeClient({ inProgress: async () => [inProgressWatch({ id: "w3", issue: "WT-3", latestRun: run({ kind: "handoff" }) })] }), "/watches/handoff");
+    expect(await v.findAllByRole("article")).toHaveLength(1);
+    expect(v.queryByRole("group", { name: "Release checks: test PR, keep open" })).not.toBeInTheDocument();
   });
 
   it("titles an ops watch with the label of its action and a check watch with Release check", async () => {
@@ -317,6 +353,21 @@ describe("done list", () => {
     expect(within(doneWatch!).getByRole("link", { name: "WT-2" })).toHaveAttribute("href", "/wt/issues/WT-2");
     expect(within(doneWatch!).getByRole("link", { name: "WT-2: Not synced from Linear yet" })).toHaveAttribute("href", "/wt/watches/w2");
     expect(v.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
+  });
+
+  it("shows the label of the test watch on a done test watch, and not on another done watch", async () => {
+    const v = view(
+      fakeClient({
+        done: async () => [
+          watchRow({ id: "w8", issue: "WT-8", testPr: true, doneAt: "2026-10-20T12:00:00.000Z" }),
+          watchRow({ id: "w2", issue: "WT-2", doneAt: "2026-10-20T11:00:00.000Z" }),
+        ],
+      }),
+      "/watches/done",
+    );
+    const [test, other] = (await v.findAllByRole("article")) as [HTMLElement, HTMLElement];
+    expect(test).toHaveTextContent("Release checks: test PR, keep open");
+    expect(other).not.toHaveTextContent("Release checks: test PR, keep open");
   });
 
   it("shows the key, the done date and the title of a done watch, with the title one time", async () => {

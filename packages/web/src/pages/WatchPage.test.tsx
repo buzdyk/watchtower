@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useNavigate } from "react-router";
-import { ACTIVITY_LIST_LIMIT, ApiRequestError, type Exchange, type ExchangeLabel, type Run, RunKind, type ScopingDraft, type WatchWithRuns } from "@watchtower/contract";
+import { ACTIVITY_LIST_LIMIT, ApiRequestError, type Exchange, type ExchangeLabel, type Run, RunKind, type ScopingDraft, TEST_WATCH_FIRST_RUN, type WatchWithRuns } from "@watchtower/contract";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -414,6 +414,39 @@ describe("watch messages", () => {
       .map((a) => within(a).getByText(/^(done|queued)$/).textContent);
     expect(shown).toEqual(["queued", "done"]);
     expect(client.watches.messages).toHaveBeenCalledTimes(1);
+  });
+
+  // The watch of the test PR of the release checks (ADR 0027): its first run only holds the branch, and the api stops it
+  // as failed. Nothing failed, so the card shows it in a neutral color. Each other failed run is a failure.
+  it("shows the label and the line of the test watch, its first run as Holds the branch, and each other failed run as failed", async ({ signal }) => {
+    const user = setupUser(signal);
+    const holder = run({ id: "r1", kind: "handoff", status: "failed", error: TEST_WATCH_FIRST_RUN, createdAt: "2026-10-20T09:00:00.000Z" });
+    const failed = run({ id: "r2", kind: "answer", status: "failed", error: "The agent crashed.", createdAt: "2026-10-20T10:00:00.000Z" });
+    const client = fakeClient({ getWatch: async () => ({ ...withRuns(holder, failed), testPr: true }) });
+    const v = view(client, "/wt/watches/w1");
+    expect(await v.findByText(/When this watch is done, the runner makes a new watch\./)).toBeInTheDocument();
+    expect(v.getAllByText("Release checks: test PR, keep open").length).toBeGreaterThan(0);
+    await openRuns(user, v);
+    const list = v.getByRole("list", { name: "Runs" });
+    const [answer, handoff] = within(list).getAllByRole("article") as [HTMLElement, HTMLElement];
+    const held = within(handoff).getByText("Holds the branch");
+    expect(held).toHaveClass("badge");
+    expect(held.className).not.toMatch(/badge-failed/);
+    expect(within(handoff).queryByText("failed")).not.toBeInTheDocument();
+    expect(within(handoff).getByText(TEST_WATCH_FIRST_RUN)).toHaveClass("run-reason");
+    expect(within(answer).getByText("failed")).toHaveClass("badge-failed");
+    expect(within(answer).queryByText("Holds the branch")).not.toBeInTheDocument();
+  });
+
+  it("shows the first run of a watch with no testPr as failed, also with the error of the test watch, and no line of the test watch", async ({ signal }) => {
+    const user = setupUser(signal);
+    const holder = run({ id: "r1", kind: "handoff", status: "failed", error: TEST_WATCH_FIRST_RUN });
+    const v = view(fakeClient({ getWatch: async () => withRuns(holder) }), "/wt/watches/w1");
+    await openRuns(user, v);
+    const list = v.getByRole("list", { name: "Runs" });
+    expect(await within(list).findByText("failed")).toHaveClass("badge-failed");
+    expect(within(list).queryByText("Holds the branch")).not.toBeInTheDocument();
+    expect(v.queryByText("Release checks: test PR, keep open")).not.toBeInTheDocument();
   });
 
   it("shows the stack of a run on its card, and loads again when a stack report changes", async ({ signal }) => {
@@ -3031,6 +3064,7 @@ describe("watch header", () => {
       mergeVerdict: null,
       startedBy: null,
       fullHandoff: false,
+      testPr: false,
       doneAt: null as string | null,
     };
     const client = fakeClient({

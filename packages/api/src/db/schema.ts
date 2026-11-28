@@ -388,6 +388,8 @@ export const watches = pgTable(
     doneReason: text("done_reason").$type<DoneReason>(),
     // True: each handoff run of the watch gets the full shape (Watch.fullHandoff). False for a watch from before the column.
     fullHandoff: boolean("full_handoff").notNull().default(false),
+    // True for the watch of the test PR of the release checks (Watch.testPr, ADR 0027).
+    testPr: boolean("test_pr").notNull().default(false),
   },
   (t) => [
     index("watches_issue_idx").on(t.issue),
