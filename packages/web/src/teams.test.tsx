@@ -580,7 +580,7 @@ describe("the team of a sighting and of a watch", () => {
   const meta = (el: HTMLElement) => el.querySelector(".card-meta")!;
 
   // A team with no runner report has no list pages, so its sightings show on no page.
-  it("shows the team of the key and the repo of its runner on a sighting, and only the sightings of the team of the context", async () => {
+  it("shows the team of the sighting and the repo of its runner on a sighting, and only the sightings of the team of the context", async () => {
     const v = view(
       fakeClient(twoTeams({ runners: async () => [runner("NS")], sightings: async () => [sighting({ id: "s1", issue: "NS-4" }), sighting({ id: "s2", issue: "AB2-7" })] })),
       "/ns/inbox/routing",
