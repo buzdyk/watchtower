@@ -575,7 +575,7 @@ it("the settings form with a glob that is not valid, a 400 and a 409 has no axe 
 it("the settings form with globs that match no file has no axe violations, its headings have no gaps, each item of a stack is a row and no paragraph holds a block", async () => {
   const unmatchedPaths = { settingsVersionId: "sv2", mergeHoldPaths: ["infra/**"], fullReviewPaths: ["packages/gate/**", "gate.ts"] };
   const targetRepo = { mode: "stack" as const, missing: [], error: null, worktreeFailure: null, unmatchedPaths };
-  const report = { claimStop: null, usageLimit: null, repo: null, contract: null, slots: null, host: null, code: null, openPrs: null, targetRepo, reportedAt: new Date().toISOString() };
+  const report = { claimStop: null, usageLimit: null, repo: null, contract: null, slots: null, host: null, code: null, openPrs: null, targetRepo, linear: null, reportedAt: new Date().toISOString() };
   // The page warns only from the report of a runner that holds the lease.
   const lease = { runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: new Date(Date.now() + 10 * 60_000).toISOString() };
   const runners = async () => [{ team: "WT", lease, drain: null, heartbeatAt: null, report }];

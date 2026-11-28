@@ -570,7 +570,7 @@ describe("the hold and full review paths that match no file (WT-1072)", () => {
     lease: lease(),
     drain: null,
     heartbeatAt: null,
-    report: { claimStop: null, usageLimit: null, repo: null, contract: null, slots: null, host: null, code: null, openPrs: null, targetRepo, reportedAt: at(0) },
+    report: { claimStop: null, usageLimit: null, repo: null, contract: null, slots: null, host: null, code: null, openPrs: null, targetRepo, linear: null, reportedAt: at(0) },
   });
   const row = async () => (await within(await screen.findByRole("list", { name: "Runners" })).findByText("WT")).closest("article")!;
   // The statuses of the two lines of the paths: the last two of the target repo in the row.

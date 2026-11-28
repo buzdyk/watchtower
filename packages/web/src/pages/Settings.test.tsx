@@ -792,6 +792,7 @@ describe("the globs that match no file of the target repo (WT-1072)", () => {
     code: null,
     openPrs: null,
     targetRepo,
+    linear: null,
     reportedAt: "2026-11-28T09:00:00.000Z",
   });
   const target = (unmatchedPaths: UnmatchedPaths | null) => ({ mode: "stack" as const, missing: [], error: null, worktreeFailure: null, unmatchedPaths });
