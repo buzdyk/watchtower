@@ -662,7 +662,7 @@ describe("the check of the Linear team of the runner (WT-1074)", () => {
   const row = async () => (await within(await screen.findByRole("list", { name: "Runners" })).findByText("WT")).closest("article")!;
   const line = async () => (await within(await row()).findByText(/^Linear:/)).closest("p")!;
   const teamWarning =
-    "Linear: LINEAR_TOKEN sees no team NS. The team does not exist, or the token cannot read it. The runner syncs no issues.";
+    "Linear: LINEAR_TOKEN sees no Linear team NS. The Linear team does not exist, or the token cannot read it. The runner syncs no issues.";
   const tokenWarning = "Linear: Linear refuses LINEAR_TOKEN. The runner syncs no issues.";
 
   it("shows no line for a team with no report", async () => {
@@ -686,10 +686,10 @@ describe("the check of the Linear team of the runner (WT-1074)", () => {
     expect(within(p).getByRole("status")).toBeEmptyDOMElement();
   });
 
-  it("says that LINEAR_TOKEN reads the team, with no warning", async () => {
+  it("says that LINEAR_TOKEN reads the Linear team, with no warning", async () => {
     renderApp(withLinear(check(null)));
     const p = await line();
-    expect(p).toHaveTextContent(/^Linear: LINEAR_TOKEN reads the team NS\.$/);
+    expect(p).toHaveTextContent(/^Linear: LINEAR_TOKEN reads the Linear team NS\.$/);
     expect(p).not.toHaveClass("runner-warn");
     expect(within(p).getByRole("status")).toBeEmptyDOMElement();
   });
