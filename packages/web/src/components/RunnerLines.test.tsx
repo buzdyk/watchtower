@@ -473,7 +473,7 @@ describe("the target repo of the runner (WT-1060)", () => {
     renderApp(withTarget(target({ mode: "partial", missing: ["up", "down"] })));
     const p = await line();
     expect(p).toHaveTextContent(
-      /^Target repo: the Makefile misses the make targets up, down\. Each run in a worktree fails\. See docs\/target-repo\.md\.$/,
+      /^Target repo: the Makefile misses the make targets up, down\. Each run in a worktree fails\. See docs\/target-repo\.md of Watch Tower\.$/,
     );
     expect(p).toHaveClass("runner-warn");
     expect(p).toHaveAttribute("role", "status");

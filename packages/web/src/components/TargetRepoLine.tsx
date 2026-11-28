@@ -39,7 +39,7 @@ function ModeLine({ target }: { target: TargetRepo }) {
               <code>{t}</code>
             </Fragment>
           ))}
-          . Each run in a worktree fails. See <code>docs/target-repo.md</code>.
+          . Each run in a worktree fails. See <code>docs/target-repo.md</code> of Watch Tower.
         </p>
       );
     case "unreadable":

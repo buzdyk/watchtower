@@ -118,8 +118,8 @@ export function TeamRunnerRow({ team: picked }: { team?: string }) {
 }
 
 // The runner of one team: the team, the repo, the host, the code, Online or Offline, the lease and the contract
-// version, then the state of the target repo, the running runs of an online runner and the lines of the checkout, the disks and the claim. Each line
-// has its own load, so a failed load names its part only.
+// version, then the state of the target repo, the running runs of an online runner and the lines of the checkout, the
+// disks and the claim. Each line has its own load, so a failed load names its part only.
 function RunnerRow({ team }: { team: string }) {
   const id = useId();
   const { live } = useRunners();
