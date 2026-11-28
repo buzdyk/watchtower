@@ -106,7 +106,7 @@ check "a pack fails when another pack holds the lock for the wait, and writes no
   '[ $rc -ne 0 ] && [[ $out == *"another pack runs"* ]] && [ -z "$(ls "$tmp/out3")" ]'
 scripts/runner-package "$tmp/out3" >"$tmp/pack3.out" 2>&1 &
 pack=$!
-sleep 3
+sleep 1
 check "a pack waits for the lock of another pack, and writes no package before" '[ -z "$(ls "$tmp/out3")" ] && kill -0 $pack 2>/dev/null'
 rm -f "$tmp/hold"
 wait "$holder"

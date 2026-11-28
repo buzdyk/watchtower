@@ -191,9 +191,10 @@ stop_runner() {
   echo "watchtower: runner: stopping $pid"
   # The runner leads its own session and process group: the signal reaches each of its processes.
   kill -TERM "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null
-  wait=${WATCHTOWER_STOP_WAIT:-30}
+  # WATCHTOWER_STOP_WAIT is in seconds. The loop checks the pid each 0.1 s.
+  wait=$((${WATCHTOWER_STOP_WAIT:-30} * 10))
   while [ "$wait" -gt 0 ] && kill -0 "$pid" 2>/dev/null; do
-    sleep 1
+    sleep 0.1
     wait=$((wait - 1))
   done
   if kill -0 "$pid" 2>/dev/null; then
@@ -246,10 +247,15 @@ start_supervisor() {
 
 start() {
   contract=
-  for _ in $(seq 1 "${WATCHTOWER_API_WAIT:-60}"); do
+  # The loop asks the api each 0.1 s, up to 10 tries for each second of WATCHTOWER_API_WAIT. A try that gets no answer
+  # takes up to 10 s, so the loop also ends after WATCHTOWER_API_WAIT seconds and 1 more.
+  wait=${WATCHTOWER_API_WAIT:-60}
+  deadline=$(($(date +%s) + wait + 1))
+  for _ in $(seq 1 $((wait * 10))); do
     contract=$(api_contract)
     [ -n "$contract" ] && break
-    sleep 1
+    [ "$(date +%s)" -lt "$deadline" ] || break
+    sleep 0.1
   done
   if [ -z "$contract" ]; then
     echo "watchtower: start: the api at $api does not answer, so the package stays as it is." >&2

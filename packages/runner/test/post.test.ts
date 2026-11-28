@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { ApiRequestError, ApiTimeoutError, UnreadableBodyError } from "@watchtower/contract";
-import { POST_TIMEOUT_MS, retryPost } from "../src/post.ts";
+import { POST_TIMEOUT_MS, POST_WAITS_MS, postWaits, retryPost } from "../src/post.ts";
 
 describe("retryPost", () => {
   beforeEach(() => {
@@ -71,6 +71,32 @@ describe("retryPost", () => {
       await done;
       expect(state).toEqual({ error: err });
       expect(fn).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("waits the waits of the call, one try more than its waits", async () => {
+    const fn = vi.fn(async () => {
+      throw new TypeError("fetch failed");
+    });
+    const done = retryPost(fn, [5, 10, 20]).catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(34);
+    expect(fn).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fn).toHaveBeenCalledTimes(4);
+    expect(await done).toBeInstanceOf(TypeError);
+  });
+
+  it("waits the waits of postWaits when the call gives none", async () => {
+    postWaits.ms = [5];
+    try {
+      const { fn, state } = start(async () => {
+        throw new TypeError("fetch failed");
+      });
+      await vi.advanceTimersByTimeAsync(5);
+      expect(fn).toHaveBeenCalledTimes(2);
+      expect(state.error).toBeInstanceOf(TypeError);
+    } finally {
+      postWaits.ms = POST_WAITS_MS;
     }
   });
 });
