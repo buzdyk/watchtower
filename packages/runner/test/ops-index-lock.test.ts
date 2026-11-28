@@ -610,7 +610,9 @@ describe("the removal of the index lock after a merge step that timed out", () =
 const CLEAN_CHECK = { exitCode: 0, output: `${"f".repeat(40)}\0` };
 
 // A checkout with a local commit, whose merge of origin/main holds the index lock: a merge driver of the repo that
-// sleeps. The rest of the commands run the real git.
+// sleeps. The driver first writes the marker driverStarted, in the temp dir and not in the checkout. git runs the driver
+// only while it holds the lock of the merge: git can also take a short lock before it, for the refresh of the index. The
+// rest of the commands run the real git.
 async function slowMerge() {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "ops-")));
   const origin = join(dir, "origin");
@@ -629,26 +631,28 @@ async function slowMerge() {
   await writeFile(join(cwd, "f"), "ours\n");
   g(cwd, "commit", "-q", "-am", "ours");
   const driver = join(dir, "slow-driver");
-  await writeFile(driver, "#!/bin/sh\nexec sleep 30\n");
+  const driverStarted = join(dir, "driver-started");
+  await writeFile(driver, `#!/bin/sh\ntouch '${driverStarted}'\nexec sleep 30\n`);
   await chmod(driver, 0o755);
   g(cwd, "config", "merge.slow.driver", driver);
   g(cwd, "config", "user.name", "t");
   g(cwd, "config", "user.email", "t@t");
-  return { cwd, g: (...args: string[]) => g(cwd, ...args), ours: g(cwd, "rev-parse", "HEAD").trim(), lockFile: LOCK_FILE(cwd) };
+  return { cwd, g: (...args: string[]) => g(cwd, ...args), ours: g(cwd, "rev-parse", "HEAD").trim(), lockFile: LOCK_FILE(cwd), driverStarted };
 }
 
 describe.runIf(process.platform === "linux")("the removal of the lock after a real git merge that timed out", () => {
-  // The exec gives the merge step SIGKILL once the lock exists, as the timeout does to a git that does not end on its
+  // The exec gives the merge step SIGKILL once the driver runs, thus while git holds the lock of the merge, as the timeout does to a git that does not end on its
   // SIGTERM, and exits 124. The work tree then has a change of the killed merge to a tracked file.
   it("removes the lock of a git that got SIGKILL, then restores the tracked file, and leaves HEAD", async () => {
-    const { cwd, g, ours, lockFile } = await slowMerge();
+    const { cwd, g, ours, lockFile, driverStarted } = await slowMerge();
     const killed: Exec = async (file, args, options) => {
       // The check of git merge-tree would run the slow driver too: it finds no conflict, and the merge fails all the same.
       if ([file, ...args].join(" ") === MERGE_TREE) return CLEAN_CHECK;
       if ([file, ...args].join(" ") !== MERGE_STEP) return spawnExec(file, args, options);
       const child = spawn(file, args, { cwd: options.cwd, env: options.env, detached: true, stdio: "ignore" });
       children.push(child);
-      await until(() => existsSync(lockFile));
+      await until(() => existsSync(driverStarted));
+      expect(existsSync(lockFile)).toBe(true);
       process.kill(-child.pid!, "SIGKILL");
       await new Promise((resolve) => child.once("exit", resolve));
       expect(existsSync(lockFile)).toBe(true);
