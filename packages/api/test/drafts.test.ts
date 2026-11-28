@@ -82,10 +82,11 @@ describe("drafts", () => {
     expect(reopened.docs).toEqual([]);
   });
 
-  it("rejects an open whose first member is not the root", async () => {
+  it("rejects an open whose first member is not the root, and returns 404 for an open with an unknown run", async () => {
     const { call, run } = await opened();
     const res = await call("POST", "/drafts/WT-1", { runId: run.id, members: members.slice(1) });
     expect(res.status).toBe(400);
+    expect(await call("POST", "/drafts/WT-1", { runId: "missing", members })).toEqual({ status: 404, body: { error: "run not found" } });
   });
 
   it("returns 404 for GET, PUT and DELETE on a root without a draft", async () => {
@@ -182,13 +183,11 @@ describe("drafts", () => {
 
   it.each([
     ["create with an issue key", { ref: "WT-2", action: "create" }],
-    ["update with a new- ref", { ref: "new-a", action: "update" }],
     ["update of a key that is not in the epic", { ref: "WT-9", action: "update" }],
     ["cancel of a key that is not in the epic", { ref: "WT-9", action: "cancel" }],
     ["cancel of the root", { ref: "WT-1", action: "cancel" }],
     ["blockedBy with a ref that is not in the draft", { ref: "WT-2", action: "update", blockedBy: ["new-missing"] }],
     ["a doc blocked by itself", { ref: "WT-2", action: "update", blockedBy: ["WT-2"] }],
-    ["a duplicate blocker", { ref: "WT-2", action: "update", blockedBy: ["WT-3", "WT-3"] }],
   ])("returns 400 for %s", async (_name, doc) => {
     const { save, call } = await opened();
     expect((await save(doc)).status).toBe(400);
@@ -244,12 +243,6 @@ describe("drafts", () => {
     expect(res.body.issues[0].message).toBe("new-a blocks WT-2");
   });
 
-
-  it("returns 404 for an open with an unknown run", async () => {
-    const { call } = await setup();
-    const res = await call("POST", "/drafts/WT-1", { runId: "missing", members });
-    expect(res).toEqual({ status: 404, body: { error: "run not found" } });
-  });
 });
 
 // POST /drafts/{root}/complete: the user publishes the draft. The runner does the steps.
@@ -389,17 +382,13 @@ describe("draft publish", () => {
     expect((await t.call("POST", "/drafts/WT-2/complete")).status).toBe(202);
   });
 
-  it("returns 202 for the parent after the draft of the child is published", async () => {
+  it("returns 202 for the parent after the draft of the child is published, and 404 for a root without a draft", async () => {
     const t = await opened();
     await t.rooted();
     const child = await childDraft(t);
     await child.publish();
     expect((await t.call("POST", "/drafts/WT-1/complete")).status).toBe(202);
-  });
-
-  it("returns 404 for a root without a draft", async () => {
-    const { call } = await opened();
-    expect(await call("POST", "/drafts/WT-9/complete")).toEqual({ status: 404, body: { error: "draft not found" } });
+    expect(await t.call("POST", "/drafts/WT-9/complete")).toEqual({ status: 404, body: { error: "draft not found" } });
   });
 
   it("is out of date after a dev, handoff, merge or answer run on the root starts, and returns 409 for the publish", async () => {

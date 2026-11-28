@@ -255,7 +255,7 @@ describe("GET /watches/:id/path", () => {
     ]);
   });
 
-  it("gives the runs in the order of createdAt, and to the doneAt of the watch", async () => {
+  it("gives the runs in the order of createdAt, and to the doneAt of the watch, and 404 for an unknown watch", async () => {
     const { client, db, run, watchId } = await withWatch();
     await client.runs.update(run.id, { status: "done" });
     // An older run with a later seq: the order is that of createdAt.
@@ -264,10 +264,6 @@ describe("GET /watches/:id/path", () => {
     const path = await client.watches.path(watchId);
     expect(path.to).toBe(t(9));
     expect(path.runs.map((r) => r.id)).toEqual(["older", run.id]);
-  });
-
-  it("gives 404 for an unknown watch", async () => {
-    const { client } = await setup();
     const error = await client.watches.path("nope").catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ApiRequestError);
     expect((error as ApiRequestError).status).toBe(404);

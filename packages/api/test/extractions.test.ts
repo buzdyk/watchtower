@@ -3,7 +3,7 @@ import { eq, sql } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 import { type Client, EXTRACTION_PAGE_MAX, EXTRACTION_QUESTION, INTERRUPT_LIMIT, RunKind } from "@watchtower/contract";
 import { extractions, runs, sightings, wakeups, watches } from "../src/db/schema.ts";
-import { fixHereMessage } from "../src/routes/extractions.ts";
+import { fixHereKindBlock, fixHereMessage } from "../src/routes/extractions.ts";
 import { giveBackMessage } from "../src/routes/messages.ts";
 import { agentRun, issueInput, setup } from "./helpers.ts";
 
@@ -76,19 +76,14 @@ describe("extractions", () => {
     expect(await client.watches.extractions(run.watchId!)).toHaveLength(4);
   });
 
-  it("returns 404 for an unknown run", async () => {
-    const { call } = await setup();
-    const unknown = await call("POST", "/extractions", { runId: "missing", ...extraction });
-    expect(unknown).toEqual({ status: 404, body: { error: "run not found" } });
-  });
-
-  it("returns 409 for an extraction from a run whose watch is done", async () => {
+  it("returns 409 for an extraction from a run whose watch is done, and 404 for an unknown run", async () => {
     const { call, client, run } = await running();
     await client.runs.update(run.id, { status: "failed" });
     await client.watches.done(run.watchId!);
     const { status, body } = await call("POST", "/extractions", { runId: run.id, ...extraction });
     expect({ status, body }).toEqual({ status: 409, body: { error: "the watch is done" } });
     expect(await client.watches.extractions(run.watchId!)).toEqual([]);
+    expect(await call("POST", "/extractions", { runId: "missing", ...extraction })).toEqual({ status: 404, body: { error: "run not found" } });
   });
 
   it("returns the stored extraction for a tool call ID it has, also when the watch is done now", async () => {
@@ -767,10 +762,12 @@ describe("fix here", () => {
       ["check", "the latest run of the watch has no worktree"],
       [null, "the latest run of the watch has no worktree"],
     ];
-    it("has a verdict for each kind of run", () => {
+    it("fixHereKindBlock has a verdict for each kind of run", () => {
       expect(new Set(verdicts.map(([kind]) => kind))).toEqual(new Set([...RunKind.options, null]));
+      for (const [kind, error] of verdicts) expect.soft(fixHereKindBlock(kind), String(kind)).toBe(error);
     });
-    for (const [kind, error] of verdicts) {
+    // The route gives the verdict: one accepted kind, the answer run, and a kind with no worktree.
+    for (const [kind, error] of verdicts.filter(([kind]) => kind === "dev" || kind === "answer" || kind === null)) {
       it(`${error ? "refuses" : "accepts"} Fix here when the queued run is of kind ${kind}`, async () => {
         const { call, client, db, run, e, handoff } = await queuedHandoff();
         await db.update(runs).set({ kind }).where(eq(runs.id, handoff.id));
