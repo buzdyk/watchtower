@@ -297,7 +297,7 @@ describe("run card", () => {
   describe("the limit of the open PRs", () => {
     const report = (count: number, limit: number) => ({
       claimStop: null, usageLimit: null, repo: null, contract: null, slots: null, host: null, code: null,
-      openPrs: { count, limit }, targetRepo: null, reportedAt: minutesAgo(0),
+      openPrs: { count, limit }, targetRepo: null, linear: null, reportedAt: minutesAgo(0),
     });
     // A lease that a runner holds, and one that ended.
     const held = { runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: new Date(Date.now() + 60_000).toISOString() };
@@ -1066,7 +1066,7 @@ describe("agent status card", () => {
 
   // max_open_prs: the Messages tab of a watch says why its queued dev run waits, as the run card does.
   describe("at the limit of the open PRs", () => {
-    const report = { claimStop: null, usageLimit: null, repo: null, contract: null, slots: null, host: null, code: null, openPrs: { count: 2, limit: 2 }, targetRepo: null, reportedAt: minutesAgo(0) };
+    const report = { claimStop: null, usageLimit: null, repo: null, contract: null, slots: null, host: null, code: null, openPrs: { count: 2, limit: 2 }, targetRepo: null, linear: null, reportedAt: minutesAgo(0) };
     const held = { runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: new Date(Date.now() + 60_000).toISOString() };
     const statusWith = async (r: Run, runners: RunnerState[]) => {
       const client = fakeClient({ runners: async () => runners });

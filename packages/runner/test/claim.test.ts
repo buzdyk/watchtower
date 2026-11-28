@@ -1,7 +1,7 @@
 import type { TeamClient } from "../src/team.ts";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { ApiRequestError, type Client, isContractStop, DEFAULT_TEAM_SETTINGS, DRAIN_MS, type InProgressWatch, type RunnerDrain, type HandoffShape, RUN_IS_STOPPED, RUN_TURN_OF_OTHER_RUNNER, type Run, type TargetRepo, UnreadableBodyError, UnreadableRunError, type WatchWithRuns } from "@watchtower/contract";
+import { ApiRequestError, type Client, isContractStop, DEFAULT_TEAM_SETTINGS, DRAIN_MS, type InProgressWatch, type LinearCheck, type RunnerDrain, type HandoffShape, RUN_IS_STOPPED, RUN_TURN_OF_OTHER_RUNNER, type Run, type TargetRepo, UnreadableBodyError, UnreadableRunError, type WatchWithRuns } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { CONTRACT_STOP, contractStop, createClaim, PROJECT_CONTRACT_STOP } from "../src/claim.ts";
 import { brief } from "../src/errors.ts";
@@ -70,6 +70,8 @@ function claimOf({
   maxHandoffRounds = 2,
   // The state of the target repo, read at each report. Undefined: the claim has none.
   targetRepo = undefined as (() => Promise<TargetRepo>) | undefined,
+  // The last check of the Linear team, read at each report. Undefined: the claim has none.
+  linearCheck = undefined as (() => LinearCheck | null) | undefined,
   ensureWorktree = (async () => "/repo/.worktrees/wt-12") as (input: { key: string; branch: string; runId?: string }) => Promise<string>,
 } = {}) {
   const client = {
@@ -126,6 +128,7 @@ function claimOf({
     ensureWorktree,
     targets: async () => STACK_TARGETS,
     ...(targetRepo && { targetRepo }),
+    ...(linearCheck && { linearCheck }),
     watchPr: async () => ({ url: "https://github.com/buzdyk/watchtower/pull/9", base: "main", createdAt: iso(T0) }) as never,
     mergeBaseError: () => null,
     handoffShape,
@@ -554,6 +557,25 @@ describe("createClaim", () => {
         expect(client.runner.report).toHaveBeenCalledTimes(reports + 1);
         expect(client.runner.report).toHaveBeenLastCalledWith(expect.objectContaining({ targetRepo: next }));
       }
+    });
+
+    it("reports the check of the Linear team, and reports again when its key or its problem changes (WT-1073)", async () => {
+      let check: LinearCheck | null = null;
+      const { claim, client } = claimOf({ linearCheck: () => check });
+      await claim.claim();
+      expect(client.runner.report).toHaveBeenLastCalledWith(expect.objectContaining({ linear: null }));
+      for (const problem of [null, "team", "token", null] as const) {
+        check = { key: "WT", problem, checkedAt: iso(T0) };
+        const reports = client.runner.report.mock.calls.length;
+        await claim.claim();
+        expect(client.runner.report).toHaveBeenCalledTimes(reports + 1);
+        expect(client.runner.report).toHaveBeenLastCalledWith(expect.objectContaining({ linear: check }));
+      }
+      // A new answer of the same check: no report.
+      check = { key: "WT", problem: null, checkedAt: iso(T0 + 60_000) };
+      const reports = client.runner.report.mock.calls.length;
+      await claim.claim();
+      expect(client.runner.report).toHaveBeenCalledTimes(reports);
     });
 
     it("reports targetRepo null with no state of the target repo, and when the read of it fails", async () => {

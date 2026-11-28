@@ -1369,3 +1369,44 @@ describe("comments", () => {
     );
   });
 });
+
+describe("readTeam", () => {
+  function stubTeam(status: number, body: unknown) {
+    const requests: { query: string; variables: Record<string, unknown> }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        requests.push(JSON.parse(init.body as string));
+        return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+      }),
+    );
+    return requests;
+  }
+
+  it("gives true when Linear has the team with the key", async () => {
+    const requests = stubTeam(200, { data: { teams: { nodes: [{ id: "t1" }] } } });
+    expect(await createLinear("lin_api_test").readTeam("NS")).toBe(true);
+    expect(requests[0]?.variables).toEqual({ team: { key: { eq: "NS" } } });
+  });
+
+  // Linear gives the same answer for a team that does not exist and for a team that a team-scoped key cannot read.
+  it.each([
+    ["no team with the key", 200, { data: { teams: { nodes: [] } } }],
+    ["Entity not found", 400, { data: null, errors: [{ message: "Entity not found: Team", extensions: { type: "invalid input", code: "INPUT_ERROR" } }] }],
+  ])("gives false for %s", async (_name, status, body) => {
+    stubTeam(status, body);
+    expect(await createLinear("lin_api_test").readTeam("NS")).toBe(false);
+  });
+
+  it("throws LinearWorkspaceError for a refused token", async () => {
+    stubTeam(401, { errors: [{ message: "Authentication required, not authenticated", extensions: { type: "authentication error" } }] });
+    await expect(createLinear("lin_api_test").readTeam("NS")).rejects.toBeInstanceOf(LinearWorkspaceError);
+  });
+
+  it("throws an error that is not lasting for a 5xx", async () => {
+    stubTeam(503, {});
+    const err = await createLinear("lin_api_test").readTeam("NS").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(LinearLastingError);
+  });
+});

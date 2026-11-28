@@ -3,6 +3,7 @@ import {
   ForbiddenLinearError,
   InvalidInputLinearError,
   LinearClient,
+  LinearError,
   LinearGraphQLClient,
   UsageLimitExceededLinearError,
 } from "@linear/sdk";
@@ -177,6 +178,10 @@ export type LinearPort = {
   // The key of the issue with the id, also when it is archived. Null when Linear has no issue with the
   // id, or that issue is deleted.
   findIssue: (id: string) => Promise<string | null>;
+  // True when the token reads the team with the key. False when Linear has no team with the key, or answers "Entity not
+  // found": Linear gives the same answer for a team that the token cannot read. Throws LinearWorkspaceError when Linear
+  // refuses the token or the workspace is over a limit of its plan, and another error when Linear gives no answer.
+  readTeam: (key: Team, signal?: AbortSignal) => Promise<boolean>;
   // Uploads the file to Linear and attaches it to the issue. Returns the asset URL of the file.
   uploadAttachment: (input: UploadInput) => Promise<string>;
   // Creates a document on the issue, or updates the document of the issue with the id. Returns the title that the
@@ -363,6 +368,23 @@ const FIND_QUERY = `
 `;
 
 type FindData = { issues: CreateLookupData["issues"] };
+
+// The team with the key.
+const TEAM_QUERY = `
+  query WatchtowerTeam($team: TeamFilter!) {
+    teams(filter: $team, first: 1) {
+      nodes { id }
+    }
+  }
+`;
+
+type TeamData = { teams: { nodes: { id: string }[] } };
+
+// True for the "Entity not found" answer of Linear (code INPUT_ERROR) in the cause of an error of request().
+const entityNotFound = (err: unknown): boolean => {
+  const cause = err instanceof Error ? err.cause : undefined;
+  return cause instanceof LinearError && (cause.errors ?? []).some((e) => /entity not found/i.test(e.message));
+};
 
 // One request. The SDK createIssue gets the created issue with a second, lazy request.
 // The updatedAt in the answer goes on the doc of the write. The title and the description in the answer are
@@ -658,8 +680,8 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
       return (await client.rawRequest<T, Record<string, unknown>>(query, variables)).data;
     } catch (err) {
       const text = `Linear could not ${what}: ${err instanceof Error ? err.message : err}`;
-      if (workspaceWide(err)) throw new LinearWorkspaceError(text);
-      throw lasting(err) ? new LinearLastingError(text) : new Error(text);
+      if (workspaceWide(err)) throw new LinearWorkspaceError(text, { cause: err });
+      throw lasting(err) ? new LinearLastingError(text, { cause: err }) : new Error(text, { cause: err });
     }
   }
 
@@ -907,6 +929,17 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
       if (!data) throw new Error(`Linear sent no answer for the issue ${id}.`);
       const found = data.issues.nodes[0];
       return found && !found.trashed ? found.identifier : null;
+    },
+
+    async readTeam(key, signal) {
+      try {
+        const data = await request<TeamData>(TEAM_QUERY, { team: { key: { eq: key } } }, `read the team ${key}`, signal);
+        if (!data) throw new Error(`Linear sent no answer for the team ${key}.`);
+        return data.teams.nodes.length > 0;
+      } catch (err) {
+        if (!(err instanceof LinearWorkspaceError) && entityNotFound(err)) return false;
+        throw err;
+      }
     },
 
     // The three steps of a direct upload: ask Linear for a signed URL, PUT the bytes with its headers,

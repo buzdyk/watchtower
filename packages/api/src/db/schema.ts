@@ -33,6 +33,7 @@ import type {
   ExchangeInput,
   LabelSource,
   LabelValue,
+  LinearCheck,
   ExtractionAction,
   ExtractionDecider,
   ExtractionStatus,
@@ -1127,6 +1128,9 @@ export const runnerReport = pgTable("runner_report", {
   // The state of the target repo (ReportRunner.targetRepo), as one value: its worktreeFailure is a nested record. Null
   // when the runner did not send it.
   targetRepo: jsonb("target_repo").$type<TargetRepo>(),
+  // The check of the Linear team with LINEAR_TOKEN (ReportRunner.linear), as one value. Null when the runner did not
+  // send it.
+  linear: jsonb("linear").$type<LinearCheck>(),
   reportedAt: timestamptz("reported_at"),
   leaseRunner: text("lease_runner"),
   leasePid: integer("lease_pid"),

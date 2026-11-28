@@ -360,6 +360,7 @@ export function fakeLinear(found: LinearIssue = issue()) {
       return created.get(input.id)!;
     }),
     findIssue: vi.fn(async (id: string) => created.get(id) ?? null),
+    readTeam: vi.fn(async (_key: string, _signal?: AbortSignal) => true),
     uploadAttachment: vi.fn(async (input: UploadInput) => `https://uploads.linear.app/${input.filename}`),
     saveDocument: vi.fn(async (input: SaveDocumentInput) => ({
       id: input.id ?? "doc1",
@@ -1259,7 +1260,7 @@ export function fakeProcesses() {
 
 // The input of a runner report of the claim, as the runner of the tests sends it: no repo, and the contract version of
 // the runner (ADR 0033).
-export const claimReport = (report: Pick<ReportRunner, "claimStop" | "usageLimit">) => ({ ...report, openPrs: expect.toBeOneOf([null, expect.any(Object)]), repo: null, contract: CONTRACT_VERSION, host: null, code: null, targetRepo: expect.toBeOneOf([null, expect.any(Object)]), runner: expect.any(String), slots: { maxRuns: expect.any(Number), active: expect.any(Number), forced: expect.any(Number), chats: expect.any(Number) } });
+export const claimReport = (report: Pick<ReportRunner, "claimStop" | "usageLimit">) => ({ ...report, openPrs: expect.toBeOneOf([null, expect.any(Object)]), repo: null, contract: CONTRACT_VERSION, host: null, code: null, targetRepo: expect.toBeOneOf([null, expect.any(Object)]), linear: expect.toBeOneOf([null, expect.any(Object)]), runner: expect.any(String), slots: { maxRuns: expect.any(Number), active: expect.any(Number), forced: expect.any(Number), chats: expect.any(Number) } });
 
 // The team option of each call of the runner of WT to a route of one team (teamClient).
 export const WT = { team: "WT" } as const;

@@ -1915,7 +1915,7 @@ describe("the Runners tab and the runner warning line", () => {
     host: null,
     code: null,
     openPrs: null,
-    targetRepo: null,
+    targetRepo: null, linear: null,
     reportedAt: ago(30_000),
     ...over,
   });

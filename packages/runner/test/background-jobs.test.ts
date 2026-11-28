@@ -6,7 +6,7 @@ import { createCheckoutJob } from "../src/checkout-job.ts";
 import { createDiskJob } from "../src/disk-job.ts";
 import { createFetchQueue } from "../src/fetch-queue.ts";
 import type { GitHubPort } from "../src/github.ts";
-import type { LinearPort } from "../src/linear.ts";
+import { type LinearPort, LinearWorkspaceError } from "../src/linear.ts";
 import { createStacksJob } from "../src/stacks-job.ts";
 import { createSyncJob } from "../src/sync-job.ts";
 
@@ -313,6 +313,7 @@ describe("createSyncJob", () => {
       listIssues: vi.fn(async () => ({ issues: [], gone: [], next: null })),
       listBlockings: vi.fn(async () => ({ blockings: [], next: null })),
       listStatusSpans: vi.fn(async () => []),
+      readTeam: vi.fn(async () => true),
     } as unknown as LinearPort;
     return { job: createSyncJob({ team: "WT", client, linear, syncMs: 60_000, hints: undefined, hintMs: 30_000, log: () => {} }), client };
   }
@@ -324,6 +325,8 @@ describe("createSyncJob", () => {
     const a = job.syncIssues();
     const b = job.syncIssues(true);
     expect(job.syncIssues(true)).toBe(b);
+    // The check of the Linear team runs before the sync reads the cursor.
+    await new Promise((r) => setTimeout(r, 0));
     expect(syncs).toBe(1);
     first.resolve({ at: null, keys: [], noSpans: [] });
     await Promise.all([a, b]);
@@ -346,6 +349,115 @@ describe("createSyncJob", () => {
     void job.hint();
     await job.stop();
     expect(aborted).toBe(true);
+  });
+});
+
+// The check of the Linear team with LINEAR_TOKEN before each sync (WT-1073), with a fake Linear.
+describe("createSyncJob: the check of the Linear team", () => {
+  const T0 = Date.parse("2026-11-28T09:00:00.000Z");
+  const READS = "linear: LINEAR_TOKEN reads the Linear team NS.";
+  const NO_TEAM =
+    "linear: LINEAR_TOKEN sees no Linear team NS: the team does not exist, or the token cannot read it. The runner syncs no issues.";
+
+  // readTeam gives the next answer of answers on each call: a boolean, or an error to throw.
+  function checkJobOf(...answers: (boolean | Error)[]) {
+    const client = { issues: { cursor: vi.fn(async () => ({ at: null, keys: [], noSpans: [] })), setBlockers: vi.fn(async () => {}), synced: vi.fn(async () => {}) } } as unknown as TeamClient;
+    const readTeam = vi.fn(async (_key: string) => {
+      const answer = answers.shift();
+      if (answer instanceof Error) throw answer;
+      return answer ?? true;
+    });
+    const linear = {
+      listIssues: vi.fn(async () => ({ issues: [], gone: [], next: null })),
+      listBlockings: vi.fn(async () => ({ blockings: [], next: null })),
+      listStatusSpans: vi.fn(async () => []),
+      readTeam,
+    } as unknown as LinearPort & { listIssues: ReturnType<typeof vi.fn> };
+    const lines: string[] = [];
+    let at = T0;
+    const job = createSyncJob({
+      team: "NS",
+      client,
+      linear,
+      syncMs: 60_000,
+      hints: undefined,
+      hintMs: 30_000,
+      mask: (text) => text.replaceAll("lin_api_secret", "***"),
+      now: () => at,
+      log: (line) => lines.push(line),
+    });
+    return { job, linear, readTeam, lines, tick: () => (at += 1000) };
+  }
+
+  it("the token reads the team: problem null, one line, and the sync runs", async () => {
+    const { job, linear, readTeam, lines } = checkJobOf(true, true);
+    expect(job.linear()).toBeNull();
+    expect(await job.syncIssues(true)).toBe(true);
+    expect(readTeam).toHaveBeenCalledWith("NS", expect.any(AbortSignal));
+    expect(linear.listIssues).toHaveBeenCalledTimes(1);
+    expect(job.linear()).toEqual({ key: "NS", problem: null, checkedAt: new Date(T0).toISOString() });
+    // The same answer logs no line.
+    expect(await job.syncIssues(true)).toBe(true);
+    expect(lines).toEqual([READS]);
+    await job.stop();
+  });
+
+  it("no team with the key, or Entity not found: problem team, one line, and the sync does not run", async () => {
+    const { job, linear, lines } = checkJobOf(false, false);
+    expect(await job.syncIssues(true)).toBe(false);
+    expect(await job.syncIssues(true)).toBe(false);
+    expect(linear.listIssues).not.toHaveBeenCalled();
+    expect(job.linear()).toMatchObject({ key: "NS", problem: "team" });
+    expect(lines).toEqual([NO_TEAM]);
+    await job.stop();
+  });
+
+  it("a lasting workspace error: problem token, one line with the masked error, and the sync does not run", async () => {
+    const { job, linear, lines } = checkJobOf(new LinearWorkspaceError("Linear could not read the team NS: Authentication required (lin_api_secret)."));
+    expect(await job.syncIssues(true)).toBe(false);
+    expect(linear.listIssues).not.toHaveBeenCalled();
+    expect(job.linear()).toMatchObject({ key: "NS", problem: "token" });
+    expect(lines).toEqual([
+      "linear: Linear refuses LINEAR_TOKEN for the team NS: Linear could not read the team NS: Authentication required (***). The runner syncs no issues.",
+    ]);
+    await job.stop();
+  });
+
+  it("no answer: no change of the check, one line until an answer, and the sync runs", async () => {
+    const timeout = new Error("Linear could not read the team NS: The operation was aborted due to timeout");
+    const { job, linear, lines, tick } = checkJobOf(timeout, timeout, false, new Error("Linear could not read the team NS: 503"), true);
+    // Null before the first answer.
+    expect(await job.syncIssues(true)).toBe(true);
+    expect(await job.syncIssues(true)).toBe(true);
+    expect(job.linear()).toBeNull();
+    expect(linear.listIssues).toHaveBeenCalledTimes(2);
+    const failed = "linear: the check of the Linear team NS failed: Linear could not read the team NS: The operation was aborted due to timeout. It runs again before the next sync.";
+    expect(lines).toEqual([failed]);
+    // An answer, then no answer: the check keeps the answer, and the sync runs.
+    expect(await job.syncIssues(true)).toBe(false);
+    const team = job.linear();
+    tick();
+    expect(await job.syncIssues(true)).toBe(true);
+    expect(job.linear()).toEqual(team);
+    expect(lines).toEqual([
+      failed,
+      NO_TEAM,
+      "linear: the check of the Linear team NS failed: Linear could not read the team NS: 503. It runs again before the next sync.",
+    ]);
+    // A later check that passes.
+    expect(await job.syncIssues(true)).toBe(true);
+    expect(job.linear()).toEqual({ key: "NS", problem: null, checkedAt: new Date(T0 + 1000).toISOString() });
+    await job.stop();
+  });
+
+  it("a later check passes: problem null, the line of the first row, and the sync runs", async () => {
+    const { job, linear, lines } = checkJobOf(false, true);
+    expect(await job.syncIssues(true)).toBe(false);
+    expect(await job.syncIssues(true)).toBe(true);
+    expect(linear.listIssues).toHaveBeenCalledTimes(1);
+    expect(job.linear()).toMatchObject({ problem: null });
+    expect(lines).toEqual([NO_TEAM, READS]);
+    await job.stop();
   });
 });
 

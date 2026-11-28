@@ -62,7 +62,8 @@ function stateOf(team: Team, row: typeof runnerReport.$inferSelect | undefined):
   const { openPrsCount, openPrsLimit } = row;
   const openPrs = openPrsCount !== null && openPrsLimit !== null ? { count: openPrsCount, limit: openPrsLimit } : null;
   const targetRepo = row.targetRepo ?? null;
-  const report = { claimStop, usageLimit, repo, contract, slots, host, code, openPrs, targetRepo, reportedAt } satisfies RunnerReport;
+  const linear = row.linear ?? null;
+  const report = { claimStop, usageLimit, repo, contract, slots, host, code, openPrs, targetRepo, linear, reportedAt } satisfies RunnerReport;
   return { team, report, lease, drain, heartbeatAt };
 }
 
@@ -151,7 +152,7 @@ export function runnerRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTI
       // 409 with the holder. A report with no runner, from an older runner, has no check.
       .put("/", async (c) => {
         const team = teamOf(c);
-        const { claimStop, usageLimit, repo, contract, slots, host, code, runner, openPrs, targetRepo } = await readBody(c, ReportRunner);
+        const { claimStop, usageLimit, repo, contract, slots, host, code, runner, openPrs, targetRepo, linear } = await readBody(c, ReportRunner);
         const row = {
           claimStopReason: claimStop?.reason ?? null,
           claimStopSince: claimStop?.since ?? null,
@@ -171,6 +172,7 @@ export function runnerRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTI
           openPrsCount: openPrs?.count ?? null,
           openPrsLimit: openPrs?.limit ?? null,
           targetRepo,
+          linear,
         };
         // The lease can expire between the upsert and the check of the holder. Then the report runs again.
         for (;;) {
