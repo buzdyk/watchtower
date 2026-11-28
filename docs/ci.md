@@ -18,8 +18,10 @@ package is from the start of vitest to the end of the run. The time of a test fi
 its environment setup, its `setupFiles`, its import and collection (top-level `await` included),
 and its tests and hooks (`beforeAll` and `afterAll` included). `scripts/test-report` reads the
 reports. A package with a vitest config and no report gets a "no report" row: `pnpm -r` stops
-after a failed package, and a vitest that crashes writes no report. The step also runs after a failed test, and it cannot fail the job. The report has no
-time budget: load on the runner makes a budget flaky. See the "Test cost" section of
+after a failed package, and a vitest that crashes writes no report. When the dir does not exist
+(a failed typecheck skips `pnpm test`, or the first vitest crashes), each package gets a
+"no report" row. The step also runs after a failed test, and it cannot fail the job. The report
+has no time budget: load on the runner makes a budget flaky. See the "Test cost" section of
 `AGENTS.md`. `test/test-report.sh` checks the script, the time reporter and the report config of
 each package.
 

@@ -50,7 +50,10 @@ check "a package with a vitest config and no report: a no report row, the other 
 
 check "no reports: a line that says so" \
   'scripts/test-report "$tmp/empty" | grep -qF "No vitest reports in"'
-check "no dir: exit 1" '! scripts/test-report "$tmp/none" 2>/dev/null'
+out=$(scripts/test-report "$tmp/none"); rc=$?
+check "no dir: a no report row for each package with a vitest config" \
+  '[ "$rc" = 0 ] && grep -qxF "| api | no report | |" <<<"$out" && grep -qxF "| web | no report | |" <<<"$out"'
+check "a dir that is a file: exit 1" '! scripts/test-report "$tmp/reports/api.json" >/dev/null 2>&1'
 check "a bad N: exit 2" 'scripts/test-report "$tmp/reports" 0 >/dev/null 2>&1; [ "$?" = 2 ]'
 
 # The unit rows of vitest.shared.ts, in one node process. Each row prints "ok   <name>" or "FAIL <name>".

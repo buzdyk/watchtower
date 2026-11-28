@@ -8,7 +8,8 @@
 // Prints Markdown: the CI job appends it to the job summary (docs/ci.md). The report only shows the cost of the
 // tests: a slow file does not fail it. A report that does not parse gets a line of its own, and the exit code is 1.
 // Each package of this repo with a vitest config (packages/*/vitest.config.ts or vite.config.ts) and no report gets
-// a "no report" row: pnpm -r stops after a failed package, and a vitest that crashes writes no report.
+// a "no report" row: pnpm -r stops after a failed package, and a vitest that crashes writes no report. A <dir> that
+// does not exist is an empty dir.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,12 +21,16 @@ if (!dir || !/^[1-9]\d*$/.test(count)) {
 }
 const top = Number(count);
 
-let names;
+// A dir that does not exist is an empty dir: pnpm test did not start (a failed typecheck), or the first vitest
+// crashed. Each package then gets a "no report" row.
+let names = [];
 try {
   names = readdirSync(dir).filter((name) => name.endsWith(".json")).sort();
 } catch (err) {
-  console.error(`scripts/test-report: cannot read ${dir}: ${err.message}`);
-  process.exit(1);
+  if (err.code !== "ENOENT") {
+    console.error(`scripts/test-report: cannot read ${dir}: ${err.message}`);
+    process.exit(1);
+  }
 }
 
 const seconds = (ms) => `${(ms / 1000).toFixed(2)} s`;
