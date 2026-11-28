@@ -1,6 +1,6 @@
 #!/bin/bash
 # Checks scripts/test-report on fixture reports, and the JSON report of the vitest config of each package
-# (vitest.shared.ts): with VITEST_REPORT_DIR set, vitest writes <dir>/<package dir>.json next to the default output.
+# (vitest.shared.ts): with VITEST_REPORT_DIR set, vitest writes <dir>/<package dir>.json, and keeps its default reporters.
 set -u
 cd "$(dirname "$0")/.."
 fails=0
@@ -64,8 +64,10 @@ for dir in packages/*/; do
   [ -f "$dir/vitest.config.ts" ] || [ -f "$dir/vite.config.ts" ] || continue
   # With no report dir, vitest keeps its own default reporter: it depends on the env, for example "minimal" in an agent.
   check "$dir: VITEST_REPORT_DIR not set: no JSON report" 'out=$(resolve "$dir"); [ -n "$out" ] && [ "${out#* }" = "" ] && ! grep -q json <<<"$out"'
-  check "$dir: VITEST_REPORT_DIR set: a JSON report at <dir>/$(basename "$dir").json" \
-    '[ "$(resolve "$dir" /r/)" = "default,json /r/$(basename "$dir").json" ]'
+  # With a report dir, the JSON reporter comes after the default reporters: on GitHub Actions they include
+  # "github-actions", which writes the annotations and the job summary of vitest.
+  check "$dir: VITEST_REPORT_DIR set: the default reporters of the env, then a JSON report at <dir>/$(basename "$dir").json" \
+    'defaults=$(GITHUB_ACTIONS=true resolve "$dir"); defaults=${defaults% *}; grep -q github-actions <<<"$defaults" && [ "$(GITHUB_ACTIONS=true resolve "$dir" /r/)" = "$defaults,json /r/$(basename "$dir").json" ]'
 done
 
 [ "$fails" = 0 ] || { echo "$fails failed"; exit 1; }
