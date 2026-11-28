@@ -11,21 +11,44 @@ import { useLive } from "../useLive.ts";
 import { topicsOf } from "../topics.ts";
 import { Decision, newestFirst } from "./Decision.tsx";
 import { NotFoundPage } from "./NotFoundPage.tsx";
-import { useIssueTeam } from "../issueTitles.tsx";
 import { watchPath } from "../owner.ts";
 import { useTeam } from "../team.tsx";
 import { ToTeamOfItem } from "../teamRoutes.tsx";
 
 // The key resets the page state, so a move to another issue does not show the data of the last one.
 export function IssueRoute() {
-  const team = useTeam();
   const { key = "" } = useParams();
-  const rowTeam = useIssueTeam(key);
   if (!IssueKey.safeParse(key).success) return <NotFoundPage />;
-  // The page of an issue whose row is of another team is under that team. The team is of the row, not the prefix of
-  // the key: team NS can sync DEV-n issues. With no row, the page stays under the team of the path.
-  if (rowTeam && rowTeam !== team) return <ToTeamOfItem team={rowTeam} path={`/issues/${encodeURIComponent(key)}`} />;
-  return <IssuePage key={key} issue={key} />;
+  return <IssueOfTeam key={key} issue={key} />;
+}
+
+// The page of an issue whose row is of another team is under that team. The team is of the row, not the prefix of the
+// key: team NS can sync DEV-n issues. The route loads the row, not the titles: the titles are empty until their load
+// succeeds, and empty does not tell that the issue has no row. With no row (404), or when the load fails, the page stays
+// under the team of the path.
+function IssueOfTeam({ issue }: { issue: string }) {
+  const team = useTeam();
+  const client = useClient();
+  // Null when the store has no row for the key.
+  const { data, error } = useLive(
+    () =>
+      client.issues.get(issue).catch((err: unknown) => {
+        if (err instanceof ApiRequestError && err.status === 404) return null;
+        throw err;
+      }),
+    // A change of the issues can move the row to another team. A change of the blockers cannot.
+    topicsOf("issueTitles"),
+  );
+  if (data === undefined && !error)
+    return (
+      <section className="page">
+        <p className="state" role="status">
+          Loading…
+        </p>
+      </section>
+    );
+  if (data && data.team !== team) return <ToTeamOfItem team={data.team} path={`/issues/${encodeURIComponent(issue)}`} />;
+  return <IssuePage issue={issue} />;
 }
 
 // runs: newest first. The page shows no run list: the runs give the status of each watch. watchOf maps

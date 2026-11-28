@@ -13,6 +13,8 @@ afterEach(() => {
 const panel = (v: View, name: RegExp | string) => v.getByRole("tabpanel", { name });
 // The header of the page, not the one of the layout.
 const header = (v: View) => v.getByRole("heading", { level: 1 }).closest("header") as HTMLElement;
+// The header after the route loads the row of the issue.
+const findHeader = async (v: View) => (await v.findByRole("heading", { level: 1 })).closest("header") as HTMLElement;
 // The Linear status line by its visible text. The hidden label splits the text into more than one element.
 const status = (v: View) => v.queryByText((_, el) => el?.tagName === "P" && /^Linear status /.test(el.textContent ?? ""));
 // The text of each badge in the element that a sighted user sees: the text without the hidden labels.
@@ -98,9 +100,10 @@ describe("issue page header", () => {
     const client = issueClient();
     const v = view(client, "/wt/issues/WT-86");
     await v.findByRole("heading", { level: 1, name: "WT-86 Issue page tabs" });
-    expect(client.issues.get).toHaveBeenCalledTimes(1);
-    await act(async () => changes.change("issue_blockers"));
+    // One load by the route, for the team of the row, and one by the header. Only the header loads the blockers.
     expect(client.issues.get).toHaveBeenCalledTimes(2);
+    await act(async () => changes.change("issue_blockers"));
+    expect(client.issues.get).toHaveBeenCalledTimes(3);
   });
 
   it("shows a canceled latest run as canceled, not failed", async () => {
@@ -112,7 +115,7 @@ describe("issue page header", () => {
       }),
       "/wt/issues/WT-86",
     );
-    const link = await within(header(v)).findByRole("link", { name: /^Watch started / });
+    const link = await within(await findHeader(v)).findByRole("link", { name: /^Watch started / });
     expect(link.parentElement).toHaveTextContent(/^Watch started .+ Latest run canceled$/);
     expect(link.parentElement).not.toHaveTextContent(/failed/);
   });
@@ -133,7 +136,7 @@ describe("issue page header", () => {
       }),
       "/wt/issues/WT-86",
     );
-    const link = await within(header(v)).findByRole("link", { name: /^Watch started / });
+    const link = await within(await findHeader(v)).findByRole("link", { name: /^Watch started / });
     expect(link).toHaveAttribute("href", "/wt/watches/w2");
     expect(link.parentElement).toHaveTextContent(/^Watch started .+ Latest run running$/);
     expect(badges(link.parentElement!)).toEqual(["run running"]);
@@ -146,7 +149,7 @@ describe("issue page header", () => {
   // The Watches tab shows each watch in a row, but the action line of the header shows the open watch as text.
   it("shows the open watch in the action line as text in its paragraph, with no row and no block in the paragraph", async () => {
     const v = view(fakeClient({ watches: async () => [watch({ id: "w2", issue: "WT-86" })] }), "/wt/issues/WT-86");
-    const link = await within(header(v)).findByRole("link", { name: /^Watch started / });
+    const link = await within(await findHeader(v)).findByRole("link", { name: /^Watch started / });
     expect(link.parentElement).toHaveClass("card-meta");
     expect(header(v).querySelector(".issue-actions .row")).toBeNull();
     expect(header(v).querySelectorAll("p p, p div")).toHaveLength(0);
@@ -444,6 +447,31 @@ describe("an issue of another Linear team", () => {
     await v.findByText("No watches on this issue.");
     await user.click(v.getByRole("button", { name: "Start dev run" }));
     await waitFor(() => expect(at.current).toBe("/ns/watches/w9"));
+  });
+});
+
+// The route decides the team of the page from the row of the issue, not from the titles: they are empty until their load
+// succeeds, and stay empty when it fails.
+describe("the team of the issue route", () => {
+  it("goes to the team of the row when the load of the titles fails", async () => {
+    const client = fakeClient({
+      runners: async () => [runnerState("WT"), runnerState("NS")],
+      getIssue: async () => issue({ key: "WT-5", team: "WT", title: "Moved" }),
+    });
+    client.issues.titles.mockRejectedValue(new Error("HTTP 500"));
+    const { v, at } = viewAt(client, "/ns/issues/WT-5");
+    await waitFor(() => expect(at.current).toBe("/wt/issues/WT-5"));
+    expect(await v.findByRole("heading", { level: 1, name: "WT-5 Moved" })).toBeInTheDocument();
+  });
+
+  it("keeps the page under the team of the path when the load of the issue fails", async () => {
+    const client = fakeClient({
+      runners: async () => [runnerState("WT"), runnerState("NS")],
+      getIssue: async () => Promise.reject(new ApiRequestError(500, { error: "boom" })),
+    });
+    const { v, at } = viewAt(client, "/ns/issues/WT-5");
+    expect(await v.findByRole("heading", { level: 1, name: /WT-5/ })).toBeInTheDocument();
+    expect(at.current).toBe("/ns/issues/WT-5");
   });
 });
 

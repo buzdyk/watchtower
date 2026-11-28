@@ -216,12 +216,18 @@ describe("the page of an item under another team", () => {
   });
 
   it("/wt/issues/DEV-4 of an NS row goes to /ns/issues/DEV-4", async () => {
-    const { at } = renderAt("/wt/issues/DEV-4", twoTeams({ issues: async () => [issue({ key: "DEV-4", team: "NS" })] }));
+    const { at } = renderAt(
+      "/wt/issues/DEV-4",
+      twoTeams({ issues: async () => [issue({ key: "DEV-4", team: "NS" })], getIssue: async () => issue({ key: "DEV-4", team: "NS" }) }),
+    );
     await expectAt(at, "/ns/issues/DEV-4");
   });
 
   it("/dev/issues/DEV-4 of an NS row goes to /ns/issues/DEV-4: dev is not a team", async () => {
-    const { at } = renderAt("/dev/issues/DEV-4", twoTeams({ issues: async () => [issue({ key: "DEV-4", team: "NS" })] }));
+    const { at } = renderAt(
+      "/dev/issues/DEV-4",
+      twoTeams({ issues: async () => [issue({ key: "DEV-4", team: "NS" })], getIssue: async () => issue({ key: "DEV-4", team: "NS" }) }),
+    );
     await expectAt(at, "/ns/issues/DEV-4");
   });
 
