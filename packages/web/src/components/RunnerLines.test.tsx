@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fakeClient, renderApp as renderAt, reload } from "../test/render.tsx";
 import { mockClipboard } from "../test/clipboard.ts";
+import { watchAdditions } from "../test/a11y.ts";
 import { formatDate, formatRelative } from "../time.ts";
 
 afterEach(() => {
@@ -468,12 +469,12 @@ describe("the target repo of the runner (WT-1060)", () => {
     const p = await line();
     expect(p).toHaveTextContent(new RegExp(`^${text.replace(/[().]/g, "\\$&")}$`));
     expect(p).not.toHaveClass("runner-warn");
-    expect(p).not.toHaveAttribute("role");
+    expect(within(p).getByRole("status")).toBeEmptyDOMElement();
   });
 
   // jsdom has no layout: the test reads the stylesheet. As a flex row of .card-meta, each code, time and link of the
-  // line is an item, with a gap before a comma and a break at each piece (WT-1060 proof). A branch has no space, so the
-  // line breaks anywhere, else it runs past the row on a phone.
+  // line is an item, with a gap before a comma and a break at each piece. A branch has no space, so the line breaks
+  // anywhere, else it runs past the row on a phone.
   it("flows the line as text, not as the flex row of .card-meta, and breaks a long branch", () => {
     const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
     expect(css).toMatch(/\.card-meta\.runner-target \{[^}]*display: block;/);
@@ -487,7 +488,7 @@ describe("the target repo of the runner (WT-1060)", () => {
       /^Target repo: the Makefile misses the make targets up, down\. Each run in a worktree fails\. See docs\/target-repo\.md of Watch Tower\.$/,
     );
     expect(p).toHaveClass("runner-warn");
-    expect(p).toHaveAttribute("role", "status");
+    expect(within(p).getByRole("status")).toHaveTextContent(/^Target repo: the Makefile misses the make targets up, down\./);
   });
 
   it("warns with the error of a Makefile that does not read", async () => {
@@ -495,7 +496,7 @@ describe("the target repo of the runner (WT-1060)", () => {
     const p = await line();
     expect(p).toHaveTextContent(/^Target repo: the Makefile does not read: make: Makefile:3: missing separator\. Each run in a worktree fails\.$/);
     expect(p).toHaveClass("runner-warn");
-    expect(p).toHaveAttribute("role", "status");
+    expect(within(p).getByRole("status")).toHaveTextContent(/^Target repo: the Makefile does not read:/);
   });
 
   it("warns a second time with the make worktree that broke the contract, a link to its run and its error", async () => {
@@ -514,6 +515,27 @@ describe("the target repo of the runner (WT-1060)", () => {
     expect(within(details).getByText("The error of make worktree")).toBeInTheDocument();
     expect(details).toHaveTextContent("make: *** [worktree] Error 1");
     expect(details).not.toHaveAttribute("open");
+  });
+
+  // A live region that comes into the page with its text in it is often not read: each status stays in the row, empty,
+  // and a later report adds the warning into it.
+  it("adds the warnings of a later report into the statuses that the row already has", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let load: () => Promise<RunnerState[]> = async () => [state(target())];
+    renderApp(fakeClient({ runners: () => load() }));
+    const r = await row();
+    await waitFor(() => expect(r).toHaveTextContent("Target repo: stack mode"));
+    const statuses = within(r).getAllByRole("status").filter((s) => s.closest(".runner-target, .runner-target-none"));
+    expect(statuses).toHaveLength(2);
+    for (const s of statuses) expect(s).toBeEmptyDOMElement();
+    const added = statuses.map(watchAdditions);
+    load = async () => [state(target({ mode: "partial", missing: ["down"], worktreeFailure: failure }))];
+    await reload();
+    await waitFor(() => expect(statuses[0]).toHaveTextContent("Target repo: the Makefile misses the make targets down."));
+    expect(statuses[0]).toBeInTheDocument();
+    expect(statuses[1]).toBeInTheDocument();
+    expect(statuses[1]).toHaveTextContent(/^make worktree NAME=wt-12 failed on the ready worktree of feat\/wt-12$/);
+    for (const a of added) expect(a()).toBeGreaterThan(0);
   });
 
   it("keeps the line of the last load after a failed refresh", async () => {

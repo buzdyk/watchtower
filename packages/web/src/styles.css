@@ -794,6 +794,11 @@ a {
   overflow-wrap: anywhere;
 }
 
+/* The empty status of the make worktree that broke the contract, while the report has none. */
+.runner-target-none {
+  margin: 0;
+}
+
 /* The error of a make worktree that broke the contract, closed at first. */
 .runner-target-error {
   margin-top: var(--space-1);
