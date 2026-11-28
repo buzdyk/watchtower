@@ -417,7 +417,6 @@ function InProgressCard({ watch }: { watch: InProgressWatch }) {
       <div className="card-meta">
         <IssueLink issue={watch.issue} />
         <RowTitle watch={facts} />
-        {watch.testPr && <TestWatchBadge />}
         {watch.issueStatus && (
           <span>
             <span className="visually-hidden">Linear status </span>

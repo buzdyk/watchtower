@@ -36,7 +36,7 @@ export function TestWatchLine({ watches }: { watches: readonly InProgressWatch[]
   const tests = watches.filter((w) => w.testPr);
   if (tests.length === 0) return null;
   return (
-    <div role="group" className="card-meta test-watch-line" aria-label={TEST_WATCH_LABEL}>
+    <div role="group" className="card-meta" aria-label={TEST_WATCH_LABEL}>
       <TestWatchBadge />
       {tests.map((w) => (
         <span key={w.id}>
@@ -57,7 +57,7 @@ export function TestWatchLine({ watches }: { watches: readonly InProgressWatch[]
 // The line of the watch page of the test watch.
 export function TestWatchNote() {
   return (
-    <p className="card-meta test-watch-note">
+    <p className="card-meta">
       <TestWatchBadge />
       <span>The runner keeps this watch open for the test PR of the release checks. When this watch is done, the runner makes a new watch.</span>
     </p>
