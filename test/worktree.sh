@@ -463,6 +463,15 @@ check "a failed install: exit 1, no worktree, no branch" \
 out=$(mw NAME=broken 2>&1); rc=$?
 check "the next run after a failure makes the worktree with its own project" \
   '[ $rc -eq 0 ] && [[ $out != *"no change"* ]] && [ "$(env_of "$repo/.worktrees/broken" COMPOSE_PROJECT_NAME)" = watchtower-broken ]'
+# A SIGHUP after the run began to exit on its own, before the undo ignores the signals: bash runs
+# the trap of HUP in the EXIT trap. A DEBUG trap from BASH_ENV sends the HUP as the undo starts.
+cat >"$tmp/hup-at-undo" <<'ENV'
+set -T
+trap '[[ $0 == *scripts/worktree && ${FUNCNAME[0]:-} == undo && -z ${hup_sent:-} ]] && { hup_sent=1; kill -HUP $$; }' DEBUG
+ENV
+out=$(PATH="$tmp/bin:$PATH" WORKTREE_SKIP_INSTALL= BASH_ENV="$tmp/hup-at-undo" mw NAME=exithup 2>&1); rc=$?
+check "a failed install and a SIGHUP as the undo starts: the undo removes the worktree and the branch" \
+  '[ $rc -ne 0 ] && [[ $out == *"removing .worktrees/exithup"* ]] && [ ! -e "$repo/.worktrees/exithup" ] && ! git -C "$repo" show-ref --verify --quiet refs/heads/exithup && [ ! -e "$repo/.git/watchtower-worktree-making/exithup" ]'
 # lockchain: the count of the processes that hold a lock fd of make worktree, from the caller up
 # 5 parents. Only the script must hold it: a subshell of $(...) that keeps it is a second one.
 cat >"$tmp/lockchain" <<'STUB'

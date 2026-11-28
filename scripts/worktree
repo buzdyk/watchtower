@@ -317,12 +317,17 @@ branch_rc=0
 # The exit status of git worktree add in add_worktree. Empty while git worktree add runs.
 add_rc=0
 marked=""
-# Each step of the undo continues when a step before it fails.
+# Set when the undo starts: the undo runs once.
+undoing=""
+# undo [<exit status>]: with no argument, the status is $?. Each step of the undo continues when a
+# step before it fails.
 undo() {
-  local rc=$?
+  local rc=${1:-$?}
   # A second signal must not stop the undo partway: GNU make sends a SIGTERM to its child after
   # the SIGTERM of the runner.
   trap '' HUP INT TERM
+  [[ -z "$undoing" ]] || return 0
+  undoing=1
   [[ $rc -ne 0 && -n "$added$adding$made_branch$marked" ]] || return 0
   set +e
   trap - ERR
@@ -377,6 +382,9 @@ failed_alone() { [[ $1 -ne 0 && ( $1 -le 128 || $1 -eq 255 ) ]]; }
 # git fails with no signal, git made no worktree: $WT can be of another run, and the undo must
 # not remove it. When the signal comes after git exits, branch_rc and add_rc keep the exit status
 # of git, because $2 is then the status of a later command.
+# on_signal runs the undo itself, then exits. A signal can come after the run began to exit on its
+# own, before the undo ignores the signals: bash then runs on_signal in the EXIT trap, and the exit
+# of on_signal ends the shell with no undo.
 on_signal() {
   trap '' HUP INT TERM
   local tip
@@ -386,12 +394,14 @@ on_signal() {
     tip=$(git rev-parse --verify --quiet "refs/heads/$BRANCH") && made_start=$tip
   fi
   if failed_alone "${add_rc:-$2}"; then adding=""; fi
+  undo "$1"
   exit "$1"
 }
 
 trap undo EXIT
 # A stop of the run sends SIGTERM (docs/runner.md). Bash runs the EXIT trap on the signal, but
-# with $? 0, so the undo would see no failure. The exit status of the signal goes to the undo.
+# with $? 0, so the undo would see no failure. on_signal gives the exit status of the signal to the
+# undo.
 # Each trap ignores the three signals before the exit: a second signal before the undo starts
 # must not skip it. The $? of the trap is the exit status of the command at the signal.
 trap 'on_signal 129 $?' HUP
