@@ -5,6 +5,7 @@ import type { HookCallback, HookInput, Options } from "@anthropic-ai/claude-agen
 import { ApiRequestError, ApiTimeoutError, type Run, type Team } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { bundleRootFor, createBundles, nodeBundleFs, repoSkillsOf, skillsOf } from "../src/bundle.ts";
+import { defaultHandoffFiles } from "../src/handoff/blocks.ts";
 import { handoffPrompt } from "../src/prompts.ts";
 import { createRunner } from "../src/runner.ts";
 import {
@@ -506,6 +507,20 @@ describe("the end of the turn and the start of the runner", () => {
     expect(logs).toEqual(
       parts.map((path) => `bundle: version 4 of team WT: skipped ${path}, which is not in docs/skills/, docs/agents/, scripts/`),
     );
+  });
+
+  // The claim of a handoff run reads the version for its shape and its first message, and the turn loads it (WT-949).
+  it("loads the version of the claim with no read of the api, and gives the handoff config of the version", async () => {
+    const { fake, client } = fakeClient();
+    const fs = memoryBundleFs();
+    const bundles = createBundles({ client, team: "WT", root: ROOT, fs, log: () => {} });
+    const pinned = bundleVersion({ number: 7, files: [...BUNDLE_FILES, ...defaultHandoffFiles().map((f) => (f.path === "handoff/close.md" ? { ...f, content: "## 6. Close\n\nStop." } : f))] });
+    const turn = await bundles.load("run1", pinned);
+    expect(fake.teams.bundle).not.toHaveBeenCalled();
+    expect(turn.number).toBe(7);
+    expect(turn.handoff.blocks.close).toBe("## 6. Close\n\nStop.");
+    // The handoff files are not part of the plugin.
+    expect([...fs.files.keys()].some((path) => path.includes("/handoff/"))).toBe(false);
   });
 
   it("writes the manifest of the runner over a bundle file at .claude-plugin/plugin.json", async () => {

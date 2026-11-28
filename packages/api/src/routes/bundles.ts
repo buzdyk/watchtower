@@ -12,6 +12,7 @@ import {
   type BundleVersion,
   type BundleVersionSummary,
   bundleSkills,
+  checkHandoffFiles,
   CreateBundle,
   INT4_MAX,
   SetTeamBundle,
@@ -131,6 +132,15 @@ function requireSize({ files, note }: WriteBundleVersion): void {
   }
 }
 
+// 400 when the handoff files of the version fail the checks (ADR 0031, ADR 0034): a block that the shape table names is
+// missing, a block has an unknown placeholder, the table names an unknown predicate or shape, a list of rules has no
+// default last rule, a review loads a skill that the version does not have, or a rule gives a shape that the contract
+// refuses. One bad edit would break each handoff run that loads the version. A version with no handoff files passes.
+function requireHandoff({ files }: WriteBundleVersion): void {
+  const checked = checkHandoffFiles(files);
+  if (checked && "errors" in checked) throw new HttpError(400, { error: `the handoff files fail the checks: ${checked.errors.join("; ")}` });
+}
+
 const byPath = (a: BundleFile, b: BundleFile) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
 
 // True when the two sets of files have the same paths, contents and executable flags.
@@ -227,6 +237,7 @@ export function bundleRoutes(db: Api) {
       async (c) => {
         const input = await readExactBody(c, WriteBundleVersion);
         requireSize(input);
+        requireHandoff(input);
         const version = await db.write((tx) => writeBundleVersion(tx, c.req.param("name"), input));
         return c.json(version satisfies BundleVersion, 201);
       },

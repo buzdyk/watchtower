@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { HookCallback, Options, SDKMessage, SDKRateLimitInfo } from "@anthropic-ai/claude-agent-sdk";
-import { ApiRequestError, type ChatBefore, type Client, type Run, type RunKind, samePr, STOPPED_BY_USER, type Team } from "@watchtower/contract";
+import { ApiRequestError, type BundleVersion, type ChatBefore, type Client, type Run, type RunKind, samePr, STOPPED_BY_USER, type Team } from "@watchtower/contract";
 import { type Bundles, NoBundleError, pluginSkill, type TurnBundle } from "./bundle.ts";
 import { modelOptions, type RunnerSettings } from "./config.ts";
 import { message } from "./errors.ts";
@@ -27,8 +27,9 @@ import type { TeamClient } from "./team.ts";
 import type { TestPrResult } from "./test-pr.ts";
 
 // A run as the runner works on it. A handoff, merge or answer run that the runner just started has the PR that
-// the start checked. A resumed run has none: the turn checks the PR of the watch again.
-export type Working = Run & { checkedPr?: string };
+// the start checked. A resumed run has none: the turn checks the PR of the watch again. bundle: the bundle version
+// that the claim of a handoff run read for its shape and its first message: the turn loads it (ADR 0034).
+export type Working = Run & { checkedPr?: string; bundle?: BundleVersion };
 
 // The options of a turn of the agent. Names, not places, so that a new option cannot move another.
 export type TurnOptions = {
@@ -451,11 +452,13 @@ export function createAgentTurn({
       // The instructions of the turn (ADR 0034). With no bundle the agent does not start: no fallback to the checkout.
       // A handoff run lists the skills of its shape, a run with no shape those of /wt:handoff-pr, an answer run those
       // of /wt:answer-pr, each other run all skills.
-      const listed = r.kind === "handoff" ? (r.handoffShape ? handoffSkills(r.handoffShape) : HANDOFF_PR_SKILLS) : r.kind === "answer" ? ANSWER_SKILLS : null;
+      // The skills of a shape are in the shape table of the version (ADR 0031).
       let runSkills: readonly string[];
       try {
-        bundle = await bundles.load(r.id);
+        bundle = await bundles.load(r.id, r.bundle);
         const { versionId, number } = bundle;
+        const listed =
+          r.kind === "handoff" ? (r.handoffShape ? handoffSkills(r.handoffShape, bundle.handoff) : HANDOFF_PR_SKILLS) : r.kind === "answer" ? ANSWER_SKILLS : null;
         runSkills = listed ?? bundle.skills;
         // A version with no skill of the list cannot run the steps of the run.
         const missing = runSkills.find((name) => !bundle!.skills.includes(name));

@@ -1,4 +1,4 @@
-import { type Client, drainedError, type EpicMember, type ExchangeCommit, type HandoffAfterDev, type Run, RunKind, samePr, STOPPED_BY_USER, UnreadableBodyError, UnreadableRunError } from "@watchtower/contract";
+import { type BundleVersion, type Client, drainedError, type EpicMember, type ExchangeCommit, type HandoffAfterDev, type Run, RunKind, samePr, STOPPED_BY_USER, UnreadableBodyError, UnreadableRunError } from "@watchtower/contract";
 import { type createAgentTurn, type Outcome, STOPPED, type TurnEnd, type TurnOptions, type Working } from "./agent-turn.ts";
 import { isStopped, message, rawKind, unreadableLine } from "./errors.ts";
 import type { GitHubPort } from "./github.ts";
@@ -28,6 +28,8 @@ export type StartInput = {
   // A scoping run on an issue opens the draft of the epic with these members: the issue first,
   // then its children.
   epic?: EpicMember[];
+  // The bundle version that the claim of a handoff run read for its shape and its first message: the turn loads it.
+  bundle?: BundleVersion;
 };
 
 // The runs of the agent: the start of a claimed run, the end of each turn with the status of the run, the handoff
@@ -75,7 +77,7 @@ export function createTurns({
   // turn stops them at its end. Without it, the turn starts its own beats.
   async function startRun(
     claimed: Run,
-    { kind, prompt, cwd, branch, worktree, prUrl, baseSha, base, epic }: StartInput,
+    { kind, prompt, cwd, branch, worktree, prUrl, baseSha, base, epic, bundle }: StartInput,
     stopBeats?: () => void,
   ): Promise<Outcome> {
     return exclusive(claimed.id, async () => {
@@ -85,7 +87,7 @@ export function createTurns({
       // cwd: the directory of the session, for the command on the run card that resumes it in a terminal.
       await client.runs.update(claimed.id, { worktree, branch, cwd, ...set, ...(head ? { head } : {}) });
       await client.runs.heartbeat(claimed.id);
-      const r: Working = { ...claimed, kind, worktree, branch, ...set, exchangeHead: head, ...(prUrl ? { checkedPr: prUrl } : {}) };
+      const r: Working = { ...claimed, kind, worktree, branch, ...set, exchangeHead: head, ...(prUrl ? { checkedPr: prUrl } : {}), ...(bundle ? { bundle } : {}) };
       if (r.issue && epic) await client.drafts.open(r.issue, { runId: r.id, members: epic });
       return run(r, prompt, cwd, { stopBeats });
     });

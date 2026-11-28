@@ -105,7 +105,7 @@ describe("PROMPT_BUNDLE_PATHS", () => {
   });
 
   it("has the SKILL.md of each skill that the runner loads into a session", () => {
-    const skills = new Set([...SHAPES.flatMap(handoffSkills), ...HANDOFF_PR_SKILLS, ...ANSWER_SKILLS]);
+    const skills = new Set([...SHAPES.flatMap((shape) => handoffSkills(shape)), ...HANDOFF_PR_SKILLS, ...ANSWER_SKILLS]);
     const paths = [...skills].map((name) => `docs/skills/${name}/SKILL.md`);
     expect(paths.filter((path) => !PROMPT_BUNDLE_PATHS.includes(path))).toEqual([]);
   });

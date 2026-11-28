@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
@@ -10,12 +10,14 @@ import {
   type Client,
   createBundleWriter,
   createClient,
+  HANDOFF_DIR,
   type Team,
 } from "@watchtower/contract";
 
 // The bundle:seed command (ADR 0034, Seed): writes the instruction files as the first version of the bundle of WT,
 // through the api with WATCHTOWER_TOKEN. The files are from the export file of make bundle-export when it exists,
-// else from the pinned commit of git history.
+// else from the pinned commit of git history. With --handoff (bundle:handoff), it adds the default handoff files of the
+// runner to the current version instead (addHandoffFiles). This file is the only caller of createBundleWriter.
 
 export const SEED_BUNDLE = "wt";
 export const SEED_TEAM: Team = "WT";
@@ -151,6 +153,44 @@ export async function seedBundle({
   return "seeded";
 }
 
+// The default handoff files of the runner (ADR 0031): the blocks and the shape table, from the top of the checkout.
+export const HANDOFF_SOURCE = "packages/runner/src/handoff";
+
+// The default handoff files of the checkout at top, at their paths in a bundle.
+export function readHandoffFiles(top: string): BundleFile[] {
+  const dir = join(top, HANDOFF_SOURCE);
+  return readdirSync(dir)
+    .filter((name) => name.endsWith(".md") || name === "shapes.json")
+    .sort()
+    .map((name) => ({ path: `${HANDOFF_DIR}${name}`, content: readFileSync(join(dir, name), "utf8"), executable: false }));
+}
+
+export type HandoffResult = { added: number } | "exists";
+
+// bundle:handoff (WT-949): writes the files of the current version of the bundle with the default handoff files as a
+// new version, on the base of the current version. A version that has handoff files gets no new version: a person
+// edits them in the web app (/bundles/wt). A bundle with no version throws, and so does a 409 of the write (another
+// write came first): the next run of the command reads the new current version.
+export async function addHandoffFiles({
+  client,
+  writer,
+  read,
+  bundle = SEED_BUNDLE,
+}: {
+  client: Pick<Client, "bundles">;
+  writer: Pick<BundleWriter, "write">;
+  read: () => BundleFile[];
+  bundle?: string;
+}): Promise<HandoffResult> {
+  const found = (await client.bundles.list()).find((b) => b.name === bundle);
+  if (!found?.current) throw new Error(`bundle ${bundle} has no version: run make up, which seeds it`);
+  const current = await client.bundles.version(bundle, found.current.number);
+  if (current.files.some((f) => f.path.startsWith(HANDOFF_DIR))) return "exists";
+  const handoff = read();
+  await writer.write(bundle, { base: current.number, note: "Add the handoff blocks and the shape table (WT-949)", files: [...current.files, ...handoff] });
+  return { added: handoff.length };
+}
+
 // Waits for GET /health of the api: `make up` starts the api in the background. The api applies the migrations
 // before it listens (server.ts), so after GET /health answers, the bundle routes have their tables.
 export async function waitForApi(client: Pick<Client, "health">, timeoutMs: number, intervalMs = 1000): Promise<void> {
@@ -172,6 +212,11 @@ async function main(): Promise<void> {
   // make gives BUNDLE_ROOT. pnpm runs the command in packages/api.
   const root = process.env.BUNDLE_ROOT || process.cwd();
   await waitForApi(client, Number(process.env.WATCHTOWER_SEED_WAIT_S || 120) * 1000);
+  if (process.argv.includes("--handoff")) {
+    const added = await addHandoffFiles({ client, writer: createBundleWriter(options), read: () => readHandoffFiles(checkoutTop(root)) });
+    console.log(added === "exists" ? `bundle: ${SEED_BUNDLE} has handoff files, no new version` : `bundle: ${SEED_BUNDLE}: a new version with ${added.added} handoff files`);
+    return;
+  }
   let source: SeedSource | undefined;
   const read = () => (source = readSeedSource(root, process.env.BUNDLE_SEED_FILE));
   const result = await seedBundle({ client, writer: createBundleWriter(options), read });

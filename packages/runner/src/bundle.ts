@@ -2,8 +2,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { chmod, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
-import { BUNDLE_LOADED_DIRS, type Client, type Team } from "@watchtower/contract";
+import { BUNDLE_LOADED_DIRS, type BundleVersion, HANDOFF_DIR, type Client, type HandoffConfig, type Team } from "@watchtower/contract";
 import { message } from "./errors.ts";
+import { createHandoffConfigs } from "./handoff/configs.ts";
 
 // The instructions of the runs come from the store (ADR 0034). Each turn writes the current version of the bundle of
 // the team of the runner to its own plugin directory, and loads it through the plugins option of the Agent SDK.
@@ -41,6 +42,9 @@ export type TurnBundle = {
   dir: string;
   // The name of each skill of the version (skillsOf).
   skills: string[];
+  // The handoff files of the version: its blocks and its shape table (ADR 0031). A getter: only a handoff turn reads
+  // them, so the check and the log of a version with no handoff files come only for a handoff run.
+  readonly handoff: HandoffConfig;
   // Removes the directory. It logs its errors.
   remove: () => Promise<void>;
 };
@@ -88,16 +92,30 @@ export function createBundles({
   let clearing: Promise<void> | undefined;
   const clear = (): Promise<void> => (clearing ??= clearRoot());
 
-  // Reads the current version of the bundle of the team and writes it to a new directory for the turn. Throws
-  // NoBundleError on a 404, an error or no answer of the api, and on a failed write.
-  async function load(runId: string): Promise<TurnBundle> {
-    const reason = (err: unknown) => message(err).replace(/\.+$/, "");
-    let version: Awaited<ReturnType<Client["teams"]["bundle"]>>;
+  // The handoff config of each version, with a cache by the ID of the version.
+  const handoffs = createHandoffConfigs({ log });
+  const reason = (err: unknown) => message(err).replace(/\.+$/, "");
+
+  // The current version of the bundle of the team. Throws NoBundleError on a 404, an error or no answer of the api.
+  async function current(): Promise<BundleVersion> {
     try {
-      version = await client.teams.bundle(team);
+      return await client.teams.bundle(team);
     } catch (err) {
       throw new NoBundleError(`No instruction bundle for team ${team}: ${reason(err)}.`);
     }
+  }
+
+  // The current version of the bundle of the team, with its handoff config: the claim of a handoff run picks the shape
+  // and builds the first message from it, and the turn loads the same version (load).
+  async function handoff(): Promise<{ version: BundleVersion; config: HandoffConfig }> {
+    const version = await current();
+    return { version, config: handoffs.forVersion(version) };
+  }
+
+  // Writes the version to a new directory for the turn: the version of the claim, else the current version of the
+  // bundle of the team. Throws NoBundleError on a 404, an error or no answer of the api, and on a failed write.
+  async function load(runId: string, pinned?: BundleVersion): Promise<TurnBundle> {
+    const version = pinned ?? (await current());
     await clear();
     const dir = join(root, `${runId}-${randomUUID()}`);
     const remove = async () => {
@@ -106,8 +124,9 @@ export function createBundles({
     try {
       for (const file of version.files) {
         if (!LOADED_DIRS.some((d) => file.path.startsWith(d))) {
-          // The manifest of the runner goes at its path below.
-          if (file.path !== MANIFEST) log(`bundle: version ${version.number} of team ${team}: skipped ${file.path}, which is not in ${LOADED_DIRS.join(", ")}`);
+          // The manifest of the runner goes at its path below. The handoff files are not part of the plugin: the claim
+          // and the turn read them from the version.
+          if (file.path !== MANIFEST && !file.path.startsWith(HANDOFF_DIR)) log(`bundle: version ${version.number} of team ${team}: skipped ${file.path}, which is not in ${LOADED_DIRS.join(", ")}`);
           continue;
         }
         const path = join(dir, file.path);
@@ -122,7 +141,16 @@ export function createBundles({
       // The bundle exists: the write failed.
       throw new NoBundleError(`The runner could not write the instruction bundle of team ${team}: ${reason(err)}.`);
     }
-    return { versionId: version.id, number: version.number, dir, skills: skillsOf(version.files), remove };
+    return {
+      versionId: version.id,
+      number: version.number,
+      dir,
+      skills: skillsOf(version.files),
+      get handoff() {
+        return handoffs.forVersion(version);
+      },
+      remove,
+    };
   }
 
   async function clearRoot(): Promise<void> {
@@ -136,7 +164,7 @@ export function createBundles({
   // The skills and the commands of the target repo in the checkout cwd: the session turns each of them off (ADR 0034).
   const repoSkills = (cwd: string) => repoSkillsOf(cwd, fs);
 
-  return { load, clear, repoSkills, team, root };
+  return { load, handoff, clear, repoSkills, team, root };
 }
 
 export type Bundles = ReturnType<typeof createBundles>;
