@@ -631,6 +631,26 @@ describe("targetRepo", () => {
     expect(failure.error).toHaveLength(2000);
   });
 
+  it("keeps the error of make and sets no worktreeFailure when make does not start on a ready worktree", async () => {
+    const { repo, git } = readyRepo();
+    const exec = vi.fn<ExecFn>(async () => {
+      throw Object.assign(new Error("Command failed"), { stderr: "spawn make ENOENT\n", exitCode: 127, code: "ENOENT" });
+    });
+    const worktrees = createWorktrees({ repo, base: "origin/main", exec, git });
+    await expect(worktrees.ensureWorktree({ key: "WT-12", branch: "b", runId: "r1" })).rejects.toThrow(
+      new Error("make worktree NAME=wt-12 failed: spawn make ENOENT"),
+    );
+    expect((await worktrees.targetRepo()).worktreeFailure).toBeNull();
+    // The make of the runner, with no make on PATH.
+    const real = createWorktrees({ repo, base: "origin/main", git, env: { PATH: join(repo, "no-bin") } });
+    await expect(real.ensureWorktree({ key: "WT-12", branch: "b", runId: "r1" })).rejects.toThrow("make worktree NAME=wt-12 failed: spawn make ENOENT");
+    expect((await real.targetRepo()).worktreeFailure).toBeNull();
+    // A recipe that exits 127 started: it breaks the contract.
+    const recipe = createWorktrees({ repo, base: "origin/main", exec: failing(127), git });
+    await expect(recipe.ensureWorktree({ key: "WT-12", branch: "b", runId: "r1" })).rejects.toThrow("exited 127 on the ready worktree");
+    expect((await recipe.targetRepo()).worktreeFailure).toMatchObject({ runId: "r1" });
+  });
+
   it("changes nothing when make worktree fails with no ready worktree: not listed, not in .worktrees, another branch, no .git, or git fails", async () => {
     const repo = tempRepo();
     const path = join(repo, ".worktrees", "wt-12");
