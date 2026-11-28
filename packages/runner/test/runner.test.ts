@@ -47,12 +47,12 @@ import {
 } from "./fakes.ts";
 
 // A claimed scoping run, and how the runner starts its agent.
+const claimed = run({ kind: "scoping" });
+const start = { kind: "scoping" as const, prompt: "Scope it.", cwd: "/repo", branch: null, worktree: null };
 // A turn that ends at once.
 const ends: Script = async function* () {
   yield result();
 };
-const claimed = run({ kind: "scoping" });
-const start = { kind: "scoping" as const, prompt: "Scope it.", cwd: "/repo", branch: null, worktree: null };
 // The default pollMs of createRunner.
 const POLL_MS = 5_000;
 
