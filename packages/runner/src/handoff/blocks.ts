@@ -1,14 +1,9 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { checkHandoffFiles, HANDOFF_DIR, type HandoffConfig, type HandoffShape } from "@watchtower/contract";
 
-// The instruction blocks of a handoff run (ADR 0031). The blocks and the shape table are files of the bundle of the
-// team (ADR 0034): handoff/<name>.md and handoff/shapes.json. The first message of the run is the header, the range
-// block of a shape with a range, then the steps of the table, with the review and the proof blocks of its shape.
-// {{pr}} in a block is the number of the PR, {{rounds}} the round cap of the shape, {{roundCap}} the round-cap block,
-// {{proof}} and {{review}} the values of the shape. The range block has {{from}} and {{commits}}.
-//
-// The files of this directory are the default handoff files: a version of the bundle with no handoff files, a
-// version from before WT-949, gets them (handoff/configs.ts). bundle:handoff writes them into the bundle of WT.
+// The default handoff files of the runner (ADR 0031): a bundle version with no handoff files gets them
+// (handoff/configs.ts). The first message is the header, the range block of a shape with a range, then the steps of
+// the table.
 
 export type Shape = Pick<HandoffShape, "proof" | "review" | "range">;
 // A shape with its round cap: the blocks need the cap. A stored shape from before WT-921 has no cap: the claim gives it

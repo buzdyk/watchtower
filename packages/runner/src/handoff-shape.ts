@@ -126,11 +126,7 @@ export function smallBranch(files: HandoffFile[], maxLines: number): boolean {
   return lines <= maxLines;
 }
 
-// The shape of the rules of the shape table in their order (ADR 0031): the default table, or the table of the bundle
-// version of the run. answer: the Jev answer, null with no token or a failed call. small: the size rule passes.
-// reviewPaths: the matched full review paths (rule 4). range: the range after a closed round. mergeOnly: each commit of
-// the range is a merge of the base, so the merge rule (skim) replaces rule 3 and the size rule. maxRounds: the
-// maxHandoffRounds of the settings, and each shape records it.
+// The shape of the facts by a shape table, the default table when none (ADR 0031).
 export function pickShape(facts: PickFacts, table: HandoffTable = DEFAULT_HANDOFF.table): HandoffShape {
   return pickHandoffShape(table, facts);
 }
