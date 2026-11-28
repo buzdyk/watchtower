@@ -19,7 +19,7 @@ An exchange with `facts.commits` null is not known: it can be the exchange that 
 
 ## Rules
 
-- Each exchange has at most one mark. A new mark replaces the value of the old mark.
+- Each exchange has at most one mark. A new mark replaces the value and the `createdAt` of the old mark.
 - Each finding has at most one label. A second `fix` answer writes no second label.
 - The labels stay after the retention of the activity, as the exchanges do.
 - A put back that reopens a closed exchange keeps its labels. A later close keeps them too.

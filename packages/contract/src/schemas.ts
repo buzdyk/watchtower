@@ -880,8 +880,9 @@ export const LabelSource = z.enum(["mark", "finding"]);
 // right: the turn did the right thing. missed: the turn missed something.
 export const LabelValue = z.enum(["right", "missed"]);
 
-// One mark for each exchange, and one label for each finding. The labels stay after the retention of the activity, as
-// the exchanges do. A drop of the exchange drops its labels.
+// One mark for each exchange, and one label for each finding. A new mark replaces the value and the createdAt of the
+// old mark. The labels stay after the retention of the activity, as the exchanges do. A drop of the exchange drops its
+// labels.
 export const ExchangeLabel = z.object({
   id: Id,
   exchangeId: Id,

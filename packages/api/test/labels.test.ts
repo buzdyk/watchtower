@@ -121,6 +121,18 @@ describe("the mark of the user on an exchange", () => {
     expect(await client.runs.labels(run.id)).toEqual([a, b]);
   });
 
+  it("a new mark replaces the value and the createdAt of the old mark", async () => {
+    const { client, db } = await setup();
+    const { run, exchange } = await closed(client);
+    const next = await messageTurn(client, db, run, []);
+    const a = await client.exchanges.putMark(exchange.id, { value: "right" });
+    const b = await client.exchanges.putMark(next.id, { value: "missed" });
+    const again = await client.exchanges.putMark(exchange.id, { value: "missed" });
+    expect(again).toMatchObject({ id: a.id, value: "missed" });
+    expect(again.createdAt).not.toBe(a.createdAt);
+    expect(await client.runs.labels(run.id)).toEqual([b, again]);
+  });
+
   it("the labels stay after the retention of the activity, as the exchanges do", async () => {
     const { client, db } = await setup();
     const { run, exchange } = await closed(client);
