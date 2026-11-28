@@ -23,7 +23,9 @@ import { z } from "zod";
 import { describe, expect, it, vi } from "vitest";
 import { RESOLVE_NEXT, RESOLVE_STOP, OP_RESOLVE, createOpsTools, executeNote, GO_ON, PROJECT_RESTART_LINE, PROJECT_RESTART_SAME_LINE, NOT_IN_LOOP, NOT_INSTALLED, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP, SUPERVISOR_RESTART, type OpsToolset } from "../src/ops-tools.ts";
 import { OPS_TOOL_NAMES } from "../src/mcp-servers.ts";
+import { waitOpsIdle } from "../src/ops-idle.ts";
 import { createOps, type OpsPort } from "../src/ops.ts";
+import { PACKAGE_DIGEST_FILE, readPackageDigest } from "../src/package-digest.ts";
 import type { ResolveSession } from "../src/resolver.ts";
 import { noAnswer, POST_TIMEOUT_MS, POST_WAITS_MS, retryPost } from "../src/post.ts";
 import { OPS_RESTART_PROMPT, opsPrompt } from "../src/prompts.ts";
@@ -32,14 +34,12 @@ import {
   createSupervisor,
   NO_FINISH,
   NOT_WT_ACTION,
-  PACKAGE_DIGEST_FILE,
   patientClient,
   PACKAGE_RETRY_MS,
   packageInstalls,
   packageWaits,
   PROJECT_SUPERVISOR_CONTRACT,
   PROJECT_SUPERVISOR_CONTRACT_BY_HAND,
-  readPackageDigest,
   runnerNotStarted,
   RUNNER_NOT_RESTARTED,
   runnerRestarts,
@@ -57,7 +57,6 @@ import {
   stopOnSignals,
   superviseFromEnv,
   superviseThenExit,
-  waitOpsIdle,
 } from "../src/supervisor.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
 import { assistant, deferred, fakeClient, init, modelUsage, question, release, releaseItem, result, run, serveRuns, settled, wakeup } from "./fakes.ts";
@@ -3518,11 +3517,11 @@ describe("the install of the package of the api in a project", () => {
   });
 
   // scripts/runner-package writes DIGEST at the root of the package, and the package has this module at
-  // packages/runner/src/supervisor.ts.
+  // packages/runner/src/package-digest.ts.
   it("reads by default the DIGEST at the root of the package of this module", () => {
     const root = fileURLToPath(new URL("../../..", import.meta.url));
     expect(PACKAGE_DIGEST_FILE).toBe(join(root, "DIGEST"));
-    expect(existsSync(join(dirname(PACKAGE_DIGEST_FILE), "packages", "runner", "src", "supervisor.ts"))).toBe(true);
+    expect(existsSync(join(dirname(PACKAGE_DIGEST_FILE), "packages", "runner", "src", "package-digest.ts"))).toBe(true);
     expect(readFileSync(join(root, "scripts", "runner-package"), "utf8")).toContain('>"$stage/DIGEST"');
   });
 });

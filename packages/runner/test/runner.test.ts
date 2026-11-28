@@ -43,6 +43,7 @@ import {
   type Script,
   memoryBundleFs,
   fakeProcesses,
+  shortPostWaits,
 } from "./fakes.ts";
 
 // A claimed scoping run, and how the runner starts its agent.
@@ -4255,6 +4256,7 @@ describe("restarts", () => {
       // The api did not answer the first try: the runner tries the drained interrupt again, so the heartbeat check
       // does not interrupt the run later as runner-restarted, without the note.
       it("tries the drained interrupt again when the api does not answer", async () => {
+        shortPostWaits();
         const { fake, client, pending, drain, run: current } = store(stored({ status: "waiting" }), [wakeup({ reason: "chat-reply", refId: "m1" })]);
         fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Go on." })]);
         fake.questions.list.mockResolvedValue([]);

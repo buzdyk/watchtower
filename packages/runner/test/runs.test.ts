@@ -60,6 +60,7 @@ import {
   fixedRepos,
   bundleVersion,
   BUNDLE_FILES,
+  shortPostWaits,
 } from "./fakes.ts";
 
 // The first message of a handoff run that starts with no Jev: the blocks of the safe shape (ADR 0031).
@@ -1115,13 +1116,13 @@ describe("claim", () => {
       const { fake, runner, calls, gates, pending, end } = s;
       fake.wakeups.pending.mockResolvedValue(pending.slice(0, 2));
       // The end update of run1 sends a change of the runs, and the tick of that change reads the slot of run1 in
-      // use. The slot frees 200 ms later.
+      // use. The slot frees 50 ms later.
       const update = fake.runs.update.getMockImplementation()!;
       fake.runs.update.mockImplementation(async (id, body) => {
         if (id === "run1" && (body as { status?: string }).status === "waiting") {
           fake.wakeups.pending.mockResolvedValue(pending.slice(1, 2));
           send({ kind: "change", topic: "runs" });
-          await new Promise((resolve) => setTimeout(resolve, 200));
+          await new Promise((resolve) => setTimeout(resolve, 50));
         }
         return update(id, body);
       });
@@ -1294,7 +1295,7 @@ describe("claim", () => {
       const stop = new AbortController();
       const serving = runner.serve(stop.signal);
       await vi.waitFor(() => expect(fake.wakeups.pending).toHaveBeenCalled());
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      await new Promise((resolve) => setTimeout(resolve, 100));
       expect(fake.wakeups.pending.mock.calls.length).toBeLessThanOrEqual(2);
       stop.abort();
       await serving;
@@ -1446,7 +1447,7 @@ describe("claim", () => {
       const stop = new AbortController();
       const serving = runner.serve(stop.signal);
       await vi.waitFor(() => expect(worktrees.present).toHaveBeenCalled());
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      await new Promise((resolve) => setTimeout(resolve, 100));
       expect(fake.wakeups.pending.mock.calls.length).toBeLessThanOrEqual(2);
       stop.abort();
       await serving;
@@ -3300,6 +3301,7 @@ describe("dev runs", () => {
   });
 
   it("fail a dev run with no PR when the runner cannot read the documents of the run after its tries", async () => {
+    shortPostWaits();
     const { fake, runner, runUpdates } = setup({
       script: calling(),
     });
@@ -3314,6 +3316,7 @@ describe("dev runs", () => {
   });
 
   it("end a dev run done with its document when the first read of the documents gets no answer", async () => {
+    shortPostWaits();
     const { fake, runner, github, linear, runUpdates } = setup({
       script: calling(SAVE_PLAN),
     });
@@ -10188,7 +10191,7 @@ describe("serve on the changes of the store", () => {
     });
     const gets = fake.runs.get.mock.calls.length;
     stream.send({ kind: "change", topic: "runs" });
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await new Promise((resolve) => setTimeout(resolve, 100));
     expect(fake.runs.get.mock.calls.length - gets).toBeGreaterThanOrEqual(1);
     expect(fake.runs.get.mock.calls.length - gets).toBeLessThanOrEqual(2);
     await end(done);

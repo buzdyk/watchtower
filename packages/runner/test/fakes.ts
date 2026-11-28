@@ -67,7 +67,8 @@ import type {
   TargetRepo,
 } from "@watchtower/contract";
 import { ApiRequestError, type Exchange, type ExchangeCommit, DRAIN_MS, CreateActivity, CreateUsage, type UsageTotals, DEFAULT_TEAM_SETTINGS, type SettingsVersion, type TeamSettings, CreateReplyRound, FinishReplyRound, PostedReply, PutPublish, PutRelease, PutRunDocument as PutRunDocumentBody, type Release, type ReleaseListItem, SetWatchPr, type SetWatchPrState, type WatchPr, createClient, extractionHintAnswer, hintAnswer, type RunStatus, type UnreadableRunError } from "@watchtower/contract";
-import { expect, vi } from "vitest";
+import { expect, onTestFinished, vi } from "vitest";
+import { POST_WAITS_MS, postWaits } from "../src/post.ts";
 import { createTeamSettings } from "../src/config.ts";
 import type {
   CreateIssueInput,
@@ -1268,6 +1269,14 @@ export function modelUsage(over: Partial<ModelUsage> = {}): ModelUsage {
     costBasis: "list",
     ...over,
   };
+}
+
+// The waits of retryPost in this test: 1 ms for each wait of POST_WAITS_MS, not 1 s and 2 s on real timers.
+export function shortPostWaits() {
+  postWaits.ms = POST_WAITS_MS.map(() => 1);
+  onTestFinished(() => {
+    postWaits.ms = POST_WAITS_MS;
+  });
 }
 
 export function deferred() {
