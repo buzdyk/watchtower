@@ -328,6 +328,10 @@ export function createClient(options: ClientOptions) {
       list: ({ issues = [], ...params }: { issue?: string; issues?: string[]; team?: s.Team } = {}) =>
         call("GET", `/watches${query({ ...params, issues: issues.join(",") || undefined })}`, z.array(s.Watch)),
       get: (watchId: string) => call("GET", `/watches/${id(watchId)}`, s.WatchWithRuns),
+      // The facts of the runs of the watch created before the run before, oldest first (Digest). 404 when the run is
+      // not in the watch.
+      digest: (watchId: string, { before }: { before: string }) =>
+        call("GET", `/watches/${id(watchId)}/digest${query({ before })}`, s.Digest),
       // The same watch, with its runs read one at a time: a run that does not parse goes into unreadable, and the
       // other runs stay in watch.runs, in the order of the API. The other fields of the watch parse as in get. For a
       // caller that must go on past a run that a newer contract wrote.

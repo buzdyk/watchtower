@@ -15,7 +15,7 @@ import { POST_TIMEOUT_MS } from "../src/post.ts";
 import { LEASE_RENEW_MS } from "../src/lease.ts";
 import type { QueryUsage } from "../src/usage.ts";
 import { chatReplyPrompt, drainRequest, handoffPrompt } from "../src/prompts.ts";
-import { handoffSkills } from "../src/handoff/blocks.ts";
+import { defaultHandoffFiles, handoffSkills } from "../src/handoff/blocks.ts";
 import { pluginSkill } from "../src/bundle.ts";
 import type { ChangeStream, StreamEvent } from "../src/events.ts";
 import { createWorktrees, type ExecFn } from "../src/worktree.ts";
@@ -56,6 +56,8 @@ import {
   modelUsage,
   fakeProcesses,
   fixedRepos,
+  bundleVersion,
+  BUNDLE_FILES,
 } from "./fakes.ts";
 
 // The first message of a handoff run that starts with no Jev: the blocks of the safe shape (ADR 0031).
@@ -248,13 +250,12 @@ describe("claim", () => {
       expect(fake.runner.report).toHaveBeenLastCalledWith(expect.objectContaining({ openPrs: { count: 2, limit: 3 } }), WT);
     });
 
-    // The watch of the test PR of the release checks does not count: its branch is the branch of the test PR. A PR of
-    // another watch counts. The newest run of the test watch is queued and has no branch yet.
+    // The watch of the test PR of the release checks does not count: it has testPr. A PR of another watch counts.
     it("does not count the watch of the test PR of the release checks", async () => {
       const store = await storeSettings({ maxOpenPrs: 2 });
       const { fake, runner } = setup({ queue: [], settings: store.settings });
       const other = { ...openPr(1), id: "w7", issue: "WT-7", branch: "greg/wt-7-x" } as InProgressWatch;
-      const testPr = { ...openPr(7), id: "w-test", issue: "WT-99", branch: RELEASE_TEST_BRANCH, latestRun: run({ kind: "handoff", status: "queued", branch: null }) } as InProgressWatch;
+      const testPr = { ...openPr(7), id: "w-test", issue: "WT-99", testPr: true, branch: RELEASE_TEST_BRANCH, latestRun: run({ kind: "handoff", status: "queued", branch: null }) } as InProgressWatch;
       fake.inProgress.list.mockResolvedValue([other, testPr]);
       await runner.claim();
       expect(fake.runner.report).toHaveBeenCalledWith(expect.objectContaining({ openPrs: { count: 1, limit: 2 } }), WT);
@@ -2804,7 +2805,7 @@ describe("dev runs", () => {
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null }]);
   });
 
-  it("end done after hand_back, with the run done", async () => {
+  it("end done after hand_back, with the run done and its handBack with no reason (WT-1083)", async () => {
     let hookOutput: unknown;
     const { runner, linear, runUpdates } = setup({
       queue: [run()],
@@ -2821,7 +2822,30 @@ describe("dev runs", () => {
     await runner.idle();
     expect(hookOutput).toMatchObject({ continue: false });
     expect(linear.setStatus).toHaveBeenLastCalledWith("WT-12", "Scoping");
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null, handBack: { reason: null, gap: "No store chosen." } }]);
+  });
+
+  it("stores the handBack of a dev run at the hand_back call, so that a failed end write does not lose it (WT-1083)", async () => {
+    // The writes of the run up to the end of the hand_back call.
+    let inCall: unknown[] = [];
+    const { fake, runner, runUpdates } = setup({
+      queue: [run()],
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("hand_back", { gap: "No store chosen." });
+        inCall = runUpdates().map(([, body]) => body);
+        yield result({ subtype: "error_during_execution" });
+      },
+    });
+    // The end of the turn fails.
+    fake.runs.update.mockImplementation(async (id: string, input: unknown) => {
+      if ((input as { status?: string }).status === "done") throw new Error("HTTP 502");
+      return run({ id });
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(inCall).toContainEqual({ handBack: { reason: null, gap: "No store chosen." }, runner: RUNNER_ID });
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null, handBack: { reason: null, gap: "No store chosen." } }]);
   });
 
   // The drain request and drain_stop (WT-847). The drain record names the runner from the middle of the turn: a drain
@@ -2942,7 +2966,7 @@ describe("dev runs", () => {
       await runner.idle();
       expect(fake.runs.interrupt).not.toHaveBeenCalled();
       expect(linear.setStatus).toHaveBeenLastCalledWith("WT-12", "Scoping");
-      expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null }]);
+      expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null, handBack: { reason: null, gap: "No store chosen." } }]);
     });
 
     it("ends the run as after a hand back, not drained, when the agent calls hand_back and drain_stop in one turn", async () => {
@@ -2963,7 +2987,7 @@ describe("dev runs", () => {
       expect(fake.runs.interrupt).not.toHaveBeenCalled();
       expect(fake.runs.addMessage).not.toHaveBeenCalledWith("run1", { text: expect.stringContaining("drain"), note: true }, expect.anything());
       expect(linear.setStatus).toHaveBeenLastCalledWith("WT-12", "Scoping");
-      expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null }]);
+      expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null, handBack: { reason: null, gap: "No store chosen." } }]);
     });
 
     // agent-turn gives the hook the kind of the run: each kind gets its safe point.
@@ -3542,7 +3566,7 @@ describe("dev runs", () => {
     github.push.mockRejectedValueOnce(new Error("git push failed: rejected"));
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null, handBack: { reason: null, gap: "No store chosen." } }]);
   });
 
   it("end done when a later open_pr pushes to the PR of the run and the read of the watch fails", async () => {
@@ -5015,7 +5039,7 @@ describe("handoff runs that the runner queues", () => {
     fake.watches.get.mockResolvedValue(watchWithRuns({ runs: [run({ kind: "dev", status: "done" })] }));
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null, handBack: { reason: null, gap: "No store chosen." } }]);
     expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
@@ -5033,7 +5057,7 @@ describe("handoff runs that the runner queues", () => {
     );
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null, handBack: { reason: null, gap: "No store chosen." } }]);
     expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
@@ -5051,7 +5075,7 @@ describe("handoff runs that the runner queues", () => {
     afterDev(fake);
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null, handBack: { reason: null, gap: "No store chosen." } }]);
     expect(queued(fake)).toEqual([]);
   });
 
@@ -5720,6 +5744,26 @@ describe("handoff runs", () => {
     expect((calls[0]!.options.systemPrompt as { append: string }).append).toContain("Follow the steps in your first message");
   });
 
+  it("a handoff turn loads the bundle version of its claim and lists the skills of the shape from its table", async () => {
+    // Version 7 of the claim: the full review runs /grill-pr-review. Version 8 is the current version.
+    const handoff = defaultHandoffFiles();
+    const table = JSON.parse(handoff.find((f) => f.path === "handoff/shapes.json")!.content);
+    table.reviews.full.skills = ["grill-pr-review", "proof-pr"];
+    const files = handoff.map((f) =>
+      f.path === "handoff/shapes.json" ? { ...f, content: JSON.stringify(table) } : f.path === "handoff/full-review.md" ? { ...f, content: "## 2. Review\n\nRun `/grill-pr-review` on PR #{{pr}}." } : f,
+    );
+    const v7 = bundleVersion({ id: "bv7", number: 7, files: [...BUNDLE_FILES, ...files] });
+    const shape = { proof: "shots", proofReason: "jev-unsure", review: "full", reviewReason: "jev-unsure", model: "jev@1", pOutput: 0.1, pLight: 0.1, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] as string[], codeLines: 40, testLines: 0, maxRounds: 2 } as const;
+    const { fake, runner, calls } = setup({ queue: [], found: inReview });
+    withPr(fake);
+    fake.teams.bundle.mockResolvedValue(bundleVersion({ id: "bv8", number: 8 }));
+    const cwd = "/repo/.worktrees/wt-12";
+    await runner.startRun(handoffRun({ handoffShape: shape }), { kind: "handoff", prompt: "Hand off PR #9.", cwd, branch: "greg/wt-12-store-the-runs", worktree: cwd, prUrl, bundle: v7 });
+    expect(fake.teams.bundle).not.toHaveBeenCalled();
+    expect(fake.runs.setBundle).toHaveBeenCalledWith("run1", expect.objectContaining({ bundleVersionId: "bv7" }), expect.anything());
+    expect(calls[0]!.options.skills).toEqual(["wt:grill-pr-review", "wt:proof-pr"]);
+  });
+
   it("run the steps of a skim shape with only proof-pr, and tell the main agent that it holds the two seats (WT-825)", async () => {
     const shape = { proof: "output", proofReason: "jev", review: "skim", reviewReason: "size", model: "jev@1", pOutput: 0.9, pLight: 0.5, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] as string[], codeLines: 40, testLines: 0, maxRounds: 2, head: "f".repeat(40) } as const;
     const { fake, runner, calls, github } = setup({ queue: [handoffRun({ handoffShape: shape })], found: inReview });
@@ -5803,7 +5847,7 @@ describe("handoff runs", () => {
     );
   });
 
-  it("put the PR back to draft at hand_back, stop at the call and end done with handedBack (WT-193)", async () => {
+  it("put the PR back to draft at hand_back, stop at the call and end done with handedBack and handBack (WT-193, WT-1083)", async () => {
     let hookOutput: unknown;
     let res: unknown;
     const { runner, linear, github, runUpdates } = setup({
@@ -5827,7 +5871,7 @@ describe("handoff runs", () => {
       "Handed back by Watch Tower (too-big): The fixes need a second PR.\n\nThis run opened no review round.",
     );
     expect(linear.setStatus).toHaveBeenLastCalledWith("WT-12", "Scoping");
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null, handedBack: true }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null, handedBack: true, handBack: { reason: "too-big", gap: "The fixes need a second PR." } }]);
   });
 
   it("the end write fails after hand_back and the run keeps handedBack (WT-193)", async () => {
@@ -5850,8 +5894,8 @@ describe("handoff runs", () => {
     });
     await runner.claim();
     await runner.idle();
-    expect(runUpdates()).toContainEqual(["run1", { handedBack: true, runner: RUNNER_ID }]);
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null, handedBack: true }]);
+    expect(runUpdates()).toContainEqual(["run1", { handedBack: true, handBack: { reason: "underscoped", gap: "The spec does not say which store." }, runner: RUNNER_ID }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null, handedBack: true, handBack: { reason: "underscoped", gap: "The spec does not say which store." } }]);
     expect(handedBack).toBe(true);
   });
 
@@ -5993,6 +6037,45 @@ describe("handoff runs", () => {
     const append = (calls[0]!.options.systemPrompt as { append: string }).append;
     expect(append).toContain("Follow the steps in your first message");
     expect(append).toContain("close_review, as the steps say.");
+  });
+
+  it("load the bundle version that the run recorded on a resume of a run with a shape, not the current version (ADR 0034)", async () => {
+    // Version 10 of the claim: the full review also loads grill-pr-review. Version 11 is the current version, with the
+    // default skills.
+    const handoff = defaultHandoffFiles();
+    const table = JSON.parse(handoff.find((f) => f.path === "handoff/shapes.json")!.content);
+    table.reviews.full.skills = ["grill-pr", "grill-pr-review", "proof-pr"];
+    const v10 = bundleVersion({ id: "bv10", number: 10, files: [...BUNDLE_FILES, ...handoff.map((f) => (f.path === "handoff/shapes.json" ? { ...f, content: JSON.stringify(table) } : f))] });
+    const shape = { proof: "shots", proofReason: "jev-unsure", review: "full", reviewReason: "jev-unsure", model: "jev@1", pOutput: 0.1, pLight: 0.1, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] as string[], codeLines: 40, testLines: 0, maxRounds: 2 } as const;
+    const { fake, runner, calls } = resumeHandoff({ handoffShape: shape, bundleVersionId: "bv10", bundleVersion: { bundle: "wt", number: 10 } });
+    fake.bundles.version.mockResolvedValue(v10);
+    fake.teams.bundle.mockResolvedValue(bundleVersion({ id: "bv11", number: 11, files: [...BUNDLE_FILES, ...handoff] }));
+    await runner.poll();
+    await runner.idle();
+    expect(fake.bundles.version).toHaveBeenCalledWith("wt", 10);
+    expect(fake.teams.bundle).not.toHaveBeenCalled();
+    expect(fake.runs.setBundle).toHaveBeenCalledWith("run1", expect.objectContaining({ bundleVersionId: "bv10" }), expect.anything());
+    expect(calls[0]!.options.skills).toEqual(["wt:grill-pr", "wt:grill-pr-review", "wt:proof-pr"]);
+  });
+
+  it("send the recorded bundle version with the change to running of a run with a shape, so a turn that fails before it records a version keeps it (ADR 0034)", async () => {
+    const shape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev@1", pOutput: 0.9, pLight: 0.9, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] as string[], codeLines: 40, testLines: 0, maxRounds: 2 } as const;
+    const { fake, runner, calls, runUpdates } = resumeHandoff({ handoffShape: shape, bundleVersionId: "bv10", bundleVersion: { bundle: "wt", number: 10 } });
+    fake.bundles.version.mockRejectedValue(new Error("api down"));
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(fake.runs.setBundle).not.toHaveBeenCalled();
+    expect(runUpdates().find(([, change]) => (change as { status?: string }).status === "running")).toEqual(["run1", expect.objectContaining({ bundleVersionId: "bv10" })]);
+  });
+
+  it("send no bundle version with the change to running of a handoff run with no shape: its turn loads the current version", async () => {
+    const { runner, runUpdates } = resumeHandoff({ handoffShape: null, bundleVersionId: "bv10", bundleVersion: { bundle: "wt", number: 10 } });
+    await runner.poll();
+    await runner.idle();
+    const running = runUpdates().find(([, change]) => (change as { status?: string }).status === "running");
+    expect(running).toBeDefined();
+    expect(running![1]).not.toHaveProperty("bundleVersionId");
   });
 
   it("resume a handoff run with the shape that it stored, and ask Jev no second time (ADR 0031)", async () => {
@@ -6942,6 +7025,7 @@ describe("merge runs that the runner queues", () => {
     startedBy: null,
     startedVia: null,
     fullHandoff: false,
+    testPr: false,
     issueTitle: "Store the runs",
     issueStatus: "In Review",
     runCount: 1,
@@ -7750,6 +7834,7 @@ describe("watches that the merge of their PR ends", () => {
     startedBy: null,
     startedVia: null,
     fullHandoff: false,
+    testPr: false,
     issueTitle: "Store the runs",
     issueStatus: "In Review",
     runCount: 1,
@@ -8949,7 +9034,7 @@ describe("watches that the merge of their PR ends", () => {
       const { fake, runner, github, lines } = poll([waiting()]);
       github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "main", closedAt: mergedAt });
       fake.watches.merged.mockImplementation(async (id, input) => ({
-        watch: { id, issue: "WT-12", team: "WT", createdAt: doneAt, doneAt, prUrl, prOpenedAt: doneAt, prMergedAt: input.mergedAt, mergeDoneAt: null, mergeVerdict: null, startedBy: null, startedVia: null, fullHandoff: false },
+        watch: { id, issue: "WT-12", team: "WT", createdAt: doneAt, doneAt, prUrl, prOpenedAt: doneAt, prMergedAt: input.mergedAt, mergeDoneAt: null, mergeVerdict: null, startedBy: null, startedVia: null, fullHandoff: false, testPr: false },
         blocked: null,
       }));
       await runner.checkMergedPrs();
@@ -11145,9 +11230,9 @@ describe("check runs", () => {
     // The GitHub of a target repo whose test branch has the open PR at url, or none.
     const withTestPr = (github: ReturnType<typeof setup>["github"], url: string | null) =>
       github.findOpenPr.mockImplementation(async ({ branch }) => (branch === BRANCH ? (url ? opened(url) : null) : opened("https://github.com/buzdyk/watchtower/pull/9")));
-    // The store: the open watch wt of the issue WT-300, with the PR at url.
-    const watched = (fake: ReturnType<typeof setup>["fake"], url: string) =>
-      fake.watches.list.mockResolvedValue([watchWithRuns({ id: "wt", issue: "WT-300", prUrl: url })]);
+    // The store: the open watch wt of the issue WT-300, with the PR at url and the flag testPr.
+    const watched = (fake: ReturnType<typeof setup>["fake"], url: string, testPr = true) =>
+      fake.watches.list.mockResolvedValue([watchWithRuns({ id: "wt", issue: "WT-300", prUrl: url, testPr })]);
 
     it("gives the check run only the tools of WT-631, no test lines and no GitHub read of the branch, when release_check_writes is off", async () => {
       const { fake, runner, calls, github } = setup({ queue: [checkRun()], env, script: passAll, repos, releaseCheckWrites: false });
@@ -11192,6 +11277,19 @@ describe("check runs", () => {
       expect(fake.watches.setPr).not.toHaveBeenCalled();
     });
 
+    // A watch that held the test PR before the flag testPr, for example on a run of a person's branch: the migration
+    // did not mark it, so the check run marks it.
+    it("gives the flag testPr to the open watch of the test PR that has no flag, and starts no watch", async () => {
+      const { fake, runner, github } = setup({ queue: [checkRun()], env, script: passAll, repos, releaseCheckWrites: true });
+      withChecks(fake);
+      withTestPr(github, TEST_URL);
+      watched(fake, TEST_URL, false);
+      await runner.claim();
+      await runner.idle();
+      expect(fake.watches.create).not.toHaveBeenCalled();
+      expect(fake.watches.setPr).toHaveBeenCalledWith("wt", { prUrl: TEST_URL, testPr: true, expectedPrUrl: TEST_URL });
+    });
+
     // Done when (WT-926): with release_check_writes on and no test PR, the check run opens the PR, the issue and the
     // watch, then writes to that PR.
     it("opens the PR of the branch, the Linear issue and the watch when the branch has no open PR, then writes to that PR", async () => {
@@ -11230,7 +11328,7 @@ describe("check runs", () => {
       expect(github.openDraftPr).toHaveBeenCalledWith(expect.objectContaining({ cwd: "/repo", branch: BRANCH, base: "main" }));
       expect(linear.createIssue).toHaveBeenCalledWith(expect.objectContaining({ team: "WT", title: "Release checks: the test PR", status: "In Review" }));
       expect(fake.watches.create).toHaveBeenCalledWith({ issue: "WT-200", kind: "handoff", branch: BRANCH, stopFirstRun: true, startedBy: "watchtower" }, { team: "WT" });
-      expect(fake.watches.setPr).toHaveBeenCalledWith("w-WT-200", { prUrl: NEW_URL, openedAt: expect.any(String) });
+      expect(fake.watches.setPr).toHaveBeenCalledWith("w-WT-200", { prUrl: NEW_URL, testPr: true, openedAt: expect.any(String) });
       expect(calls[0]!.options.allowedTools).toEqual(["Read", "Glob", "Grep", ...mcp([...BASE, ...TEST_TOOL_NAMES, "drain_stop"])]);
       expect(append(calls[0]!.options)).toContain("A write goes only to the test PR #130 and its watch.");
       expect(github.commentPr).toHaveBeenCalledWith({ cwd: "/repo", url: NEW_URL, body: "A comment." });
@@ -11269,7 +11367,7 @@ describe("check runs", () => {
       expect(linear.createIssue).not.toHaveBeenCalled();
       expect(fake.watches.list).toHaveBeenCalledWith({ issue: "WT-300" });
       expect(fake.watches.create).not.toHaveBeenCalled();
-      expect(fake.watches.setPr).toHaveBeenCalledWith("wt", { prUrl: NEW_URL, openedAt: expect.any(String) });
+      expect(fake.watches.setPr).toHaveBeenCalledWith("wt", { prUrl: NEW_URL, testPr: true, openedAt: expect.any(String) });
       expect(append(calls[1]!.options)).toContain("A write goes only to the test PR #130 and its watch.");
     });
 
@@ -11310,7 +11408,7 @@ describe("check runs", () => {
       expect(github.openDraftPr).not.toHaveBeenCalled();
       expect(linear.createIssue).not.toHaveBeenCalled();
       expect(fake.watches.create).toHaveBeenCalledWith({ issue: "WT-300", kind: "handoff", branch: BRANCH, stopFirstRun: true, startedBy: "watchtower" }, { team: "WT" });
-      expect(fake.watches.setPr).toHaveBeenCalledWith("w-WT-300", { prUrl: TEST_URL, openedAt: "2026-11-01T00:00:00.000Z" });
+      expect(fake.watches.setPr).toHaveBeenCalledWith("w-WT-300", { prUrl: TEST_URL, testPr: true, openedAt: "2026-11-01T00:00:00.000Z" });
     });
 
     // A failure of a step: the check run has no test tools, and its prompt gives the step and the error, so a check that

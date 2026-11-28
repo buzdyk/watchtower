@@ -4,6 +4,7 @@ import { Link } from "react-router";
 import type { InProgressWatch, Sighting } from "@watchtower/contract";
 import { kindName, prState, runStatusName, watchLabel, watchTitle } from "../processMap.ts";
 import { STAGES, stageOf } from "../stages.ts";
+import { TEST_WATCH_LABEL } from "../components/TestWatch.tsx";
 import { liveRows, type LiveRow, type Mark, type MarkKind } from "../stuck.ts";
 import { formatDate, formatDuration } from "../time.ts";
 import { useNow } from "../useLive.ts";
@@ -107,7 +108,8 @@ function LiveRowView({ row, now, stale }: { row: LiveRow; now: number; stale: bo
           </Link>
         </div>
       </td>
-      <td data-label="Stage">{STAGES[stageOf(watch)].title}</td>
+      {/* The watch of the test PR of the release checks is in no stage. */}
+      <td data-label="Stage">{watch.testPr ? TEST_WATCH_LABEL : STAGES[stageOf(watch)].title}</td>
       <td data-label="Issue">{watch.issue ? (watch.issueStatus ?? "Not synced") : "No issue"}</td>
       <td data-label="Newest run" className="live-run">
         {run ? (

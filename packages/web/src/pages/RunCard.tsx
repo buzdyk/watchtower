@@ -42,11 +42,14 @@ type RunCardProps = {
   // The PR URL of the watch of the run. The range of a handoff run links to the compare view of its repo. A handoff run
   // opens no PR, so its own prUrl is always null.
   prUrl?: string | null;
+  // The first run of the watch of the test PR of the release checks (holdsBranch): it shows as a run that holds the
+  // branch, in a neutral color, not as failed.
+  holdsBranch?: boolean;
 };
 
 // The error of an interrupted run is a reason, not a failure: the runner resumes the run. It shows muted. A run that the
 // user canceled while it was queued shows as canceled, not failed, and its error shows muted too.
-export function RunCard({ run, onStopped, prUrl = null }: RunCardProps) {
+export function RunCard({ run, onStopped, prUrl = null, holdsBranch = false }: RunCardProps) {
   const kind = run.kind ?? "from status";
   const status = isCanceled(run) ? "canceled" : run.status;
   const lineId = useId();
@@ -57,11 +60,11 @@ export function RunCard({ run, onStopped, prUrl = null }: RunCardProps) {
       <p className="card-meta">
         <IssueLink issue={run.issue} withTitle />
         <span>{kind}</span>
-        <span className={`badge badge-${status}`}>{status}</span>
+        {holdsBranch ? <span className="badge">Holds the branch</span> : <span className={`badge badge-${status}`}>{status}</span>}
         <RunHeartbeat run={run} />
       </p>
       <RunIds run={run} />
-      <RunTime run={run} id={timeLine} />
+      {!holdsBranch && <RunTime run={run} id={timeLine} />}
       <UsageLine usage={run.usage} label="Tokens" />
       <HandoffShapeLine run={run} prUrl={prUrl} />
       <HeldBy run={run} />
@@ -70,7 +73,7 @@ export function RunCard({ run, onStopped, prUrl = null }: RunCardProps) {
       <WaitsForCheck run={run} />
       <RunStackLine run={run} />
       {run.error && (
-        <p id={errorLine} className={run.status === "interrupted" || status === "canceled" ? "run-reason" : "run-error"} tabIndex={-1}>
+        <p id={errorLine} className={run.status === "interrupted" || status === "canceled" || holdsBranch ? "run-reason" : "run-error"} tabIndex={-1}>
           {run.error}
         </p>
       )}

@@ -24,7 +24,8 @@ from the api and loads them into each run. A target repo gives no instructions.
 
 | Point | Decision |
 | -- | -- |
-| Bundle | A bundle is a named set of files: skills, bindings and scripts, at the paths that the skills use. One file of a bundle is a skill, a binding or a script. |
+| Bundle | A bundle is a named set of files: skills, bindings and scripts, at the paths that the skills use, and the handoff files. One file of a bundle is a skill, a binding, a script or a handoff file. |
+| Handoff files | The blocks of the first message of a handoff run and the shape table that picks the blocks and the skills of each shape, in `handoff/` ([ADR 0031](0031-the-runner-picks-the-shape-of-a-handoff-run.md)). The runner reads them from the version at each claim of a handoff run, with a cache by the ID of the version, and does not write them to the plugin directory. The api refuses a version whose handoff files fail the checks of ADR 0031, and the runner uses the handoff files of the last version that passed them since the runner started; before that, the default files. The predicates of the rules, the facts that they read, the runner tools and the merge check stay in the runner. |
 | Version | Each change to a bundle makes a new version. The store keeps all versions. A version does not change. |
 | Team | Each team has one bundle. The api gives the runner the current version of the bundle of its team. |
 | Load | The runner writes the bundle version to a directory for each run. It loads the directory through the `plugins` option of the Agent SDK. Each run, chat and check run loads it. |
@@ -38,7 +39,7 @@ from the api and loads them into each run. A target repo gives no instructions.
 Rejected:
 
 - Instructions in the runner package: each change needs a release and a new install in each
-  devcontainer.
+  devcontainer. The runner package keeps only the default handoff files, for a version with none.
 - Instructions in the git of each target repo: each change needs a PR in each repo, and the
   copies drift.
 - Git as the source, with a sync to the store on merge: a change still needs a PR.

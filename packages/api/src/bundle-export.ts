@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
-import { ApiRequestError, ApiTimeoutError, BUNDLE_LOADED_DIRS, type BundleVersion, bundleSkills, type Client, createClient } from "@watchtower/contract";
+import { ApiRequestError, ApiTimeoutError, BUNDLE_LOADED_DIRS, type BundleVersion, bundleSkills, type Client, createClient, HANDOFF_DIR } from "@watchtower/contract";
 import { checkoutTop, SEED_TEAM, seedFilePath } from "./bundle-seed.ts";
 
 // The bundle:export command (ADR 0034, Git): make skills writes the current version of the bundle of WT into the
@@ -23,6 +23,7 @@ export type SkillsResult = {
   // The paths that git tracks: make skills does not write them, for example scripts/prose-lint.
   skipped: string[];
   // The paths of the version that are not in BUNDLE_LOADED_DIRS, for example .env: make skills does not write them.
+  // The handoff files are not in the list.
   outside: string[];
   // The files and the links of the last make skills that the version does not have.
   removed: string[];
@@ -128,8 +129,10 @@ export function writeSkills(root: string, version: BundleVersion): SkillsResult 
   const tracked = new Set(git(root, ["ls-files", "-z"]).split("\0").filter(Boolean));
   const skipped: string[] = [];
   const outside: string[] = [];
+  // The handoff files are not in outside: the runs read them from the version, as the runner (ADR 0031), and they are
+  // not instructions of the checkout.
   const files = version.files
-    .filter((f) => inLoadedDirs(f.path) || !outside.push(f.path))
+    .filter((f) => inLoadedDirs(f.path) || (!f.path.startsWith(HANDOFF_DIR) && !outside.push(f.path)))
     .filter((f) => !(tracked.has(f.path) && skipped.push(f.path)));
   const links = bundleSkills(files.map((f) => f.path))
     .map((name) => `${LINKS_DIR}${name}`)

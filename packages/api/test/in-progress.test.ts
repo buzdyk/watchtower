@@ -65,6 +65,21 @@ describe("in progress", () => {
     expect(row).toMatchObject({ runCount: 3, branch: "wt-1-newer", latestRun: { id: newest.id, status: "queued", branch: null } });
   });
 
+  // The web shows the test watch in its own line and with its label (ADR 0027). The body of the api, not the client:
+  // the parse of the client gives false when the body has no testPr.
+  it("gives testPr on the test watch in progress and in the done list, and false on each other watch", async () => {
+    const { client, call } = await setup();
+    const test = await client.watches.create({ issue: "WT-1", kind: "handoff", branch: RELEASE_TEST_BRANCH, stopFirstRun: true });
+    const other = await client.watches.create({ issue: "WT-2" });
+    const open = (await call("GET", "/in-progress")).body as { id: string; testPr?: boolean }[];
+    expect(new Map(open.map((r) => [r.id, r.testPr]))).toEqual(new Map([[test.watch.id, true], [other.watch.id, false]]));
+    await client.runs.update(other.run.id, { status: "done" });
+    for (const id of [test.watch.id, other.watch.id]) await client.watches.done(id);
+    const done = (await call("GET", "/done")).body as { kind: string; watch?: { id: string; testPr?: boolean } }[];
+    const watches = done.flatMap((r) => (r.kind === "watch" && r.watch ? [[r.watch.id, r.watch.testPr] as const] : []));
+    expect(new Map(watches)).toEqual(new Map([[test.watch.id, true], [other.watch.id, false]]));
+  });
+
   it("gives a watch whose runs have no branch no branch", async () => {
     const { client } = await setup();
     await client.watches.create({ issue: "WT-1" }, { team: "WT" });
