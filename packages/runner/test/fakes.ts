@@ -60,6 +60,7 @@ import type {
   UpsertIssue,
   Wakeup,
   Watch,
+  Digest,
   Suggestion,
   WatchWithRuns,
   ChatWithRuns,
@@ -801,6 +802,8 @@ export function fakeClient() {
     },
     watches: {
       get: vi.fn(async (id: string): Promise<WatchWithRuns> => watchWithRuns({ id })),
+      // The digest of the earlier runs of the watch (WT-948): no items by default.
+      digest: vi.fn(async (_id: string, _query: { before: string }): Promise<Digest> => ({ items: [] })),
       // The watch of get, with each run readable. A test gives the unreadable runs with its own implementation.
       getReadable: vi.fn(async (id: string): Promise<{ watch: WatchWithRuns; unreadable: UnreadableRunError[] }> => ({
         watch: await fake.watches.get(id),
