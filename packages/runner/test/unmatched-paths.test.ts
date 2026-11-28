@@ -175,6 +175,30 @@ describe("createUnmatchedPaths", () => {
     expect(vi.mocked(failing).mock.calls[0]![2].env.GH_TOKEN).toBeUndefined();
   });
 
+  it("logs the same error again after a call that succeeds, and logs a new error at once", async () => {
+    const fail = (stderr: string) => Promise.reject(Object.assign(new Error("Command failed"), { stderr }));
+    const git = vi
+      .fn<GitFn>()
+      .mockImplementationOnce(() => fail("fatal: no origin/main"))
+      .mockImplementationOnce(async () => ({ stdout: "Makefile\0" }))
+      .mockImplementationOnce(() => fail("fatal: no origin/main"))
+      .mockImplementationOnce(() => fail("fatal: another error"));
+    const log = vi.fn();
+    const { settings } = settingsOf({ mergeHoldPaths: ["Makefile"], fullReviewPaths: [] });
+    const check = createUnmatchedPaths({ repo: "/repo", base: "origin/main", settings, git, env: gitEnv, log });
+    expect(await check()).toBeNull();
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(await check()).toEqual({ settingsVersionId: "settings-v1", mergeHoldPaths: [], fullReviewPaths: [] });
+    // The same error after the success: a new line.
+    expect(await check()).toBeNull();
+    expect(log).toHaveBeenCalledTimes(2);
+    expect(log.mock.calls[1]![0]).toContain("fatal: no origin/main");
+    // Another error: a new line.
+    expect(await check()).toBeNull();
+    expect(log).toHaveBeenCalledTimes(3);
+    expect(log.mock.calls[2]![0]).toContain("fatal: another error");
+  });
+
   it("gives null for a directory that is not a git repo", async () => {
     const dir = mkdtempSync(join(tmpdir(), "unmatched-paths-none-"));
     try {
