@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode } from "react";
-import type { OpenPrs, RunnerState } from "@watchtower/contract";
+import type { OpenPrs, RunnerReport, RunnerState } from "@watchtower/contract";
 import { useClient } from "./client.tsx";
 import { leaseOver } from "./runnerWarnings.ts";
 import { useLive, useNow, type Live } from "./useLive.ts";
@@ -36,14 +36,18 @@ export function useRunners(): Runners {
   return runners;
 }
 
-// The open PRs and the limit of each team, from the report of its runner (max_open_prs). Only a runner that holds the
-// lease, from a load with no error: a released lease keeps the last report, and a failed load keeps an old list. Empty
-// before the load, and outside a RunnersProvider.
-export function useOpenPrs(): { team: string; open: OpenPrs }[] {
+// The report of each runner that holds the lease, from a load with no error: a released lease keeps the last report,
+// and a failed load keeps an old list. Empty before the load, and outside a RunnersProvider.
+export function useLiveReports(): { team: string; report: RunnerReport }[] {
   const live = useContext(RunnersContext)?.live;
   const now = useNow();
   if (!live?.data || live.error !== undefined) return [];
-  return live.data.flatMap((r) => (r.report?.openPrs && !leaseOver(r, now) ? [{ team: r.team, open: r.report.openPrs }] : []));
+  return live.data.flatMap((r) => (r.report && !leaseOver(r, now) ? [{ team: r.team, report: r.report }] : []));
+}
+
+// The open PRs and the limit of each team, from the live report of its runner (max_open_prs). See useLiveReports.
+export function useOpenPrs(): { team: string; open: OpenPrs }[] {
+  return useLiveReports().flatMap(({ team, report }) => (report.openPrs ? [{ team, open: report.openPrs }] : []));
 }
 
 // The teams of the web app: the teams of GET /runners, in its order. WT is always one of them: first when the list
