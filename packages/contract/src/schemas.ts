@@ -2238,9 +2238,10 @@ export const TargetRepo = z.object({
 });
 
 // The check of the Linear team of the runner with LINEAR_TOKEN. key: the Linear team key that the runner checks: the
-// linear_team of the settings, else the team of the runner. problem: null when the token reads the team. team: Linear has no team with the key, or the
-// token cannot read it (Linear gives the same answer for both). token: Linear refuses the token, or the workspace is
-// over a limit of its plan. checkedAt: the time of the last answer of Linear when the runner sent the report.
+// linear_team of the settings, else the team of the runner. problem: null when the token reads the team. team: Linear
+// has no team with the key, or the token cannot read it (Linear gives the same answer for both). token: Linear refuses
+// the token, or the workspace is over a limit of its plan. checkedAt: the time of the last answer of Linear when the
+// runner sent the report.
 export const LinearCheck = z.object({
   key: Team,
   problem: z.enum(["token", "team"]).nullable(),

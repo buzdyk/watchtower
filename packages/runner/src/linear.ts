@@ -721,11 +721,9 @@ export function toIssue(node: IssueNode, teams: readonly Team[]): UpsertIssue {
 // linear_team and linear_project of the settings of a team. A null linearTeam is the Linear team whose key is the team key.
 export type LinearScope = { linearTeam: Team | null; linearProject: string | null };
 
-// The port with each new issue of the team in its Linear team and its Linear project: createIssue reads scope, the
-// settings of the team, at each call. An input of the team names the Watch Tower team (an extraction, the test issue)
-// or its Linear team (a child of an epic that Linear gives). It goes to the Linear team, and to the project that
-// resolveProject gives for the ref of linear_project, when the input has no project. An issue of another team goes as
-// it is.
+// The port with each new issue of the team in its Linear team and Linear project, read from scope at each call. An
+// input of the Watch Tower team or of its Linear team goes to the Linear team, and to the resolved project of
+// linear_project when it has no project. An issue of another team goes as it is.
 export function ofTeam(linear: LinearPort, team: Team, scope: () => LinearScope): LinearPort {
   return {
     ...linear,

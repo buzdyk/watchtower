@@ -59,7 +59,7 @@ export type QueryFn = (params: { prompt: string; options: Options }) => AsyncIte
 
 export type RunnerDeps = {
   client: Client;
-  // The Linear team of the runner (ADR 0033), from teamFromEnv. The runner claims, syncs, hints and runs the PR flow
+  // The Watch Tower team of the runner (ADR 0033), from teamFromEnv. The runner claims, syncs, hints and runs the PR flow
   // only for this team, and sends it on each route that keeps one state for each team (teamClient). Only the WT
   // runner records release checks, starts check runs and runs the publish check. Each turn loads the bundle of this
   // team (ADR 0034).
