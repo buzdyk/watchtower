@@ -20,7 +20,8 @@ and its tests and hooks (`beforeAll` and `afterAll` included). `scripts/test-rep
 reports. A package with a vitest config and no report gets a "no report" row: `pnpm -r` stops
 after a failed package, and a vitest that crashes writes no report. The step also runs after a failed test, and it cannot fail the job. The report has no
 time budget: load on the runner makes a budget flaky. See the "Test cost" section of
-`AGENTS.md`. `test/test-report.sh` checks the script and the reports.
+`AGENTS.md`. `test/test-report.sh` checks the script, the time reporter and the report config of
+each package.
 
 The `vitest.config.ts` of each package sets `maxWorkers` from `vitest.shared.ts`. For web, the
 config is `packages/web/vite.config.ts`. With `VITEST_MAX_WORKERS` unset or empty, the cap is 2. A

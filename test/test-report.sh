@@ -1,6 +1,6 @@
 #!/bin/bash
-# Checks scripts/test-report on fixture reports, the time report of vitest.shared.ts, and the report config of each
-# package: with VITEST_REPORT_DIR set, vitest writes <dir>/<package dir>.json, and keeps its default reporters.
+# Checks scripts/test-report on fixture reports, reportConfig and timeReport of vitest.shared.ts in unit rows, and the
+# report config of each package with one resolve of its vitest config.
 set -u
 cd "$(dirname "$0")/.."
 fails=0
@@ -54,12 +54,34 @@ check "no dir: exit 1" '! scripts/test-report "$tmp/none" 2>/dev/null'
 check "a bad N: exit 2" 'scripts/test-report "$tmp/reports" 0 >/dev/null 2>&1; [ "$?" = 2 ]'
 
 # The unit rows of vitest.shared.ts, in one node process. Each row prints "ok   <name>" or "FAIL <name>".
-units=$(node --input-type=module -e '
-  const { timeReport } = await import("./vitest.shared.ts");
+# GITHUB_ACTIONS=true: the default reporters of vitest include "github-actions".
+units=$(GITHUB_ACTIONS=true node --input-type=module -e '
+  const { reportConfig, timeReport } = await import("./vitest.shared.ts");
+  const { configDefaults } = await import("vitest/config");
+  // reporters gives the names of the reporters of a config, "time <file>" for the time reporter.
+  const reporters = (c) => (c.reporters ? c.reporters.map((x) => (typeof x === "string" ? x : `time ${x.file}`)) : c);
+  const defaults = configDefaults.reporters;
   const times = (env, prepare, setup, collect, duration) => () => ({
     environmentSetupDuration: env, prepareDuration: prepare, setupDuration: setup, collectDuration: collect, duration,
   });
   const rows = [
+    ["reportConfig: no dir: no change to the config", () => reportConfig(undefined, "/w/packages/api"), {}],
+    ["reportConfig: an empty dir: no change to the config", () => reportConfig("", "/w/packages/api"), {}],
+    [
+      "reportConfig: the default reporters of the env, github-actions included, then the time reporter",
+      () => defaults.includes("github-actions") && reporters(reportConfig("/r", "/w/packages/api")),
+      [...defaults, "time /r/api.json"],
+    ],
+    [
+      "reportConfig: the slashes at the end of the dir go",
+      () => reporters(reportConfig("/r//", "/w/packages/api")).at(-1),
+      "time /r/api.json",
+    ],
+    [
+      "reportConfig: a cwd with backslashes gives the name of its last dir",
+      () => reporters(reportConfig("/r", "C:\\w\\packages\\web\\")).at(-1),
+      "time /r/web.json",
+    ],
     [
       "timeReport: the time of a file is its setup, import, collection and tests; a file with a long setup ranks first",
       () => timeReport(10, 2000, [
@@ -79,18 +101,19 @@ echo "$units"
 fails=$((fails + $(grep -c "^FAIL" <<<"$units")))
 [ -n "$units" ] && ! grep -qv "^ok \|^FAIL " <<<"$units" || { echo "FAIL the unit rows did not run"; fails=$((fails + 1)); }
 
-# resolve DIR [REPORT_DIR] prints the reporters of the resolved config of DIR, "time" for the time reporter, and the
-# file of the time reporter.
-resolve() {
+# wiring DIR prints "ok <file>" when the resolved config of DIR has the default reporters of vitest, then the time
+# reporter, with GITHUB_ACTIONS=true and VITEST_REPORT_DIR=/r/. Else it prints the reporters.
+wiring() {
   (
     cd "$1" || exit 1
-    if [ $# = 1 ]; then unset VITEST_REPORT_DIR; else export VITEST_REPORT_DIR=$2; fi
-    node --input-type=module -e '
+    GITHUB_ACTIONS=true VITEST_REPORT_DIR=/r/ node --input-type=module -e '
       const { resolveConfig } = await import("vitest/node");
+      const { configDefaults } = await import("vitest/config");
       const r = await resolveConfig({ run: true });
-      const time = r.test.reporters.find((x) => typeof x === "object" && !Array.isArray(x) && "file" in x);
-      const names = r.test.reporters.map((x) => (x === time ? "time" : Array.isArray(x) ? x[0] : x));
-      console.log(names.join(","), time?.file ?? "");
+      const names = r.test.reporters.map((x) => (Array.isArray(x) ? x[0] : typeof x === "string" ? x : `time ${x.file}`));
+      const time = names.at(-1) ?? "";
+      const ok = time.startsWith("time ") && names.slice(0, -1).join() === configDefaults.reporters.join();
+      console.log(ok ? `ok ${time.slice(5)}` : names.join(","));
     ' 2>/dev/null
   )
 }
@@ -98,12 +121,8 @@ resolve() {
 for dir in packages/*/; do
   dir=${dir%/}
   [ -f "$dir/vitest.config.ts" ] || [ -f "$dir/vite.config.ts" ] || continue
-  # With no report dir, vitest keeps its own default reporter: it depends on the env, for example "minimal" in an agent.
-  check "$dir: VITEST_REPORT_DIR not set: no time report" 'out=$(resolve "$dir"); [ -n "$out" ] && [ "${out#* }" = "" ] && ! grep -q time <<<"$out"'
-  # With a report dir, the time reporter comes after the default reporters: on GitHub Actions they include
-  # "github-actions", which writes the annotations and the job summary of vitest.
-  check "$dir: VITEST_REPORT_DIR set: the default reporters of the env, then a time report at <dir>/$(basename "$dir").json" \
-    'defaults=$(GITHUB_ACTIONS=true resolve "$dir"); defaults=${defaults% *}; grep -q github-actions <<<"$defaults" && [ "$(GITHUB_ACTIONS=true resolve "$dir" /r/)" = "$defaults,time /r/$(basename "$dir").json" ]'
+  check "$dir: the config has the report config: VITEST_REPORT_DIR set gives a time report at <dir>/$(basename "$dir").json" \
+    '[ "$(wiring "$dir")" = "ok /r/$(basename "$dir").json" ]'
 done
 
 [ "$fails" = 0 ] || { echo "$fails failed"; exit 1; }
