@@ -436,6 +436,31 @@ describe("an issue of another Linear team", () => {
     expect(at.current).toBe("/ns/issues/DEV-86");
   });
 
+  // With no row in the titles, the header takes the team from the issue that it loads: the link has no team without it.
+  it("links the key of the header under the team of the issue that the header loads, with no row in the titles", async () => {
+    const client = fakeClient({
+      runners: async () => [runnerState("WT"), runnerState("NS")],
+      getIssue: async () => issue({ key: "DEV-86", team: "NS", title: "Sync DEV" }),
+    });
+    const { v, at } = viewAt(client, "/ns/issues/DEV-86");
+    const heading = await v.findByRole("heading", { level: 1, name: "DEV-86 Sync DEV" });
+    await waitFor(() => expect(client.issues.titles).toHaveBeenCalled());
+    expect(within(heading).getByRole("link", { name: "DEV-86" })).toHaveAttribute("href", "/ns/issues/DEV-86");
+    expect(at.current).toBe("/ns/issues/DEV-86");
+  });
+
+  it("links the issue icon of the watch header under the team of the issue that the header loads, with no row in the titles", async () => {
+    const client = fakeClient({
+      runners: async () => [runnerState("WT"), runnerState("NS")],
+      getWatch: async () => nsWatch(),
+      getIssue: async () => issue({ key: "DEV-86", team: "NS", title: "Sync DEV" }),
+    });
+    const v = view(client, "/ns/watches/w2");
+    await v.findByRole("heading", { level: 1, name: "Sync DEV" });
+    await waitFor(() => expect(client.issues.titles).toHaveBeenCalled());
+    expect(within(header(v)).getByRole("link", { name: "Issue DEV-86" })).toHaveAttribute("href", "/ns/issues/DEV-86");
+  });
+
   it("opens the watch of a dev run under the team of the watch", async ({ signal }) => {
     const user = setupUser(signal);
     const client = fakeClient({
