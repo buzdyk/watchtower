@@ -246,12 +246,26 @@ async function fixHereBlock(tx: Reader, extraction: Extraction): Promise<string 
   // No run resumes on a closed issue: the runner refuses the message, and the api unfiles the extraction again (WT-701).
   if (watch.issue !== null && (await closedInStore(tx, watch.issue))) return `issue ${watch.issue} is closed: file the extraction`;
   const latest = await latestRun(tx, ownerOf(extraction));
-  if (!latest) return "the latest run of the watch has no worktree";
-  if (latest.kind === "answer") return "the latest run of the watch is an answer run, which does not push: file the extraction, or fix it in a handoff run";
+  if (!latest) return NO_WORKTREE;
+  if (latest.kind === "answer") return ANSWER_RUN;
   if (latest.stoppedAt) return "the latest run of the watch is stopped";
-  if (!latest.worktree && !getsWorktree(latest)) return "the latest run of the watch has no worktree";
+  if (!latest.worktree) {
+    const block = setsUp(latest) ? fixHereKindBlock(latest.kind) : NO_WORKTREE;
+    if (block) return block;
+  }
   if (endedUnstarted(latest)) return "the latest run of the watch ended before its agent started";
   return null;
+}
+
+const NO_WORKTREE = "the latest run of the watch has no worktree";
+const ANSWER_RUN = "the latest run of the watch is an answer run, which does not push: file the extraction, or fix it in a handoff run";
+
+// The verdict of Fix here on the kind of a latest run with no worktree that has not started: a kind that the runner
+// starts in the worktree of the issue (WORKTREE_RUN_KINDS) takes it. A null kind is refused: the runner picks its kind
+// at the claim.
+export function fixHereKindBlock(kind: RunKind | null): string | null {
+  if (kind === "answer") return ANSWER_RUN;
+  return WORKTREE_RUN_KINDS.includes(kind) ? null : NO_WORKTREE;
 }
 
 // True for a done or failed run with no Agent SDK session: no agent of it reads a message.
@@ -262,7 +276,11 @@ const endedUnstarted = (run: { status: RunStatus; sdkSessionId: string | null })
 // that the runner queued after the dev run, or a run that the runner claimed and sets up now. The runner writes the
 // worktree after its setup steps, and the session after that.
 const getsWorktree = (run: { status: RunStatus; kind: RunKind | null; sdkSessionId: string | null }) =>
-  WORKTREE_RUN_KINDS.includes(run.kind) && (run.status === "queued" || (run.status === "running" && !run.sdkSessionId));
+  WORKTREE_RUN_KINDS.includes(run.kind) && setsUp(run);
+
+// True for a run whose agent has not started: a queued run, or a run that the runner claimed and sets up now.
+const setsUp = (run: { status: RunStatus; sdkSessionId: string | null }) =>
+  run.status === "queued" || (run.status === "running" && !run.sdkSessionId);
 
 // Throws 409 when the watch of the row is done. A chat gets no check: a closed chat keeps its unfiled extractions,
 // and the user files or drops them.

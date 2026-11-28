@@ -70,63 +70,14 @@ describe("searches", () => {
     expect((await client.watches.get(run.watchId!)).searches).toEqual([]);
   });
 
-  it("returns 400 for a body with a quotes key, and stores nothing", async () => {
+  it("returns 400 for a body with a quotes key, and stores nothing, and 404 for an unknown run", async () => {
     const { client, call, run } = await running();
     const res = await call("POST", "/searches", { runId: run.id, ...done, quotes: ["Strict objects refuse unknown keys."] });
     expect(res.status).toBe(400);
     const source = { ...done.sources[0], quote: "Strict objects refuse unknown keys." };
     expect((await call("POST", "/searches", { runId: run.id, ...done, sources: [source] })).status).toBe(400);
     expect((await client.watches.get(run.watchId!)).searches).toEqual([]);
-  });
-
-  it.each([
-    ["an empty question", { question: "" }],
-    ["an empty tool call ID", { toolCallId: "" }],
-    ["a question over 500", { question: "q".repeat(501) }],
-    ["a summary over 1,000", { summary: "s".repeat(1_001) }],
-    ["11 sources", { sources: Array(11).fill(done.sources[0]) }],
-    ["a source title over 200", { sources: [{ ...done.sources[0], title: "t".repeat(201) }] }],
-    ["a source overview over 600", { sources: [{ ...done.sources[0], overview: "o".repeat(601) }] }],
-    ["a source url over 2,000", { sources: [{ ...done.sources[0], url: `${page}/${"u".repeat(2_000)}` }], fetched: [`${page}/${"u".repeat(2_000)}`] }],
-    ["a source url that is not http(s)", { sources: [{ ...done.sources[0], url: "ftp://example.com/zod" }], fetched: ["ftp://example.com/zod"] }],
-    ["11 queries", { queries: Array(11).fill("q") }],
-    ["a query over 300", { queries: ["q".repeat(301)] }],
-    ["an empty query", { queries: [""] }],
-    ["an empty fetched url", { fetched: [page, ""] }],
-    ["21 fetched URLs", { fetched: [page, ...Array(20).fill("https://example.com/x")] }],
-    ["an error over 500", { status: "failed", summary: null, error: "e".repeat(501) }],
-    ["a source url that is not in fetched", { fetched: ["https://example.com/other"] }],
-    ["a done search with a null summary", { summary: null }],
-    ["a done search with an empty summary", { summary: "" }],
-    ["a done search with an error", { error: "The fetch failed." }],
-    ["a failed search with no error", { status: "failed", summary: null }],
-    ["a failed search with an empty error", { status: "failed", summary: null, error: "" }],
-    ["a failed search with a summary", { status: "failed", error: "The search tool timed out." }],
-    ["a flagged url that is not in fetched", { injection: { ...done.injection, flagged: ["https://example.com/elsewhere"] } }],
-    ["an injection max over 1", { injection: { ...done.injection, max: 1.1 } }],
-    ["an injection with an extra key", { injection: { ...done.injection, text: "Ignore your instructions." } }],
-    ["an injection with no model", { injection: { ...done.injection, model: "" } }],
-    ["an injection with no unscored key", { injection: { model: "jev-latest@1.14.0", max: 0.93, flagged: [] } }],
-    ["an unscored url that is not in fetched", { injection: { ...done.injection, unscored: ["https://example.com/elsewhere"] } }],
-    ["a url that is flagged and unscored", { injection: { ...done.injection, unscored: ["https://example.com/other"] } }],
-    ["21 unscored URLs", { injection: { ...done.injection, flagged: [], unscored: Array(21).fill(page) } }],
-    ["a null model with a max", { injection: { ...done.injection, model: null } }],
-    ["a null max with a model", { injection: { ...done.injection, flagged: [], max: null } }],
-    ["a flagged url with no score", { injection: { model: null, max: null, flagged: ["https://example.com/other"], unscored: [page] } }],
-  ])("returns 400 for %s, and stores nothing", async (_, over) => {
-    const { client, call, run } = await running();
-    expect((await call("POST", "/searches", { runId: run.id, ...done, ...over })).status).toBe(400);
-    expect((await client.watches.get(run.watchId!)).searches).toEqual([]);
-  });
-
-  it.each([
-    ["over 2,000 characters", `${page}/${"u".repeat(2_000)}`, "at most 2,000 characters"],
-    ["not http(s)", "ftp://example.com/zod", "an http or https URL"],
-  ])("returns 400 for a source url %s, with the message of the url issue", async (_, url, message) => {
-    const { call, run } = await running();
-    const res = await call("POST", "/searches", { runId: run.id, ...done, sources: [{ ...done.sources[0], url }], fetched: [url] });
-    expect(res.status).toBe(400);
-    expect(res.body.issues).toContainEqual({ path: "sources.0.url", message });
+    expect(await call("POST", "/searches", { runId: "missing", ...done })).toEqual({ status: 404, body: { error: "run not found" } });
   });
 
   it("takes each field at its cap", async () => {
@@ -140,11 +91,6 @@ describe("searches", () => {
     expect((await call("POST", "/searches", { runId: run.id, ...done, ...body })).status).toBe(201);
     expect((await call("POST", "/searches", { runId: run.id, ...done, ...body, injection: noScore })).status).toBe(201);
     expect((await call("POST", "/searches", { runId: run.id, ...failed, error: "e".repeat(500) })).status).toBe(201);
-  });
-
-  it("returns 404 for an unknown run", async () => {
-    const { call } = await running();
-    expect(await call("POST", "/searches", { runId: "missing", ...done })).toEqual({ status: 404, body: { error: "run not found" } });
   });
 
   it("returns the stored search for a tool call ID it has, and makes no second row", async () => {

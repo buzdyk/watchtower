@@ -13,7 +13,7 @@ const extraction = { title: "Retry the Linear sync", body: "It stops after one e
 // A runner of a second team must not act as WT: each route that takes a team gives 400 without one (WT-794). Each body
 // is valid, so the 400 is about the team.
 describe("a route of one team with no team", () => {
-  it.each([
+  const routes = [
     ["PUT", "/runner", { claimStop: null, usageLimit: null }],
     ["GET", "/runner", undefined],
     ["PUT", "/runner/lease", { runner: randomUUID(), pid: 1 }],
@@ -36,11 +36,15 @@ describe("a route of one team with no team", () => {
     ["GET", "/issues/sync", undefined],
     ["POST", "/issues/sync", undefined],
     ["POST", "/issues/rescope", undefined],
-  ] as const)("gives 400 for %s %s", async (method, path, body) => {
+  ] as const;
+
+  it("gives 400 on the team for each route", async () => {
     const { call } = await setup();
-    const res = await call(method, path, body);
-    expect(res.status).toBe(400);
-    expect((res.body as { issues: { path: string }[] }).issues[0]?.path).toBe("team");
+    for (const [method, path, body] of routes) {
+      const res = await call(method, path, body);
+      expect.soft(res.status, `${method} ${path}`).toBe(400);
+      expect.soft((res.body as { issues?: { path: string }[] }).issues?.[0]?.path, `${method} ${path}`).toBe("team");
+    }
   });
 });
 
