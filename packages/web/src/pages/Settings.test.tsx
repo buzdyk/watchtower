@@ -70,13 +70,14 @@ describe("settings page", () => {
     expect(client.settings.versions).not.toHaveBeenCalledWith("WT");
   });
 
-  it("the form has a group with a heading for Merge, Flow, Review, Capacity, Release checks and Models, each with its fields", async () => {
+  it("the form has a group with a heading for Merge, Flow, Review, Capacity, Release checks, Models and Linear, each with its fields", async () => {
     const v = view(wt(), "/settings/WT");
     const f = within(await form(v));
     const groups = f.getAllByRole("group");
-    expect(f.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Merge", "Flow", "Review", "Capacity", "Release checks", "Models"]);
+    expect(f.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Merge", "Flow", "Review", "Capacity", "Release checks", "Models", "Linear"]);
     const labels = (g: HTMLElement) => [...g.querySelectorAll<HTMLInputElement>("select, textarea, input")].map((c) => c.labels?.[0]?.textContent);
-    expect(groups.map((g) => g.querySelector("legend")?.textContent)).toEqual(["Merge", "Flow", "Review", "Capacity", "Release checks", "Models"]);
+    expect(groups.map((g) => g.querySelector("legend")?.textContent)).toEqual(["Merge", "Flow", "Review", "Capacity", "Release checks", "Models", "Linear"]);
+    expect(labels(groups[6]!)).toEqual(["Linear project"]);
     expect(groups.slice(0, 5).map(labels)).toEqual([
       ["Merge main", "Auto merge", "Merge hold paths"],
       ["Handoff after dev", "Dev after scoping"],
@@ -262,7 +263,7 @@ describe("settings page", () => {
     expect(save(v)).toBeDisabled();
   });
 
-  it("Edit and Save sends one POST with base the current number, the note and all fifteen keys; on 201 the page shows the new version as current", async ({ signal }) => {
+  it("Edit and Save sends one POST with base the current number, the note and all sixteen keys; on 201 the page shows the new version as current", async ({ signal }) => {
     const user = setupUser(signal);
     const v3 = settingsVersion({ id: "sv3", number: 3, note: "Fewer runs", settings: { ...v2.settings, maxRuns: 3, releaseCheckWrites: true } });
     const writeSettings = vi.fn(async () => v3);
@@ -276,7 +277,7 @@ describe("settings page", () => {
     expect(writeSettings).toHaveBeenCalledTimes(1);
     expect(writeSettings).toHaveBeenCalledWith("WT", { base: 2, note: "Fewer runs", settings: { ...v2.settings, maxRuns: 3, releaseCheckWrites: true } });
     expect(Object.keys((writeSettings.mock.calls[0] as unknown[])[1] as object)).toEqual(["base", "note", "settings"]);
-    expect(Object.keys(((writeSettings.mock.calls[0] as unknown[])[1] as { settings: object }).settings)).toHaveLength(15);
+    expect(Object.keys(((writeSettings.mock.calls[0] as unknown[])[1] as { settings: object }).settings)).toHaveLength(16);
     expect(await f.findByRole("status")).toHaveTextContent("Saved version 3.");
     const current = main(v).getByRole("region", { name: "Current settings" });
     expect(within(current).getByText("current")).toHaveClass("badge");
@@ -306,6 +307,24 @@ describe("settings page", () => {
     await user.clear(field);
     await user.click(save(v));
     expect(writeSettings).toHaveBeenCalledWith("WT", { base: 2, note: "No limit", settings: { ...v2.settings, maxOpenPrs: null } });
+  });
+
+  // linear_project: an empty field saves null, the whole team, and a project is saved trimmed.
+  it("Linear project: the field of the Linear group saves the trimmed project, and an empty field saves the whole team", async ({ signal }) => {
+    const user = setupUser(signal);
+    const writeSettings = vi.fn(async () => settingsVersion({ id: "sv3", number: 3, settings: { ...v2.settings, linearProject: "nest-scout-5f0c1a2b3c4d" } }));
+    const v = view(wt({ writeSettings }), "/settings/WT");
+    const f = within(await form(v));
+    const field = f.getByRole("textbox", { name: "Linear project" });
+    expect(field).toHaveValue("");
+    expect(field).toHaveAttribute("placeholder", "whole team");
+    await user.type(field, " nest-scout-5f0c1a2b3c4d ");
+    await user.click(save(v));
+    expect(writeSettings).toHaveBeenCalledWith("WT", { base: 2, note: "", settings: { ...v2.settings, linearProject: "nest-scout-5f0c1a2b3c4d" } });
+    await waitFor(() => expect(field).toHaveValue("nest-scout-5f0c1a2b3c4d"));
+    await user.clear(field);
+    await user.click(save(v));
+    expect(writeSettings).toHaveBeenLastCalledWith("WT", { base: 3, note: "", settings: { ...v2.settings, linearProject: null } });
   });
 
   it("a new version from another writer: the form tells that it is now the current version and links it", async () => {
@@ -766,7 +785,19 @@ describe("settings version page", () => {
     expect(within(values).getByText("docs/adrs/**")).toBeInTheDocument();
   });
 
-  // Null is only the value of maxOpenPrs, and it means no limit.
+  it("shows whole team for a null Linear project, and the project when it is set", async () => {
+    const v3 = settingsVersion({ id: "sv3", number: 3, settings: { ...v2.settings, linearProject: "nest-scout-5f0c1a2b3c4d" } });
+    const v = view(
+      wt({ settingsVersions: async () => [v3, v2, v1], settingsVersion: async (_team, number) => ({ 1: v1, 2: v2, 3: v3 })[number]! }),
+      "/wt/settings/versions/3",
+    );
+    const values = await main(v).findByRole("region", { name: "Values" });
+    expect(values).toHaveTextContent("Linear projectnest-scout-5f0c1a2b3c4d");
+    const changed = within(main(v).getByRole("list", { name: "Changed keys" })).getByRole("listitem", { name: "Linear project" });
+    expect(changed).toHaveTextContent("Oldwhole teamNewnest-scout-5f0c1a2b3c4d");
+  });
+
+  // Null of maxOpenPrs means no limit.
   it("shows no limit for a null max open PRs, and on for check run writes", async () => {
     const v3 = settingsVersion({ id: "sv3", number: 3, settings: { ...v2.settings, maxOpenPrs: null, releaseCheckWrites: true } });
     const v = view(
@@ -797,6 +828,7 @@ describe("settings version page", () => {
       "Max open PRs",
       "Check run writes",
       "Run models",
+      "Linear project",
     ]);
     expect(within(changes).queryByText("Old")).not.toBeInTheDocument();
   });

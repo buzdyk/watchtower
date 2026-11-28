@@ -97,6 +97,10 @@ export const TeamSettings = z.strictObject({
   // The model and the effort that the runner passes to query() for each turn of a run of the kind, and for its search
   // session. Each turn reads them.
   runModels: RunModels,
+  // The Linear project of the team (WT-1066): its ID (a UUID), the project URL, or its slug ID. The sync, and so the
+  // claims, keep only the issues of the team in the project, and each new issue of the team goes in it. Each sync
+  // resolves it. Null: the whole Linear team.
+  linearProject: z.string().trim().min(1).nullable(),
 });
 
 // The settings of a team with no settings version. The hold paths are the default hold paths of ADR 0036, and the full
@@ -162,6 +166,7 @@ export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
   skimMaxLines: 50,
   maxHandoffRounds: 2,
   runModels: {},
+  linearProject: null,
 };
 
 // The hold paths that a WT save with autoMerge "rules" must keep: the default merge_hold_paths (ADR 0036).
@@ -210,6 +215,7 @@ export const StoredTeamSettingsObject = z.object({
   skimMaxLines: TeamSettings.shape.skimMaxLines.default(DEFAULT_TEAM_SETTINGS.skimMaxLines),
   maxHandoffRounds: TeamSettings.shape.maxHandoffRounds.default(DEFAULT_TEAM_SETTINGS.maxHandoffRounds),
   runModels: StoredRunModels.default(() => ({ ...DEFAULT_TEAM_SETTINGS.runModels })),
+  linearProject: TeamSettings.shape.linearProject.default(DEFAULT_TEAM_SETTINGS.linearProject),
 });
 
 // A version from before releaseCheckWrites (WT-926) has releaseTestPr in its place: a number turned the test tools on.

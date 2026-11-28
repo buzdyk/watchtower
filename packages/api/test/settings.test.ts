@@ -92,6 +92,8 @@ const SEED: TeamSettings = {
   maxHandoffRounds: 2,
   // The seed has no runModels: the read gives {} (ADR 0036, Read).
   runModels: {},
+  // The seed has no linearProject: the read gives null, the whole Linear team.
+  linearProject: null,
 };
 
 const settings: TeamSettings = { ...DEFAULT_TEAM_SETTINGS, mergeHoldPaths: ["docs/adrs/**"] };
@@ -384,6 +386,26 @@ describe("team settings", () => {
       expect(res.body.settings.runModels).toEqual(runModels);
       expect((await call("GET", "/teams/NS/settings")).body.settings.runModels).toEqual(runModels);
     }
+  });
+
+  // linear_project of a version from before the key reads null, the whole Linear team.
+  it("a stored version with no linearProject key reads with null, and a write and a read keep the given project", async () => {
+    const { db, call } = await setup();
+    const { linearProject: _p, ...old } = settings;
+    await db.execute(
+      sql`INSERT INTO team_settings_versions (id, team, number, note, settings, created_at) VALUES (gen_random_uuid(), 'NS', 1, 'old', ${JSON.stringify(old)}::jsonb, now())`,
+    );
+    expect((await call("GET", "/teams/NS/settings")).body.settings.linearProject).toBeNull();
+    for (const [base, linearProject] of [
+      [1, "nest-scout-5f0c1a2b3c4d"],
+      [2, null],
+    ] as const) {
+      const res = await call("POST", "/teams/NS/settings/versions", { base, note: "", settings: { ...settings, linearProject } });
+      expect(res.status).toBe(201);
+      expect((await call("GET", "/teams/NS/settings")).body.settings.linearProject).toBe(linearProject);
+    }
+    const blank = await call("POST", "/teams/NS/settings/versions", { base: 3, note: "", settings: { ...settings, linearProject: " " } });
+    expect(blank.status).toBe(400);
   });
 
   // ADR 0036, Read: the read drops what the schema does not name, so a stored entry of a kind that the runner does not
