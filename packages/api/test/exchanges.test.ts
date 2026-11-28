@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { ACTIVITY_SUMMARY_MAX, ApiRequestError, type Client, type CreateActivity, type ExchangeCommit, RUN_TURN_OF_OTHER_RUNNER, TRAIL_LINE } from "@watchtower/contract";
 import { activity, exchanges, wakeups } from "../src/db/schema.ts";
@@ -120,6 +120,7 @@ describe("the exchanges of a run", () => {
           "MultiEdit src/d.ts",
         ],
         commits: null,
+        partial: false,
       },
       end: "done",
       startedAt: run.claimedAt,
@@ -859,6 +860,132 @@ describe("the exchanges of a run", () => {
     const { call } = await setup();
     expect((await call("PATCH", "/runs/x", { commits: [] })).status).toBe(400);
     expect((await call("PATCH", "/runs/x", { status: "done", head: HEAD })).status).toBe(400);
+  });
+
+  // The runner sends activityPartial when the wait for the activity posts at the end of a turn timed out (WT-1029).
+  describe("partial facts", () => {
+    const partialOf = async (client: Client, runId: string) => (await client.runs.exchanges(runId)).map((e) => e.facts.partial);
+
+    // An interrupt of the running run, then the change to running of its restart turn.
+    async function cut(client: Client, db: Db, runId: string, more: { activityPartial?: true; putBack?: true } = {}) {
+      await client.runs.interrupt(runId, "Restarted.", { runner: RUNNER, ...more });
+      const restart = await wakeupOf(db, runId);
+      await client.runs.update(runId, { status: "running", error: null, wakeupId: restart.id, runner: RUNNER });
+      await client.wakeups.ack(restart.id);
+    }
+
+    it("an end with no activityPartial closes the exchange with partial false", async () => {
+      const { client } = await setup();
+      const run = await claimed(client);
+      await client.runs.update(run.id, { status: "done", runner: RUNNER });
+      expect(await partialOf(client, run.id)).toEqual([false]);
+    });
+
+    it("an end to waiting, done or failed with activityPartial closes the exchange with partial true", async () => {
+      for (const status of ["waiting", "done", "failed"] as const) {
+        const { client } = await setup();
+        const run = await claimed(client);
+        await client.runs.update(run.id, { status, error: null, runner: RUNNER, activityPartial: true });
+        expect(await partialOf(client, run.id)).toEqual([true]);
+      }
+    });
+
+    it("an interrupt with activityPartial marks the open exchange, and the resumed turn closes it with partial true", async () => {
+      const { client, db } = await setup();
+      const run = await claimed(client);
+      await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER, activityPartial: true });
+      expect((await openOf(db, run.id)).map((e) => e.partial)).toEqual([true]);
+      const restart = await wakeupOf(db, run.id);
+      await client.runs.update(run.id, { status: "running", error: null, wakeupId: restart.id, runner: RUNNER });
+      await client.wakeups.ack(restart.id);
+      // The flush of the resumed turn ends in time: the end has no activityPartial.
+      await client.runs.update(run.id, { status: "done", runner: RUNNER });
+      expect(await partialOf(client, run.id)).toEqual([true]);
+    });
+
+    it("a chat-reply turn closes a marked exchange that a cut left open with partial true, and its own exchange gets false", async () => {
+      const { client, db } = await setup();
+      const run = await claimed(client);
+      await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER, activityPartial: true });
+      await client.watches.addMessage(run.watchId!, { text: "Use Postgres" });
+      const reply = (await pendingOf(db, run.id)).find((w) => w.reason === "chat-reply")!;
+      await client.runs.update(run.id, { status: "running", error: null, wakeupId: reply.id, runner: RUNNER });
+      await client.wakeups.ack(reply.id);
+      await client.runs.update(run.id, { status: "waiting", runner: RUNNER });
+      expect((await client.runs.exchanges(run.id)).map((e) => [e.input, e.facts.partial])).toEqual([
+        ["start", true],
+        ["message", false],
+      ]);
+    });
+
+    it("an answer turn closes a marked exchange that a cut left open with partial true", async () => {
+      const { client, db } = await setup();
+      const run = await claimed(client);
+      const question = await client.questions.create(questionInput(run.id));
+      await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER, activityPartial: true });
+      const restart = await wakeupOf(db, run.id);
+      await client.questions.answer(question.id, { optionKey: "b" });
+      const answer = (await pendingOf(db, run.id)).find((w) => w.reason === "question-answered")!;
+      await client.runs.update(run.id, { status: "running", error: null, wakeupId: restart.id, wakeupIds: [restart.id, answer.id], runner: RUNNER });
+      await client.runs.update(run.id, { status: "done", runner: RUNNER });
+      expect((await client.runs.exchanges(run.id)).map((e) => [e.input, e.facts.partial])).toEqual([
+        ["start", true],
+        ["answer", false],
+      ]);
+    });
+
+    it("the interrupt with activityPartial that fails the run at the limit closes the exchange with partial true", async () => {
+      const { client, db } = await setup();
+      const run = await claimed(client);
+      for (let i = 0; i < 3; i++) await cut(client, db, run.id);
+      const failed = await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER, activityPartial: true });
+      expect(failed.status).toBe("failed");
+      expect(await partialOf(client, run.id)).toEqual([true]);
+    });
+
+    it("ignores activityPartial with no open exchange", async () => {
+      const { client, db } = await setup();
+      const run = await claimed(client);
+      await client.runs.update(run.id, { status: "waiting", runner: RUNNER });
+      const review = await addWakeup(db, run.id, "review-answered");
+      await client.runs.update(run.id, { status: "running", error: null, wakeupId: review.id, runner: RUNNER, chatBefore: { status: "waiting", error: null } });
+      await client.wakeups.ack(review.id);
+      await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER, activityPartial: true });
+      expect(await openOf(db, run.id)).toEqual([]);
+      const restart = await wakeupOf(db, run.id);
+      await client.runs.update(run.id, { status: "running", error: null, wakeupId: restart.id, runner: RUNNER, chatBefore: { status: "waiting", error: null } });
+      await client.wakeups.ack(restart.id);
+      await client.runs.update(run.id, { status: "waiting", runner: RUNNER, activityPartial: true });
+      expect(await partialOf(client, run.id)).toEqual([false]);
+    });
+
+    it("ignores activityPartial with putBack: a cut exchange that the put back keeps open gets no mark", async () => {
+      const { client, db } = await setup();
+      const run = await claimed(client);
+      await cut(client, db, run.id);
+      await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER, putBack: true, activityPartial: true });
+      expect((await openOf(db, run.id)).map((e) => e.partial)).toEqual([false]);
+      const restart = await wakeupOf(db, run.id);
+      await client.runs.update(run.id, { status: "running", error: null, wakeupId: restart.id, runner: RUNNER });
+      await client.runs.update(run.id, { status: "done", error: null, runner: RUNNER, putBack: true, activityPartial: true });
+      expect(await partialOf(client, run.id)).toEqual([false]);
+    });
+
+    it("an exchange that closed before the flag gives partial false", async () => {
+      const { client, db } = await setup();
+      const run = await claimed(client);
+      await client.runs.update(run.id, { status: "done", runner: RUNNER });
+      await db.update(exchanges).set({ facts: sql`${exchanges.facts} - 'partial'` }).where(eq(exchanges.runId, run.id));
+      const [stored] = await db.select({ facts: exchanges.facts }).from(exchanges).where(eq(exchanges.runId, run.id));
+      expect(stored!.facts).not.toHaveProperty("partial");
+      expect(await partialOf(client, run.id)).toEqual([false]);
+    });
+
+    it("refuses activityPartial without an end status", async () => {
+      const { call } = await setup();
+      expect((await call("PATCH", "/runs/x", { activityPartial: true })).status).toBe(400);
+      expect((await call("PATCH", "/runs/x", { status: "running", activityPartial: true })).status).toBe(400);
+    });
   });
 });
 

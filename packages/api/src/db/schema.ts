@@ -686,6 +686,9 @@ export const exchanges = pgTable(
     // The HEAD of the worktree at the start of the exchange: the Run.exchangeHead that the open gave, or that a later
     // write gave the open exchange. A put back that reopens the exchange gives it back to the run. Null when not known.
     head: text("head"),
+    // The activity flush of a turn of the open exchange timed out (InterruptRun.activityPartial): the close sets
+    // ExchangeFacts.partial.
+    partial: boolean("partial").notNull().default(false),
     replyText: text("reply_text"),
     facts: jsonb("facts").$type<ExchangeFacts>(),
     end: text("end").$type<ExchangeEnd>(),

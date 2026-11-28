@@ -746,6 +746,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
           head,
           commits,
           putBack,
+          activityPartial,
           ...other
         } = input;
         const set = run.kind === "ops" ? { ...other, summary, opsFollowUp } : other;
@@ -806,8 +807,9 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         // The questions close before the end of the exchange, so that a closed question does not make its end question.
         if (closeQuestions !== undefined) await closeRunQuestions(tx, run.id, closeQuestions, at);
         // A put back drops the exchange that the change to running opened, before the end of the turn: the end then
-        // closes no exchange.
+        // closes no exchange. The API ignores activityPartial with putBack.
         const dropped = putBack ? await dropPutBackExchange(tx, run) : undefined;
+        const partial = activityPartial === true && !putBack;
         // The retry of a change to running returned above, so it starts no second turn. back: a chat turn ended in the
         // status of its chatBefore, so its exchange ends as a reply. The batch of the turn: the wakeups that it delivers,
         // wakeupId first.
@@ -815,7 +817,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
           input.status === "running"
             ? await startTurn(tx, run, at, wakeupIds ?? (wakeupId !== undefined ? [wakeupId] : []), chatBefore !== null, head)
             : input.status
-              ? await endTurn(tx, run.id, input.status, at, { commits, kept: back !== undefined })
+              ? await endTurn(tx, run.id, input.status, at, { commits, kept: back !== undefined, partial })
               : head !== undefined
                 ? await fillExchangeHead(tx, row, head)
                 : undefined;
@@ -843,15 +845,16 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
     // of another runner. A stopped run gets 409 RUN_IS_STOPPED before the other checks, as in PATCH: the runner of the
     // turn then knows the stop, and sends the commits of the exchange with PUT.
     .post("/:id/interrupt", async (c) => {
-      const { reason, resumeAt, runner, drained, commits, putBack } = await readBody(c, InterruptRun);
+      const { reason, resumeAt, runner, drained, commits, putBack, activityPartial } = await readBody(c, InterruptRun);
       const row = await db.write(async (tx) => {
         const run = await requireRun(tx, c.req.param("id"));
         requireNotStopped(run);
         if (run.status !== "running") throw conflict(`only a running run can be interrupted; the run is ${run.status}`);
         requireTurnRunner(run, runner);
         // A put back drops the exchange that the change to running opened, as in PATCH. An exchange that the turn
-        // continued stays open.
+        // continued stays open. The API ignores activityPartial with putBack.
         const dropped = putBack ? await dropPutBackExchange(tx, run) : undefined;
+        const partial = activityPartial === true && !putBack;
         if (!resumeAt && !drained && (await interruptsInARow(tx, run.id)) >= INTERRUPT_LIMIT) {
           const error = `Interrupted ${INTERRUPT_LIMIT} times in a row.`;
           const at = now();
@@ -860,7 +863,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
             .set({ status: "failed", error, forcedAt: null, updatedAt: at, statusAt: at })
             .where(eq(runs.id, run.id))
             .returning(fields(runs));
-          const ended = await endTurn(tx, run.id, "failed", at, { stopped: true, commits });
+          const ended = await endTurn(tx, run.id, "failed", at, { stopped: true, commits, partial });
           const exchangeHead = ended !== undefined ? ended : dropped;
           // The open questions close in the same write, before the checks of Mark done of an ops watch.
           await closeRunQuestions(tx, run.id, `The run failed: ${error} No run reads this answer.`, at);
@@ -880,7 +883,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
           .set({ status: "interrupted", error: reason, updatedAt: at, statusAt: at })
           .where(eq(runs.id, run.id))
           .returning(fields(runs));
-        await endTurn(tx, run.id, "interrupted", at);
+        await endTurn(tx, run.id, "interrupted", at, { partial });
         return withStack(tx, withHead(row!, dropped));
       });
       return c.json(row satisfies Run);

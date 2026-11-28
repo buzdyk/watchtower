@@ -337,11 +337,11 @@ async function setTitle(store: Store, id: string, input: SetChatTitle): Promise<
   return row!;
 }
 
-// The messages of the main agent that a pending title reads.
+// The messages of the main agent that a pending title reads. A note of the runner is not a message of the agent.
 const PENDING_REPLIES = 3;
 
 // The chats of the team that wait for a summary title: the chats with a request, oldest request first, then the chats
-// with no summary title and a message of the main agent, newest first. At most limit. A chat with no run is not
+// with no summary title and a message of the main agent that is not a note, newest first. At most limit. A chat with no run is not
 // listed: the usage of the title needs a run.
 export async function pendingChatTitles(store: Reader, team: Team, limit: number): Promise<PendingChatTitle[]> {
   const hasRun = exists(store.select({ id: runs.id }).from(runs).where(eq(runs.chatId, chats.id)));
@@ -366,7 +366,7 @@ export async function pendingChatTitles(store: Reader, team: Team, limit: number
                 store
                   .select({ id: messages.id })
                   .from(messages)
-                  .where(and(eq(messages.chatId, chats.id), eq(messages.author, "agent"), isNull(messages.subagentId))),
+                  .where(and(eq(messages.chatId, chats.id), eq(messages.author, "agent"), isNull(messages.subagentId), eq(messages.note, false))),
               ),
             ),
           )
@@ -383,7 +383,7 @@ export async function pendingChatTitles(store: Reader, team: Team, limit: number
     const replies = await store
       .select({ text: messages.text })
       .from(messages)
-      .where(and(eq(messages.chatId, chat.id), eq(messages.author, "agent"), isNull(messages.subagentId)))
+      .where(and(eq(messages.chatId, chat.id), eq(messages.author, "agent"), isNull(messages.subagentId), eq(messages.note, false)))
       .orderBy(asc(messages.createdAt), asc(messages.seq))
       .limit(PENDING_REPLIES);
     out.push({ chatId: chat.id, runId: runRows.at(-1)!.id, requestedAt: chat.requestedAt, ...titleText(runRows[0]!.prompt, replies.map((r) => r.text)) });
