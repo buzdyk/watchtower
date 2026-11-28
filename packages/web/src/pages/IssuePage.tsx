@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from "react-router";
 import { ApiRequestError, isCanceled, IssueKey, type Question, type Run, type Team, type Watch } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { Count } from "../components/Count.tsx";
-import { IssueHeader } from "../components/IssueHeader.tsx";
+import { IssueHeader, useIssueRow, type IssueRow } from "../components/IssueHeader.tsx";
 import { WatchIconLink } from "../components/IconLinks.tsx";
 import { issueUrl } from "../components/IssueLink.tsx";
 import { Time } from "../components/Time.tsx";
@@ -25,20 +25,13 @@ export function IssueRoute() {
 // The page of an issue whose row is of another team is under that team. The team is of the row, not the prefix of the
 // key: team NS can sync DEV-n issues. The route loads the row, not the titles: the titles are empty until their load
 // succeeds, and empty does not tell that the issue has no row. With no row (404), or when the load fails, the page stays
-// under the team of the path.
+// under the team of the path. The page gets the row for its header, so the issue loads once. The topics of the row
+// are the ones of the header: a change of the issues can move the row to another team, and a change of the blockers
+// loads the row again for the blockers of the header. A load keeps the last row, so a load does not unmount the page.
 function IssueOfTeam({ issue }: { issue: string }) {
   const team = useTeam();
-  const client = useClient();
-  // Null when the store has no row for the key.
-  const { data, error } = useLive(
-    () =>
-      client.issues.get(issue).catch((err: unknown) => {
-        if (err instanceof ApiRequestError && err.status === 404) return null;
-        throw err;
-      }),
-    // A change of the issues can move the row to another team. A change of the blockers cannot.
-    topicsOf("issueTitles"),
-  );
+  const row = useIssueRow(issue);
+  const { data, error } = row;
   if (data === undefined && !error)
     return (
       <section className="page">
@@ -48,7 +41,7 @@ function IssueOfTeam({ issue }: { issue: string }) {
       </section>
     );
   if (data && data.team !== team) return <ToTeamOfItem team={data.team} path={`/issues/${encodeURIComponent(issue)}`} />;
-  return <IssuePage issue={issue} />;
+  return <IssuePage issue={issue} row={row} />;
 }
 
 // runs: newest first. The page shows no run list: the runs give the status of each watch. watchOf maps
@@ -58,8 +51,9 @@ type IssueData = { open: Question[]; answered: Question[]; runs: Run[]; watches:
 type Tab = "watches" | "questions" | "answers";
 
 // The issue, its current watch and Start dev run in the header. The watches, the open questions and
-// the answered questions in tabs. The user answers a question on the page of its watch.
-export function IssuePage({ issue }: { issue: string }) {
+// the answered questions in tabs. The user answers a question on the page of its watch. row: the load of the issue for
+// the header.
+export function IssuePage({ issue, row }: { issue: string; row: IssueRow }) {
   const client = useClient();
   const id = useId();
   const state = useLive(async (): Promise<IssueData> => {
@@ -112,7 +106,7 @@ export function IssuePage({ issue }: { issue: string }) {
 
   return (
     <section className="page" aria-labelledby="page-title">
-      <IssueHeader issue={issue}>
+      <IssueHeader issue={issue} row={row}>
         <p className="card-meta">
           <a href={issueUrl(issue)} target="_blank" rel="noreferrer">
             Open in Linear

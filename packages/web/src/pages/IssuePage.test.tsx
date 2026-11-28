@@ -96,14 +96,14 @@ describe("issue page header", () => {
   });
 
   // PUT /issues/blockers changes only issue_blockers, and GET /issues/:key reads the blockers from it.
-  it("loads the blockers again on an issue_blockers change", async () => {
+  it("loads the issue once, and again on an issue_blockers change", async () => {
     const client = issueClient();
     const v = view(client, "/wt/issues/WT-86");
     await v.findByRole("heading", { level: 1, name: "WT-86 Issue page tabs" });
-    // One load by the route, for the team of the row, and one by the header. Only the header loads the blockers.
-    expect(client.issues.get).toHaveBeenCalledTimes(2);
+    // The route loads the row once, for the team of the row and for the header.
+    expect(client.issues.get).toHaveBeenCalledTimes(1);
     await act(async () => changes.change("issue_blockers"));
-    expect(client.issues.get).toHaveBeenCalledTimes(3);
+    expect(client.issues.get).toHaveBeenCalledTimes(2);
   });
 
   it("shows a canceled latest run as canceled, not failed", async () => {
