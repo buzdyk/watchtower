@@ -481,6 +481,12 @@ describe("the target repo of the runner (WT-1060)", () => {
     expect(css).toMatch(/\.card-meta\.runner-target \{[^}]*overflow-wrap: anywhere;/);
   });
 
+  it("gives the open error of make worktree the size and the color of the row meta", () => {
+    const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
+    expect(css).toMatch(/\.runner-target-error > pre \{[^}]*font-size: var\(--text-xs\);/);
+    expect(css).toMatch(/\.runner-target-error > pre \{[^}]*color: var\(--gray-11\);/);
+  });
+
   it("warns with the missing targets of a partial set", async () => {
     renderApp(withTarget(target({ mode: "partial", missing: ["up", "down"] })));
     const p = await line();

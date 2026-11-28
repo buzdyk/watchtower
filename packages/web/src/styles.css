@@ -799,7 +799,8 @@ a {
   margin: 0;
 }
 
-/* The error of a make worktree that broke the contract, closed at first. */
+/* The error of a make worktree that broke the contract, closed at first. Open, it has the size and the color of the
+   row meta, so it does not stand out from the warning above it. */
 .runner-target-error {
   margin-top: var(--space-1);
 }
@@ -812,6 +813,8 @@ a {
 
 .runner-target-error > pre {
   margin: var(--space-2) 0 0;
+  font-size: var(--text-xs);
+  color: var(--gray-11);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
