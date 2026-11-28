@@ -11,7 +11,10 @@ check() {
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-mkdir -p "$tmp/reports" "$tmp/empty"
+mkdir -p "$tmp/reports" "$tmp/empty" "$tmp/pkgs/a" "$tmp/pkgs/b" "$tmp/pkgs/c"
+# The fake packages dir: a has a vitest.config.ts, b has a vite.config.ts, c has no vitest config.
+touch "$tmp/pkgs/a/vitest.config.ts" "$tmp/pkgs/b/vite.config.ts" "$tmp/pkgs/c/package.json"
+export TEST_REPORT_PACKAGES="$tmp/pkgs"
 
 # api: 12 files, file i takes i*100 ms. The run starts at 1000 ms and ends at 2200 ms, so the wall time is 1.20 s.
 # contract: 1 file. runner: a file with 1.5 s of setup and no test time (the total is in its ms), then a file of 0.2 s.
@@ -42,18 +45,24 @@ out=$(scripts/test-report "$tmp/reports"); rc=$?
 check "a report that does not parse: a row of its own, the other packages stay, exit 1" \
   '[ "$rc" = 1 ] && grep -q "^| web | the report does not parse" <<<"$out" && grep -qxF "| api | 1.20 s | 12 |" <<<"$out"'
 
-mkdir -p "$tmp/api-only"
-cp "$tmp/reports/api.json" "$tmp/api-only/"
-out=$(scripts/test-report "$tmp/api-only"); rc=$?
+mkdir -p "$tmp/a-only"
+cp "$tmp/reports/api.json" "$tmp/a-only/a.json"
+out=$(scripts/test-report "$tmp/a-only"); rc=$?
 check "a package with a vitest config and no report: a no report row, the other packages stay, exit 0" \
-  '[ "$rc" = 0 ] && grep -qxF "| web | no report | |" <<<"$out" && grep -qxF "| runner | no report | |" <<<"$out" && grep -qxF "| api | 1.20 s | 12 |" <<<"$out"'
+  '[ "$rc" = 0 ] && grep -qxF "| b | no report | |" <<<"$out" && grep -qxF "| a | 1.20 s | 12 |" <<<"$out" && ! grep -qF "| c |" <<<"$out"'
 
 check "no reports: a line that says so" \
   'scripts/test-report "$tmp/empty" | grep -qF "No vitest reports in"'
 out=$(scripts/test-report "$tmp/none"); rc=$?
 check "no dir: a no report row for each package with a vitest config" \
-  '[ "$rc" = 0 ] && grep -qxF "| api | no report | |" <<<"$out" && grep -qxF "| web | no report | |" <<<"$out"'
+  '[ "$rc" = 0 ] && [ "$(grep -c "| no report |" <<<"$out")" = 2 ] && grep -qxF "| a | no report | |" <<<"$out" && grep -qxF "| b | no report | |" <<<"$out"'
 check "a dir that is a file: exit 1" '! scripts/test-report "$tmp/reports/api.json" >/dev/null 2>&1'
+check "a packages dir that does not exist: an error line, no stack, exit 1" \
+  'err=$(TEST_REPORT_PACKAGES="$tmp/nopkgs" scripts/test-report "$tmp/empty" 2>&1 >/dev/null); [ "$?" = 1 ] && [ "$(wc -l <<<"$err")" = 1 ] && grep -qF "scripts/test-report: cannot read the packages dir $tmp/nopkgs: ENOENT" <<<"$err"'
+repo_pkgs=0
+for dir in packages/*/; do [ -f "$dir/vitest.config.ts" ] || [ -f "$dir/vite.config.ts" ] && repo_pkgs=$((repo_pkgs + 1)); done
+check "TEST_REPORT_PACKAGES not set: a no report row for each package of this repo with a vitest config" \
+  'out=$(env -u TEST_REPORT_PACKAGES scripts/test-report "$tmp/none"); [ "$(grep -c "| no report |" <<<"$out")" = "$repo_pkgs" ] && grep -qxF "| api | no report | |" <<<"$out"'
 check "a bad N: exit 2" 'scripts/test-report "$tmp/reports" 0 >/dev/null 2>&1; [ "$?" = 2 ]'
 
 # The unit rows of vitest.shared.ts, in one node process. Each row prints "ok   <name>" or "FAIL <name>".

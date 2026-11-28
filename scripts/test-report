@@ -7,9 +7,10 @@
 // includes its environment setup, its setupFiles, its import and collection, and its tests and hooks.
 // Prints Markdown: the CI job appends it to the job summary (docs/ci.md). The report only shows the cost of the
 // tests: a slow file does not fail it. A report that does not parse gets a line of its own, and the exit code is 1.
-// Each package of this repo with a vitest config (packages/*/vitest.config.ts or vite.config.ts) and no report gets
+// Each package with a vitest config (<packages dir>/*/vitest.config.ts or vite.config.ts) and no report gets
 // a "no report" row: pnpm -r stops after a failed package, and a vitest that crashes writes no report. A <dir> that
-// does not exist is an empty dir.
+// does not exist is an empty dir. The packages dir is TEST_REPORT_PACKAGES when it is set, else the packages dir of
+// this repo. A packages dir that the script cannot read gives an error, and the exit code is 1.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -39,12 +40,19 @@ let failed = false;
 
 if (names.length === 0) lines.push(`No vitest reports in ${dir}.`, "");
 
-// The packages that have a vitest config, from the packages dir next to the dir of this script.
-const packagesDir = join(dirname(fileURLToPath(import.meta.url)), "..", "packages");
-const expected = readdirSync(packagesDir, { withFileTypes: true })
-  .filter((d) => d.isDirectory())
-  .map((d) => d.name)
-  .filter((pkg) => ["vitest.config.ts", "vite.config.ts"].some((f) => existsSync(join(packagesDir, pkg, f))));
+// The packages that have a vitest config, from TEST_REPORT_PACKAGES, else from the packages dir next to the dir of
+// this script.
+const packagesDir = process.env.TEST_REPORT_PACKAGES || join(dirname(fileURLToPath(import.meta.url)), "..", "packages");
+let expected;
+try {
+  expected = readdirSync(packagesDir, { withFileTypes: true })
+    .filter((d) => d.isDirectory())
+    .map((d) => d.name)
+    .filter((pkg) => ["vitest.config.ts", "vite.config.ts"].some((f) => existsSync(join(packagesDir, pkg, f))));
+} catch (err) {
+  console.error(`scripts/test-report: cannot read the packages dir ${packagesDir}: ${err.message}`);
+  process.exit(1);
+}
 const reported = names.map((name) => name.replace(/\.json$/, ""));
 const packages = [...new Set([...reported, ...expected])].sort();
 
