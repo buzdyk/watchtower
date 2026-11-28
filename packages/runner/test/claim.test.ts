@@ -576,6 +576,11 @@ describe("createClaim", () => {
       const reports = client.runner.report.mock.calls.length;
       await claim.claim();
       expect(client.runner.report).toHaveBeenCalledTimes(reports);
+      // Another key with the same problem: one more report.
+      check = { key: "NS", problem: null, checkedAt: iso(T0 + 60_000) };
+      await claim.claim();
+      expect(client.runner.report).toHaveBeenCalledTimes(reports + 1);
+      expect(client.runner.report).toHaveBeenLastCalledWith(expect.objectContaining({ linear: check }));
     });
 
     it("reports targetRepo null with no state of the target repo, and when the read of it fails", async () => {
