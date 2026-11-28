@@ -10,7 +10,7 @@ import { OpenSightingsProvider } from "./openSightings.tsx";
 import { OpenWatchesProvider } from "./openWatches.tsx";
 import { NotFoundPage } from "./pages/NotFoundPage.tsx";
 import { MAIN_TEAM, useRunners, useTeams, useTeamsFailed } from "./runners.tsx";
-import { isItemPath, issuePath, TeamContext, teamPath, useLastTeam, useTeam, writeLastTeam } from "./team.tsx";
+import { isItemPath, TeamContext, teamPath, useLastTeam, useTeam, writeLastTeam } from "./team.tsx";
 import { UnfiledExtractionsProvider } from "./unfiledExtractions.tsx";
 import { useLive } from "./useLive.ts";
 
@@ -138,31 +138,34 @@ export function OldBundles() {
   return <Navigate to={`${teamPath(last, `/settings${pathname}`)}${search}${hash}`} replace />;
 }
 
-// An old URL of a watch or a chat: it loads the item and goes to its page under its team. When the load fails, the page
-// under the last team shows the error. A watch ID that no watch has can be the ID of a chat: the watch page goes on to
-// the chat.
+// An old URL of a watch or a chat, or a link to an item from a row with no team: it loads the item and goes to its page
+// under its team. When the load fails, the page under the last team shows the error. A watch ID that no watch has can
+// be the ID of a chat: the watch page goes on to the chat.
 export function ToItemTeam({ kind }: { kind: "watches" | "chats" }) {
   const id = useParams().id ?? "";
   return <ToItemTeamOf key={`${kind}/${id}`} kind={kind} id={id} />;
 }
 
-function ToItemTeamOf({ kind, id }: { kind: "watches" | "chats"; id: string }) {
+function ToItemTeamOf({ kind, id }: { kind: "watches" | "chats" | "issues"; id: string }) {
   const client = useClient();
   const last = useLastTeam();
   const { search, hash } = useLocation();
-  const { data, error } = useLive<{ team: Team }>(() => (kind === "watches" ? client.watches.get(id) : client.chats.get(id)));
+  const { data, error } = useLive<{ team: Team }>(() =>
+    kind === "watches" ? client.watches.get(id) : kind === "chats" ? client.chats.get(id) : client.issues.get(id),
+  );
   const path = `/${kind}/${encodeURIComponent(id)}${search}${hash}`;
   if (data) return <Navigate to={teamPath(data.team, path)} replace />;
   if (error && last) return <Navigate to={teamPath(last, path)} replace />;
   return <Loading />;
 }
 
-// An old URL of an issue: the team is the prefix of its key.
+// An old URL of an issue, or a link to an issue with no row in the titles: it loads the issue and goes to its page
+// under the team of its row, not the team of the prefix of its key. With no row (404) or an error, the page under the
+// last team.
 export function ToIssueTeam() {
   const key = useParams().key ?? "";
-  const { search, hash } = useLocation();
   if (!IssueKey.safeParse(key).success) return <NotFoundPage />;
-  return <Navigate to={`${issuePath(key)}${search}${hash}`} replace />;
+  return <ToItemTeamOf key={`issues/${key}`} kind="issues" id={key} />;
 }
 
 // On the page of an item of another team: the same page under the team of the item.

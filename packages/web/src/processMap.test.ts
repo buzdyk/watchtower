@@ -289,4 +289,23 @@ describe("the live items", () => {
       ["s3", "/ns/inbox/routing"],
     ]);
   });
+
+  // Team NS syncs the issues of Linear team DEV: the items are under the team of the rows, not the prefix of the key.
+  it("puts an issue and a sighting under the team of its row, not the prefix of its key", () => {
+    const items = liveItems(MACHINES, {
+      watches: [],
+      issues: [issue({ key: "DEV-3", team: "NS", status: "Todo", closedAt: null }), issue({ key: "DEV-4", team: "NS", status: "Todo", closedAt: null })],
+      sightings: [
+        sighting({ id: "s1", issue: "DEV-3", team: "NS", status: "watched", watchId: "w7" }),
+        sighting({ id: "s2", issue: "DEV-4", team: "NS", status: "dismissed" }),
+        sighting({ id: "s3", issue: "DEV-9", team: "NS", status: "open" }),
+      ],
+    });
+    expect(items.issue.map((i) => i.to)).toEqual(["/ns/issues/DEV-3", "/ns/issues/DEV-4"]);
+    expect(items.sighting.map((i) => [i.id, i.to])).toEqual([
+      ["s1", "/ns/watches/w7"],
+      ["s2", "/ns/issues/DEV-4"],
+      ["s3", "/ns/inbox/routing"],
+    ]);
+  });
 });

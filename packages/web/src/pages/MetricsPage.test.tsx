@@ -64,10 +64,11 @@ describe("Metrics page", () => {
     expect(v.getByLabelText("to (UTC)")).toHaveValue("2026-11-15");
   });
 
-  it("links a PR of a watch of another team to the watch page under the team of its issue", async () => {
-    const ns = { ...METRICS_PRS[1]!, issue: "NS-2" };
-    const v = view(fakeClient({ metricsPrs: () => Promise.resolve([ns]) }), RANGE);
-    expect(await within(page(v)).findByRole("link", { name: "NS-2" })).toHaveAttribute("href", "/ns/watches/w2");
+  // A merged PR has no team: the path with no team loads the watch and goes on to its team, not to the prefix of the key.
+  it("links a PR to the watch page with no team", async () => {
+    const dev = { ...METRICS_PRS[1]!, issue: "DEV-2" };
+    const v = view(fakeClient({ metricsPrs: () => Promise.resolve([dev]) }), RANGE);
+    expect(await within(page(v)).findByRole("link", { name: "DEV-2" })).toHaveAttribute("href", "/watches/w2");
   });
 
   it("Time: shows the groups with their PR counts, the p50 and the p90 by day, and the estimate mark of a resumed run", async () => {

@@ -26,7 +26,7 @@ import { Time } from "../components/Time.tsx";
 import { useLive, useNow } from "../useLive.ts";
 import { HealthPanel } from "./HealthPanel.tsx";
 import { STACK_REPORT_LIMIT_MS } from "./RunCard.tsx";
-import { ownerPath, runPath, teamOf as issueTeam, watchPath } from "../owner.ts";
+import { ownerPath, runPath, watchPath } from "../owner.ts";
 import { formatDuration } from "../time.ts";
 import { teamPath, useTeam } from "../team.tsx";
 
@@ -453,7 +453,8 @@ function DrainLine({
           <ul className="release-prs" aria-labelledby={`${id}-runs`}>
             {running.map((run) => (
               <li key={run.id}>
-                <Link to={runPath(run.id, issueTeam(run.issue))}>{run.issue ?? "No issue"}</Link> {run.kind ?? "run"}
+                {/* The running runs of the team of the drain. */}
+                <Link to={runPath(run.id, team)}>{run.issue ?? "No issue"}</Link> {run.kind ?? "run"}
               </li>
             ))}
           </ul>
@@ -595,7 +596,9 @@ function StackCard({ stack, old }: { stack: StackRow; old: boolean }) {
         <code>{stack.project}</code>
         {run ? (
           <>
-            <Link to={watchPath(run.watchId, issueTeam(run.issue))}>{run.issue ?? "No issue"}</Link>
+            {/* A run has no team, and the host of the team can run the stack of another team: the path with no team
+                loads the watch and goes on to its team. */}
+            <Link to={watchPath(run.watchId)}>{run.issue ?? "No issue"}</Link>
             <span>{run.kind ?? "from status"}</span>
             <span className={`badge badge-${run.status}`}>{run.status}</span>
             {stillUp ? (
@@ -915,7 +918,7 @@ function OpsCard({ action, run, followUp, disabled, onStart }: CardProps) {
             <span>Last op</span>
             <span className={`badge badge-${run.status}`}>{run.status}</span>
             <Time at={run.createdAt} />
-            <WatchIconLink to={ownerPath(run, issueTeam(run.issue)) ?? teamPath(pageTeam, "/watches")} label="Open the watch" size={14} />
+            <WatchIconLink to={ownerPath(run) ?? teamPath(pageTeam, "/watches")} label="Open the watch" size={14} />
           </p>
           {/* The supervisor gives a failed op the error as its summary too: the row shows that text once, as the error. */}
           {run.summary && run.summary !== run.error && <p className="run-summary">{run.summary}</p>}

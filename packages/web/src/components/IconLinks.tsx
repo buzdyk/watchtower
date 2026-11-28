@@ -1,16 +1,18 @@
 import { CirclePlay, GitPullRequest, MessageSquare, ScrollText, TowerControl } from "lucide-react";
+import type { Team } from "@watchtower/contract";
 import { Link } from "react-router";
 import { prText } from "./PrLink.tsx";
-import { issuePath } from "../team.tsx";
+import { useIssuePath } from "../issueTitles.tsx";
 
 // size: the size of the icon in px. 14 next to --text-xs (a .card-meta), 16 in the other rows, as CopyButton.
 type IconSize = 14 | 16;
 
-// The issue page of the key, in the same tab. The icon has no text, so the name of the link is also the tooltip.
-export function IssueIconLink({ issue, size = 16 }: { issue: string; size?: IconSize }) {
+// The issue page of the key, in the same tab. The icon has no text, so the name of the link is also the tooltip. team:
+// the team of the row of the issue, when the card has the row.
+export function IssueIconLink({ issue, size = 16, team }: { issue: string; size?: IconSize; team?: Team }) {
   const label = `Issue ${issue}`;
   return (
-    <Link className="icon-link" to={issuePath(issue)} aria-label={label} title={label}>
+    <Link className="icon-link" to={useIssuePath(issue, team)} aria-label={label} title={label}>
       <ScrollText className="icon" size={size} aria-hidden="true" focusable="false" />
     </Link>
   );

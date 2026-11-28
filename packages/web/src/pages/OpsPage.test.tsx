@@ -578,7 +578,7 @@ describe("ops page", () => {
     const prs = within(within(done).getByRole("list", { name: "PRs" })).getAllByRole("listitem");
     expect(prs.map((pr) => pr.textContent)).toEqual(["#281 Add the release WT-639", "#280 A PR with no watch No issue"]);
     expect(within(prs[0]!).getByRole("link", { name: "#281" })).toHaveAttribute("href", "https://github.com/o/r/pull/281");
-    expect(within(prs[0]!).getByRole("link", { name: "WT-639" })).toHaveAttribute("href", "/wt/issues/WT-639");
+    expect(within(prs[0]!).getByRole("link", { name: "WT-639" })).toHaveAttribute("href", "/issues/WT-639");
     expectWatchIcon(done, "Open the watch", "/runs/op1");
   });
 
@@ -1550,11 +1550,11 @@ describe("ops page", () => {
       const [a, b, c] = await rows(v);
       expect(a).toHaveAccessibleName("wt-a");
       expect(within(a!).getByText("wt-a", { selector: "code" })).toBeInTheDocument();
-      expect(within(a!).getByRole("link", { name: "WT-2" })).toHaveAttribute("href", "/wt/watches/w2");
+      expect(within(a!).getByRole("link", { name: "WT-2" })).toHaveAttribute("href", "/watches/w2");
       expect(a).toHaveTextContent("handoff");
       expect(within(a!).getByText("running", { selector: ".badge" })).toBeInTheDocument();
       expect(a).toHaveTextContent("Open watch");
-      expect(within(b!).getByRole("link", { name: "WT-3" })).toHaveAttribute("href", "/wt/watches/w3");
+      expect(within(b!).getByRole("link", { name: "WT-3" })).toHaveAttribute("href", "/watches/w3");
       expect(b).toHaveTextContent("Done watch");
       expect(b).not.toHaveTextContent("still up");
       expect(c).toHaveAccessibleName("wt-c");
@@ -1564,10 +1564,11 @@ describe("ops page", () => {
       expect(within(panel(v)).queryByRole("button")).not.toBeInTheDocument();
     });
 
-    it("links the watch of a stack of another team to the watch page under the team of its issue", async () => {
-      const v = open(async () => stacks({ stacks: [stackRow({ run: stackRun({ watchId: "w4", issue: "NS-4" }) })] }));
+    // A run has no team: the path with no team loads the watch and goes on to its team, not to the prefix of the key.
+    it("links the watch of a stack to the watch page with no team", async () => {
+      const v = open(async () => stacks({ stacks: [stackRow({ run: stackRun({ watchId: "w4", issue: "DEV-4" }) })] }));
       const [row] = await rows(v);
-      expect(within(row!).getByRole("link", { name: "NS-4" })).toHaveAttribute("href", "/ns/watches/w4");
+      expect(within(row!).getByRole("link", { name: "DEV-4" })).toHaveAttribute("href", "/watches/w4");
     });
 
     it("links a run with no issue as No issue to its watch, and says from status for a run with no kind", async () => {

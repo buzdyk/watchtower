@@ -561,7 +561,7 @@ describe("links to a chat", () => {
   it("links a question of a chat to its chat in the Questions inbox", async () => {
     const client = fakeClient({ open: async () => [question({ watchId: null, chatId: "c1", issue: null })] });
     const v = view(client, "/inbox/questions");
-    expect(await v.findByRole("link", { name: "Chat" })).toHaveAttribute("href", "/chats/c1");
+    expect(await v.findByRole("link", { name: "Chat" })).toHaveAttribute("href", "/wt/chats/c1");
   });
 
   it("links an extraction of a chat to its chat in the Extractions inbox", async () => {

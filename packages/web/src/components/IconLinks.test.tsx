@@ -27,7 +27,7 @@ describe("icon links", () => {
       </MemoryRouter>,
     );
     const link = screen.getByRole("link", { name: "Issue WT-12" });
-    expect(link).toHaveAttribute("href", "/wt/issues/WT-12");
+    expect(link).toHaveAttribute("href", "/issues/WT-12");
     expect(link).toHaveAttribute("title", "Issue WT-12");
     expect(link).not.toHaveAttribute("target");
     expectOneHiddenIcon(link);

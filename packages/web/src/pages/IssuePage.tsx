@@ -1,6 +1,6 @@
 import { useId, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { ApiRequestError, isCanceled, IssueKey, type Question, type Run, type Watch } from "@watchtower/contract";
+import { ApiRequestError, isCanceled, IssueKey, type Question, type Run, type Team, type Watch } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { Count } from "../components/Count.tsx";
 import { IssueHeader } from "../components/IssueHeader.tsx";
@@ -11,8 +11,8 @@ import { useLive } from "../useLive.ts";
 import { topicsOf } from "../topics.ts";
 import { Decision, newestFirst } from "./Decision.tsx";
 import { NotFoundPage } from "./NotFoundPage.tsx";
-import { teamOf, watchPath } from "../owner.ts";
-import { teamOfIssue } from "../runners.tsx";
+import { useIssueTeam } from "../issueTitles.tsx";
+import { watchPath } from "../owner.ts";
 import { useTeam } from "../team.tsx";
 import { ToTeamOfItem } from "../teamRoutes.tsx";
 
@@ -20,9 +20,11 @@ import { ToTeamOfItem } from "../teamRoutes.tsx";
 export function IssueRoute() {
   const team = useTeam();
   const { key = "" } = useParams();
+  const rowTeam = useIssueTeam(key);
   if (!IssueKey.safeParse(key).success) return <NotFoundPage />;
-  // The page of an issue of another team is under that team.
-  if (teamOfIssue(key) !== team) return <ToTeamOfItem team={teamOfIssue(key)} path={`/issues/${encodeURIComponent(key)}`} />;
+  // The page of an issue whose row is of another team is under that team. The team is of the row, not the prefix of
+  // the key: team NS can sync DEV-n issues. With no row, the page stays under the team of the path.
+  if (rowTeam && rowTeam !== team) return <ToTeamOfItem team={rowTeam} path={`/issues/${encodeURIComponent(key)}`} />;
   return <IssuePage key={key} issue={key} />;
 }
 
@@ -155,7 +157,7 @@ export function IssuePage({ issue }: { issue: string }) {
                 }
                 links={(() => {
                   const watchId = watchOf(data, q);
-                  return watchId && <WatchIconLink to={watchPath(watchId, teamOf(q.issue))} label="Open the watch" size={14} />;
+                  return watchId && <WatchIconLink to={watchPath(watchId, q.team)} label="Open the watch" size={14} />;
                 })()}
               />
             )}
@@ -181,8 +183,8 @@ function watchOf(data: IssueData, question: Question): string | undefined {
   return data.watchOf.get(question.runId);
 }
 
-function WatchLink({ watchId, issue, children }: { watchId: string; issue: string | null; children: ReactNode }) {
-  return <Link to={watchPath(watchId, teamOf(issue))}>{children}</Link>;
+function WatchLink({ watchId, team, children }: { watchId: string; team: Team; children: ReactNode }) {
+  return <Link to={watchPath(watchId, team)}>{children}</Link>;
 }
 
 // The user answers a question that waits on the page of its watch. The page shows no answer form. An open question
@@ -193,7 +195,7 @@ function OpenQuestion({ question, watchId }: { question: Question; watchId: stri
       <h2 className="card-title">{question.question}</h2>
       {watchId && (
         <p className="run-links">
-          <WatchLink watchId={watchId} issue={question.issue}>{question.waits ? "Answer in the watch" : "Open the watch"}</WatchLink>
+          <WatchLink watchId={watchId} team={question.team}>{question.waits ? "Answer in the watch" : "Open the watch"}</WatchLink>
         </p>
       )}
     </article>
@@ -215,18 +217,17 @@ function StartDevRun({ issue }: { issue: string }) {
     try {
       const watch = (await client.watches.list({ issue })).find((w) => !w.doneAt);
       // No team: a dev start needs the row of the issue (409 without it), and the watch takes the team of the row.
-      const newWatch = async () => (await client.watches.create({ issue, kind: "dev" })).watch.id;
-      let watchId: string;
+      const newWatch = async () => (await client.watches.create({ issue, kind: "dev" })).watch;
+      let started: Pick<Watch, "id" | "team">;
       try {
-        watchId = watch
-          ? (await client.runs.create({ watchId: watch.id, kind: "dev" })).watchId!
-          : await newWatch();
+        if (watch) await client.runs.create({ watchId: watch.id, kind: "dev" });
+        started = watch ?? (await newWatch());
       } catch (err) {
         // Another tab marked the watch done after the list loaded.
         if (!(err instanceof ApiRequestError && err.status === 409 && err.body?.error === "the watch is done")) throw err;
-        watchId = await newWatch();
+        started = await newWatch();
       }
-      navigate(watchPath(watchId, teamOf(issue)));
+      navigate(watchPath(started.id, started.team));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setSending(false);

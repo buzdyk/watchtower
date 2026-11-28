@@ -1,8 +1,8 @@
 import { act, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, CANCELED_BY_USER } from "@watchtower/contract";
-import { issue, question, run, watch } from "../test/fixtures.ts";
-import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
+import { issue, question, run, runnerState, watch } from "../test/fixtures.ts";
+import { changes, fakeClient, reload, setupUser, view, viewAt, type View } from "../test/render.tsx";
 import { mockClipboard } from "../test/clipboard.ts";
 import { expectWatchIcon } from "../test/iconLinks.ts";
 
@@ -402,6 +402,48 @@ describe("issue page tabs", () => {
     expect(link).not.toHaveAttribute("aria-current");
     await user.click(link);
     expect(await v.findByRole("heading", { level: 1, name: "WT-86" })).toBeInTheDocument();
+  });
+});
+
+// Team NS syncs the issues of Linear team DEV: the page and its links are under the team of the rows, not the prefix of
+// the key.
+describe("an issue of another Linear team", () => {
+  const nsWatch = (over: Parameters<typeof watch>[0] = {}) => ({
+    ...watch({ id: "w2", issue: "DEV-86", team: "NS", ...over }),
+    messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], usage: null, runs: [],
+  });
+
+  it("shows the page under NS, with the links of its watches, its questions and its key under NS", async () => {
+    const client = fakeClient({
+      runners: async () => [runnerState("WT"), runnerState("NS")],
+      open: async () => [question({ issue: "DEV-86", team: "NS", runId: "r1", waits: true })],
+      runs: async () => [run({ id: "r1", watchId: "w2", issue: "DEV-86", status: "waiting" })],
+      watches: async () => [watch({ id: "w2", issue: "DEV-86", team: "NS" })],
+      issues: async () => [issue({ key: "DEV-86", team: "NS", title: "Sync DEV", status: "Todo", closedAt: null })],
+      getIssue: async () => issue({ key: "DEV-86", team: "NS", title: "Sync DEV", status: "Todo", closedAt: null }),
+    });
+    const { v, at } = viewAt(client, "/ns/issues/DEV-86");
+    const heading = await v.findByRole("heading", { level: 1, name: "DEV-86 Sync DEV" });
+    await waitFor(() => expect(within(heading).getByRole("link", { name: "DEV-86" })).toHaveAttribute("href", "/ns/issues/DEV-86"));
+    expect(within(heading).getByRole("link", { name: "DEV-86" })).toHaveAttribute("aria-current", "page");
+    await v.findByRole("tablist");
+    const hrefs = () => v.getAllByRole("link").map((a) => a.getAttribute("href") ?? "");
+    await waitFor(() => expect(hrefs()).toContain("/ns/watches/w2"));
+    expect(hrefs().filter((h) => /^\/dev(\/|$)/.test(h))).toEqual([]);
+    expect(at.current).toBe("/ns/issues/DEV-86");
+  });
+
+  it("opens the watch of a dev run under the team of the watch", async ({ signal }) => {
+    const user = setupUser(signal);
+    const client = fakeClient({
+      runners: async () => [runnerState("WT"), runnerState("NS")],
+      createWatch: async () => ({ watch: watch({ id: "w9", issue: "DEV-86", team: "NS" }), run: run({ id: "r9", watchId: "w9", issue: "DEV-86", kind: "dev" }) }),
+      getWatch: async () => nsWatch({ id: "w9" }),
+    });
+    const { v, at } = viewAt(client, "/ns/issues/DEV-86");
+    await v.findByText("No watches on this issue.");
+    await user.click(v.getByRole("button", { name: "Start dev run" }));
+    await waitFor(() => expect(at.current).toBe("/ns/watches/w9"));
   });
 });
 

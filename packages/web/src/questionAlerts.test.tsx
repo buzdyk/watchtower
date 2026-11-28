@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Question } from "@watchtower/contract";
 import { resetDelivery } from "./questionAlerts.tsx";
 import { question, runnerState } from "./test/fixtures.ts";
-import { fakeClient, renderApp, reload, setupUser, view, type View } from "./test/render.tsx";
+import { fakeClient, renderApp, reload, setupUser, view, viewAt, type View } from "./test/render.tsx";
 
 // A fake of the browser API. Each notification goes in `shown`.
 type Shown = { title: string; options: NotificationOptions; onclick: (() => void) | null; close: () => void };
@@ -114,6 +114,22 @@ describe("question alerts", () => {
     expect(focus).toHaveBeenCalled();
     expect(shown[0]!.close).toHaveBeenCalled();
     expect(await v.findByRole("heading", { name: "Questions" })).toBeInTheDocument();
+  });
+
+  // Team NS syncs the issues of Linear team DEV: the click opens the questions of the team of the question.
+  it("opens the questions of the team of the question, not of the prefix of its key", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const state = { list: [] as Question[] };
+    const client = fakeClient({ open: async () => [...state.list], runners: async () => [runnerState("WT"), runnerState("NS")] });
+    const { v, at } = viewAt(client, "/ns/watches/done");
+    await waitFor(() => expect(client.questions.list).toHaveBeenCalled());
+    state.list = [question({ id: "q2", issue: "DEV-9", team: "NS", question: "Which channel first?" })];
+    await tick();
+    expect(shown.map((n) => n.title)).toEqual(["DEV-9 waits for an answer"]);
+    vi.spyOn(window, "focus").mockImplementation(() => {});
+    act(() => shown[0]!.onclick!());
+    expect(await v.findByRole("heading", { name: "Questions" })).toBeInTheDocument();
+    expect(at.current).toBe("/ns/inbox/questions");
   });
 
   it("names the watch for a new question without an issue, and a click opens the watch", async () => {

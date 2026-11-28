@@ -59,7 +59,7 @@ import { RepliesPanel } from "./Replies.tsx";
 import { openBlockers, prOf, ReviewList } from "./Reviews.tsx";
 import { AgentWorking, RunCard } from "./RunCard.tsx";
 import { loadPickFacts, SuggestionList, type PickFacts } from "./Suggestions.tsx";
-import { chatPath, ownerPath, teamOf } from "../owner.ts";
+import { chatPath, ownerPath } from "../owner.ts";
 import { overseerWords } from "../writer.ts";
 import { MAIN_TEAM } from "../runners.tsx";
 import { teamPath, useTeam } from "../team.tsx";
@@ -103,8 +103,8 @@ function RunRedirectTo({ runId }: { runId: string }) {
   const client = useClient();
   const watches = teamPath(useTeam(), "/watches");
   const { data, error } = useLive(() => client.runs.get(runId));
-  // A run with no issue gives the page with no team: it loads the watch or the chat and goes on to its team.
-  if (data) return <Navigate to={ownerPath(data, teamOf(data.issue)) ?? watches} replace />;
+  // A run has no team: the page with no team loads the watch or the chat and goes on to its team.
+  if (data) return <Navigate to={ownerPath(data) ?? watches} replace />;
   // A run that is gone has no watch to go to: the watches list is the next best page.
   if (error instanceof ApiRequestError && error.status === 404) return <Navigate to={watches} replace />;
   return (

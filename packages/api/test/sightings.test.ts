@@ -59,6 +59,7 @@ describe("sightings", () => {
     expect(open[0]).toEqual({
       id: expect.any(String),
       issue: expect.any(String),
+      team: expect.any(String),
       status: "open",
       message: null,
       watchId: null,

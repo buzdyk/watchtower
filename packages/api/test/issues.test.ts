@@ -446,7 +446,7 @@ describe("issues", () => {
     expect((await client.issues.get("WT-1")).title).toBe("Real");
   });
 
-  it("sends only the key and the title of each synced issue, in the order of the list", async () => {
+  it("sends only the key, the title and the team of each synced issue, in the order of the list", async () => {
     const { call, client } = await setup();
     expect(await call("GET", "/issues/titles")).toEqual({ status: 200, body: [] });
     await client.issues.upsert([
@@ -457,9 +457,9 @@ describe("issues", () => {
     const { status, body } = await call("GET", "/issues/titles");
     expect(status).toBe(200);
     expect(body).toEqual([
-      { key: "WT-2", title: "Second" },
-      { key: "NS-3", title: "Third" },
-      { key: "WT-1", title: "First" },
+      { key: "WT-2", title: "Second", team: "WT" },
+      { key: "NS-3", title: "Third", team: "NS" },
+      { key: "WT-1", title: "First", team: "WT" },
     ]);
     expect(body.map((t: { key: string }) => t.key)).toEqual((await client.issues.list()).map((i) => i.key));
     expect(await client.issues.titles()).toEqual(body);
@@ -1069,6 +1069,20 @@ describe("the row team of an issue", () => {
     expect(refused.body.issues).toEqual([expect.objectContaining({ path: "team" })]);
     // A team in the body that is not the row team gives 400.
     expect((await call("POST", "/watches", { issue: "DEV-1", team: "WT" })).status).toBe(400);
+  });
+
+  it("sends the row team on GET /issues/titles and on GET /sightings, not the prefix of the key", async () => {
+    const { client, db, call } = await shared();
+    await client.issues.upsert([dev(4, "NS")]);
+    expect((await call("GET", "/issues/titles")).body).toEqual([{ key: "DEV-4", title: expect.any(String), team: "NS" }]);
+    const id = randomUUID();
+    await db.insert(sightings).values({ id, issue: "DEV-4", team: "NS", status: "open", message: null, watchId: null, createdAt: at, decidedAt: null });
+    expect((await client.sightings.list()).map((s) => [s.issue, s.team])).toEqual([["DEV-4", "NS"]]);
+    expect((await client.sightings.list({ team: "NS" })).map((s) => s.team)).toEqual(["NS"]);
+    // The decision starts the watch under the team of the sighting, and sends the sighting with it.
+    const decided = await client.sightings.decide(id, { action: "scope", message: null });
+    expect(decided).toMatchObject({ issue: "DEV-4", team: "NS", status: "watched" });
+    expect((await client.watches.list({ issue: "DEV-4" })).map((w) => w.team)).toEqual(["NS"]);
   });
 
   it("gives a sighting, a draft and a check the row team", async () => {

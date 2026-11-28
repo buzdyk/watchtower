@@ -7,7 +7,6 @@ import { ApiRequestError, type Ask, type ChangeTopic, type Extraction, type Ques
 import { App } from "../App.tsx";
 import { type ChangeSignal, type ChangeSource, ChangesProvider } from "../changes.tsx";
 import { ClientProvider, type WebClient } from "../client.tsx";
-import { teamOfIssue } from "../runners.tsx";
 import { TeamContext } from "../team.tsx";
 import { CLOCK_MS } from "../useLive.ts";
 
@@ -45,7 +44,9 @@ export const reload = (ms = CLOCK_MS) =>
 // fake cannot tell stays.
 const ofTeam = <T,>(rows: T[], team: string | undefined, teamOfRow: (row: T) => string | null): T[] =>
   team === undefined ? rows : rows.filter((row) => [null, team].includes(teamOfRow(row)));
-const keyTeam = (key: string | null) => (key === null ? null : teamOfIssue(key));
+// The prefix of a key, for a row with no team of its own (an ask with no watch or chat in the fake, a done issue with no
+// watch).
+const keyPrefix = (key: string | null) => (key === null ? null : key.slice(0, key.lastIndexOf("-")));
 
 type QuestionsParams = NonNullable<Parameters<WebClient["questions"]["list"]>[0]>;
 
@@ -348,7 +349,7 @@ export function fakeClient(overrides: {
           overrides.chats?.({ closed: true }) ?? [],
         ]);
         const ownerTeam = (a: Ask) =>
-          watched.find((w) => w.id === a.watchId)?.team ?? [...open, ...closed].find((c) => c.id === a.chatId)?.team ?? keyTeam(a.watchIssue);
+          watched.find((w) => w.id === a.watchId)?.team ?? [...open, ...closed].find((c) => c.id === a.chatId)?.team ?? keyPrefix(a.watchIssue);
         const all = ofTeam(await (overrides.allAsks ?? (() => Promise.resolve([])))(), params.team, ownerTeam);
         return params.status ? all.filter((a) => a.status === params.status) : all;
       }),
@@ -364,7 +365,7 @@ export function fakeClient(overrides: {
     },
     sightings: {
       list: vi.fn<WebClient["sightings"]["list"]>(async (params) =>
-        ofTeam(await (overrides.sightings ?? (() => Promise.resolve([])))(), params?.team, (s) => keyTeam(s.issue)),
+        ofTeam(await (overrides.sightings ?? (() => Promise.resolve([])))(), params?.team, (s) => s.team),
       ),
       decide: vi.fn<WebClient["sightings"]["decide"]>(
         overrides.decide ?? (() => Promise.reject(new Error("not stubbed"))),
@@ -372,11 +373,11 @@ export function fakeClient(overrides: {
     },
     issues: {
       list: vi.fn<WebClient["issues"]["list"]>(async (params) =>
-        ofTeam(await (overrides.issues ?? (() => Promise.resolve([])))(params), params?.team, (i) => keyTeam(i.key)),
+        ofTeam(await (overrides.issues ?? (() => Promise.resolve([])))(params), params?.team, (i) => i.team),
       ),
       // From the issues override, so that a test sets its issues once for list and titles.
       titles: vi.fn<WebClient["issues"]["titles"]>(async () =>
-        (overrides.issues ? await overrides.issues() : []).map(({ key, title }) => ({ key, title })),
+        (overrides.issues ? await overrides.issues() : []).map(({ key, title, team }) => ({ key, title, team })),
       ),
       syncStatus: vi.fn<WebClient["issues"]["syncStatus"]>(
         overrides.syncStatus ?? (() => Promise.resolve({ lastSyncAt: null })),
@@ -393,7 +394,7 @@ export function fakeClient(overrides: {
     done: {
       list: vi.fn<WebClient["done"]["list"]>(async (params) =>
         ofTeam(await (overrides.done ?? (() => Promise.resolve([])))(params), params?.team, (r) =>
-          r.kind === "watch" ? r.watch.team : keyTeam(r.issue.key),
+          r.kind === "watch" ? r.watch.team : keyPrefix(r.issue.key),
         ),
       ),
     },

@@ -1,9 +1,10 @@
 import { createContext, useContext } from "react";
 import { Team as TeamSchema, type Team } from "@watchtower/contract";
 import { matchPath } from "react-router";
-import { MAIN_TEAM, teamOfIssue, useRunners, useTeams } from "./runners.tsx";
+import { MAIN_TEAM, useRunners, useTeams } from "./runners.tsx";
 
-// The team of the pages: the first segment of the path, the lowercase Linear key (/wt/inbox/questions).
+// The team of the pages: the first segment of the path, the lowercase key of the Watch Tower team (/wt/inbox/questions).
+// It is not the Linear key: team NS can sync the issues of Linear team DEV.
 // See docs/web-urls.md.
 export const TeamContext = createContext<Team | null>(null);
 
@@ -22,7 +23,9 @@ export const teamPath = (team: Team, path: string): string =>
 // goes to the path under the team of the item.
 export const itemPath = (team: Team | null | undefined, path: string): string => (team ? teamPath(team, path) : path);
 
-export const issuePath = (issue: string): string => teamPath(teamOfIssue(issue), `/issues/${encodeURIComponent(issue)}`);
+// The page of an issue under the team of its row. With no team, the path with no team: its route loads the issue
+// (ToIssueTeam). A component reads the team of the row with useIssuePath.
+export const issuePath = (issue: string, team?: Team | null): string => itemPath(team, `/issues/${encodeURIComponent(issue)}`);
 
 // The last team of the URL in this browser. The store can throw (blocked), then the browser keeps no team.
 export const LAST_TEAM_KEY = "watchtower.team";

@@ -45,15 +45,15 @@ function card(r: Run, prUrl: string | null = null) {
   return screen.getByRole("article");
 }
 
-// The card in a RunnersProvider: the runner of each team of runners, from GET /runners.
-async function cardWithRunners(r: Run, runners: RunnerState[]) {
+// The card in a RunnersProvider: the runner of each team of runners, from GET /runners. team: the team of the page.
+async function cardWithRunners(r: Run, runners: RunnerState[], team = "WT") {
   const client = fakeClient({ runners: async () => runners });
   render(
     <ClientProvider client={client}>
       <RunnersProvider>
         <IssueTitlesProvider>
           <MemoryRouter>
-            <InTeam>
+            <InTeam team={team}>
               <RunCard run={r} prUrl={null} />
             </InTeam>
           </MemoryRouter>
@@ -289,8 +289,8 @@ describe("run card", () => {
     expect(queued).toHaveAttribute("aria-label", "WT-1 scoping");
     expect(within(queued).getByText("queued")).toBeInTheDocument();
     expect(within(queued).getByText(/^Queued for 2m/)).toBeInTheDocument();
-    expect(within(queued).getByRole("link", { name: "WT-1" })).toHaveAttribute("href", "/wt/issues/WT-1");
-    expect(within(queued).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/wt/issues/WT-1"]);
+    expect(within(queued).getByRole("link", { name: "WT-1" })).toHaveAttribute("href", "/issues/WT-1");
+    expect(within(queued).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/issues/WT-1"]);
   });
 
   // max_open_prs: the report of the runner of the team gives the open PRs and the limit.
@@ -309,6 +309,15 @@ describe("run card", () => {
       expect(queued).toHaveTextContent("Waiting for an open PR to merge or close: 2 open PRs, the limit is 2. A dev run that runs or is interrupted and has no PR yet counts as an open PR.");
     });
 
+    // A run has no team: the open PRs are of the team of the page, not of the prefix of the key.
+    it("shows the open PRs of the team of the page, not of the prefix of the key", async () => {
+      const ns = await cardWithRunners(run({ kind: "dev", issue: "DEV-12" }), [runnerState("NS", { report: report(2, 2), lease: held })], "NS");
+      expect(ns).toHaveTextContent("Waiting for an open PR to merge or close: 2 open PRs, the limit is 2.");
+      cleanup();
+      const dev = await cardWithRunners(run({ kind: "dev", issue: "DEV-12" }), [runnerState("DEV", { report: report(2, 2), lease: held })], "NS");
+      expect(dev).not.toHaveTextContent("Waiting for an open PR");
+    });
+
     it("shows nothing under the limit, for a forced or a held run, for another kind, or for another team", async () => {
       const cases: [Run, RunnerState[]][] = [
         [run({ kind: "dev", issue: "WT-12" }), [runnerState("WT", { report: report(1, 2), lease: held })]],
@@ -316,11 +325,16 @@ describe("run card", () => {
         [run({ kind: "dev", issue: "WT-12", heldBy: ["WT-7"] }), atLimit],
         [run({ kind: "dev", issue: "WT-12", heldByPaths: [{ issue: "WT-993", paths: ["docs/"] }] }), atLimit],
         [run({ kind: "handoff", issue: "WT-12" }), atLimit],
-        [run({ kind: "dev", issue: "NS-12" }), atLimit],
         [run({ kind: "dev", issue: "WT-12", status: "running" }), atLimit],
       ];
       for (const [r, runners] of cases) {
         const article = await cardWithRunners(r, runners);
+        expect(article).not.toHaveTextContent("Waiting for an open PR");
+        cleanup();
+      }
+      // The page of another team.
+      for (const r of [run({ kind: "dev", issue: "NS-12" }), run({ kind: "dev", issue: "WT-12" })]) {
+        const article = await cardWithRunners(r, atLimit, "NS");
         expect(article).not.toHaveTextContent("Waiting for an open PR");
         cleanup();
       }
@@ -339,8 +353,8 @@ describe("run card", () => {
   it("shows the blockers that hold a queued dev run, each with its link", () => {
     const held = card(run({ kind: "dev", issue: "WT-12", heldBy: ["WT-7", "WT-8"], createdAt: minutesAgo(2) }));
     expect(held).toHaveTextContent("Waiting for WT-7, WT-8");
-    expect(within(held).getByRole("link", { name: "WT-7" })).toHaveAttribute("href", "/wt/issues/WT-7");
-    expect(within(held).getByRole("link", { name: "WT-8" })).toHaveAttribute("href", "/wt/issues/WT-8");
+    expect(within(held).getByRole("link", { name: "WT-7" })).toHaveAttribute("href", "/issues/WT-7");
+    expect(within(held).getByRole("link", { name: "WT-8" })).toHaveAttribute("href", "/issues/WT-8");
     expect(within(held).getByText(/^Queued for 2m/)).toBeInTheDocument();
   });
 
@@ -354,8 +368,8 @@ describe("run card", () => {
     expect(held).toHaveTextContent(
       "Waiting for WT-993 to merge: same paths docs/team-tokens.md; WT-994 to merge: same paths a.ts, b.ts, c.ts and 2 more",
     );
-    expect(within(held).getByRole("link", { name: "WT-993" })).toHaveAttribute("href", "/wt/issues/WT-993");
-    expect(within(held).getByRole("link", { name: "WT-994" })).toHaveAttribute("href", "/wt/issues/WT-994");
+    expect(within(held).getByRole("link", { name: "WT-993" })).toHaveAttribute("href", "/issues/WT-993");
+    expect(within(held).getByRole("link", { name: "WT-994" })).toHaveAttribute("href", "/issues/WT-994");
   });
 
   it("shows no overlap wait for a run with no heldByPaths, a forced run or a run that is not queued", () => {
@@ -1048,7 +1062,7 @@ describe("agent status card", () => {
     );
     expect(card()).toHaveTextContent(/Queued\. Waiting for WT-7, WT-8$/);
     expect(card()).not.toHaveTextContent("No runner has claimed");
-    expect(within(card()).getByRole("link", { name: "WT-7" })).toHaveAttribute("href", "/wt/issues/WT-7");
+    expect(within(card()).getByRole("link", { name: "WT-7" })).toHaveAttribute("href", "/issues/WT-7");
   });
 
   it("says which open work changes the paths of a queued dev run, with a link to each issue", () => {
@@ -1061,7 +1075,7 @@ describe("agent status card", () => {
       </MemoryRouter>,
     );
     expect(card()).toHaveTextContent(/Queued\. Waiting for WT-993 to merge: same paths docs\/team-tokens\.md$/);
-    expect(within(card()).getByRole("link", { name: "WT-993" })).toHaveAttribute("href", "/wt/issues/WT-993");
+    expect(within(card()).getByRole("link", { name: "WT-993" })).toHaveAttribute("href", "/issues/WT-993");
   });
 
   // max_open_prs: the Messages tab of a watch says why its queued dev run waits, as the run card does.
@@ -1073,7 +1087,9 @@ describe("agent status card", () => {
       render(
         <ClientProvider client={client}>
           <RunnersProvider>
-            <AgentWorking run={r} />
+            <InTeam>
+              <AgentWorking run={r} />
+            </InTeam>
           </RunnersProvider>
         </ClientProvider>,
       );
