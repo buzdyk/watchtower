@@ -2207,9 +2207,9 @@ export const TargetRepo = z.object({
   worktreeFailure: z
     .object({ at: Timestamp, runId: Id, name: z.string(), branch: z.string(), path: z.string(), error: z.string().max(2000) })
     .nullable(),
-  // The entries of merge_hold_paths and full_review_paths of the current settings that match no file of git ls-files at
-  // the primary checkout, by globRegex as the merge check matches them. Null when git ls-files fails, and from an older
-  // runner.
+  // The entries of merge_hold_paths and full_review_paths of the current settings that match no file of the base ref of
+  // the runner (WATCHTOWER_BASE_REF, else origin/main), by globRegex as the merge check matches them. Null when the git
+  // call fails, and from an older runner.
   unmatchedPaths: z
     .object({
       // The id of the settings version of the check, null for the defaults of a team with no version.
