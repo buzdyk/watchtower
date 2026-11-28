@@ -21,8 +21,8 @@ At its start and before each sync, the runner asks Linear with `LINEAR_TOKEN` fo
 | -- | -- | -- | -- |
 | The token reads the team. | null | `linear: LINEAR_TOKEN reads the Linear team NS.` | It runs. |
 | No team with the key, or "Entity not found". | `team` | `linear: LINEAR_TOKEN sees no Linear team NS: the team does not exist, or the token cannot read it. The runner syncs no issues.` | It does not run. |
-| Linear refuses the token, or the workspace is over a limit of its plan. | `token` | `linear: Linear refuses LINEAR_TOKEN for the team NS: <masked error>. The runner syncs no issues.` | It does not run. |
-| No answer, a timeout, a 5xx or a rate limit. | No change. Null before the first answer. | `linear: the check of the Linear team NS failed: <error>. It runs again before the next sync.`, once until an answer. | It runs. |
+| Linear refuses the token (also a 403), or the workspace is over a limit of its plan. | `token` | `linear: Linear refuses LINEAR_TOKEN for the team NS: <masked error>. The runner syncs no issues.` | It does not run. |
+| No answer, a timeout, a 5xx, a rate limit, or another lasting error, such as an input error other than "Entity not found". | No change. Null before the first answer. | `linear: the check of the Linear team NS failed: <error>. It runs again before the next sync.`, once until an answer. | It runs. |
 
 A sync that the check skips gives false to a forced sync, as a failed sync does. The start goes on in each case: the runner takes the lease, claims, and runs chats and ops. The runner report has the result in `linear` (see [The limit of the turns](#the-limit-of-the-turns)).
 

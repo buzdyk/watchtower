@@ -6,7 +6,7 @@ import { createCheckoutJob } from "../src/checkout-job.ts";
 import { createDiskJob } from "../src/disk-job.ts";
 import { createFetchQueue } from "../src/fetch-queue.ts";
 import type { GitHubPort } from "../src/github.ts";
-import { type LinearPort, LinearWorkspaceError } from "../src/linear.ts";
+import { createLinear, type LinearPort, LinearWorkspaceError } from "../src/linear.ts";
 import { createStacksJob } from "../src/stacks-job.ts";
 import { createSyncJob } from "../src/sync-job.ts";
 
@@ -421,6 +421,45 @@ describe("createSyncJob: the check of the Linear team", () => {
       "linear: Linear refuses LINEAR_TOKEN for the team NS: Linear could not read the team NS: Authentication required (***). The runner syncs no issues.",
     ]);
     await job.stop();
+  });
+
+  // The real readTeam over a fake fetch: the answer of Linear goes through the errors of linear.ts.
+  function realReadTeam(readTeam: ReturnType<typeof checkJobOf>["readTeam"], status: number, body: unknown) {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })));
+    readTeam.mockImplementation((key: string) => createLinear("lin_api_secret").readTeam(key as "NS"));
+  }
+
+  it("a 403: problem token, one line with the masked error, and the sync does not run", async () => {
+    const { job, linear, readTeam, lines } = checkJobOf();
+    realReadTeam(readTeam, 403, {});
+    try {
+      expect(await job.syncIssues(true)).toBe(false);
+      expect(linear.listIssues).not.toHaveBeenCalled();
+      expect(job.linear()).toMatchObject({ key: "NS", problem: "token" });
+      expect(lines).toEqual([
+        expect.stringMatching(/^linear: Linear refuses LINEAR_TOKEN for the team NS: Linear could not read the team NS: .*403.*\. The runner syncs no issues\.$/),
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+      await job.stop();
+    }
+  });
+
+  it("another lasting error, an input error other than Entity not found: no change of the check, one line, and the sync runs", async () => {
+    const { job, linear, readTeam, lines } = checkJobOf();
+    realReadTeam(readTeam, 400, {
+      data: null,
+      errors: [{ message: "Argument Validation Error", extensions: { type: "invalid input", code: "INPUT_ERROR", userPresentableMessage: "Bad key." } }],
+    });
+    try {
+      expect(await job.syncIssues(true)).toBe(true);
+      expect(linear.listIssues).toHaveBeenCalledTimes(1);
+      expect(job.linear()).toBeNull();
+      expect(lines).toEqual([expect.stringMatching(/^linear: the check of the Linear team NS failed: Linear could not read the team NS: .*\. It runs again before the next sync\.$/)]);
+    } finally {
+      vi.unstubAllGlobals();
+      await job.stop();
+    }
   });
 
   it("no answer: no change of the check, one line until an answer, and the sync runs", async () => {

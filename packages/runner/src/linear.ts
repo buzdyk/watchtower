@@ -25,7 +25,7 @@ export class LinearLastingError extends Error {}
 export class LinearDeletedIdError extends LinearLastingError {}
 
 // A lasting error of the whole workspace, not of one issue: Linear does not know the token, or the workspace
-// is over a limit of its plan. A new token or a new plan ends it.
+// is over a limit of its plan. A new token or a new plan ends it. readTeam also throws it for a 403.
 export class LinearWorkspaceError extends LinearLastingError {}
 
 // The SDK gives AuthenticationLinearError to each 4xx without a GraphQL error, other than 403 and 429.
@@ -179,7 +179,8 @@ export type LinearPort = {
   findIssue: (id: string) => Promise<string | null>;
   // True when the token reads the team with the key. False when Linear has no team with the key, or answers "Entity not
   // found": Linear gives the same answer for a team that the token cannot read. Throws LinearWorkspaceError when Linear
-  // refuses the token or the workspace is over a limit of its plan, and another error when Linear gives no answer.
+  // refuses the token (also with a 403) or the workspace is over a limit of its plan, LinearLastingError for another
+  // lasting error, such as an input error other than "Entity not found", and another error when Linear gives no answer.
   readTeam: (key: Team, signal?: AbortSignal) => Promise<boolean>;
   // Uploads the file to Linear and attaches it to the issue. Returns the asset URL of the file.
   uploadAttachment: (input: UploadInput) => Promise<string>;
@@ -939,6 +940,10 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
         return data.teams.nodes.length > 0;
       } catch (err) {
         if (!(err instanceof LinearWorkspaceError) && entityNotFound(err)) return false;
+        // A 403 (ForbiddenLinearError) is a refused token for the check of the team. Only readTeam maps it: for the
+        // other calls of the port, a 403 stays a LinearLastingError of the one call.
+        if (err instanceof LinearLastingError && err.cause instanceof ForbiddenLinearError)
+          throw new LinearWorkspaceError(err.message, { cause: err.cause });
         throw err;
       }
     },

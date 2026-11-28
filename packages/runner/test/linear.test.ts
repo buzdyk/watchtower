@@ -1418,6 +1418,17 @@ describe("readTeam", () => {
     await expect(createLinear("lin_api_test").readTeam("NS")).rejects.toBeInstanceOf(LinearWorkspaceError);
   });
 
+  // Linear refuses the token for the team: the check reports problem token (WT-1073).
+  it.each([
+    ["a 403", 403, {}],
+    ["a forbidden GraphQL error", 200, { errors: [{ message: "Forbidden", extensions: { type: "forbidden" } }] }],
+  ])("throws LinearWorkspaceError for %s", async (_name, status, body) => {
+    stubTeam(status, body);
+    const err = await createLinear("lin_api_test").readTeam("NS").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LinearWorkspaceError);
+    expect((err as Error).message).toMatch(/^Linear could not read the team NS: /);
+  });
+
   it("throws an error that is not lasting for a 5xx", async () => {
     stubTeam(503, {});
     const err = await createLinear("lin_api_test").readTeam("NS").catch((e: unknown) => e);
