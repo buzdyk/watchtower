@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -367,8 +367,18 @@ describe("createGitHub", () => {
 
   it("gives no range for an own merge of another branch or an octopus merge, and keeps it for a resolved merge of the base, in a real repo (WT-895)", async () => {
     const repo = mkdtempSync(join(tmpdir(), "runner-range-check-"));
+    // A git before 2.40 has no --quiet for merge-tree (the CI VM, a project devcontainer). A fake git first on the PATH
+    // refuses it as that git does, and runs the real git for each other call.
+    const bin = mkdtempSync(join(tmpdir(), "runner-range-check-bin-"));
+    const realGit = execFileSync("sh", ["-c", "command -v git"]).toString().trim();
+    writeFileSync(
+      join(bin, "git"),
+      `#!/bin/sh\nif [ "$1" = merge-tree ]; then for a in "$@"; do [ "$a" = --quiet ] && { echo "error: unknown option \\\`quiet'" >&2; exit 129; }; done; fi\nexec ${realGit} "$@"\n`,
+    );
+    chmodSync(join(bin, "git"), 0o755);
     const gitEnv = {
       ...process.env,
+      PATH: `${bin}:${process.env.PATH ?? ""}`,
       GIT_AUTHOR_NAME: "Test",
       GIT_AUTHOR_EMAIL: "test@example.com",
       GIT_COMMITTER_NAME: "Test",
@@ -392,6 +402,7 @@ describe("createGitHub", () => {
     commit("d.ts", "d\n", "a side change");
     git("checkout", "--quiet", "-b", "other", round);
     commit("e.ts", "e\n", "an other change");
+    expect(() => git("merge-tree", "--write-tree", "--quiet", "main", "wt-12")).toThrow("unknown option `quiet'");
     const github = createGitHub({ env: gitEnv });
     // The range of the head after the round, as the claim reads it: afterRound, reviewRange, then checkRange. pushed:
     // origin/wt-12 is at HEAD. Else origin/wt-12 stays where it is, as for a local commit that is not on the remote.
