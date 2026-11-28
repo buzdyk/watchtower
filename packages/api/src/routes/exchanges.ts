@@ -160,8 +160,9 @@ export async function dropGivenBackExchange(tx: Store, wakeup: { id: string; run
 
 // The options of the end of an exchange. commits: the commits of the worktree in the exchange, oldest first. null or
 // no key: not known. stopped: a stop of the user, or the interrupt limit, ended the turn: the end is failed. kept: a
-// chat turn ended in the status of its chatBefore.
-export type ExchangeEndOptions = { commits?: ExchangeCommit[] | null; stopped?: boolean; kept?: boolean };
+// chat turn ended in the status of its chatBefore. partial: the activity flush of the turn timed out
+// (UpdateRun.activityPartial). An interrupt keeps it on the open exchange, and the close sets ExchangeFacts.partial.
+export type ExchangeEndOptions = { commits?: ExchangeCommit[] | null; stopped?: boolean; kept?: boolean; partial?: boolean };
 
 // A change of status of the run. queued drops the open exchange: the agent of the run did not work yet. interrupted
 // ends the running part of the open exchange and keeps it open. waiting, done and failed close it.
@@ -172,10 +173,13 @@ export async function endExchange(tx: Store, runId: string, status: RunStatus, a
   }
   if (status === "interrupted") {
     const row = await openRow(tx, runId);
-    if (row?.partStartedAt) {
+    if (row && (row.partStartedAt || options.partial)) {
       await tx
         .update(exchanges)
-        .set({ durationMs: row.durationMs + ms(row.partStartedAt, at), partStartedAt: null })
+        .set({
+          ...(row.partStartedAt ? { durationMs: row.durationMs + ms(row.partStartedAt, at), partStartedAt: null } : {}),
+          ...(options.partial ? { partial: true } : {}),
+        })
         .where(eq(exchanges.id, row.id));
     }
     return undefined;
@@ -257,6 +261,7 @@ async function closeExchange(
     durationMs: row.durationMs + (row.partStartedAt ? ms(row.partStartedAt, at) : 0),
     trail: trailOf(tools.map(trailLine)),
     commits: options.commits ?? null,
+    partial: row.partial || options.partial === true,
   };
   const end: ExchangeEnd = options.stopped
     ? "failed"
@@ -303,7 +308,8 @@ const toExchange = (r: Row<typeof exchanges>): Exchange => ({
   input: r.input,
   inputText: r.inputText,
   replyText: r.replyText ?? "",
-  facts: r.facts!,
+  // The facts of an exchange that closed before ExchangeFacts.partial have no partial.
+  facts: { ...r.facts!, partial: r.facts!.partial ?? false },
   end: r.end!,
   startedAt: r.startedAt,
   endedAt: r.endedAt!,

@@ -721,7 +721,7 @@ export function fakeClient() {
           input: "start",
           inputText: "",
           replyText: "",
-          facts: { toolCalls: 0, toolErrors: 0, denied: 0, filesEdited: [], subagents: 0, durationMs: 0, trail: [], commits: input.commits },
+          facts: { toolCalls: 0, toolErrors: 0, denied: 0, filesEdited: [], subagents: 0, durationMs: 0, trail: [], commits: input.commits, partial: false },
           end: "failed",
           startedAt: now,
           endedAt: now,

@@ -683,6 +683,9 @@ export const exchanges = pgTable(
     // while a cut keeps the exchange open.
     durationMs: bigint("duration_ms", { mode: "number" }).notNull(),
     partStartedAt: timestamptz("part_started_at"),
+    // The activity flush of a turn of the open exchange timed out (InterruptRun.activityPartial): the close sets
+    // ExchangeFacts.partial.
+    partial: boolean("partial").notNull().default(false),
     replyText: text("reply_text"),
     facts: jsonb("facts").$type<ExchangeFacts>(),
     end: text("end").$type<ExchangeEnd>(),

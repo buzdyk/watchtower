@@ -845,6 +845,9 @@ export const ExchangeFacts = z.object({
   // Oldest first. null: not known, for example git failed at the end of the turn, or a stop closed the exchange and
   // the runner of the turn did not send them (PutExchangeCommits). [] is no commits.
   commits: z.array(ExchangeCommit).nullable(),
+  // true: the activity flush at the end of a turn of the exchange timed out (UpdateRun.activityPartial), so the facts
+  // above can miss activity. false for an exchange that closed before the flag.
+  partial: z.boolean(),
 });
 
 export const Exchange = z.object({
@@ -1681,6 +1684,10 @@ export const UpdateRun = z
     // waiting, done or failed. The API drops the exchange that the change to running opened: the input waits for a
     // later turn, and that turn opens it again.
     putBack: z.literal(true),
+    // The wait for the activity posts at the end of the turn timed out (ACTIVITY_FLUSH_MS of the runner): the exchange
+    // that the turn closes gets ExchangeFacts.partial. Only with the change to waiting, done or failed. The API ignores
+    // it with putBack, or with no open exchange.
+    activityPartial: z.literal(true),
   })
   .partial()
   .refine((input) => input.closeQuestions === undefined || input.status === "failed", {
@@ -1698,6 +1705,10 @@ export const UpdateRun = z
   .refine((input) => input.putBack === undefined || input.status === "waiting" || input.status === "done" || input.status === "failed", {
     message: "putBack needs status waiting, done or failed",
     path: ["putBack"],
+  })
+  .refine((input) => input.activityPartial === undefined || input.status === "waiting" || input.status === "done" || input.status === "failed", {
+    message: "activityPartial needs status waiting, done or failed",
+    path: ["activityPartial"],
   })
   .refine((input) => input.wakeupId === undefined || input.status === "running", {
     message: "wakeupId needs status running",
@@ -1728,6 +1739,8 @@ export const UpdateRun = z
 // commits: the commits of the open exchange, as in UpdateRun: null or no key is not known. The API reads them only
 // when the interrupt fails the run.
 // putBack: as in UpdateRun. Not with resumeAt or drained.
+// activityPartial: as in UpdateRun. The open exchange keeps the mark, and the turn that closes it gives it
+// ExchangeFacts.partial. The API ignores it with putBack, or with no open exchange.
 export const InterruptRun = z
   .object({
     reason: z.string().trim().min(1),
@@ -1736,6 +1749,7 @@ export const InterruptRun = z
     drained: z.literal(true).optional(),
     commits: z.array(ExchangeCommit).nullable().optional(),
     putBack: z.literal(true).optional(),
+    activityPartial: z.literal(true).optional(),
   })
   .refine((input) => !(input.drained && input.resumeAt), { message: "a drained interrupt has no resumeAt", path: ["drained"] })
   .refine((input) => !(input.putBack && (input.drained || input.resumeAt)), {

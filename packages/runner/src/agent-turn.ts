@@ -91,6 +91,10 @@ export type TurnEnd = {
   // the error, for example after ask_question or drain_stop, and when the lease is lapsed at the end of the turn, for
   // example after a lapse during the wait for the activity posts. Another runner can hold the run.
   leaseLapsed?: boolean;
+  // True when the wait for the activity posts at the end of the turn timed out (ACTIVITY_FLUSH_MS). The end of the
+  // turn (waiting, done or failed, or the interrupt) carries activityPartial: the facts of the exchange can miss
+  // activity.
+  activityPartial?: boolean;
 };
 
 export const STOPPED = "The runner stopped before the turn ended.";
@@ -694,6 +698,7 @@ export function createAgentTurn({
       ...ended,
       ...(abortController.signal.reason === LEASE_LAPSED || leaseLapsed() ? { leaseLapsed: true } : {}),
       ...(putBack ? { putBack: true } : {}),
+      ...(flushed ? {} : { activityPartial: true }),
     });
     // The user stopped the run: the api failed it. The end of the turn writes nothing to it.
     if (stoppedByUser()) return end({ outcome: "failed", error: STOPPED_BY_USER, stoppedByUser: true });

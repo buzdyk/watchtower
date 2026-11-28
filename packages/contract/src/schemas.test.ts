@@ -1427,7 +1427,7 @@ describe("the starter in the body of POST /watches and POST /chats", () => {
 // The commits of an exchange have a not-known state, null: [] is no commits.
 describe("the commits of an exchange", () => {
   const commit = { sha: "c".repeat(40), subject: "Store the runs", files: ["src/a.ts"], added: 3, removed: 1 };
-  const facts = { toolCalls: 0, toolErrors: 0, denied: 0, filesEdited: [], subagents: 0, durationMs: 0, trail: [] };
+  const facts = { toolCalls: 0, toolErrors: 0, denied: 0, filesEdited: [], subagents: 0, durationMs: 0, trail: [], partial: false };
 
   it("ExchangeFacts takes a list, [] and null, and refuses no key", () => {
     for (const commits of [[commit], [], null]) expect(ExchangeFacts.parse({ ...facts, commits }).commits).toEqual(commits);
@@ -1442,6 +1442,14 @@ describe("the commits of an exchange", () => {
     expect(UpdateRun.safeParse({ commits: null }).success).toBe(false);
     expect(InterruptRun.parse({ reason: "Restarted.", commits: null }).commits).toBeNull();
     expect(InterruptRun.parse({ reason: "Restarted." }).commits).toBeUndefined();
+  });
+
+  it("UpdateRun takes activityPartial only with waiting, done or failed, and InterruptRun takes it", () => {
+    for (const status of ["waiting", "done", "failed"] as const) expect(UpdateRun.parse({ status, activityPartial: true }).activityPartial).toBe(true);
+    for (const status of ["running", "queued", undefined] as const) expect(UpdateRun.safeParse({ status, activityPartial: true }).success).toBe(false);
+    expect(UpdateRun.safeParse({ status: "done", activityPartial: false }).success).toBe(false);
+    expect(InterruptRun.parse({ reason: "Restarted.", activityPartial: true }).activityPartial).toBe(true);
+    expect(InterruptRun.parse({ reason: "Restarted." }).activityPartial).toBeUndefined();
   });
 
   it("PutExchangeCommits takes a runner and a list, and refuses null commits or no runner", () => {
