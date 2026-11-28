@@ -240,7 +240,7 @@ describe("runs.failUnreadable", () => {
 
 describe("watches.create", () => {
   const started = {
-    watch: { id: "w1", issue: "WT-12", team: "WT", createdAt: run.createdAt, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null, startedVia: null, fullHandoff: false },
+    watch: { id: "w1", issue: "WT-12", team: "WT", createdAt: run.createdAt, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null, startedVia: null, fullHandoff: false, testPr: false },
     run: { ...run, status: "queued", claimedAt: null },
   };
   const input = { prompt: "Look into it", issue: "WT-12" };
@@ -573,7 +573,7 @@ describe("watches.list", () => {
 });
 
 describe("watches.getReadable", () => {
-  const watch = { id: "w1", issue: "WT-12", team: "WT", createdAt: run.createdAt, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null, startedVia: null, fullHandoff: false, suggestions: [], messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, searches: [], usage: null };
+  const watch = { id: "w1", issue: "WT-12", team: "WT", createdAt: run.createdAt, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null, startedVia: null, fullHandoff: false, testPr: false, suggestions: [], messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, searches: [], usage: null };
 
   it("gives a run of an unknown kind in unreadable, and the other runs in watch.runs in their order (WT-840)", async () => {
     const runs = [run, { ...run, id: "run2", kind: "deploy" }, { ...run, id: "run3" }];
@@ -594,7 +594,7 @@ describe("watches.getReadable", () => {
 
 describe("watches.setFullHandoff", () => {
   it("posts the flag to /watches/:id/full-handoff and parses the watch", async () => {
-    const watch = { id: "w1", issue: "WT-12", team: "WT", createdAt: run.createdAt, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null, startedVia: null, fullHandoff: true };
+    const watch = { id: "w1", issue: "WT-12", team: "WT", createdAt: run.createdAt, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null, startedVia: null, fullHandoff: true, testPr: false };
     const c = client(200, watch);
     expect(await c.api.watches.setFullHandoff("w1", { fullHandoff: true })).toEqual(watch);
     const [url, init] = c.fetch.mock.calls[0]!;

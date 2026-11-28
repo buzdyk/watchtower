@@ -43,10 +43,19 @@ branch has no open PR, the runner opens it, in these steps:
 Then, with a PR that it found or a PR that it opened, the runner checks the watch of the test PR.
 When no open watch with an issue has the PR, it takes the open Linear issue of the team with the
 title "Release checks: the test PR" from the store, or makes a new one in "In Review". The open
-watch of the issue takes the PR (`POST /watches/:id/pr`). When the issue has no open watch, the
-runner starts one: `POST /watches` with the branch of the test PR and `stopFirstRun`. The first run
-of the watch holds the branch, and the api stops it in the same write, so the watch has no active
-run. A handoff or an answer run of the watch then works on the test PR.
+watch of the issue takes the PR (`POST /watches/:id/pr` with `testPr: true`). When the issue has no
+open watch, the runner starts one: `POST /watches` with the branch of the test PR and
+`stopFirstRun`. The first run of the watch holds the branch, and the api stops it in the same write,
+so the watch has no active run. A handoff or an answer run of the watch then works on the test PR.
+
+The flag `testPr` of the watch marks the test watch. The api sets it at `POST /watches` with
+`stopFirstRun`, and at `POST /watches/:id/pr` with `testPr: true`. Nothing clears it. The open PRs
+of `max_open_prs` and the overlap hold of the dev runs
+([ADR 0042](0042-a-dev-run-waits-for-open-work-that-changes-its-paths.md)) leave out a watch with the
+flag. The web app shows the watch with the label "Release checks: test PR, keep open", in one line
+above the stages, not in Handoff. The run card of the first run, failed with the error
+`TEST_WATCH_FIRST_RUN`, shows "Holds the branch", not "failed". The branch of a run does not mark the
+watch: a watch that got the test PR after its start has no run on the branch.
 
 The worktree of the issue can hold the branch of an old test PR, with the old marker commit. On
 the claim of a handoff, an answer or a merge run, the runner fast-forwards the branch to
@@ -156,6 +165,12 @@ Rejected:
   issue in Todo.
 - A test PR in another repo than `WATCHTOWER_REPO`: the runner reads only the origin of the target
   repo.
+- The branch of the runs as the mark of the test watch: a watch that got the test PR after its
+  start has no run on the branch.
+- A match on the PR URL as the mark of the test watch: the URL changes when the runner opens a new
+  test PR, and the web app does not know the current test PR.
+- A run status for the first run of the test watch: a new status changes each reader of the run
+  status.
 - A PR number in the settings: a person sets up the PR and its watch by hand, for each team, and a
   closed PR leaves the setting on a dead PR with no sign of the cause.
 - A test PR that opens only at the first write of a test tool: the prompt and the tools could not

@@ -170,6 +170,8 @@ describe("status roles", () => {
     // PR merged, watch done
     [".badge-merged", "done"],
     [".badge-watch-done", "done"],
+    // the label of the test watch: Watch Tower owns the watch
+    [".badge-test-pr", "done"],
     // interrupted
     [".badge-interrupted", "severe"],
     // not started, unknown: a badge with no class of its own

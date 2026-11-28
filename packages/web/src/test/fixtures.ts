@@ -155,6 +155,7 @@ export function watch(overrides: Partial<Watch> = {}): Watch {
     mergeVerdict: null,
     startedBy: null,
     fullHandoff: false,
+    testPr: false,
     ...overrides,
   });
 }

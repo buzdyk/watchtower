@@ -1,6 +1,7 @@
 import { PGlite } from "@electric-sql/pglite";
 import { is, type SQL, sql } from "drizzle-orm";
 import { pushSchema } from "drizzle-kit/api";
+import { RELEASE_TEST_BRANCH } from "@watchtower/contract";
 import { getTableConfig, PgDialect, PgTable } from "drizzle-orm/pg-core";
 import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1612,5 +1613,39 @@ describe("migrations", { timeout: 60_000 }, () => {
       { watch_id: "no-opened", url: pr(3), opened: false, created: true, merged: null, closed_at: null },
       { watch_id: "open", url: pr(1), opened: true, created: false, merged: null, closed_at: null },
     ]);
+  });
+
+  it("give test_pr true to each watch whose newest run with a branch is on RELEASE_TEST_BRANCH, and false to the others", async () => {
+    const db = emptyDb();
+    await migrate(db, migrationsUpTo("20261128040729_issue_sync_project"), silent);
+    const at = (s: number) => `2026-01-01T00:00:0${s}.000Z`;
+    const watchesOf = ["test", "test-then-null", "test-then-other", "other-then-test", "other", "none"];
+    for (const [n, id] of watchesOf.entries()) {
+      await db.execute(sql`INSERT INTO watches (id, issue, team, created_at) VALUES (${id}, ${`WT-${n + 1}`}, 'WT', ${at(0)})`);
+    }
+    const run = (id: string, watch: string, branch: string | null, s: number) =>
+      db.execute(
+        sql`INSERT INTO runs (id, watch_id, kind, prompt, status, branch, created_at, updated_at, status_at) VALUES (${id}, ${watch}, 'handoff', '', 'failed', ${branch}, ${at(s)}, ${at(s)}, ${at(s)})`,
+      );
+    await run("r1", "test", RELEASE_TEST_BRANCH, 1);
+    await run("r2", "test-then-null", RELEASE_TEST_BRANCH, 1);
+    await run("r3", "test-then-null", null, 2);
+    await run("r4", "test-then-other", RELEASE_TEST_BRANCH, 1);
+    await run("r5", "test-then-other", "buzdyk/wt-5", 2);
+    await run("r6", "other-then-test", "buzdyk/wt-4", 1);
+    await run("r7", "other-then-test", RELEASE_TEST_BRANCH, 2);
+    await run("r8", "other", "buzdyk/wt-5", 1);
+    await migrate(db, migrationsFolder, silent);
+    const flags = await rows<{ id: string; test_pr: boolean }>(db, sql`SELECT id, test_pr FROM watches ORDER BY id`);
+    expect(Object.fromEntries(flags.map((r) => [r.id, r.test_pr]))).toEqual({
+      test: true,
+      "test-then-null": true,
+      "test-then-other": false,
+      "other-then-test": true,
+      other: false,
+      none: false,
+    });
+    const watch = await (await watchRoutes(api(db)).request("/test")).json();
+    expect(watch.testPr).toBe(true);
   });
 });

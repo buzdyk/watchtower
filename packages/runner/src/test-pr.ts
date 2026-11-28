@@ -176,7 +176,7 @@ export function createTestPr({
       log(`test PR: the runner started the watch ${watch.id} on ${issue}`);
     }
     const { id } = watch;
-    await step("the write of the PR of the test watch", () => client.watches.setPr(id, { prUrl: pr.url, ...(pr.openedAt ? { openedAt: pr.openedAt } : {}) }));
+    await step("the write of the PR of the test watch", () => client.watches.setPr(id, { prUrl: pr.url, testPr: true, ...(pr.openedAt ? { openedAt: pr.openedAt } : {}) }));
   }
 
   // The test PR of the check run: found, or opened with its issue and its watch.
@@ -187,8 +187,15 @@ export function createTestPr({
       const pr = await openPr();
       const number = prOf(pr.url).pr;
       const watches = await step("the read of the watches", () => client.watches.list());
-      const watched = watches.some((w) => w.doneAt === null && w.issue !== null && isTestPrUrl(w.prUrl, number, repo));
+      const watched = watches.find((w) => w.doneAt === null && w.issue !== null && isTestPrUrl(w.prUrl, number, repo));
       if (!watched) await startWatch(await testIssue(number), pr);
+      // A watch that held the test PR before the flag testPr (ADR 0027) gets it now: the api writes it also with the
+      // same URL. The api writes only while the stored URL is still the URL that the runner read (expectedPrUrl), so a
+      // PR that another call set after the read stays.
+      else if (!watched.testPr) {
+        const { id, prUrl } = watched;
+        await step("the write of the flag testPr of the test watch", () => client.watches.setPr(id, { prUrl: prUrl!, testPr: true, expectedPrUrl: prUrl }));
+      }
       return { pr: number, repo };
     } catch (err) {
       const error = err instanceof StepError ? err.message : `the setup of the test PR failed: ${String(err)}`;

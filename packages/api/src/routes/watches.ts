@@ -179,7 +179,15 @@ export async function startWatch(
   const at = now();
   const [watch] = await store
     .insert(watches)
-    .values({ id: randomUUID(), issue: input.issue, team, createdAt: at, startedBy: input.startedBy, startedVia: input.startedVia ?? null })
+    .values({
+      id: randomUUID(),
+      issue: input.issue,
+      team,
+      createdAt: at,
+      startedBy: input.startedBy,
+      startedVia: input.startedVia ?? null,
+      testPr: input.stopFirstRun === true,
+    })
     .returning(watchFields);
   const queued = await insertRun(store, watch!, input.kind, input.prompt, { branch: input.branch ?? null, fromSighting: input.fromSighting });
   // The watch of the test PR (ADR 0027): the first run only holds the branch, and stops in the same write, so no claim
@@ -540,9 +548,15 @@ async function startRun(store: Store, id: string, input: { kind: StartKind; prom
 // A done watch takes it too: it starts no run. The time is openedAt, else the time of the call.
 // With expectedPrUrl, it writes only while the stored URL is exactly expectedPrUrl, else it gives the stored watch:
 // a PR that another call set after the caller's read stays. A null expectedPrUrl writes only while the watch has no PR.
-async function setPr(store: Store, id: string, prUrl: string, openedAt?: string, expectedPrUrl?: string | null): Promise<Watch> {
-  const watch = await requireWatch(store, id);
-  if (expectedPrUrl !== undefined && watch.prUrl !== expectedPrUrl) return watch;
+// testPr: the PR is the test PR of the release checks, and the watch gets testPr (ADR 0027), also with the same URL.
+async function setPr(
+  store: Store,
+  id: string,
+  { prUrl, openedAt, expectedPrUrl, testPr }: { prUrl: string; openedAt?: string; expectedPrUrl?: string | null; testPr?: true },
+): Promise<Watch> {
+  const stored = await requireWatch(store, id);
+  if (expectedPrUrl !== undefined && stored.prUrl !== expectedPrUrl) return stored;
+  const watch = testPr && !stored.testPr ? await markTestPr(store, stored.id) : stored;
   if (watch.prUrl === prUrl) return watch;
   const merge = watch.prUrl && samePr(watch.prUrl, prUrl) ? {} : { prMergedAt: null, mergeDoneAt: null, mergeVerdict: null };
   const [row] = await store
@@ -553,6 +567,12 @@ async function setPr(store: Store, id: string, prUrl: string, openedAt?: string,
   if (!row) return requireWatch(store, id);
   await logPr(store, row.id, watch.prUrl, prUrl, row.prOpenedAt!);
   return row;
+}
+
+// Gives the watch testPr (ADR 0027). Nothing clears it.
+async function markTestPr(store: Store, id: string): Promise<Watch> {
+  const [row] = await store.update(watches).set({ testPr: true }).where(eq(watches.id, id)).returning(watchFields);
+  return row!;
 }
 
 // The condition of the expectedPrUrl of setPr on the stored PR URL: none for undefined, no PR for null.
@@ -755,8 +775,8 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
       return c.json(watch satisfies Watch);
     })
     .post("/:id/pr", async (c) => {
-      const { prUrl, openedAt, expectedPrUrl } = await readBody(c, SetWatchPr);
-      const watch = await db.write((tx) => setPr(tx, c.req.param("id"), prUrl, openedAt, expectedPrUrl));
+      const input = await readBody(c, SetWatchPr);
+      const watch = await db.write((tx) => setPr(tx, c.req.param("id"), input));
       return c.json(watch satisfies Watch);
     })
     // The runner saw the PR of the watch closed with no merge, or open again: see setPrState.

@@ -735,6 +735,10 @@ export const Watch = z.object({
   // True: each handoff run of the watch gets the shape shots and full, each with the reason user, and the runner
   // does not call Jev (ADR 0031). POST /watches/:id/full-handoff sets it. False for a watch from before the flag.
   fullHandoff: z.boolean(),
+  // True for the watch of the test PR of the release checks (ADR 0027): POST /watches with stopFirstRun, or
+  // POST /watches/:id/pr with testPr, sets it. Nothing clears it. False when the body has none, for example from an
+  // older api.
+  testPr: z.boolean().default(false),
 });
 
 // --- Usage -------------------------------------------------------------------
@@ -1418,6 +1422,9 @@ export const SetWatchPr = z.object({
   prUrl: GitHubPrUrl,
   openedAt: Timestamp.optional(),
   expectedPrUrl: GitHubPrUrl.nullable().optional(),
+  // true: the PR is the test PR of the release checks (ADR 0027), and the watch gets testPr. Absent: testPr does not
+  // change.
+  testPr: z.literal(true).optional(),
 });
 
 // The body of POST /watches/:id/full-handoff: sets or clears the fullHandoff flag of the watch.
