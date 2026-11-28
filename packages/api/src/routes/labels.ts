@@ -26,15 +26,24 @@ export async function listLabels(db: Reader, runId: string): Promise<ExchangeLab
 const isMerge = (subject: string) => subject.startsWith("Merge ");
 
 // The finding label of a fix answer: value missed, on the latest closed exchange of the watch that ended before the
-// finding was made and has the path of the finding in the files of one of its commits. An exchange with commits null
-// does not match, and a merge of the base does not count. No match, or a label of the finding, writes no label.
+// finding was made and has the path of the finding in the files of one of its commits. A merge of the base does not
+// count. An exchange with commits null (not known) newer than the first match stops the search: it can be the exchange
+// that changed the file, so no label. No match, or a label of the finding, writes no label.
 export async function addFindingLabel(tx: Store, finding: { id: string; path: string; createdAt: string }, watchId: string) {
   const rows = await tx
     .select({ id: exchanges.id, runId: exchanges.runId, facts: exchanges.facts })
     .from(exchanges)
     .where(and(eq(exchanges.watchId, watchId), isNotNull(exchanges.endedAt), lt(exchanges.endedAt, finding.createdAt)))
     .orderBy(desc(exchanges.endedAt), desc(exchanges.seq));
-  const match = rows.find((r) => r.facts?.commits?.some((c) => !isMerge(c.subject) && c.files.includes(finding.path)));
+  let match: (typeof rows)[number] | undefined;
+  for (const r of rows) {
+    const commits = r.facts?.commits;
+    if (commits == null) return;
+    if (commits.some((c) => !isMerge(c.subject) && c.files.includes(finding.path))) {
+      match = r;
+      break;
+    }
+  }
   if (!match) return;
   await tx
     .insert(exchangeLabels)

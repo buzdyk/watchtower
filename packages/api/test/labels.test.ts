@@ -221,14 +221,24 @@ describe("the finding label of a fix answer", () => {
     expect((await labelsOf(db)).map((l) => l.exchangeId)).toEqual([exchange.id]);
   });
 
-  it("an exchange with commits null does not match", async () => {
+  it("an exchange with commits null newer than the first match stops the search: no label", async () => {
     const s = await setup();
     const { client, db } = s;
-    const { run, exchange } = await closed(client, [commit("Store the runs", ["src/app.ts"])]);
+    const { run } = await closed(client, [commit("Store the runs", ["src/app.ts"])]);
     await messageTurn(client, db, run, null);
     const finding = await findingOn(s, run, "src/app.ts");
     await client.findings.answer(finding.id, fix(run.id));
-    expect((await labelsOf(db)).map((l) => l.exchangeId)).toEqual([exchange.id]);
+    expect(await labelsOf(db)).toEqual([]);
+  });
+
+  it("an exchange with commits null older than the match does not matter", async () => {
+    const s = await setup();
+    const { client, db } = s;
+    const { run } = await closed(client, null);
+    const later = await messageTurn(client, db, run, [commit("Store the runs", ["src/app.ts"])]);
+    const finding = await findingOn(s, run, "src/app.ts");
+    await client.findings.answer(finding.id, fix(run.id));
+    expect((await labelsOf(db)).map((l) => l.exchangeId)).toEqual([later.id]);
   });
 
   it("an exchange that ended after the finding was made does not match", async () => {

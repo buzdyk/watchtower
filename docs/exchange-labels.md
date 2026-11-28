@@ -15,7 +15,7 @@ A finding label goes on the latest closed exchange of the watch of the author ru
 - One of its `facts.commits` has the path of the finding in its `files`.
 - That commit is not a merge of the base: the match skips a commit whose subject starts with `Merge `. A merge with a custom subject still counts.
 
-An exchange with `facts.commits` null does not match. When no exchange matches, the answer writes no label. An answer `answer` or `file` writes no label.
+An exchange with `facts.commits` null is not known: it can be the exchange that changed the file. An unknown exchange newer than the first match stops the search, and the answer writes no label. An unknown exchange older than a match does not matter. When no exchange matches, the answer writes no label. An answer `answer` or `file` writes no label.
 
 ## Rules
 
