@@ -1429,6 +1429,22 @@ describe("readTeam", () => {
     expect((err as Error).message).toMatch(/^Linear could not read the team NS: /);
   });
 
+  // Only "Entity not found" gives false: another input error of Linear is lasting, and the check reports no answer.
+  it("throws LinearLastingError, not false, for an input error other than Entity not found", async () => {
+    stubTeam(400, {
+      data: null,
+      errors: [
+        {
+          message: "Argument Validation Error",
+          extensions: { type: "invalid input", code: "INPUT_ERROR", userPresentableMessage: "The key of the team is not valid." },
+        },
+      ],
+    });
+    const err = await createLinear("lin_api_test").readTeam("NS").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LinearLastingError);
+    expect(err).not.toBeInstanceOf(LinearWorkspaceError);
+  });
+
   it("throws an error that is not lasting for a 5xx", async () => {
     stubTeam(503, {});
     const err = await createLinear("lin_api_test").readTeam("NS").catch((e: unknown) => e);
