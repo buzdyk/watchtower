@@ -36,9 +36,9 @@ app stay in the watchtower devcontainer. The template of a project devcontainer 
 | Key | Value |
 | -- | -- |
 | `GH_TOKEN` | A GitHub token for the repo of the project only. |
-| `LINEAR_TOKEN` | A Linear API key for the team of the project only. When the team watches one Linear project (the `linear_project` setting of the team, [runner.md](runner.md#the-settings-of-the-team)), the key reads the team, and the sync keeps only the issues of the project. |
+| `LINEAR_TOKEN` | A Linear API key for the Linear team of the team only: the Linear team of the `linear_team` setting of the team, else the Linear team whose key is the team key ([runner.md](runner.md#the-settings-of-the-team)). When the team watches one Linear project (the `linear_project` setting), the key reads that Linear team, and the sync keeps only the issues of the project. |
 | `WATCHTOWER_TOKEN` | A team token of the team of the project ([team-tokens.md](team-tokens.md)), or the `WATCHTOWER_TOKEN` of the `.env` of the watchtower devcontainer. Empty when the api has no token. |
-| `WATCHTOWER_TEAM` | The key of the Linear team, for example `NS`. It stays the key of the Linear team also when the team watches one Linear project: a team `DEV` with the project Nest Scout has the key `DEV`. With a team token, it can stay empty. When it is set, it must be the team of the token. |
+| `WATCHTOWER_TEAM` | The key of the Watch Tower team, for example `NS`. The store, the claims and the watches use it. It is not always the key of the Linear team: a team `NS` whose issues are in the Linear team `DEV` sets `linear_team` to `DEV`, and the runner reads its issues from `DEV`. With a team token, it can stay empty. When it is set, it must be the team of the token. |
 | `WATCHTOWER_REPO` | `/workspace/repos/<name>`. `repos.sh` of `post-create.sh` clones into it, and exits 1 when it is not a path in `/workspace/repos/`. With a team token, it can stay empty: the runner clones the repo into `$WATCHTOWER_HOME/repos/<name>`. With the global token or no token, it is required: `repos.sh` exits 1 when it is empty. |
 
 The runner and the supervisor read the team from a team token, and the repo from the `origin` of the checkout that
