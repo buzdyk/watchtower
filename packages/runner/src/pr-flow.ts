@@ -483,8 +483,10 @@ export function createPrFlow({
             if (landed.line) log(`unsettled PRs ${name}: ${prUrl} merged into ${pr.base}, but no merge goes to the PR log: ${landed.line}`);
             continue;
           }
-          await client.watches.merged(watchId, { prUrl, mergedAt: landed.mergedAt });
-          merged++;
+          // The API writes nothing for another PR of the watch, a watch that a merge ended, or a merge that it has: it
+          // gives the watch with its own prMergedAt.
+          const { watch } = await client.watches.merged(watchId, { prUrl, mergedAt: landed.mergedAt });
+          if (watch.prMergedAt !== null && Date.parse(watch.prMergedAt) === Date.parse(landed.mergedAt)) merged++;
         }
       } catch (err) {
         log(`unsettled PRs ${name}: ${prUrl}: ${err}`);

@@ -25,7 +25,10 @@ function prFlowOf({
         mergedAt: null,
         closedAt: input.state === "closed" ? input.at : null,
       })),
-      merged: vi.fn(async (id: string) => ({ watch: { id, mergeDoneAt: null }, blocked: null })),
+      merged: vi.fn(async (id: string, input: { prUrl: string; mergedAt: string }) => ({
+        watch: { id, mergeDoneAt: null, prMergedAt: input.mergedAt as string | null },
+        blocked: null,
+      })),
       unsettledPrs: vi.fn(async (_input: { team: string }): Promise<Array<{ watchId: string; prUrl: string }>> => []),
       dropChecks: vi.fn(async (_id: string, _input: { prUrl: string; reason: string }): Promise<unknown[]> => []),
     },
@@ -277,6 +280,16 @@ describe("createPrFlow", () => {
       expect(client.watches.merged).toHaveBeenCalledExactlyOnceWith("w9", { prUrl: pr(9), mergedAt });
       expect(client.watches.prState).not.toHaveBeenCalled();
       expect(logs).toEqual(["unsettled PRs: read 1 PRs of done watches: 1 merged, 0 closed"]);
+    });
+
+    // The watch got another PR, or a merge, since the list: the API writes nothing and gives its own prMergedAt.
+    it("counts no merge when the merged write gives another prMergedAt", async () => {
+      const { flow, client, github, logs } = withPrs(9);
+      github.prState.mockResolvedValueOnce({ state: "MERGED", mergedAt, base: "main", closedAt: mergedAt });
+      client.watches.merged.mockResolvedValueOnce({ watch: { id: "w9", mergeDoneAt: null, prMergedAt: "2026-10-27T09:00:00.000Z" }, blocked: null });
+      await flow.checkUnsettledPrs();
+      expect(client.watches.merged).toHaveBeenCalledExactlyOnceWith("w9", { prUrl: pr(9), mergedAt });
+      expect(logs).toEqual(["unsettled PRs: read 1 PRs of done watches: 0 merged, 0 closed"]);
     });
 
     it("writes a closed PR to the PR log, with the close time of GitHub", async () => {
