@@ -829,20 +829,27 @@ check "a failed install, a failed remove of the worktree and a failed rm: exit 1
   '[ $rc -ne 0 ] && [[ $out == *"WARN: .worktrees/norm is not removed, and the branch norm is not deleted."* ]] && [ "$(git -C "$repo/.worktrees/norm" symbolic-ref HEAD 2>/dev/null)" = refs/heads/norm ] && git -C "$repo" show-ref --verify --quiet refs/heads/norm && [[ $out != *"deleted the branch norm"* ]]'
 git -C "$repo" worktree remove --force .worktrees/norm 2>/dev/null
 git -C "$repo" branch -D norm >/dev/null 2>&1
-# pnpm does not get the lock fd. A fake pnpm install starts a sleep that stays after pnpm exits,
-# writes the fds of the sleep to a file, and exits 0. The sleep must not hold the lock.
+# pnpm does not get the lock fd. A fake pnpm install starts a stray process that stays after
+# pnpm exits. The stray writes its own fds to a file, writes a line to a fifo, then execs a
+# sleep. exec only closes fds, so the sleep holds no fd that the file does not show. The fake
+# pnpm reads the fifo, 10 s at most, and then exits 0. When the stray does not write the line in
+# 10 s, the fake pnpm exits 1. The stray must not hold the lock.
 mkdir -p "$tmp/straybin"
 cat >"$tmp/straybin/pnpm" <<STUB
 #!/bin/sh
 case "\$1" in
   store) echo "$tmp/pnpm-store/v11" ;;
   install)
-    sleep 5 >/dev/null 2>&1 </dev/null &
+    sh -c 'ls -l /proc/\$\$/fd >"\$1" 2>&1; echo ready >"\$2"; exec sleep 60' stray \\
+      "$tmp/stray.fds" "$tmp/stray.fifo" >/dev/null 2>&1 </dev/null &
     echo \$! >"$tmp/stray.pid"
-    ls -l /proc/\$!/fd >"$tmp/stray.fds" 2>&1 ;;
+    timeout 10 head -n 1 "$tmp/stray.fifo" >/dev/null || exit 1
+    exit 0 ;;
 esac
 STUB
 chmod +x "$tmp/straybin/pnpm"
+rm -f "$tmp/stray.fds" "$tmp/stray.fifo"
+mkfifo "$tmp/stray.fifo"
 out=$(PATH="$tmp/straybin:$PATH" WORKTREE_SKIP_INSTALL= mw NAME=lock-stray 2>&1); rc=$?
 stray=$(cat "$tmp/stray.pid" 2>/dev/null)
 check "a process that pnpm leaves running: exit 0, the process does not have the lock fd" \
@@ -952,7 +959,8 @@ out=$(deps "$repo/.worktrees/lock1" 2>&1); rc=$?
 check "install-deps, a failed install: the next install does not wait" \
   '[ $rc -eq 0 ] && [[ $out != *waiting* ]]'
 # A process that pnpm leaves running does not hold the lock fd.
-rm -f "$tmp/stray.fds"
+rm -f "$tmp/stray.fds" "$tmp/stray.fifo"
+mkfifo "$tmp/stray.fifo"
 out=$(cd "$repo/.worktrees/lock1" && PATH="$tmp/straybin:$PATH" "$repo/scripts/install-deps" 2>&1); rc=$?
 stray=$(cat "$tmp/stray.pid" 2>/dev/null)
 check "install-deps, a process that pnpm leaves running: exit 0, the process does not have the lock fd" \
