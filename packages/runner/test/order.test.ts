@@ -107,7 +107,7 @@ function setup({
     linear,
     github,
     worktrees,
-    settings: fixedSettings({ maxRuns }),
+    settings: fixedSettings("WT", { maxRuns }),
     ...(disk ? { disk } : {}),
   });
   const order = createOrder({ client, team: "WT", linear, github, root: "/repo" });

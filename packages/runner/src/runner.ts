@@ -32,6 +32,7 @@ import { branchFilesOf, createOrder } from "./order.ts";
 import type { RunnerIdentity } from "./identity.ts";
 import type { RunnerRepos } from "./repos.ts";
 import { createRunWorktree } from "./run-worktree.ts";
+import { masked } from "./run-env.ts";
 import { createSamePrOfRepo } from "./same-pr.ts";
 import { createSyncJob } from "./sync-job.ts";
 import { createWebSearch, type WebSearch } from "./search.ts";
@@ -199,7 +200,7 @@ export function createRunner({
   claimRetryMs = 60_000,
   mergeMs = 60_000,
   maxMergeRuns = 2,
-  settings = fixedSettings(),
+  settings = fixedSettings(team),
   publishCwd,
   now = Date.now,
   log = console.error,
@@ -281,6 +282,8 @@ export function createRunner({
     hints,
     hintMs,
     titles,
+    mask: (text) => masked(text, env),
+    now,
     log,
   });
   // The fetches and pushes of the runner and the updates and checks of the checkout, one at a time.
@@ -408,6 +411,7 @@ export function createRunner({
     ensureWorktree,
     targets: worktrees.targets,
     targetRepo: worktrees.targetRepo,
+    linearCheck: syncing.linear,
     watchPr: agentTurn.watchPr,
     mergeBaseError: agentTurn.mergeBaseError,
     handoffShape: teamHandoffShape({ jev, settings: settings.current, log }),

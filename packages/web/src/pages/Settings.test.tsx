@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiRequestError, ApiTimeoutError, DEFAULT_TEAM_SETTINGS, SettingsVersion, UnreadableBodyError } from "@watchtower/contract";
+import { ApiRequestError, ApiTimeoutError, DEFAULT_TEAM_SETTINGS, defaultTeamSettings, type RunnerState, SettingsVersion, type UnmatchedPaths, UnreadableBodyError } from "@watchtower/contract";
 import { runnerState, settingsVersion } from "../test/fixtures.ts";
 import { changes, fakeClient, setupUser, view, type View } from "../test/render.tsx";
 
@@ -29,6 +29,8 @@ const wt = (overrides: Parameters<typeof fakeClient>[0] = {}) =>
 // The form of the team, loaded.
 const form = (v: View, team = "WT") => main(v).findByRole("form", { name: `Settings of team ${team}` });
 const save = (v: View) => main(v).getByRole("button", { name: "Save" });
+// The status of the save bar, not a status of a field.
+const saveStatus = async (v: View, team = "WT") => within((await form(v, team)).querySelector<HTMLElement>(".settings-save")!).findByRole("status");
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -239,6 +241,9 @@ describe("settings page", () => {
     expect(main(v).getByText("No version yet. The form shows the default settings.")).toBeInTheDocument();
     expect(f.getByRole("combobox", { name: "Auto merge" })).toHaveValue(DEFAULT_TEAM_SETTINGS.autoMerge);
     expect(f.getByRole("textbox", { name: "Max runs" })).toHaveValue(String(DEFAULT_TEAM_SETTINGS.maxRuns));
+    // The defaults of NS: the CI and devcontainer hold paths, and no full review path (WT-1070).
+    expect(f.getByRole("textbox", { name: "Merge hold paths" })).toHaveValue(".github/**\n.devcontainer/**");
+    expect(f.getByRole("textbox", { name: "Full review paths" })).toHaveValue("");
     expect(save(v)).toBeEnabled();
     // The save bar does not say "No change" while Save writes version 1.
     const bar = main(v).getByRole("form", { name: "Settings of team NS" }).querySelector<HTMLElement>(".settings-save")!;
@@ -249,7 +254,15 @@ describe("settings page", () => {
     expect(bar).toHaveTextContent("No version yet: Save writes version 1 with each key. 1 key changed: Auto merge");
     await user.selectOptions(f.getByRole("combobox", { name: "Auto merge" }), DEFAULT_TEAM_SETTINGS.autoMerge);
     await user.click(save(v));
-    expect(writeSettings).toHaveBeenCalledWith("NS", { base: null, note: "", settings: DEFAULT_TEAM_SETTINGS });
+    expect(writeSettings).toHaveBeenCalledWith("NS", { base: null, note: "", settings: defaultTeamSettings("NS") });
+  });
+
+  it("WT with no version (404): the form shows the WT defaults, with the WT hold paths and full review paths (WT-1070)", async () => {
+    const v = view(fakeClient({ runners: async () => [runnerState("WT")] }), "/settings/WT");
+    const f = within(await form(v));
+    expect(main(v).getByText("No version yet. The form shows the default settings.")).toBeInTheDocument();
+    expect(f.getByRole("textbox", { name: "Merge hold paths" })).toHaveValue(DEFAULT_TEAM_SETTINGS.mergeHoldPaths.join("\n"));
+    expect(f.getByRole("textbox", { name: "Full review paths" })).toHaveValue(DEFAULT_TEAM_SETTINGS.fullReviewPaths.join("\n"));
   });
 
   it("Save is disabled while the form has no change from the current version", async ({ signal }) => {
@@ -278,7 +291,7 @@ describe("settings page", () => {
     expect(writeSettings).toHaveBeenCalledWith("WT", { base: 2, note: "Fewer runs", settings: { ...v2.settings, maxRuns: 3, releaseCheckWrites: true } });
     expect(Object.keys((writeSettings.mock.calls[0] as unknown[])[1] as object)).toEqual(["base", "note", "settings"]);
     expect(Object.keys(((writeSettings.mock.calls[0] as unknown[])[1] as { settings: object }).settings)).toHaveLength(17);
-    expect(await f.findByRole("status")).toHaveTextContent("Saved version 3.");
+    expect(await saveStatus(v)).toHaveTextContent("Saved version 3.");
     const current = main(v).getByRole("region", { name: "Current settings" });
     expect(within(current).getByText("current")).toHaveClass("badge");
     expect(within(current).getByRole("link", { name: "v3" })).toHaveAttribute("href", "/wt/settings/versions/3");
@@ -371,7 +384,8 @@ describe("settings page", () => {
     const v = view(wt({ settingsVersions: async () => list }), "/settings/WT");
     await form(v);
     await main(v).findByRole("list", { name: "Versions" });
-    const status = within(main(v).getByRole("region", { name: "Current settings" })).getByRole("status");
+    // The status of the head of the form, not a status of a field.
+    const status = within(main(v).getByRole("region", { name: "Current settings" }).querySelector<HTMLElement>(".card-meta")!).getByRole("status");
     expect(status).toBeEmptyDOMElement();
     list = [v3, v2, v1];
     await act(async () => changes.change("team_settings_versions"));
@@ -450,7 +464,7 @@ describe("settings page", () => {
     );
     expect(alert).not.toHaveTextContent("Could not save");
     await user.click(save(v));
-    expect(await f.findByRole("status")).toHaveTextContent("Version 3 has your settings. It is now the current version of WT.");
+    expect(await saveStatus(v)).toHaveTextContent("Version 3 has your settings. It is now the current version of WT.");
     expect(main(v).queryByRole("alert")).not.toBeInTheDocument();
     expect(main(v).queryByText(/a new Save writes/)).not.toBeInTheDocument();
     const current3 = main(v).getByRole("region", { name: "Current settings" });
@@ -785,6 +799,184 @@ describe("settings page", () => {
     const wtField = within(await form(view(wt(), "/settings/WT"))).getByRole("combobox", { name: "Check run writes" });
     expect(wtField).toHaveAccessibleDescription(expect.stringContaining("the open PR of the branch watchtower/release-checks"));
     expect(wtField).not.toHaveAccessibleDescription(expect.stringContaining("Only the WT runner"));
+  });
+});
+
+// The report of the runner of the team names the entries of the lists that match no file of the target repo, with the
+// version that it checked.
+describe("the globs that match no file of the target repo (WT-1072)", () => {
+  const report = (targetRepo: NonNullable<RunnerState["report"]>["targetRepo"]) => ({
+    claimStop: null,
+    usageLimit: null,
+    repo: null,
+    contract: null,
+    slots: null,
+    host: null,
+    code: null,
+    openPrs: null,
+    targetRepo,
+    linear: null,
+    reportedAt: "2026-11-28T09:00:00.000Z",
+  });
+  const target = (unmatchedPaths: UnmatchedPaths | null) => ({ mode: "stack" as const, missing: [], error: null, worktreeFailure: null, unmatchedPaths });
+  // A runner that holds the lease of the team: the page warns only from the report of such a runner.
+  const lease = (ms: number) => ({ runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: new Date(Date.now() + ms).toISOString() });
+  const live = (team: string, overrides: Partial<RunnerState> = {}) => runnerState(team, { lease: lease(10 * 60_000), ...overrides });
+  const withRunner = (runner: RunnerState, overrides: Parameters<typeof fakeClient>[0] = {}) => wt({ runners: async () => [runner], ...overrides });
+  // The status under the list of the label.
+  const warning = async (v: View, label: string, team = "WT") => {
+    const f = within(await form(v, team));
+    return within(f.getByRole("textbox", { name: label }).closest<HTMLElement>(".field")!).getByRole("status");
+  };
+  // Waits for the end of the first load of the runners, and for its render.
+  const loaded = async (client: ReturnType<typeof fakeClient>) => {
+    await waitFor(() => expect(client.runners.list).toHaveBeenCalled());
+    await act(async () => void (await client.runners.list.mock.results[0]!.value));
+  };
+
+  it.each([
+    ["no report", live("WT")],
+    ["targetRepo null", live("WT", { report: report(null) })],
+    ["unmatchedPaths null", live("WT", { report: report(target(null)) })],
+    ["both lists empty", live("WT", { report: report(target({ settingsVersionId: "sv2", mergeHoldPaths: [], fullReviewPaths: [] })) })],
+  ])("%s: no warning under the lists, and the statuses stay in the page", async (_name, runner) => {
+    const client = withRunner(runner);
+    const v = view(client, "/wt/settings");
+    await loaded(client);
+    for (const label of ["Merge hold paths", "Full review paths"]) {
+      const status = await warning(v, label);
+      expect(status).toBeEmptyDOMElement();
+      expect(status).toHaveClass("field-warn");
+    }
+    expect(main(v).queryByText(/match no file/)).not.toBeInTheDocument();
+  });
+
+  it("merge hold paths that match no file: the warning under Merge hold paths, with the version and the entries", async () => {
+    const unmatched = { settingsVersionId: "sv2", mergeHoldPaths: ["infra/**", "Dockerfile"], fullReviewPaths: [] };
+    const v = view(withRunner(live("WT", { report: report(target(unmatched)) })), "/wt/settings");
+    const hold = await warning(v, "Merge hold paths");
+    await waitFor(() => expect(hold).toHaveTextContent(/^In version 2, these globs match no file of the target repo: infra\/\*\*, Dockerfile\.$/));
+    expect(hold).toHaveClass("field-warn");
+    expect(within(hold).getAllByText(/^(infra\/\*\*|Dockerfile)$/).map((c) => c.tagName)).toEqual(["CODE", "CODE"]);
+    expect(await warning(v, "Full review paths")).toBeEmptyDOMElement();
+  });
+
+  it("full review paths that match no file: the warning under Full review paths, with its entries", async () => {
+    const unmatched = { settingsVersionId: "sv2", mergeHoldPaths: [], fullReviewPaths: ["packages/gate/**"] };
+    const v = view(withRunner(live("WT", { report: report(target(unmatched)) })), "/wt/settings");
+    const full = await warning(v, "Full review paths");
+    await waitFor(() => expect(full).toHaveTextContent(/^In version 2, these globs match no file of the target repo: packages\/gate\/\*\*\.$/));
+    expect(await warning(v, "Merge hold paths")).toBeEmptyDOMElement();
+  });
+
+  it("the textbox of each list names its warning in its description", async () => {
+    const unmatched = { settingsVersionId: "sv2", mergeHoldPaths: ["infra/**"], fullReviewPaths: ["gate.ts"] };
+    const v = view(withRunner(live("WT", { report: report(target(unmatched)) })), "/wt/settings");
+    const f = within(await form(v));
+    for (const [label, entry] of [["Merge hold paths", "infra/**"], ["Full review paths", "gate.ts"]] as const) {
+      await waitFor(() =>
+        expect(f.getByRole("textbox", { name: label })).toHaveAccessibleDescription(
+          expect.stringContaining(`these globs match no file of the target repo: ${entry}.`),
+        ),
+      );
+    }
+  });
+
+  it("both lists empty: the description of each textbox has no warning", async () => {
+    const empty = { settingsVersionId: "sv2", mergeHoldPaths: [], fullReviewPaths: [] };
+    const client = withRunner(live("WT", { report: report(target(empty)) }));
+    const v = view(client, "/wt/settings");
+    await loaded(client);
+    const f = within(await form(v));
+    for (const label of ["Merge hold paths", "Full review paths"]) {
+      expect(f.getByRole("textbox", { name: label })).not.toHaveAccessibleDescription(expect.stringContaining("match no file"));
+    }
+  });
+
+  it("a later report brings the warning into the same status under the list", async () => {
+    let runner = live("WT", { report: report(target(null)) });
+    const client = wt({ runners: async () => [runner] });
+    const v = view(client, "/wt/settings");
+    await loaded(client);
+    const hold = await warning(v, "Merge hold paths");
+    expect(hold).toBeEmptyDOMElement();
+    runner = live("WT", { report: report(target({ settingsVersionId: "sv2", mergeHoldPaths: ["infra/**"], fullReviewPaths: [] })) });
+    await act(async () => changes.change("runner_report"));
+    await waitFor(() => expect(hold).toHaveTextContent("In version 2, these globs match no file of the target repo: infra/**."));
+    expect(hold).toBeInTheDocument();
+  });
+
+  it("a check of another version than the current version of the form: no warning", async () => {
+    const unmatched = { settingsVersionId: "sv1", mergeHoldPaths: ["infra/**"], fullReviewPaths: ["gate.ts"] };
+    const client = withRunner(live("WT", { report: report(target(unmatched)) }));
+    const v = view(client, "/wt/settings");
+    await loaded(client);
+    expect(await warning(v, "Merge hold paths")).toBeEmptyDOMElement();
+    expect(await warning(v, "Full review paths")).toBeEmptyDOMElement();
+  });
+
+  it("a save moves the form to a new version that the runner did not check yet: the warning goes", async ({ signal }) => {
+    const user = setupUser(signal);
+    const unmatched = { settingsVersionId: "sv2", mergeHoldPaths: ["infra/**"], fullReviewPaths: [] };
+    const writeSettings = vi.fn(async (_team: string, input: { note: string; settings: SettingsVersion["settings"] }) =>
+      settingsVersion({ id: "sv3", number: 3, note: input.note, settings: input.settings }),
+    );
+    const v = view(withRunner(live("WT", { report: report(target(unmatched)) }), { writeSettings }), "/wt/settings");
+    const hold = await warning(v, "Merge hold paths");
+    await waitFor(() => expect(hold).toHaveTextContent("In version 2, these globs match no file of the target repo: infra/**."));
+    await user.type(main(v).getByRole("textbox", { name: "Max runs" }), "0");
+    await user.click(save(v));
+    expect(await main(v).findByText("Saved version 3.")).toBeInTheDocument();
+    expect(hold).toBeEmptyDOMElement();
+  });
+
+  it("a team with no version: the check of the defaults warns with the defaults", async () => {
+    const defaults = { settingsVersionId: null, mergeHoldPaths: [".devcontainer/**"], fullReviewPaths: [] };
+    const v = view(fakeClient({ runners: async () => [live("NS", { report: report(target(defaults)) })] }), "/ns/settings");
+    const hold = await warning(v, "Merge hold paths", "NS");
+    await waitFor(() => expect(hold).toHaveTextContent(/^In the defaults, these globs match no file of the target repo: \.devcontainer\/\*\*\.$/));
+  });
+
+  it("a team with no version: a check of a version gives no warning", async () => {
+    const checked = { settingsVersionId: "sv9", mergeHoldPaths: [".devcontainer/**"], fullReviewPaths: [] };
+    const client = fakeClient({ runners: async () => [live("NS", { report: report(target(checked)) })] });
+    const v = view(client, "/ns/settings");
+    await loaded(client);
+    expect(await warning(v, "Merge hold paths", "NS")).toBeEmptyDOMElement();
+  });
+
+  it.each([
+    ["a released lease", null],
+    ["an expired lease", lease(-60_000)],
+  ])("%s keeps the last report: no warning under the lists", async (_name, held) => {
+    const unmatched = { settingsVersionId: "sv2", mergeHoldPaths: ["sv2/infra/**"], fullReviewPaths: ["sv2/infra/**"] };
+    const client = withRunner(runnerState("WT", { lease: held, report: report(target(unmatched)) }));
+    const v = view(client, "/wt/settings");
+    await loaded(client);
+    expect(await warning(v, "Merge hold paths")).toBeEmptyDOMElement();
+    expect(await warning(v, "Full review paths")).toBeEmptyDOMElement();
+  });
+
+  it("the same report from a runner that holds the lease: the warning under each list", async () => {
+    const unmatched = { settingsVersionId: "sv2", mergeHoldPaths: ["sv2/infra/**"], fullReviewPaths: ["sv2/infra/**"] };
+    const v = view(withRunner(live("WT", { report: report(target(unmatched)) })), "/wt/settings");
+    for (const label of ["Merge hold paths", "Full review paths"]) {
+      const status = await warning(v, label);
+      await waitFor(() => expect(status).toHaveTextContent("In version 2, these globs match no file of the target repo: sv2/infra/**."));
+    }
+  });
+
+  it("a failed refresh of the runners: the warning goes", async () => {
+    const unmatched = { settingsVersionId: "sv2", mergeHoldPaths: ["infra/**"], fullReviewPaths: [] };
+    let load = async () => [live("WT", { report: report(target(unmatched)) })];
+    const client = wt({ runners: () => load() });
+    const v = view(client, "/wt/settings");
+    const hold = await warning(v, "Merge hold paths");
+    await waitFor(() => expect(hold).toHaveTextContent("In version 2, these globs match no file of the target repo: infra/**."));
+    load = async () => Promise.reject(new Error("down"));
+    await act(async () => changes.change("runner_report"));
+    await waitFor(() => expect(client.runners.list).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(hold).toBeEmptyDOMElement());
   });
 });
 

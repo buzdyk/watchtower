@@ -1,5 +1,5 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
-import type { CheckoutReport, RunnerReport, RunnerState, TargetRepo } from "@watchtower/contract";
+import type { CheckoutReport, LinearCheck, RunnerReport, RunnerState, TargetRepo } from "@watchtower/contract";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -229,7 +229,7 @@ describe("the claim of the runner", () => {
     host: null,
     code: null,
     openPrs: null,
-    targetRepo: null,
+    targetRepo: null, linear: null,
     reportedAt: at(-5 * 60_000),
   });
 
@@ -253,7 +253,7 @@ describe("the claim of the runner", () => {
 
   it("shows nothing while the runner claims runs, or before the first report", async () => {
     for (const runner of [
-      async () => ({ team: "WT", lease: null, drain: null, heartbeatAt: null, report: { claimStop: null, usageLimit: null, repo: null, contract: null, slots: null, host: null, code: null, openPrs: null, targetRepo: null, reportedAt: at(0) } }),
+      async () => ({ team: "WT", lease: null, drain: null, heartbeatAt: null, report: { claimStop: null, usageLimit: null, repo: null, contract: null, slots: null, host: null, code: null, openPrs: null, targetRepo: null, linear: null, reportedAt: at(0) } }),
       async () => ({ team: "WT", lease: null, drain: null, heartbeatAt: null, report: null }),
     ]) {
       const client = fakeClient({ runners: async () => [await runner()] });
@@ -269,7 +269,7 @@ describe("the claim of the runner", () => {
 
   it("says that the runner is paused at a usage limit until the reset time", async () => {
     const usageLimit = { since: at(-60 * 60_000), resetsAt: at(4 * 60 * 60_000), limit: "five_hour" };
-    renderApp(fakeClient({ runners: async () => [{ team: "WT", lease: null, drain: null, heartbeatAt: null, report: { claimStop: null, usageLimit, repo: null, contract: null, slots: null, host: null, code: null, openPrs: null, targetRepo: null, reportedAt: at(0) } }] }));
+    renderApp(fakeClient({ runners: async () => [{ team: "WT", lease: null, drain: null, heartbeatAt: null, report: { claimStop: null, usageLimit, repo: null, contract: null, slots: null, host: null, code: null, openPrs: null, targetRepo: null, linear: null, reportedAt: at(0) } }] }));
     const status = await screen.findByText(/paused at a Claude usage limit/);
     expect(status).toHaveTextContent(/^The runner is paused at a Claude usage limit\. Queued runs and answers wait\.$/);
     // The time is outside the status, so the status does not change on each tick of the clock.
@@ -282,7 +282,7 @@ describe("the claim of the runner", () => {
 
   it("says that the limit was due to reset, and not that the runner is paused, when the reset time has passed", async () => {
     const usageLimit = { since: at(-60 * 60_000), resetsAt: at(-2 * 60_000), limit: "five_hour" };
-    renderApp(fakeClient({ runners: async () => [{ team: "WT", lease: null, drain: null, heartbeatAt: null, report: { claimStop: null, usageLimit, repo: null, contract: null, slots: null, host: null, code: null, openPrs: null, targetRepo: null, reportedAt: at(-60 * 60_000) } }] }));
+    renderApp(fakeClient({ runners: async () => [{ team: "WT", lease: null, drain: null, heartbeatAt: null, report: { claimStop: null, usageLimit, repo: null, contract: null, slots: null, host: null, code: null, openPrs: null, targetRepo: null, linear: null, reportedAt: at(-60 * 60_000) } }] }));
     const status = await screen.findByText(/usage limit/);
     expect(status).toHaveTextContent(/^The Claude usage limit was due to reset\.$/);
     const line = status.parentElement!;
@@ -336,7 +336,7 @@ describe("the claim of the runner", () => {
 
   it("says that it could not refresh when a refresh fails after a report with no stop", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    let load: () => Promise<{ team: string; report: RunnerReport; lease: null; drain: null; heartbeatAt: null }> = async () => ({ team: "WT", lease: null, drain: null, heartbeatAt: null, report: { claimStop: null, usageLimit: null, repo: null, contract: null, slots: null, host: null, code: null, openPrs: null, targetRepo: null, reportedAt: at(0) } });
+    let load: () => Promise<{ team: string; report: RunnerReport; lease: null; drain: null; heartbeatAt: null }> = async () => ({ team: "WT", lease: null, drain: null, heartbeatAt: null, report: { claimStop: null, usageLimit: null, repo: null, contract: null, slots: null, host: null, code: null, openPrs: null, targetRepo: null, linear: null, reportedAt: at(0) } });
     const client = fakeClient({ runners: async () => [await load()] });
     renderApp(client);
     await vi.waitFor(() => expect(client.runners.list).toHaveBeenCalled());
@@ -358,7 +358,7 @@ describe("the turns of the runner", () => {
   const withSlots = (slots: RunnerReport["slots"], lease: Lease = heldLease()) =>
     fakeClient({
       runners: async () => [
-        { team: "WT", lease, drain: null, heartbeatAt: null, report: { claimStop: null, usageLimit: null, repo: null, contract: null, slots, host: null, code: null, openPrs: null, targetRepo: null, reportedAt: at(0) } },
+        { team: "WT", lease, drain: null, heartbeatAt: null, report: { claimStop: null, usageLimit: null, repo: null, contract: null, slots, host: null, code: null, openPrs: null, targetRepo: null, linear: null, reportedAt: at(0) } },
       ],
     });
   const head = async () => (await within(await screen.findByRole("list", { name: "Runners" })).findByText("WT")).closest("p")!;
@@ -412,7 +412,7 @@ describe("the turns of the runner", () => {
       lease: heldLease(),
       drain: null,
       heartbeatAt: null,
-      report: { claimStop: null, usageLimit: null, repo: null, contract: null, slots: { maxRuns: 5, active: 6, forced: 1, chats: 0 }, host: null, code: null, openPrs: null, targetRepo: null, reportedAt: at(0) },
+      report: { claimStop: null, usageLimit: null, repo: null, contract: null, slots: { maxRuns: 5, active: 6, forced: 1, chats: 0 }, host: null, code: null, openPrs: null, targetRepo: null, linear: null, reportedAt: at(0) },
     });
     const client = fakeClient({ runners: async () => [await load()] });
     renderApp(client);
@@ -434,7 +434,7 @@ describe("the target repo of the runner (WT-1060)", () => {
     lease: lease(),
     drain: null,
     heartbeatAt: null,
-    report: { claimStop: null, usageLimit: null, repo: null, contract: null, slots: null, host: null, code: null, openPrs: null, targetRepo, reportedAt: at(0) },
+    report: { claimStop: null, usageLimit: null, repo: null, contract: null, slots: null, host: null, code: null, openPrs: null, targetRepo, linear: null, reportedAt: at(0) },
   });
   const withTarget = (targetRepo: TargetRepo | null) => fakeClient({ runners: async () => [state(targetRepo)] });
   const row = async () => (await within(await screen.findByRole("list", { name: "Runners" })).findByText("WT")).closest("article")!;
@@ -532,15 +532,18 @@ describe("the target repo of the runner (WT-1060)", () => {
     const r = await row();
     await waitFor(() => expect(r).toHaveTextContent("Target repo: stack mode"));
     const statuses = within(r).getAllByRole("status").filter((s) => s.closest(".runner-target, .runner-target-none"));
-    expect(statuses).toHaveLength(2);
+    expect(statuses).toHaveLength(4);
     for (const s of statuses) expect(s).toBeEmptyDOMElement();
     const added = statuses.map(watchAdditions);
-    load = async () => [state(target({ mode: "partial", missing: ["down"], worktreeFailure: failure }))];
+    const unmatchedPaths = { settingsVersionId: null, mergeHoldPaths: ["infra/**"], fullReviewPaths: ["gate.ts"] };
+    load = async () => [state(target({ mode: "partial", missing: ["down"], worktreeFailure: failure, unmatchedPaths }))];
     await reload();
     await waitFor(() => expect(statuses[0]).toHaveTextContent("Target repo: the Makefile misses the make targets down."));
     expect(statuses[0]).toBeInTheDocument();
     expect(statuses[1]).toBeInTheDocument();
     expect(statuses[1]).toHaveTextContent(/^make worktree NAME=wt-12 failed on the ready worktree of feat\/wt-12$/);
+    expect(statuses[2]).toHaveTextContent("Target repo: these merge hold paths match no file: infra/**.");
+    expect(statuses[3]).toHaveTextContent("Target repo: these full review paths match no file: gate.ts.");
     for (const a of added) expect(a()).toBeGreaterThan(0);
   });
 
@@ -555,5 +558,185 @@ describe("the target repo of the runner (WT-1060)", () => {
     await waitFor(() => expect(r).toHaveTextContent("Could not refresh the lease."));
     expect(r).toHaveTextContent("Target repo: the Makefile misses the make targets down.");
     expect(r).toHaveTextContent("make worktree NAME=wt-12 failed on the ready worktree of feat/wt-12");
+  });
+});
+
+describe("the hold and full review paths that match no file (WT-1072)", () => {
+  const at = (ms: number) => new Date(Date.now() + ms).toISOString();
+  const lease = () => ({ runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: at(30_000) });
+  const target = (unmatchedPaths: TargetRepo["unmatchedPaths"]): TargetRepo => ({ mode: "stack", missing: [], error: null, worktreeFailure: null, unmatchedPaths });
+  const state = (targetRepo: TargetRepo | null): RunnerState => ({
+    team: "WT",
+    lease: lease(),
+    drain: null,
+    heartbeatAt: null,
+    report: { claimStop: null, usageLimit: null, repo: null, contract: null, slots: null, host: null, code: null, openPrs: null, targetRepo, linear: null, reportedAt: at(0) },
+  });
+  const row = async () => (await within(await screen.findByRole("list", { name: "Runners" })).findByText("WT")).closest("article")!;
+  // The statuses of the two lines of the paths: the last two of the target repo in the row.
+  const pathStatuses = async () => {
+    const r = await row();
+    await waitFor(() => expect(r).toHaveTextContent("Runner pid 40 holds the lease."));
+    return within(r).getAllByRole("status").filter((s) => s.closest(".runner-target, .runner-target-none")).slice(-2);
+  };
+
+  it.each([
+    ["no report", { ...state(null), report: null }],
+    ["targetRepo null", state(null)],
+    ["unmatchedPaths null", state(target(null))],
+  ])("shows no warning for %s", async (_name, runner) => {
+    renderApp(fakeClient({ runners: async () => [runner] }));
+    const r = await row();
+    await waitFor(() => expect(r).toHaveTextContent("Runner pid 40 holds the lease."));
+    expect(r).not.toHaveTextContent(/match no file/);
+    expect(within(r).queryByRole("link", { name: "Open the settings" })).not.toBeInTheDocument();
+  });
+
+  it("shows no warning when both lists are empty, and keeps the two statuses in the row, empty", async () => {
+    renderApp(fakeClient({ runners: async () => [state(target({ settingsVersionId: "sv2", mergeHoldPaths: [], fullReviewPaths: [] }))] }));
+    const statuses = await pathStatuses();
+    expect(statuses).toHaveLength(2);
+    for (const s of statuses) {
+      expect(s).toBeEmptyDOMElement();
+      expect(s.closest("p")).not.toHaveClass("runner-warn");
+    }
+    expect(within(await row()).queryByRole("link", { name: "Open the settings" })).not.toBeInTheDocument();
+  });
+
+  it("warns with the merge hold paths that match no file, and links the settings", async () => {
+    renderApp(fakeClient({ runners: async () => [state(target({ settingsVersionId: "sv2", mergeHoldPaths: ["infra/**", "Dockerfile"], fullReviewPaths: [] }))] }));
+    const [hold, full] = await pathStatuses();
+    await waitFor(() => expect(hold).toHaveTextContent(/^Target repo: these merge hold paths match no file: infra\/\*\*, Dockerfile\. A change to them needs no person\.$/));
+    const p = hold!.closest("p")!;
+    expect(p).toHaveClass("runner-warn");
+    expect(p).toHaveTextContent(/A change to them needs no person\. Open the settings$/);
+    expect(within(p).getByRole("link", { name: "Open the settings" })).toHaveAttribute("href", "/wt/settings");
+    expect(within(hold!).getAllByText(/^(infra\/\*\*|Dockerfile)$/).map((c) => c.tagName)).toEqual(["CODE", "CODE"]);
+    expect(full).toBeEmptyDOMElement();
+  });
+
+  it("warns with the full review paths that match no file, and links the settings", async () => {
+    renderApp(fakeClient({ runners: async () => [state(target({ settingsVersionId: "sv2", mergeHoldPaths: [], fullReviewPaths: ["packages/gate/**"] }))] }));
+    const [hold, full] = await pathStatuses();
+    await waitFor(() => expect(full).toHaveTextContent(/^Target repo: these full review paths match no file: packages\/gate\/\*\*\. They give no full review\.$/));
+    const p = full!.closest("p")!;
+    expect(p).toHaveClass("runner-warn");
+    expect(within(p).getByRole("link", { name: "Open the settings" })).toHaveAttribute("href", "/wt/settings");
+    expect(hold).toBeEmptyDOMElement();
+  });
+
+  // Ops shows the check of the runner whatever version it checked: only Settings compares the version.
+  it("warns for a check of another settings version", async () => {
+    renderApp(
+      fakeClient({ runners: async () => [state(target({ settingsVersionId: "sv1", mergeHoldPaths: ["infra/**"], fullReviewPaths: ["gate.ts"] }))] }),
+    );
+    const [hold, full] = await pathStatuses();
+    await waitFor(() => expect(hold).toHaveTextContent("Target repo: these merge hold paths match no file: infra/**."));
+    expect(full).toHaveTextContent("Target repo: these full review paths match no file: gate.ts.");
+    expect(within(await row()).getAllByRole("link", { name: "Open the settings" })).toHaveLength(2);
+  });
+
+  it("warns for a check of the defaults", async () => {
+    renderApp(
+      fakeClient({ runners: async () => [state(target({ settingsVersionId: null, mergeHoldPaths: ["infra/**"], fullReviewPaths: ["gate.ts"] }))] }),
+    );
+    const [hold, full] = await pathStatuses();
+    await waitFor(() => expect(hold).toHaveTextContent("Target repo: these merge hold paths match no file: infra/**."));
+    expect(full).toHaveTextContent("Target repo: these full review paths match no file: gate.ts.");
+    expect(within(await row()).getAllByRole("link", { name: "Open the settings" })).toHaveLength(2);
+  });
+});
+
+describe("the check of the Linear team of the runner (WT-1074)", () => {
+  const at = (ms: number) => new Date(Date.now() + ms).toISOString();
+  const lease = () => ({ runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: at(30_000) });
+  const check = (problem: LinearCheck["problem"]): LinearCheck => ({ key: "NS", problem, checkedAt: at(-60_000) });
+  const state = (linear: LinearCheck | null): RunnerState => ({
+    team: "WT",
+    lease: lease(),
+    drain: null,
+    heartbeatAt: null,
+    report: { claimStop: null, usageLimit: null, repo: null, contract: null, slots: null, host: null, code: null, openPrs: null, targetRepo: null, linear, reportedAt: at(0) },
+  });
+  const withLinear = (linear: LinearCheck | null) => fakeClient({ runners: async () => [state(linear)] });
+  const row = async () => (await within(await screen.findByRole("list", { name: "Runners" })).findByText("WT")).closest("article")!;
+  const line = async () => (await within(await row()).findByText(/^Linear:/)).closest("p")!;
+  const teamWarning =
+    "Linear: LINEAR_TOKEN sees no team NS. The team does not exist, or the token cannot read it. The runner syncs no issues.";
+  const tokenWarning = "Linear: Linear refuses LINEAR_TOKEN. The runner syncs no issues.";
+
+  it("shows no line for a team with no report", async () => {
+    renderApp(fakeClient({ runners: async () => [{ ...state(check(null)), report: null }] }));
+    const r = await row();
+    await waitFor(() => expect(r).toHaveTextContent("Runner pid 40 holds the lease."));
+    expect(r).not.toHaveTextContent(/Linear/);
+  });
+
+  it("shows no line before the first load", async () => {
+    renderApp(fakeClient({ runners: () => new Promise(() => {}) }));
+    const r = await row();
+    expect(r).not.toHaveTextContent(/Linear/);
+  });
+
+  it("says that the check is unknown for an older runner, or before an answer of Linear", async () => {
+    renderApp(withLinear(null));
+    const p = await line();
+    expect(p).toHaveTextContent(/^Linear: unknown\.$/);
+    expect(p).not.toHaveClass("runner-warn");
+    expect(within(p).getByRole("status")).toBeEmptyDOMElement();
+  });
+
+  it("says that LINEAR_TOKEN reads the team, with no warning", async () => {
+    renderApp(withLinear(check(null)));
+    const p = await line();
+    expect(p).toHaveTextContent(/^Linear: LINEAR_TOKEN reads the team NS\.$/);
+    expect(p).not.toHaveClass("runner-warn");
+    expect(within(p).getByRole("status")).toBeEmptyDOMElement();
+  });
+
+  it("comes after the target repo line", async () => {
+    renderApp(withLinear(check(null)));
+    const p = await line();
+    const target = within(await row()).getByText(/^Target repo:/).closest("p")!;
+    expect(target.compareDocumentPosition(p) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it.each([
+    ["team", teamWarning],
+    ["token", tokenWarning],
+  ] as const)("warns for the problem %s", async (problem, text) => {
+    renderApp(withLinear(check(problem)));
+    const p = await line();
+    expect(p).toHaveTextContent(text);
+    expect(p.textContent).toBe(text);
+    expect(p).toHaveClass("runner-warn");
+    expect(within(p).getByRole("status")).toHaveTextContent(text);
+  });
+
+  it("adds the warning of a later report into the status that the row already has", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let load: () => Promise<RunnerState[]> = async () => [state(check(null))];
+    renderApp(fakeClient({ runners: () => load() }));
+    const p = await line();
+    const status = within(p).getByRole("status");
+    expect(status).toBeEmptyDOMElement();
+    const added = watchAdditions(status);
+    load = async () => [state(check("token"))];
+    await reload();
+    await waitFor(() => expect(status).toHaveTextContent(tokenWarning));
+    expect(status).toBeInTheDocument();
+    expect(added()).toBeGreaterThan(0);
+  });
+
+  it("keeps the line of the last load after a failed refresh", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let load: () => Promise<RunnerState[]> = async () => [state(check("team"))];
+    renderApp(fakeClient({ runners: () => load() }));
+    const r = await row();
+    await waitFor(() => expect(r).toHaveTextContent(teamWarning));
+    load = down;
+    await reload();
+    await waitFor(() => expect(r).toHaveTextContent("Could not refresh the lease."));
+    expect(r).toHaveTextContent(teamWarning);
   });
 });

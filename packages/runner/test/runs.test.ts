@@ -152,7 +152,7 @@ function setup({
     checkoutMs,
     maxMergeRuns,
     // The settings of the team: the given values over the defaults, or a holder that a test gives.
-    settings: settings ?? fixedSettings({ maxRuns, mergeMain, handoffAfterDev, releaseCheckWrites }),
+    settings: settings ?? fixedSettings(team, { maxRuns, mergeMain, handoffAfterDev, releaseCheckWrites }),
     prBase,
     now,
     heartbeatMs,
@@ -11570,7 +11570,7 @@ describe("check runs", () => {
       expect(fake.runs.claim).toHaveBeenCalledWith(expect.objectContaining({ team: "NS" }));
       expect(fake.wakeups.pending).toHaveBeenCalledWith({ team: "NS" });
       expect(fake.runner.report).toHaveBeenCalledWith(
-        { claimStop: null, usageLimit: null, repo: "buzdyk/hapsland", contract: CONTRACT_VERSION, slots: { maxRuns: 5, active: 0, forced: 0, chats: 0 }, openPrs: { count: 0, limit: 4 }, targetRepo: { mode: "stack", missing: [], error: null, worktreeFailure: null, unmatchedPaths: null }, ...identity, runner: TEST_LEASE.runner },
+        { claimStop: null, usageLimit: null, repo: "buzdyk/hapsland", contract: CONTRACT_VERSION, slots: { maxRuns: 5, active: 0, forced: 0, chats: 0 }, openPrs: { count: 0, limit: 4 }, targetRepo: { mode: "stack", missing: [], error: null, worktreeFailure: null, unmatchedPaths: null }, linear: { key: "NS", problem: null, checkedAt: expect.any(String) }, ...identity, runner: TEST_LEASE.runner },
         { team: "NS" },
       );
       expect(fake.runner.release).toHaveBeenCalledWith({ runner: TEST_LEASE.runner }, expect.objectContaining({ team: "NS" }));

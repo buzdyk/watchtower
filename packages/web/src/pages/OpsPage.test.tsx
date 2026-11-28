@@ -1915,7 +1915,7 @@ describe("the Runners tab and the runner warning line", () => {
     host: null,
     code: null,
     openPrs: null,
-    targetRepo: null,
+    targetRepo: null, linear: null,
     reportedAt: ago(30_000),
     ...over,
   });
@@ -1997,6 +1997,16 @@ describe("the Runners tab and the runner warning line", () => {
     ["no disk report came", { disk: async () => ({ report: null }) }, "no disk report"],
     ["the disk report is old", { disk: async () => ({ report: diskReport({ reportedAt: ago(6 * 60_000) }) }) }, "no disk report"],
     [
+      "LINEAR_TOKEN sees no Linear team",
+      { runners: async () => [runnerState("WT", { lease, report: runnerReport({ linear: { key: "WT", problem: "team", checkedAt: ago(60_000) } }) })] },
+      "Linear team not visible",
+    ],
+    [
+      "Linear refuses LINEAR_TOKEN",
+      { runners: async () => [runnerState("WT", { lease, report: runnerReport({ linear: { key: "WT", problem: "token", checkedAt: ago(60_000) } }) })] },
+      "Linear token refused",
+    ],
+    [
       "the claim stopped",
       { runners: async () => [runnerState("WT", { lease, report: runnerReport({ claimStop: { reason: "a bad run", since: ago(60_000), retryAt: ago(-60_000) } }) })] },
       "claim stopped",
@@ -2039,6 +2049,30 @@ describe("the Runners tab and the runner warning line", () => {
     await reload(60_000);
     await act(async () => {});
     expect(warning(v)).toBeNull();
+  });
+
+  // An older runner, a runner with no answer of Linear yet, and a token that reads the team: no state of Linear.
+  it.each([
+    ["the report has no check of Linear", null],
+    ["LINEAR_TOKEN reads the team", { key: "WT", problem: null, checkedAt: ago(60_000) }],
+  ] as const)("shows no warning line when %s", async (_, linear) => {
+    const client = healthy({ runners: async () => [runnerState("WT", { lease, report: runnerReport({ linear }) })] });
+    const v = view(client, "/ops");
+    await releaseButton(v);
+    await settled(client);
+    expect(warning(v)).toBeNull();
+  });
+
+  it("does not name a problem of Linear from the last load after a failed refresh of the runners", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const linear = { key: "WT", problem: "token" as const, checkedAt: ago(60_000) };
+    let load: () => Promise<RunnerState[]> = async () => [runnerState("WT", { lease: { ...lease, expiresAt: ago(-120_000) }, report: runnerReport({ linear }) })];
+    const client = healthy({ runners: () => load() });
+    const v = view(client, "/ops");
+    expect(await within(page(v)).findByText("Runner of WT: Linear token refused.")).toBeInTheDocument();
+    load = async () => Promise.reject(new Error("down"));
+    await reload(60_000);
+    await vi.waitFor(() => expect(warning(v)).toBeNull());
   });
 
   it("shows no warning line when no state needs action", async () => {

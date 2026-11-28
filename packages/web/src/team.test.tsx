@@ -507,7 +507,7 @@ describe("the switcher", () => {
 describe("the signals of the switcher", () => {
   const CONTRACT = "7";
   const report = (over: Partial<RunnerReport> = {}): RunnerReport => ({
-    claimStop: null, usageLimit: null, repo: null, contract: CONTRACT, slots: null, host: null, code: null, openPrs: null, targetRepo: null,
+    claimStop: null, usageLimit: null, repo: null, contract: CONTRACT, slots: null, host: null, code: null, openPrs: null, targetRepo: null, linear: null,
     reportedAt: new Date().toISOString(),
     ...over,
   });

@@ -33,6 +33,7 @@ import type {
   ExchangeInput,
   LabelSource,
   LabelValue,
+  LinearCheck,
   ExtractionAction,
   ExtractionDecider,
   ExtractionStatus,
@@ -551,7 +552,7 @@ export const runs = pgTable(
     // turn sets it, or a write of the runner of the turn on the running run after a claim.
     bundleVersionId: text("bundle_version_id").references((): AnyPgColumn => bundleVersions.id),
     // The settings version that the turn loaded (ADR 0036), with the same writes as bundleVersionId. Null: the turn
-    // used DEFAULT_TEAM_SETTINGS, or the run is from before the column.
+    // used the defaults of its team, or the run is from before the column.
     settingsVersionId: text("settings_version_id").references((): AnyPgColumn => teamSettingsVersions.id),
     // The shape of a handoff run (Run.handoffShape). The runner sets it, and replaces it only on a run with no Agent
     // SDK session (ADR 0031). Null for the other kinds, and for a run from before the column.
@@ -1134,6 +1135,9 @@ export const runnerReport = pgTable("runner_report", {
   // The state of the target repo (ReportRunner.targetRepo), as one value: its worktreeFailure is a nested record. Null
   // when the runner did not send it.
   targetRepo: jsonb("target_repo").$type<TargetRepo>(),
+  // The check of the Linear team with LINEAR_TOKEN (ReportRunner.linear), as one value. Null when the runner did not
+  // send it.
+  linear: jsonb("linear").$type<LinearCheck>(),
   reportedAt: timestamptz("reported_at"),
   leaseRunner: text("lease_runner"),
   leasePid: integer("lease_pid"),

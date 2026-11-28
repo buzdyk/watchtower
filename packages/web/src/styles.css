@@ -780,7 +780,8 @@ a {
 }
 
 .runner-head.runner-warn,
-.runner-target.runner-warn {
+.runner-target.runner-warn,
+.runner-linear.runner-warn {
   color: var(--attention-fg);
 }
 
@@ -792,6 +793,12 @@ a {
   display: block;
   margin: var(--space-2) 0 0;
   overflow-wrap: anywhere;
+}
+
+/* The check of the Linear team, under the target repo line. It flows as text, as the target repo line. */
+.card-meta.runner-linear {
+  display: block;
+  margin: var(--space-2) 0 0;
 }
 
 /* The empty status of the make worktree that broke the contract, while the report has none. */
@@ -1938,6 +1945,11 @@ button.link-button:disabled {
 .field-error,
 .run-error {
   color: var(--danger-fg);
+}
+
+/* A list glob that matches no file of the target repo: a warning, not an error. */
+.field-warn {
+  color: var(--attention-fg);
 }
 
 /* The message box is above the messages, so the space is below it. */

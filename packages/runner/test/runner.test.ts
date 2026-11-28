@@ -2002,7 +2002,7 @@ describe("wakeups", () => {
       },
       60_000,
       {},
-      { settings: fixedSettings({ linearProject: "slug-p" }) },
+      { settings: fixedSettings("WT", { linearProject: "slug-p" }) },
     );
     linear.resolveProject.mockResolvedValue("project-p");
     fake.extractions.get.mockResolvedValueOnce(extraction({ team: "WT" }));
@@ -2023,7 +2023,7 @@ describe("wakeups", () => {
       },
       60_000,
       {},
-      { team: "NS", settings: fixedSettings({ linearTeam: "DEV", linearProject: "slug-p" }) },
+      { team: "NS", settings: fixedSettings("NS", { linearTeam: "DEV", linearProject: "slug-p" }) },
     );
     linear.resolveProject.mockResolvedValue("project-p");
     linear.createIssue.mockResolvedValueOnce("DEV-40");

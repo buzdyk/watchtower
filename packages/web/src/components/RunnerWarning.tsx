@@ -29,6 +29,9 @@ function useRunnerStates(team: string): string[] {
     const runner = live.data.find((r) => r.team === team);
     if (leaseOver(runner, now)) states.push("offline");
     if (olderContract(runner, contract)) states.push("older contract");
+    const problem = runner?.report?.linear?.problem;
+    if (problem === "team") states.push("Linear team not visible");
+    if (problem === "token") states.push("Linear token refused");
   }
   if (checkout.data && checkout.error === undefined) {
     const { report } = checkout.data;

@@ -1178,7 +1178,7 @@ describe("toIssue", () => {
 });
 
 describe("serve", () => {
-  function setup(syncMs = 0, settings = fixedSettings(), team = "WT") {
+  function setup(syncMs = 0, settings = fixedSettings("WT"), team = "WT") {
     const { fake, client } = fakeClient();
     const linear = fakeLinear();
     const logs: string[] = [];
@@ -1211,7 +1211,7 @@ describe("serve", () => {
 
   // The sync reads linear_project of the settings of the team.
   it("syncs only the issues of the Linear project of the settings", async () => {
-    const { fake, linear, runner } = setup(0, fixedSettings({ linearProject: "5f0c1a2b3c4d" }));
+    const { fake, linear, runner } = setup(0, fixedSettings("WT", { linearProject: "5f0c1a2b3c4d" }));
     linear.resolveProject.mockResolvedValue("project-p");
     await serveUntil(runner, () => fake.issues.synced.mock.calls.length > 0);
     expect(linear.resolveProject).toHaveBeenCalledWith("WT", "5f0c1a2b3c4d");
@@ -1221,9 +1221,11 @@ describe("serve", () => {
 
   // The sync reads linear_team of the settings of the team at each sync (WT-1077).
   it("syncs the issues of the Linear team of the settings into the team of the runner", async () => {
-    const { fake, linear, runner } = setup(0, fixedSettings({ linearTeam: "DEV" }), "NS");
+    const { fake, linear, runner } = setup(0, fixedSettings("NS", { linearTeam: "DEV" }), "NS");
     linear.listIssues.mockResolvedValue({ issues: [linearIssue({ key: "DEV-1", team: "DEV" })], gone: [], next: null });
     await serveUntil(runner, () => fake.issues.synced.mock.calls.length > 0);
+    expect(linear.readTeam).toHaveBeenCalledWith("DEV", expect.anything());
+    expect(linear.readTeam).not.toHaveBeenCalledWith("NS", expect.anything());
     expect(linear.listIssues).toHaveBeenCalledWith(expect.objectContaining({ teams: ["DEV"] }));
     expect(fake.issues.upsert).toHaveBeenCalledWith([linearIssue({ key: "DEV-1", team: "NS" })], { fetchStartedAt: expect.any(String) });
     expect(fake.issues.synced).toHaveBeenCalledWith({ team: "NS", linearTeam: "DEV" });
