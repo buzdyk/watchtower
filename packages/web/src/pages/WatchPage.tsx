@@ -189,7 +189,7 @@ function WatchChat({ watchId }: { watchId: string }) {
   const activity = useLive(() => client.watches.activity(watchId), topicsOf("activity"));
   const rounds = useLive(() => client.watches.replyRounds(watchId), topicsOf("replyRounds"));
   const path = useLive(() => client.watches.path(watchId), topicsOf("path"));
-  // The closed exchanges of the runs of the watch and their labels, for the mark controls (WT-401). The key loads them
+  // The closed exchanges of the runs of the watch and their labels, for the mark controls. The key loads them
   // again for a new run.
   const runIds = state.data?.watch.runs.map((r) => r.id) ?? [];
   const exchanges = useLive(() => loadExchanges(client, runIds), topicsOf("labels"), runIds.join(","));
@@ -1436,7 +1436,7 @@ type ChatLogProps = {
   // The minimized or open state of a box, by its key.
   box: (key: string) => Box;
   onStarted: (watch: Watch) => void;
-  // The mark controls, by the ID of the agent message that ends the turn of each closed exchange. Only a watch has them.
+  // The mark controls, by the ID of the agent message that ends the turn of each closed exchange. None: no control.
   marks?: ReadonlyMap<string, MarkTarget>;
   onMark?: (exchangeId: string, value: LabelValue | null) => Promise<void>;
 };
@@ -1515,7 +1515,7 @@ export function markTargets(entries: Entry[], { exchanges, labels }: { exchanges
   return targets;
 }
 
-// The mark of the user on the turn (WT-401): a toggle pair. Check puts right, X puts missed. A press on the current
+// The mark of the user on the turn: a toggle pair. Check puts right, X puts missed. A press on the current
 // value clears the mark.
 function MarkControl({ target, onMark }: { target: MarkTarget; onMark: (exchangeId: string, value: LabelValue | null) => Promise<void> }) {
   const [sending, setSending] = useState(false);

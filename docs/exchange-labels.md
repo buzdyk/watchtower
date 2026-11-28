@@ -1,6 +1,6 @@
 # Exchange labels
 
-A label tells what happened after an exchange (WT-401). An exchange is one user input to a run and the agent turn that answers it (WT-399). The evals page (WT-402) compares the labels with the probabilities of Jev. No label uses Jev.
+A label tells what happened after an exchange (WT-401). An exchange is one user input to a run and the agent turn that answers it (WT-399). The labels are for the evals page (WT-402). No label uses Jev.
 
 ## Sources
 

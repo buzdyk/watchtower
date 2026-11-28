@@ -1040,7 +1040,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
       const run = await requireRun(db, c.req.param("id"));
       return c.json((await listExchanges(db, run.id)) satisfies Exchange[]);
     })
-    // The labels of the exchanges of the run, by createdAt (WT-401).
+    // The labels of the exchanges of the run, by createdAt.
     .get("/:id/labels", async (c) => {
       const run = await requireRun(db, c.req.param("id"));
       return c.json((await listLabels(db, run.id)) satisfies ExchangeLabel[]);

@@ -271,7 +271,7 @@ export function createClient(options: ClientOptions) {
       verdict: (findingId: string, input: s.CreateFindingVerdict) =>
         call("POST", `/findings/${id(findingId)}/verdicts`, s.Finding, input),
     },
-    // The marks of the user on the exchanges (WT-401).
+    // The marks of the user on the exchanges.
     exchanges: {
       // The mark replaces the mark of the exchange. 404 when the exchange does not exist, 409 when it is open.
       putMark: (exchangeId: string, input: s.PutMark) => call("PUT", `/exchanges/${id(exchangeId)}/mark`, s.ExchangeLabel, input),
@@ -597,7 +597,7 @@ export function createClient(options: ClientOptions) {
       // RUN_TURN_OF_OTHER_RUNNER when the turn is of another runner. 404 when the run does not exist.
       exchangeCommits: (runId: string, input: s.PutExchangeCommits) =>
         call("PUT", `/runs/${id(runId)}/exchange-commits`, s.Exchange, input),
-      // The labels of the exchanges of the run, by createdAt (WT-401). 404 when the run does not exist.
+      // The labels of the exchanges of the run, by createdAt. 404 when the run does not exist.
       labels: (runId: string) => call("GET", `/runs/${id(runId)}/labels`, z.array(s.ExchangeLabel)),
       // The runner reports the stack of the worktree of the run. The report replaces the last one. 409 when
       // the run has no worktree.

@@ -63,7 +63,7 @@ export function fakeClient(overrides: {
   stopRun?: WebClient["runs"]["stop"];
   cancelRun?: WebClient["runs"]["cancel"];
   startNow?: WebClient["runs"]["startNow"];
-  // The closed exchanges of a run, and their labels. Default to none.
+  // The closed exchanges of a run and their labels: none by default. putMark and clearMark are not stubbed by default.
   exchanges?: WebClient["runs"]["exchanges"];
   labels?: WebClient["runs"]["labels"];
   putMark?: WebClient["exchanges"]["putMark"];

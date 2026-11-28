@@ -92,7 +92,7 @@ export function findingRoutes(db: Api) {
           }
         }
         await tx.insert(findingAnswers).values({ id: randomUUID(), findingId: before.id, ...input, createdAt: now() });
-        // A fix answer labels the exchange that changed the file of the finding (WT-401).
+        // A fix answer labels the exchange that changed the file of the finding.
         if (input.triage === "fix") await addFindingLabel(tx, before, author.watchId);
         await tx.update(findings).set({ status: "answered" }).where(eq(findings.id, before.id));
         await reopenReview(tx, before.reviewId);

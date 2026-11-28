@@ -874,7 +874,7 @@ export const Exchange = z.object({
 
 // --- Exchange labels ---------------------------------------------------------
 
-// A label says what happened after an exchange (WT-401). mark: the user marked the agent turn in the Messages tab of a
+// A label says what happened after an exchange. mark: the user marked the agent turn in the Messages tab of a
 // watch. finding: the author fixed a review finding on a file that a commit of the exchange changed.
 export const LabelSource = z.enum(["mark", "finding"]);
 // right: the turn did the right thing. missed: the turn missed something.

@@ -708,7 +708,7 @@ export const exchanges = pgTable(
   ],
 );
 
-// The labels of the exchanges (WT-401, ExchangeLabel): what happened after the turn. A drop of the exchange drops its
+// The labels of the exchanges (ExchangeLabel): what happened after the turn. A drop of the exchange drops its
 // labels. A put back that reopens the exchange keeps them. No retention limit, as for the exchanges.
 export const exchangeLabels = pgTable(
   "exchange_labels",
