@@ -98,12 +98,17 @@ describe("cli run", () => {
     expect(paths).toEqual(["POST /chats"]);
   }, 120_000);
 
-  // ADR 0033: a chat goes to the team of the runner of the devcontainer. A run on an issue takes the team of the issue.
-  it("starts a chat in the team of WATCHTOWER_TEAM, and a run on an issue with no team", async () => {
+  // ADR 0033: a chat goes to the team of the runner of the devcontainer. A run on an issue takes the team of the row of
+  // the issue. With no row, the api takes the team of the request: the team of the runner.
+  it("starts a chat in the team of WATCHTOWER_TEAM, and sends that team with a run on an issue", async () => {
     expect(await cli(["run", "--prompt", "Write an ADR"], { WATCHTOWER_TEAM: "NS" })).toEqual([
       { prompt: "Write an ADR", startedBy: "user", team: "NS" },
     ]);
-    expect(await cli(["run", "WT-1"], { WATCHTOWER_TEAM: "NS" })).toEqual([{ issue: "WT-1", prompt: "", kind: "scoping", startedBy: "user" }]);
+    expect(await cli(["run", "DEV-1"], { WATCHTOWER_TEAM: "NS" })).toEqual([{ issue: "DEV-1", prompt: "", kind: "scoping", startedBy: "user" }]);
+    expect(paths).toEqual(["POST /watches?team=NS"]);
+    // With no WATCHTOWER_TEAM, no team.
+    await cli(["run", "DEV-1"]);
+    expect(paths).toEqual(["POST /watches"]);
   }, 120_000);
 
   it("starts no chat with a WATCHTOWER_TEAM that is not a team key", async () => {

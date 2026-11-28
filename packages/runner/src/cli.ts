@@ -74,10 +74,11 @@ switch (positionals[0]) {
     break;
   case "run": {
     const issue = positionals[1] ?? null;
-    let team: string | undefined;
+    let team: Team | undefined;
     try {
-      // A chat goes to the team of the runner. A run on an issue goes to the team of the issue.
-      team = issue === null ? teamIfSet(process.env) : undefined;
+      // A chat goes to the team of the runner. A run on an issue goes to the team of the row of the issue. With no
+      // row, the api takes the team of the request: the team of the runner.
+      team = teamIfSet(process.env);
     } catch (err) {
       fail((err as Error).message);
     }
@@ -91,7 +92,7 @@ switch (positionals[0]) {
     }
     const input = CreateWatch.safeParse({ issue, prompt: values.prompt, kind: values.kind });
     if (!input.success) fail(usage);
-    const { watch, run } = await client.watches.create(input.data);
+    const { watch, run } = await client.watches.create(input.data, { team });
     console.log(`watch ${watch.id}, run ${run.id} ${run.status}`);
     break;
   }
