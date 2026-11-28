@@ -653,9 +653,14 @@ export function createClient(options: ClientOptions) {
     },
     issues: {
       // Writes the issues that are new or have a newer updatedAt, and returns the rows it wrote. fetchStartedAt:
-      // when the sync started to get all the issues from Linear.
-      upsert: (issues: s.UpsertIssue[], opts: { fetchStartedAt?: string } = {}) =>
-        call("PUT", `/issues${query(opts)}`, z.array(s.Issue), issues),
+      // when the sync started to get all the issues from Linear. rescope: the sync reads all the issues of a new scope.
+      upsert: (issues: s.UpsertIssue[], opts: { fetchStartedAt?: string; rescope?: boolean } = {}) =>
+        call(
+          "PUT",
+          `/issues${query({ fetchStartedAt: opts.fetchStartedAt, rescope: opts.rescope ? "true" : undefined })}`,
+          z.array(s.Issue),
+          issues,
+        ),
       // Deletes the rows of the team of the issues that Linear deleted or moved out of the scope of the team, and returns
       // the keys of the rows it deleted. A key with no row or with a row of another team is not in the answer. The open
       // watch of each deleted key ends, and of the team for a key with no row.

@@ -83,7 +83,7 @@ function fakeStore(stored: Issue[] = []) {
   const rows = new Map(stored.map((i) => [i.key, i]));
   const spans = new Map<string, IssueStatusSpan[]>();
   let tick = 0;
-  const upsert = vi.fn(async (issues: UpsertIssue[], _opts?: { fetchStartedAt?: string }) => {
+  const upsert = vi.fn(async (issues: UpsertIssue[], _opts?: { fetchStartedAt?: string; rescope?: boolean }) => {
     tick++;
     const written = issues.map(({ statusSpans, ...i }) => {
       if (statusSpans) spans.set(i.key, statusSpans);
@@ -879,9 +879,29 @@ describe("the Linear project of the team", () => {
     expect(linear.listIssues).toHaveBeenCalledWith({ teams: ["WT"], updatedSince: null, after: null, signal: undefined });
     expect(store.remove).not.toHaveBeenCalled();
     expect(store.rows.size).toBe(7);
-    // The issues that come in are not a first sync: no fetchStartedAt.
-    expect(store.upsert).toHaveBeenCalledWith(expect.any(Array), {});
+    // The issues that come in are not a first sync: no fetchStartedAt. They are of a rescope (WT-1079).
+    expect(store.upsert).toHaveBeenCalled();
+    for (const [, opts] of store.upsert.mock.calls) expect(opts).toEqual({ rescope: true });
     expect(store.synced).toHaveBeenLastCalledWith({ team: "WT" });
+  });
+
+  // A rescope (WT-1079): the API gives a new issue of the new scope no sighting. The backfill of the noSpans keys is a
+  // write of the rescope too.
+  it("sends rescope on each upsert of a change of project, also on the backfill of the noSpans keys", async () => {
+    const project = { ref: P as string | null };
+    const { store, sync } = setup(project);
+    await sync();
+    // The spans of WT-5 and WT-6 were never read: their keys are in noSpans.
+    store.spans.clear();
+    vi.clearAllMocks();
+
+    project.ref = null;
+    await sync();
+    expect(store.upsert.mock.calls.map(([issues]) => issues.map((i) => i.key))).toEqual([
+      ["WT-1", "WT-2", "WT-3", "WT-4", "WT-7"],
+      ["WT-5", "WT-6"],
+    ]);
+    for (const [, opts] of store.upsert.mock.calls) expect(opts).toEqual({ rescope: true });
   });
 
   it("keeps the old project of the cursor after a failed full read, so the next sync reads all the issues again", async () => {
@@ -948,8 +968,10 @@ describe("the Linear project of the team", () => {
     expect(linear.listIssues).toHaveBeenCalledWith({ teams: ["WT"], updatedSince: null, after: null, signal: undefined });
     expect(store.rows.size).toBe(7);
     expect(store.synced).toHaveBeenCalledWith({ team: "WT" });
-    // The mark stays from the failed sync, so the sync does not send it again.
+    // The mark stays from the failed sync, so the sync does not send it again. Its writes are of a rescope.
     expect(store.rescoping).not.toHaveBeenCalled();
+    expect(store.upsert).toHaveBeenCalled();
+    for (const [, opts] of store.upsert.mock.calls) expect(opts).toEqual({ rescope: true });
     expect((await store.cursor({ team: "WT" })).rescoping).toBeUndefined();
   });
 });
@@ -1085,7 +1107,7 @@ describe("the Linear team of the settings", () => {
         expect.objectContaining({ key: "OPS-3", team: "NS", previousKeys: ["WT-5"], movedIn: true }),
         expect.objectContaining({ key: "OPS-2", team: "NS", previousKeys: ["DEV-2"], movedIn: false }),
       ],
-      {},
+      { rescope: true },
     );
     expect([...store.rows.keys()].sort()).toEqual(["OPS-1", "OPS-2", "OPS-3"]);
     expect(store.synced).toHaveBeenCalledExactlyOnceWith({ team: "NS", linearTeam: "OPS" });
@@ -1134,7 +1156,7 @@ describe("the Linear team of the settings", () => {
     await sync();
     expect(store.upsert).toHaveBeenCalledExactlyOnceWith(
       [expect.objectContaining({ key: "QA-1", team: "NS", previousKeys: ["DEV-1", "OPS-1"], movedIn: false })],
-      {},
+      { rescope: true },
     );
   });
 
