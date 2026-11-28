@@ -216,9 +216,12 @@ async function closeChat(store: Store, id: string, by: { actor: Actor; via: Via 
   return row!;
 }
 
+// The user opens a closed chat again. A chat of a team with no runner stays closed (requireRunnerTeam), for example
+// after the delete of its team (ADR 0033): no runner claims its runs.
 async function openChat(store: Store, id: string): Promise<Chat> {
   const chat = await requireChat(store, id);
   if (!chat.closedAt) return chat;
+  await requireRunnerTeam(store, chat.team, "team");
   const [row] = await store.update(chats).set({ closedAt: null }).where(eq(chats.id, chat.id)).returning(chatFields);
   return row!;
 }
