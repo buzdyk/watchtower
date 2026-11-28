@@ -74,27 +74,18 @@ describe("retryPost", () => {
     }
   });
 
-  it("waits the waits of the call, one try more than its waits", async () => {
-    const fn = vi.fn(async () => {
-      throw new TypeError("fetch failed");
-    });
-    const done = retryPost(fn, [5, 10, 20]).catch((e: unknown) => e);
-    await vi.advanceTimersByTimeAsync(34);
-    expect(fn).toHaveBeenCalledTimes(3);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(fn).toHaveBeenCalledTimes(4);
-    expect(await done).toBeInstanceOf(TypeError);
-  });
-
-  it("waits the waits of postWaits when the call gives none", async () => {
-    postWaits.ms = [5];
+  it("waits each wait of postWaits, one try more than its waits", async () => {
+    postWaits.ms = [5, 10, 20];
     try {
-      const { fn, state } = start(async () => {
+      const fn = vi.fn(async () => {
         throw new TypeError("fetch failed");
       });
-      await vi.advanceTimersByTimeAsync(5);
-      expect(fn).toHaveBeenCalledTimes(2);
-      expect(state.error).toBeInstanceOf(TypeError);
+      const done = retryPost(fn).catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(34);
+      expect(fn).toHaveBeenCalledTimes(3);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fn).toHaveBeenCalledTimes(4);
+      expect(await done).toBeInstanceOf(TypeError);
     } finally {
       postWaits.ms = POST_WAITS_MS;
     }
