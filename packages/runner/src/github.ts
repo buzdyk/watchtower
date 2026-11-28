@@ -77,9 +77,9 @@ export type GitHubPort = {
   markPrReady: (input: { cwd: string; url: string }) => Promise<void>;
   // Puts a ready PR back to draft (ADR 0039). A PR that is a draft gets no write.
   markPrDraft: (input: { cwd: string; url: string }) => Promise<void>;
-  // The state of the PR, when it merged, and its base branch (baseRefName). mergedAt is null while the PR is
-  // not merged.
-  prState: (input: { cwd: string; url: string }) => Promise<PrState & { base: string }>;
+  // The state of the PR, when it merged, when it closed, and its base branch (baseRefName). mergedAt is null while the
+  // PR is not merged. closedAt is null while the PR is open. A merged PR closed at its merge.
+  prState: (input: { cwd: string; url: string }) => Promise<PrState & { base: string; closedAt: string | null }>;
   // The PRs whose head is the branch in the repo (owner/repo, else the repo of cwd), in any state, the newest first.
   // Empty when the branch never had a PR. A branch can have more than one PR: a new PR can open from it after its
   // first PR merged.
@@ -137,7 +137,7 @@ export type RepoInfo = { fullName: string; gitHubName: string; defaultBranch: st
 
 export type OpenPr = { url: string; base: string; createdAt: string };
 
-type GhPr = { url?: unknown; state?: unknown; mergedAt?: unknown; baseRefName?: unknown; isCrossRepository?: unknown };
+type GhPr = { url?: unknown; state?: unknown; mergedAt?: unknown; closedAt?: unknown; baseRefName?: unknown; isCrossRepository?: unknown };
 
 // The state, the merge time and the base of a PR that gh gave. cmd names the gh command in an error.
 function parsePr(pr: GhPr, url: string, cmd: string): PrState & { base: string } {
@@ -647,8 +647,17 @@ export function createGitHub({
     },
 
     async prState({ cwd, url }) {
-      const out = await run("gh", ["pr", "view", url, "--json", "state,mergedAt,baseRefName"], cwd);
-      return parsePr(JSON.parse(out) as GhPr, url, "gh pr view");
+      const out = await run("gh", ["pr", "view", url, "--json", "state,mergedAt,closedAt,baseRefName"], cwd);
+      const pr = JSON.parse(out) as GhPr;
+      const parsed = parsePr(pr, url, "gh pr view");
+      // gh keeps the time of the last close of a PR that opened again, so an open PR gets null.
+      if (parsed.state === "OPEN") return { ...parsed, closedAt: null };
+      const read = typeof pr.closedAt === "string" && !Number.isNaN(Date.parse(pr.closedAt)) ? pr.closedAt : null;
+      // A merge closes the PR, so a merged PR with no close time takes its merge time.
+      if (parsed.state === "MERGED") return { ...parsed, closedAt: read ?? parsed.mergedAt };
+      // The close time goes into the PR log for good, so a closed PR with no time that Date.parse reads is an error.
+      if (read === null) throw new Error(`gh pr view gave the close time ${JSON.stringify(pr.closedAt)} for the closed PR ${url}`);
+      return { ...parsed, closedAt: read };
     },
 
     async branchPrs({ cwd, branch, repo }) {

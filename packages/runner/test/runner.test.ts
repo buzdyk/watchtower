@@ -1172,7 +1172,7 @@ describe("wakeups", () => {
       stored({ kind: "dev", status: "done", branch: "greg/wt-12-store-the-runs", worktree: "/wt/WT-12" }),
     );
     fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
-    github.prState.mockResolvedValue({ state: "MERGED", mergedAt: "2026-10-28T09:00:00Z", base: "main" });
+    github.prState.mockResolvedValue({ state: "MERGED", mergedAt: "2026-10-28T09:00:00Z", base: "main", closedAt: "2026-10-28T09:00:00Z" });
     const text = 'Fix the extraction "Retry the Linear sync" here (extraction ID: e1).';
     fake.watches.messages.mockResolvedValue([message({ id: "m1", author: "user", runId: null, text })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);

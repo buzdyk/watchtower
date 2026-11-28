@@ -25,7 +25,8 @@ type Pr = { url: string; openedAt: string; mergedAt: string | null; closedAt: st
 // PrOpen from openedAt, then PrMerged from mergedAt or PrClosed from closedAt. A merge wins over a close. The log keeps
 // only the last close: a PR that opened again has a null closedAt, so it is in PrOpen. The runner checks only the PR of
 // the watch, so a replaced PR (replacedAt not null) with no merge and no close is in PrOpen to replacedAt, then in an
-// Unknown state. When replacedAt is its openedAt, the PR is in the Unknown state from its openedAt.
+// Unknown state. An end at or before openedAt gives one span of the end state from openedAt: the close and the merge
+// times come from GitHub, and openedAt can be the time that the user set the PR in the web app, after the close or the merge.
 export function prSpans(pr: Pr, replacedAt: string | null = null): PathSpan[] {
   const end = pr.mergedAt
     ? { state: "PrMerged", at: pr.mergedAt }
@@ -35,7 +36,7 @@ export function prSpans(pr: Pr, replacedAt: string | null = null): PathSpan[] {
         ? { state: NO_STATUS, at: replacedAt }
         : null;
   if (!end) return [{ state: "PrOpen", startedAt: pr.openedAt, endedAt: null }];
-  if (end.state === NO_STATUS && end.at === pr.openedAt) return [{ state: NO_STATUS, startedAt: pr.openedAt, endedAt: null }];
+  if (Date.parse(end.at) <= Date.parse(pr.openedAt)) return [{ state: end.state, startedAt: pr.openedAt, endedAt: null }];
   return [
     { state: "PrOpen", startedAt: pr.openedAt, endedAt: end.at },
     { state: end.state, startedAt: end.at, endedAt: null },

@@ -166,6 +166,10 @@ export function createPrFlow({
   // ADR 0026).
   const publishing =
     publishCheck && periodic({ name: "publish", every: mergeMs, run: () => publishCheck.check(), now, log });
+  // True after the list of the pass over the unsettled PRs (settlePrs) succeeded: no pass runs again until the next
+  // start of the runner. A failed list counts no pass, so the pass runs again at most once each mergeMs.
+  let listed = false;
+  const settling = periodic({ name: "unsettled PRs", every: mergeMs, run: (signal) => (listed ? Promise.resolve() : settlePrs(signal)), now, log });
   // The last error line of the filing of each leftover extraction. The same line logs once.
   const fileLines = new Map<string, string>();
 
@@ -292,6 +296,10 @@ export function createPrFlow({
     await publishing?.kick();
   }
 
+  async function checkUnsettledPrs(): Promise<void> {
+    await settling.kick();
+  }
+
   // Each open watch with a PR, also a watch without an issue. The merge marks a watch done once: a watch with
   // mergeDoneAt that the user reopened stays open. A failure for one watch logs, and the next check tries again.
   async function endMergedWatches(pass: TargetPass | undefined): Promise<void> {
@@ -325,7 +333,7 @@ export function createPrFlow({
     let mergedAt = w.prMergedAt;
     if (!mergedAt) {
       const pr = await github.prState({ cwd: root, url: prUrl });
-      await reportPrState(w.id, prUrl, pr.state === "CLOSED" ? "closed" : "open", name);
+      await reportPrState(w.id, prUrl, pr, name);
       if (pr.state === "CLOSED") {
         closedPrs.set(w.id, prUrl);
         return null;
@@ -364,13 +372,16 @@ export function createPrFlow({
   }
 
   // Reports the state of the PR of the watch to its PR log when it is not the state that the runner last reported:
-  // closed for a PR closed with no merge, open for a PR that is open or merged. at is the time of the check. A failed
-  // report logs and gives false, and the next check reports again.
-  async function reportPrState(watchId: string, prUrl: string, state: PrStateKind, name: string): Promise<boolean> {
+  // closed for a PR closed with no merge, open for a PR that is open or merged. at is the close time of GitHub for a
+  // close (closeTime), and the time of the check for an open. A failed report logs and gives false, and the next check
+  // reports again.
+  async function reportPrState(watchId: string, prUrl: string, pr: PrState & { closedAt: string | null }, name: string): Promise<boolean> {
+    const state: PrStateKind = pr.state === "CLOSED" ? "closed" : "open";
     const last = reportedPrs.get(watchId);
     if (last?.prUrl === prUrl && last.state === state) return true;
     try {
-      await client.watches.prState(watchId, { prUrl, state, at: new Date(now()).toISOString() });
+      const at = state === "closed" ? closeTime(pr) : new Date(now()).toISOString();
+      await client.watches.prState(watchId, { prUrl, state, at });
       reportedPrs.set(watchId, { prUrl, state });
       return true;
     } catch (err) {
@@ -419,18 +430,67 @@ export function createPrFlow({
     if (!doneAt || prMergedAt) return null;
     const pr = await github.prState({ cwd: root, url: prUrl });
     // The close goes to the PR log before the drop: a failed report keeps the checks, so the next check reports again.
-    if (pr.state === "CLOSED") return (await reportPrState(watchId, prUrl, "closed", name)) ? drop(watchId, prUrl, "closed", name) : null;
+    if (pr.state === "CLOSED") return (await reportPrState(watchId, prUrl, pr, name)) ? drop(watchId, prUrl, "closed", name) : null;
     if (pr.state !== "MERGED") return null;
-    let mergedAt = pr.mergedAt;
-    const at = await baseOf(prUrl, pass);
-    if (pr.base !== at.base) {
-      const chain = await landing(pr.base, { url: prUrl, mergedAt: pr.mergedAt }, at);
-      if (!chain.landed) return chain.line && `merged check ${name}: ${prUrl} merged into ${pr.base}, but its release checks wait: ${chain.line}`;
-      mergedAt = chain.mergedAt;
-    }
-    await client.watches.merged(watchId, { prUrl, mergedAt });
+    const landed = await landedAt(prUrl, pr, pass);
+    if (!landed.landed) return landed.line && `merged check ${name}: ${prUrl} merged into ${pr.base}, but its release checks wait: ${landed.line}`;
+    await client.watches.merged(watchId, { prUrl, mergedAt: landed.mergedAt });
     log(`merged check ${name}: ${prUrl} of the done watch merged, so a release after the merge starts its release checks`);
     return null;
+  }
+
+  // The close time of a closed PR, as GitHub gives it. The PR log keeps the first close, so each write of a close takes
+  // this time, not the time of the check. The GitHub port gives a close time for each closed PR.
+  function closeTime(pr: { closedAt: string | null }): string {
+    if (!pr.closedAt) throw new Error("GitHub gave no close time");
+    return pr.closedAt;
+  }
+
+  // The time that the code of a merged PR landed on the base of its repo (baseOf): the merge time of the PR, or for a
+  // stacked PR the time that its chain of base PRs landed (landing). Not landed: the line of why, or null.
+  async function landedAt(
+    prUrl: string,
+    pr: { mergedAt: string; base: string },
+    pass: TargetPass | undefined,
+  ): Promise<{ landed: true; mergedAt: string } | { landed: false; line: string | null }> {
+    const at = await baseOf(prUrl, pass);
+    if (pr.base === at.base) return { landed: true, mergedAt: pr.mergedAt };
+    return landing(pr.base, { url: prUrl, mergedAt: pr.mergedAt }, at);
+  }
+
+  // One pass over the done watches of the team whose current PR has no merge and no close in the PR log (WT-1056).
+  // The merged check reads only open watches, and pollWaiting only done watches with waiting checks. A merge takes
+  // the rule of pollWaiting, a close the close time of GitHub. The pass counts as done after its list (listed).
+  async function settlePrs(signal: AbortSignal): Promise<void> {
+    const items = await client.watches.unsettledPrs({ team });
+    listed = true;
+    const pass = items.length > 0 ? repos?.pass("unsettled PRs") : undefined;
+    let merged = 0;
+    let closed = 0;
+    for (const { watchId, prUrl } of items) {
+      if (stopped() || signal.aborted) return;
+      const name = `watch ${watchId}`;
+      try {
+        const pr = await github.prState({ cwd: root, url: prUrl });
+        if (pr.state === "CLOSED") {
+          await client.watches.prState(watchId, { prUrl, state: "closed", at: closeTime(pr) });
+          closed++;
+        } else if (pr.state === "MERGED") {
+          const landed = await landedAt(prUrl, pr, pass);
+          if (!landed.landed) {
+            if (landed.line) log(`unsettled PRs ${name}: ${prUrl} merged into ${pr.base}, but no merge goes to the PR log: ${landed.line}`);
+            continue;
+          }
+          // The API writes nothing for another PR of the watch, a watch that a merge ended, or a merge that it has: it
+          // gives the watch with its own prMergedAt.
+          const { watch } = await client.watches.merged(watchId, { prUrl, mergedAt: landed.mergedAt });
+          if (watch.prMergedAt !== null && Date.parse(watch.prMergedAt) === Date.parse(landed.mergedAt)) merged++;
+        }
+      } catch (err) {
+        log(`unsettled PRs ${name}: ${prUrl}: ${err}`);
+      }
+    }
+    if (items.length > 0) log(`unsettled PRs: read ${items.length} PRs of done watches: ${merged} merged, ${closed} closed`);
   }
 
   // Sets the PR URL of the watch to the URL with the current name of its repo, and gives that URL. The watch keeps
@@ -580,11 +640,12 @@ export function createPrFlow({
     checkMergedPrs,
     checkMergeVerdicts,
     checkPublishes,
+    checkUnsettledPrs,
     // True when the last merged check saw the PR of the watch closed with no merge.
     closedPr: (watchId: string, prUrl: string) => closedPrs.get(watchId) === prUrl,
     // Aborts the checks, and waits for them.
     async stop(): Promise<void> {
-      await Promise.all([queueing.stop(), endingMerged.stop(), checkingVerdicts.stop(), publishing?.stop()]);
+      await Promise.all([queueing.stop(), endingMerged.stop(), checkingVerdicts.stop(), publishing?.stop(), settling.stop()]);
     },
   };
 }

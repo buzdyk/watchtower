@@ -700,7 +700,7 @@ describe("the runner lease", () => {
     const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
     fake.inProgress.list.mockResolvedValue([{ id: "w1", team: "WT", prUrl, prMergedAt: null, mergeDoneAt: null } as InProgressWatch]);
     const b = runnerOn(client, B);
-    b.github.prState.mockResolvedValue({ state: "MERGED", mergedAt: "2026-10-28T09:00:00.000Z", base: "main" });
+    b.github.prState.mockResolvedValue({ state: "MERGED", mergedAt: "2026-10-28T09:00:00.000Z", base: "main", closedAt: "2026-10-28T09:00:00.000Z" });
     lease.holder = { ...A, expiresAt: new Date(Date.now() + 60_000).toISOString() };
     const stop = new AbortController();
     const serving = b.runner.serve(stop.signal);
@@ -711,6 +711,34 @@ describe("the runner lease", () => {
     // The same watch gets the check once this runner holds the lease.
     lease.holder = null;
     await vi.waitFor(() => expect(fake.watches.merged).toHaveBeenCalledWith("w1", { prUrl, mergedAt: "2026-10-28T09:00:00.000Z" }));
+    stop.abort();
+    await serving;
+    await b.runner.stop();
+  });
+
+  // Serve starts the pass over the unsettled PRs of the done watches on the first tick that holds the lease, once for
+  // each start of the runner (WT-1056).
+  it("reads the unsettled PRs once while it holds the lease, and not while another runner holds it", async () => {
+    const { fake, client, lease } = fakeClient();
+    const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
+    fake.watches.unsettledPrs.mockResolvedValue([{ watchId: "w1", prUrl }]);
+    const b = runnerOn(client, B);
+    b.github.prState.mockResolvedValue({ state: "OPEN", mergedAt: null, base: "main", closedAt: null });
+    lease.holder = { ...A, expiresAt: new Date(Date.now() + 60_000).toISOString() };
+    const stop = new AbortController();
+    const serving = b.runner.serve(stop.signal);
+    await vi.waitFor(() => expect(leaseCalls(fake, B)).toBeGreaterThanOrEqual(3));
+    expect(fake.watches.unsettledPrs).not.toHaveBeenCalled();
+    expect(b.github.prState).not.toHaveBeenCalled();
+
+    lease.holder = null;
+    await vi.waitFor(() => expect(b.github.prState).toHaveBeenCalledWith({ cwd: expect.any(String), url: prUrl }));
+    expect(fake.watches.unsettledPrs).toHaveBeenCalledExactlyOnceWith({ team: "WT" });
+    // More ticks with the lease: no second pass.
+    const pending = fake.wakeups.pending.mock.calls.length;
+    await vi.waitFor(() => expect(fake.wakeups.pending.mock.calls.length).toBeGreaterThanOrEqual(pending + 2));
+    expect(fake.watches.unsettledPrs).toHaveBeenCalledOnce();
+    expect(b.github.prState).toHaveBeenCalledOnce();
     stop.abort();
     await serving;
     await b.runner.stop();

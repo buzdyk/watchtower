@@ -205,7 +205,7 @@ describe("watchtower tools", () => {
 
     it("does not call the api when GitHub says that the PR merged, and tells the agent", async () => {
       const { fake, github, call } = withPr(prUrl);
-      github.prState.mockResolvedValueOnce({ state: "MERGED", mergedAt: "2026-10-28T09:00:00Z", base: "main" });
+      github.prState.mockResolvedValueOnce({ state: "MERGED", mergedAt: "2026-10-28T09:00:00Z", base: "main", closedAt: "2026-10-28T09:00:00Z" });
       const res = await call({ extractionId: "e1", sha });
       expect(res.isError).toBeFalsy();
       expect(github.prState).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl });
@@ -219,7 +219,7 @@ describe("watchtower tools", () => {
 
     it("gives a repeat call after the merge the extraction that an earlier call marked fixed with the same sha", async () => {
       const { fake, github, call } = withPr(prUrl);
-      github.prState.mockResolvedValueOnce({ state: "MERGED", mergedAt: "2026-10-28T09:00:00Z", base: "main" });
+      github.prState.mockResolvedValueOnce({ state: "MERGED", mergedAt: "2026-10-28T09:00:00Z", base: "main", closedAt: "2026-10-28T09:00:00Z" });
       fake.extractions.get.mockResolvedValueOnce(extraction({ id: "e1", status: "fixed", sha }));
       const res = await call({ extractionId: "e1", sha });
       expect(res.isError).toBeFalsy();
@@ -230,7 +230,7 @@ describe("watchtower tools", () => {
 
     it("tells the agent that a fixing extraction stays fixing when the PR merged into another branch, with no promise of a filing", async () => {
       const { fake, github, call } = withPr(prUrl);
-      github.prState.mockResolvedValueOnce({ state: "MERGED", mergedAt: "2026-10-28T09:00:00Z", base: "wt-500-base" });
+      github.prState.mockResolvedValueOnce({ state: "MERGED", mergedAt: "2026-10-28T09:00:00Z", base: "wt-500-base", closedAt: "2026-10-28T09:00:00Z" });
       fake.extractions.get.mockResolvedValueOnce(extraction({ id: "e1", status: "fixing" }));
       const res = await call({ extractionId: "e1", sha });
       expect(fake.extractions.fixed).not.toHaveBeenCalled();
@@ -244,7 +244,7 @@ describe("watchtower tools", () => {
     it("names the sha of the earlier fix when a call after the merge gives another sha", async () => {
       const shaA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
       const { fake, github, call } = withPr(prUrl);
-      github.prState.mockResolvedValueOnce({ state: "MERGED", mergedAt: "2026-10-28T09:00:00Z", base: "main" });
+      github.prState.mockResolvedValueOnce({ state: "MERGED", mergedAt: "2026-10-28T09:00:00Z", base: "main", closedAt: "2026-10-28T09:00:00Z" });
       fake.extractions.get.mockResolvedValueOnce(extraction({ id: "e1", status: "fixed", sha: shaA }));
       const res = await call({ extractionId: "e1", sha });
       expect(fake.extractions.fixed).not.toHaveBeenCalled();
@@ -257,7 +257,7 @@ describe("watchtower tools", () => {
     it("calls the api when the PR is open, or closed with no merge", async () => {
       for (const state of ["OPEN", "CLOSED"] as const) {
         const { fake, github, call } = withPr(prUrl);
-        github.prState.mockResolvedValueOnce({ state, mergedAt: null, base: "main" });
+        github.prState.mockResolvedValueOnce({ state, mergedAt: null, base: "main", closedAt: state === "CLOSED" ? "2026-10-28T08:00:00.000Z" : null });
         const res = await call({ extractionId: "e1", sha });
         expect(res.isError).toBeFalsy();
         expect(fake.extractions.fixed).toHaveBeenCalledWith("e1", { runId: "run1", sha });

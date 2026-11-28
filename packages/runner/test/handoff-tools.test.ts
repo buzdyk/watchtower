@@ -729,7 +729,7 @@ describe("hand_back of a handoff run (WT-193)", () => {
     // A stacked PR goes into the branch of another PR: the close checks against the base of the PR, not against work.base.
     it("checks against the base of the PR, not against the base of the run, and the error names that base", async () => {
       const t = setup();
-      t.github.prState.mockResolvedValue({ state: "OPEN", mergedAt: null, base: "greg/wt-11" });
+      t.github.prState.mockResolvedValue({ state: "OPEN", mergedAt: null, base: "greg/wt-11", closedAt: null });
       t.github.conflicts.mockResolvedValueOnce(true);
       t.github.head.mockResolvedValueOnce("d".repeat(40));
       const res = await t.call("close_review", { reviewId: "r1", coversSha: sha });

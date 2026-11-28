@@ -32,6 +32,7 @@ import {
   type RunDocument,
   type StartKind,
   type StartedWatch,
+  type UnsettledPr,
   type Team,
   type WatchWithRuns,
   TEST_WATCH_FIRST_RUN,
@@ -58,7 +59,7 @@ import {
   watchPrs,
   watches,
 } from "../db/schema.ts";
-import { conflict, notFound, now, readBody, teamOfKey, teamQuery, tokenTeamOf, validate } from "../http.ts";
+import { conflict, notFound, now, readBody, teamOf, teamOfKey, teamQuery, tokenTeamOf, validate } from "../http.ts";
 import { startedBy, writerOf } from "../writer.ts";
 import { ACTIVITY_RETENTION_DAYS, listWatchActivity } from "./activity.ts";
 import { listAsks } from "./asks.ts";
@@ -637,6 +638,18 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
         )
         .orderBy(desc(watches.createdAt), desc(watches.seq));
       return c.json(rows satisfies Watch[]);
+    })
+    // The done watches of the team whose row of their current PR in the PR log has no merge and no close, the oldest
+    // watch first. Before /:id, which matches the same path.
+    .get("/unsettled-prs", async (c) => {
+      const team = teamOf(c);
+      const rows = await db
+        .select({ watchId: watches.id, prUrl: watchPrs.url })
+        .from(watches)
+        .innerJoin(watchPrs, and(eq(watchPrs.watchId, watches.id), eq(watchPrs.url, watches.prUrl)))
+        .where(and(eq(watches.team, team), isNotNull(watches.doneAt), isNull(watchPrs.mergedAt), isNull(watchPrs.closedAt)))
+        .orderBy(asc(watches.createdAt), asc(watches.seq));
+      return c.json(rows satisfies UnsettledPr[]);
     })
     .get("/:id", async (c) => {
       const watch = await requireWatch(db, c.req.param("id"));
