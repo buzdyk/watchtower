@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { DEFAULT_TEAM_SETTINGS, ReportRunner, TargetRepo, type TeamSettings } from "@watchtower/contract";
+import { DEFAULT_TEAM_SETTINGS, ReportRunner, TargetRepo, type TeamSettings, type UnmatchedPaths } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
 import { createUnmatchedPaths, type GitFn, unmatchedGlobs } from "../src/unmatched-paths.ts";
 import { createWorktrees } from "../src/worktree.ts";
@@ -214,9 +214,14 @@ describe("createUnmatchedPaths", () => {
 
 describe("the state of the target repo", () => {
   it("sends the check in targetRepo of each report, and null without a check", async () => {
-    const unmatchedPaths = { settingsVersionId: "settings-v1", mergeHoldPaths: ["infra/**"], fullReviewPaths: [] };
-    const worktrees = createWorktrees({ repo: "/repo", base: "origin/main", log: () => {}, targets: async () => STACK_TARGETS, unmatchedPaths: async () => unmatchedPaths });
-    expect(await worktrees.targetRepo()).toEqual({ mode: "stack", missing: [], error: null, worktreeFailure: null, unmatchedPaths });
+    const a = { settingsVersionId: "settings-v1", mergeHoldPaths: ["infra/**"], fullReviewPaths: [] };
+    const b = { settingsVersionId: "settings-v2", mergeHoldPaths: [], fullReviewPaths: ["docs/**"] };
+    const check = vi.fn<() => Promise<UnmatchedPaths | null>>().mockResolvedValueOnce(a).mockResolvedValueOnce(b);
+    const worktrees = createWorktrees({ repo: "/repo", base: "origin/main", log: () => {}, targets: async () => STACK_TARGETS, unmatchedPaths: check });
+    // Each report runs the check again, and sends its new result.
+    expect(await worktrees.targetRepo()).toEqual({ mode: "stack", missing: [], error: null, worktreeFailure: null, unmatchedPaths: a });
+    expect(await worktrees.targetRepo()).toEqual({ mode: "stack", missing: [], error: null, worktreeFailure: null, unmatchedPaths: b });
+    expect(check).toHaveBeenCalledTimes(2);
     const none = createWorktrees({ repo: "/repo", base: "origin/main", log: () => {}, targets: async () => STACK_TARGETS });
     expect((await none.targetRepo()).unmatchedPaths).toBeNull();
   });
