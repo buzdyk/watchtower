@@ -449,12 +449,8 @@ export function createAgentTurn({
         refusedPr = masked(prRefusal(pr), env);
         throw new TurnError(pr.error);
       }
-      // The instructions of the turn (ADR 0034). With no bundle the agent does not start: no fallback to the checkout.
-      // A handoff run lists the skills of its shape, a run with no shape those of /wt:handoff-pr, an answer run those
-      // of /wt:answer-pr, each other run all skills.
-      // The skills of a shape are in the shape table of the version (ADR 0031). A handoff run with a shape loads the
-      // version of its claim, and on a resume the version that its run recorded: its first message and its shape came
-      // from that version.
+      // The skills of a shape are in the table of the version that the turn loads: the claim's version, or on a resume
+      // the version that the run recorded (ADR 0031).
       let runSkills: readonly string[];
       try {
         const pinned = r.bundle ?? (r.kind === "handoff" && r.handoffShape && r.bundleVersion ? await bundles.version(r.bundleVersion) : undefined);

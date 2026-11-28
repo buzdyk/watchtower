@@ -6036,6 +6036,26 @@ describe("handoff runs", () => {
     expect(calls[0]!.options.skills).toEqual(["wt:grill-pr", "wt:grill-pr-review", "wt:proof-pr"]);
   });
 
+  it("send the recorded bundle version with the change to running of a run with a shape, so a turn that fails before it records a version keeps it (ADR 0034)", async () => {
+    const shape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev@1", pOutput: 0.9, pLight: 0.9, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] as string[], codeLines: 40, testLines: 0, maxRounds: 2 } as const;
+    const { fake, runner, calls, runUpdates } = resumeHandoff({ handoffShape: shape, bundleVersionId: "bv10", bundleVersion: { bundle: "wt", number: 10 } });
+    fake.bundles.version.mockRejectedValue(new Error("api down"));
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(fake.runs.setBundle).not.toHaveBeenCalled();
+    expect(runUpdates().find(([, change]) => (change as { status?: string }).status === "running")).toEqual(["run1", expect.objectContaining({ bundleVersionId: "bv10" })]);
+  });
+
+  it("send no bundle version with the change to running of a handoff run with no shape: its turn loads the current version", async () => {
+    const { runner, runUpdates } = resumeHandoff({ handoffShape: null, bundleVersionId: "bv10", bundleVersion: { bundle: "wt", number: 10 } });
+    await runner.poll();
+    await runner.idle();
+    const running = runUpdates().find(([, change]) => (change as { status?: string }).status === "running");
+    expect(running).toBeDefined();
+    expect(running![1]).not.toHaveProperty("bundleVersionId");
+  });
+
   it("resume a handoff run with the shape that it stored, and ask Jev no second time (ADR 0031)", async () => {
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn() };
     const handoffShape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.9, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] as string[], codeLines: 40, testLines: 0, maxRounds: 2 } as const;
