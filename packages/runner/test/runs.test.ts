@@ -11229,7 +11229,7 @@ describe("check runs", () => {
       expect(github.pushHead).toHaveBeenCalledWith({ cwd: "/repo", branch: BRANCH, sha: "e".repeat(40), force: true });
       expect(github.openDraftPr).toHaveBeenCalledWith(expect.objectContaining({ cwd: "/repo", branch: BRANCH, base: "main" }));
       expect(linear.createIssue).toHaveBeenCalledWith(expect.objectContaining({ team: "WT", title: "Release checks: the test PR", status: "In Review" }));
-      expect(fake.watches.create).toHaveBeenCalledWith({ issue: "WT-200", kind: "handoff", branch: BRANCH, stopFirstRun: true, startedBy: "watchtower" });
+      expect(fake.watches.create).toHaveBeenCalledWith({ issue: "WT-200", kind: "handoff", branch: BRANCH, stopFirstRun: true, startedBy: "watchtower" }, { team: "WT" });
       expect(fake.watches.setPr).toHaveBeenCalledWith("w-WT-200", { prUrl: NEW_URL, openedAt: expect.any(String) });
       expect(calls[0]!.options.allowedTools).toEqual(["Read", "Glob", "Grep", ...mcp([...BASE, ...TEST_TOOL_NAMES, "drain_stop"])]);
       expect(append(calls[0]!.options)).toContain("A write goes only to the test PR #130 and its watch.");
@@ -11309,7 +11309,7 @@ describe("check runs", () => {
       await runner.idle();
       expect(github.openDraftPr).not.toHaveBeenCalled();
       expect(linear.createIssue).not.toHaveBeenCalled();
-      expect(fake.watches.create).toHaveBeenCalledWith({ issue: "WT-300", kind: "handoff", branch: BRANCH, stopFirstRun: true, startedBy: "watchtower" });
+      expect(fake.watches.create).toHaveBeenCalledWith({ issue: "WT-300", kind: "handoff", branch: BRANCH, stopFirstRun: true, startedBy: "watchtower" }, { team: "WT" });
       expect(fake.watches.setPr).toHaveBeenCalledWith("w-WT-300", { prUrl: TEST_URL, openedAt: "2026-11-01T00:00:00.000Z" });
     });
 
@@ -11404,7 +11404,7 @@ describe("check runs", () => {
       expect(ids).toEqual([stableIssueId("test-pr:WT:watchtower/release-checks:123"), stableIssueId("test-pr:WT:watchtower/release-checks:123:1")]);
       const made = linear.created.get(ids[1]!)!;
       expect(fake.watches.create).toHaveBeenCalledTimes(1);
-      expect(fake.watches.create).toHaveBeenCalledWith(expect.objectContaining({ issue: made, branch: BRANCH }));
+      expect(fake.watches.create).toHaveBeenCalledWith(expect.objectContaining({ issue: made, branch: BRANCH }), { team: "WT" });
       expect(lines).toContain(line);
       expect(lines).toContain(`test PR: the runner made the Linear issue ${made}`);
       expect(append(calls[0]!.options)).toContain("A write goes only to the test PR #123 and its watch.");

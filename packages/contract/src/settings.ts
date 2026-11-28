@@ -101,6 +101,9 @@ export const TeamSettings = z.strictObject({
   // claims, keep only the issues of the team in the project, and each new issue of the team goes in it. Each sync
   // resolves it. Null: the whole Linear team.
   linearProject: z.string().trim().min(1).nullable(),
+  // The key of the Linear team of the team (WT-1076). Two teams can have the same Linear team, each with its own
+  // linearProject. Null: the Linear team whose key is the team key.
+  linearTeam: Team.nullable(),
 });
 
 // The settings of a team with no settings version. The hold paths are the default hold paths of ADR 0036, and the full
@@ -167,6 +170,7 @@ export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
   maxHandoffRounds: 2,
   runModels: {},
   linearProject: null,
+  linearTeam: null,
 };
 
 // The hold paths that a WT save with autoMerge "rules" must keep: the default merge_hold_paths (ADR 0036).
@@ -216,6 +220,7 @@ export const StoredTeamSettingsObject = z.object({
   maxHandoffRounds: TeamSettings.shape.maxHandoffRounds.default(DEFAULT_TEAM_SETTINGS.maxHandoffRounds),
   runModels: StoredRunModels.default(() => ({ ...DEFAULT_TEAM_SETTINGS.runModels })),
   linearProject: TeamSettings.shape.linearProject.default(DEFAULT_TEAM_SETTINGS.linearProject),
+  linearTeam: TeamSettings.shape.linearTeam.default(DEFAULT_TEAM_SETTINGS.linearTeam),
 });
 
 // A version from before releaseCheckWrites (WT-926) has releaseTestPr in its place: a number turned the test tools on.

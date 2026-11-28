@@ -20,7 +20,7 @@ afterEach(() => {
 describe("runs", () => {
   it("queues a run in a watch, with the issue of the watch", async () => {
     const { call, client } = await setup();
-    const { watch } = await client.watches.create({ issue: "WT-1" });
+    const { watch } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     const first = await client.runs.list();
     await client.runs.update(first[0]!.id, { status: "done" });
     await syncTodo(client);
@@ -54,7 +54,7 @@ describe("runs", () => {
   it("queues a handoff run in a watch with an issue", async () => {
     const { client } = await setup();
     await syncTodo(client);
-    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "dev" });
+    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "dev" }, { team: "WT" });
     await client.runs.update(run.id, { status: "done", runner: END_RUNNER });
     const handoff = await client.runs.create({ watchId: watch.id, kind: "handoff" });
     expect(handoff).toMatchObject({ watchId: watch.id, issue: "WT-1", kind: "handoff", status: "queued" });
@@ -63,7 +63,7 @@ describe("runs", () => {
   it("queues a merge run in a watch with an issue", async () => {
     const { client } = await setup();
     await syncTodo(client);
-    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "dev" });
+    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "dev" }, { team: "WT" });
     await client.runs.update(run.id, { status: "done", runner: END_RUNNER });
     const merge = await client.runs.create({ watchId: watch.id, kind: "merge" });
     expect(merge).toMatchObject({ watchId: watch.id, issue: "WT-1", kind: "merge", status: "queued" });
@@ -72,7 +72,7 @@ describe("runs", () => {
   it("keeps the base commit of a merge run that the runner queues, and lets the runner set it", async () => {
     const { client } = await setup();
     await syncTodo(client);
-    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "dev" });
+    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "dev" }, { team: "WT" });
     await client.runs.update(run.id, { status: "done", runner: END_RUNNER });
     const queued = "a".repeat(40);
     const merge = await client.runs.create({ watchId: watch.id, kind: "merge", baseSha: queued });
@@ -85,7 +85,7 @@ describe("runs", () => {
   it("returns 400 for a base commit on a run that is not a merge run, or one that is not a full hash", async () => {
     const { call, client } = await setup();
     await syncTodo(client);
-    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "dev" });
+    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "dev" }, { team: "WT" });
     await client.runs.update(run.id, { status: "done", runner: END_RUNNER });
     const handoff = await call("POST", "/runs", { watchId: watch.id, kind: "handoff", baseSha: "a".repeat(40) });
     expect(handoff.status).toBe(400);
@@ -97,7 +97,7 @@ describe("runs", () => {
   it("queues an answer run in a watch with an issue", async () => {
     const { client } = await setup();
     await syncTodo(client);
-    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "dev" });
+    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "dev" }, { team: "WT" });
     await client.runs.update(run.id, { status: "done", runner: END_RUNNER });
     const answer = await client.runs.create({ watchId: watch.id, kind: "answer" });
     expect(answer).toMatchObject({ watchId: watch.id, issue: "WT-1", kind: "answer", status: "queued", prUrl: null });
@@ -107,7 +107,7 @@ describe("runs", () => {
   it("refuses an answer run while a run of the watch is queued, running, waiting or interrupted", async () => {
     const { client } = await setup();
     await syncTodo(client);
-    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "dev" });
+    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "dev" }, { team: "WT" });
     const second = () => errorOf(client.runs.create({ watchId: watch.id, kind: "answer" }));
     const viaWatch = () => errorOf(client.watches.startRun(watch.id, { kind: "answer" }));
     expect(await second()).toMatchObject({ status: 409 });
@@ -125,7 +125,7 @@ describe("runs", () => {
   it("refuses a handoff run while a run of the watch is queued, running, waiting or interrupted", async () => {
     const { client } = await setup();
     await syncTodo(client);
-    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "dev" });
+    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "dev" }, { team: "WT" });
     const second = () => errorOf(client.runs.create({ watchId: watch.id, kind: "handoff" }));
     expect(await second()).toMatchObject({ status: 409 });
     await client.runs.claim({ team: "WT" });
@@ -141,7 +141,7 @@ describe("runs", () => {
 
   it("returns 409 for a run on a done watch", async () => {
     const { call, client } = await setup();
-    const { watch, run } = await client.watches.create({ issue: "WT-1" });
+    const { watch, run } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     await client.runs.update(run.id, { status: "done" });
     await client.watches.done(watch.id);
     expect(await errorOf(client.runs.create({ watchId: watch.id, kind: "dev" }))).toMatchObject({
@@ -170,7 +170,7 @@ describe("runs", () => {
   it("returns 400 on kind for the old kind implementation", async () => {
     const { call, client } = await setup();
     await syncTodo(client);
-    const { watch, run } = await client.watches.create({ issue: "WT-1" });
+    const { watch, run } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     await client.runs.update(run.id, { status: "done" });
     const { status, body } = await call("POST", "/runs", { watchId: watch.id, kind: "implementation" });
     expect(status).toBe(400);
@@ -345,7 +345,7 @@ describe("runs", () => {
   it("keeps the base of a dev run that the runner sets", async () => {
     const { client } = await setup();
     await syncTodo(client);
-    const { run } = await client.watches.create({ issue: "WT-1", kind: "dev" });
+    const { run } = await client.watches.create({ issue: "WT-1", kind: "dev" }, { team: "WT" });
     expect((await client.runs.update(run.id, { base: "greg/wt-7-work" })).base).toBe("greg/wt-7-work");
     expect((await client.runs.get(run.id)).base).toBe("greg/wt-7-work");
   });
@@ -553,7 +553,7 @@ describe("runs", () => {
       // A waiting dev run of WT-1, after the end of a turn of END_RUNNER.
       async function waitingDev(client: Client) {
         await syncTodo(client);
-        const { run } = await client.watches.create({ issue: "WT-1", kind: "dev" });
+        const { run } = await client.watches.create({ issue: "WT-1", kind: "dev" }, { team: "WT" });
         await client.runs.update(run.id, { status: "running", runner: END_RUNNER });
         return client.runs.update(run.id, { status: "waiting", runner: END_RUNNER });
       }
@@ -1105,7 +1105,7 @@ describe("the active run indexes", () => {
   it("give the 409 of the check for a second active run in a watch", async () => {
     // The rival has no issue, so it breaks only runs_active_watch_unique.
     const { call, client } = await race("same", "'rival'", "NULL");
-    const { watch, run } = await client.watches.create({ issue: "WT-1" });
+    const { watch, run } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     await client.runs.update(run.id, { status: "done" });
     expect(await call("POST", "/runs", { watchId: watch.id, kind: "scoping", prompt: "race" })).toEqual({
       status: 409,
@@ -1116,7 +1116,7 @@ describe("the active run indexes", () => {
   it("give the 409 of the check for a second active run of an issue", async () => {
     const { call, client, db } = await race("w2");
     await db.execute(sql`INSERT INTO watches (id, issue, team, created_at) VALUES ('w2', NULL, 'WT', '2026-01-01T00:00:00.000Z')`);
-    const { watch, run } = await client.watches.create({ issue: "WT-1" });
+    const { watch, run } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     await client.runs.update(run.id, { status: "done" });
     expect(await call("POST", "/runs", { watchId: watch.id, kind: "scoping", prompt: "race" })).toEqual({
       status: 409,
@@ -1128,7 +1128,7 @@ describe("the active run indexes", () => {
   it("leave any other unique violation to the 500", async () => {
     const { call, client, db } = await race("w2", "NEW.id", "NULL");
     await db.execute(sql`INSERT INTO watches (id, issue, team, created_at) VALUES ('w2', NULL, 'WT', '2026-01-01T00:00:00.000Z')`);
-    const { watch, run } = await client.watches.create({ issue: "WT-1" });
+    const { watch, run } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     await client.runs.update(run.id, { status: "done" });
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     try {

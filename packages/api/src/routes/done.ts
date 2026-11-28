@@ -5,7 +5,6 @@ import type { Api } from "../db/index.ts";
 import { fields, issues, releases, runs, watchFields, watches } from "../db/schema.ts";
 import { doneHowSql } from "../done-how.ts";
 import { teamQuery, validate } from "../http.ts";
-import { keyOfTeam } from "./owner.ts";
 
 // An issue in a closed status can have no closedAt. It then sorts by its updatedAt.
 const issueClosedAt = sql<string>`coalesce(${issues.closedAt}, ${issues.updatedAt})`;
@@ -72,7 +71,7 @@ export function doneRoutes(db: Api) {
         and(
           or(isNotNull(issues.closedAt), inArray(issues.status, CLOSED_STATUSES)),
           notInArray(issues.key, watched),
-          team ? keyOfTeam(issues.key, team) : undefined,
+          team ? eq(issues.team, team) : undefined,
         ),
       )
       .orderBy(desc(issueClosedAt), desc(issues.key))

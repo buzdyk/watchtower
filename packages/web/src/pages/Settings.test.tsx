@@ -77,7 +77,7 @@ describe("settings page", () => {
     expect(f.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Merge", "Flow", "Review", "Capacity", "Release checks", "Models", "Linear"]);
     const labels = (g: HTMLElement) => [...g.querySelectorAll<HTMLInputElement>("select, textarea, input")].map((c) => c.labels?.[0]?.textContent);
     expect(groups.map((g) => g.querySelector("legend")?.textContent)).toEqual(["Merge", "Flow", "Review", "Capacity", "Release checks", "Models", "Linear"]);
-    expect(labels(groups[6]!)).toEqual(["Linear project"]);
+    expect(labels(groups[6]!)).toEqual(["Linear team", "Linear project"]);
     expect(groups.slice(0, 5).map(labels)).toEqual([
       ["Merge main", "Auto merge", "Merge hold paths"],
       ["Handoff after dev", "Dev after scoping"],
@@ -263,7 +263,7 @@ describe("settings page", () => {
     expect(save(v)).toBeDisabled();
   });
 
-  it("Edit and Save sends one POST with base the current number, the note and all sixteen keys; on 201 the page shows the new version as current", async ({ signal }) => {
+  it("Edit and Save sends one POST with base the current number, the note and all seventeen keys; on 201 the page shows the new version as current", async ({ signal }) => {
     const user = setupUser(signal);
     const v3 = settingsVersion({ id: "sv3", number: 3, note: "Fewer runs", settings: { ...v2.settings, maxRuns: 3, releaseCheckWrites: true } });
     const writeSettings = vi.fn(async () => v3);
@@ -277,7 +277,7 @@ describe("settings page", () => {
     expect(writeSettings).toHaveBeenCalledTimes(1);
     expect(writeSettings).toHaveBeenCalledWith("WT", { base: 2, note: "Fewer runs", settings: { ...v2.settings, maxRuns: 3, releaseCheckWrites: true } });
     expect(Object.keys((writeSettings.mock.calls[0] as unknown[])[1] as object)).toEqual(["base", "note", "settings"]);
-    expect(Object.keys(((writeSettings.mock.calls[0] as unknown[])[1] as { settings: object }).settings)).toHaveLength(16);
+    expect(Object.keys(((writeSettings.mock.calls[0] as unknown[])[1] as { settings: object }).settings)).toHaveLength(17);
     expect(await f.findByRole("status")).toHaveTextContent("Saved version 3.");
     const current = main(v).getByRole("region", { name: "Current settings" });
     expect(within(current).getByText("current")).toHaveClass("badge");
@@ -325,6 +325,29 @@ describe("settings page", () => {
     await user.clear(field);
     await user.click(save(v));
     expect(writeSettings).toHaveBeenLastCalledWith("WT", { base: 3, note: "", settings: { ...v2.settings, linearProject: null } });
+  });
+
+  // linear_team (WT-1076): an empty field saves null, the Linear team of the team key. The placeholder is the team key.
+  it("Linear team: the field saves the Linear team key, an empty field saves null, and a key that is not a team key gives an error", async ({ signal }) => {
+    const user = setupUser(signal);
+    const writeSettings = vi.fn(async () => settingsVersion({ id: "sv3", number: 3, settings: { ...v2.settings, linearTeam: "DEV" } }));
+    const v = view(wt({ writeSettings }), "/settings/WT");
+    const f = within(await form(v));
+    const field = f.getByRole("textbox", { name: "Linear team" });
+    expect(field).toHaveValue("");
+    expect(field).toHaveAttribute("placeholder", "WT");
+    await user.type(field, "dev");
+    await user.click(save(v));
+    expect(writeSettings).not.toHaveBeenCalled();
+    expect(field).toHaveAccessibleDescription(expect.stringContaining("Give a team key"));
+    await user.clear(field);
+    await user.type(field, " DEV ");
+    await user.click(save(v));
+    expect(writeSettings).toHaveBeenCalledWith("WT", { base: 2, note: "", settings: { ...v2.settings, linearTeam: "DEV" } });
+    await waitFor(() => expect(field).toHaveValue("DEV"));
+    await user.clear(field);
+    await user.click(save(v));
+    expect(writeSettings).toHaveBeenLastCalledWith("WT", { base: 3, note: "", settings: { ...v2.settings, linearTeam: null } });
   });
 
   it("a new version from another writer: the form tells that it is now the current version and links it", async () => {
@@ -785,6 +808,18 @@ describe("settings version page", () => {
     expect(within(values).getByText("docs/adrs/**")).toBeInTheDocument();
   });
 
+  it("shows the team key for a null Linear team, and the Linear team when it is set", async () => {
+    const v3 = settingsVersion({ id: "sv3", number: 3, settings: { ...v2.settings, linearTeam: "DEV" } });
+    const v = view(
+      wt({ settingsVersions: async () => [v3, v2, v1], settingsVersion: async (_team, number) => ({ 1: v1, 2: v2, 3: v3 })[number]! }),
+      "/wt/settings/versions/3",
+    );
+    const values = await main(v).findByRole("region", { name: "Values" });
+    expect(values).toHaveTextContent("Linear teamDEV");
+    const changed = within(main(v).getByRole("list", { name: "Changed keys" })).getByRole("listitem", { name: "Linear team" });
+    expect(changed).toHaveTextContent("OldWTNewDEV");
+  });
+
   it("shows whole team for a null Linear project, and the project when it is set", async () => {
     const v3 = settingsVersion({ id: "sv3", number: 3, settings: { ...v2.settings, linearProject: "nest-scout-5f0c1a2b3c4d" } });
     const v = view(
@@ -828,6 +863,7 @@ describe("settings version page", () => {
       "Max open PRs",
       "Check run writes",
       "Run models",
+      "Linear team",
       "Linear project",
     ]);
     expect(within(changes).queryByText("Old")).not.toBeInTheDocument();

@@ -113,6 +113,8 @@ type Fields = {
   runModels: Record<ModelKind, { model: string; effort: Effort | "" }>;
   // "": the whole Linear team.
   linearProject: string;
+  // "": the Linear team whose key is the team key.
+  linearTeam: string;
 };
 
 type ModelKind = (typeof MODEL_KINDS)[number];
@@ -136,6 +138,7 @@ const fieldsOf = (s: TeamSettings): Fields => ({
     MODEL_KINDS.map((kind) => [kind, { model: s.runModels[kind]?.model ?? "", effort: s.runModels[kind]?.effort ?? "" }]),
   ) as Fields["runModels"],
   linearProject: s.linearProject ?? "",
+  linearTeam: s.linearTeam ?? "",
 });
 
 // The run models of the form. A kind with no model and no effort gets no entry: the SDK default.
@@ -163,6 +166,8 @@ function fieldErrors(fields: Fields): Partial<Record<SettingKey, string>> {
   const maxHandoffRounds = wholeNumber(fields.maxHandoffRounds, 0);
   if (maxHandoffRounds === null || Number.isNaN(maxHandoffRounds)) errors.maxHandoffRounds = "Give a whole number of 0 or more.";
   for (const key of THRESHOLDS) if (Number.isNaN(threshold(fields[key]))) errors[key] = "Give a number from 0 to 1.";
+  const linearTeam = fields.linearTeam.trim();
+  if (linearTeam && !/^[A-Z][A-Z0-9]*$/.test(linearTeam)) errors.linearTeam = "Give a team key of capital letters and digits, for example DEV, or leave it empty.";
   return errors;
 }
 
@@ -184,6 +189,7 @@ const settingsOf = (fields: Fields): TeamSettings => ({
   maxHandoffRounds: wholeNumber(fields.maxHandoffRounds, 0)!,
   runModels: runModelsOf(fields.runModels),
   linearProject: fields.linearProject.trim() || null,
+  linearTeam: fields.linearTeam.trim() || null,
 });
 
 const THRESHOLDS = ["outputProofThreshold", "lightReviewThreshold"] as const;
@@ -214,6 +220,8 @@ const HINTS: Record<SettingKey, string> = {
     "A whole number of 0 or more. A handoff run with output proof gets skim review when the added and removed lines of the code files of its branch are at most this number (the lines of the test paths do not count), and the PR touches no full review path.",
   maxHandoffRounds:
     "A whole number of 0 or more. The most review rounds of a handoff run after its first review: each round fixes the open blockers and reviews the fixes again, and when the run fixes a blocker of the first review, those fixes are round 1. A fix of non-blocking findings alone is no round. After the last round, each open blocker goes to you as a question. With 0, the run fixes no blocker: each blocker of the first review goes to you as a question.",
+  linearTeam:
+    "The key of the Linear team of this team, for example DEV. Two teams can have the same Linear team when each has its own Linear project. Empty: the Linear team whose key is the key of this team.",
   linearProject:
     "The project URL, its slug ID or the project ID of a Linear project of the team. The runner then syncs and runs only the issues of the team in the project, and puts each new issue in it. An issue that leaves the project leaves the store, and its watch ends. Each sync reads it: a project that is not in the team fails the sync. Empty: the whole team.",
   runModels:
@@ -413,6 +421,18 @@ function SettingsForm({
           value={fields[key]}
           onChange={(e) => edit(key, e.target.value)}
           autoComplete="off"
+        />
+      );
+    if (key === "linearTeam")
+      return (
+        <input
+          {...control(key)}
+          className="mono"
+          placeholder={team}
+          value={fields.linearTeam}
+          onChange={(e) => edit(key, e.target.value)}
+          autoComplete="off"
+          spellCheck={false}
         />
       );
     if (key === "linearProject")
@@ -682,7 +702,7 @@ function VersionBody({ team, v, before, current }: { team: string; v: SettingsVe
       <p className="actions">
         <Link to={settingsPath(team)}>Edit the settings of {team}</Link>
       </p>
-      <Changes before={before?.settings ?? null} after={v.settings} number={v.number} />
+      <Changes team={team} before={before?.settings ?? null} after={v.settings} number={v.number} />
       <section className="bundle-section" aria-labelledby="settings-values">
         <h2 id="settings-values" className="section-title">
           Values
@@ -692,7 +712,7 @@ function VersionBody({ team, v, before, current }: { team: string; v: SettingsVe
             <div key={key}>
               <dt>{SETTING_LABELS[key]}</dt>
               <dd>
-                <Value setting={key} value={v.settings[key]} />
+                <Value team={team} setting={key} value={v.settings[key]} />
               </dd>
             </div>
           ))}
@@ -704,7 +724,7 @@ function VersionBody({ team, v, before, current }: { team: string; v: SettingsVe
 
 // The keys that changed from before to after, each with its old and its new value. Version 1 has no version before
 // it, so each key is a change with only a new value.
-function Changes({ before, after, number }: { before: TeamSettings | null; after: TeamSettings; number: number }) {
+function Changes({ team, before, after, number }: { team: string; before: TeamSettings | null; after: TeamSettings; number: number }) {
   const keys = changedKeys(before, after);
   return (
     <section className="bundle-section" aria-labelledby="settings-changes">
@@ -723,14 +743,14 @@ function Changes({ before, after, number }: { before: TeamSettings | null; after
                 <div>
                   <dt>Old</dt>
                   <dd>
-                    <Value setting={key} value={before[key]} />
+                    <Value team={team} setting={key} value={before[key]} />
                   </dd>
                 </div>
               )}
               <div>
                 <dt>New</dt>
                 <dd>
-                  <Value setting={key} value={after[key]} />
+                  <Value team={team} setting={key} value={after[key]} />
                 </dd>
               </div>
             </dl>
@@ -742,7 +762,7 @@ function Changes({ before, after, number }: { before: TeamSettings | null; after
 }
 
 // The value of a key. A list shows each item on its own line, and run models each kind on its own line.
-function Value({ setting, value }: { setting: SettingKey; value: TeamSettings[SettingKey] }) {
+function Value({ team, setting, value }: { team: string; setting: SettingKey; value: TeamSettings[SettingKey] }) {
   if (value !== null && typeof value === "object" && !Array.isArray(value)) {
     const entries = runModelEntries(value);
     if (entries.length === 0) return <code>none</code>;
@@ -769,5 +789,5 @@ function Value({ setting, value }: { setting: SettingKey; value: TeamSettings[Se
       </ul>
     );
   }
-  return <code>{Array.isArray(value) ? "none" : valueText(setting, value)}</code>;
+  return <code>{Array.isArray(value) ? "none" : valueText(setting, value, team)}</code>;
 }

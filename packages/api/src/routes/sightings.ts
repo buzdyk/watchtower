@@ -10,6 +10,7 @@ import {
   SIGHTING_DEV_STATUSES,
   SightingHint,
   SightingListQuery,
+  type Team,
   TeamFilter,
   WAITING_STATUSES,
 } from "@watchtower/contract";
@@ -17,7 +18,6 @@ import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { fields, issues, sightingHints, sightings, watches } from "../db/schema.ts";
 import { conflict, notFound, now, readBody, teamQuery, validate } from "../http.ts";
 import { blockersOf } from "./blockers.ts";
-import { keyOfTeam } from "./owner.ts";
 import { startWatch } from "./watches.ts";
 
 // The precision of toISOString(), as issues.updated_at has, so that a hint matches its issue.
@@ -25,10 +25,13 @@ const iso = (at: string) => new Date(at).toISOString();
 
 const { id: _hintId, ...hintColumns } = fields(sightingHints);
 
+// The columns of the contract Sighting: the team of a sighting is a filter of the store, not a field of the contract.
+const { team: _team, ...sightingColumns } = fields(sightings);
+
 // The columns of a sighting, with the title, the description, the status and the blockers of its issue from the
 // synced issues, and the hint for the current updatedAt of the issue.
 const withIssue = {
-  ...fields(sightings),
+  ...sightingColumns,
   issueTitle: issues.title,
   issueDescription: issues.description,
   issueStatus: issues.status,
@@ -53,20 +56,34 @@ async function requireSighting(store: Store, id: string): Promise<Sighting> {
   return row;
 }
 
-// Opens a sighting for an issue that came after the first sync and waits for work, when the issue
-// has no sighting and no watch. An issue that does not wait for work leaves the inbox: its open
+// Opens a sighting of the team of the issue for an issue that came after the first sync and waits for work, when the
+// issue has no sighting and no watch of its team. An issue that does not wait for work leaves the inbox: its open
 // sighting goes. A decided sighting stays.
-export async function sight(store: Store, issue: { key: string; status: string; sightable: boolean }) {
+export async function sight(store: Store, issue: { key: string; team: Team; status: string; sightable: boolean }) {
   if (!WAITING_STATUSES.includes(issue.status)) {
     await store.delete(sightings).where(and(eq(sightings.issue, issue.key), eq(sightings.status, "open")));
     return;
   }
   if (!issue.sightable) return;
   if (await first(store.select({ id: sightings.id }).from(sightings).where(eq(sightings.issue, issue.key)).limit(1))) return;
-  if (await first(store.select({ id: watches.id }).from(watches).where(eq(watches.issue, issue.key)).limit(1))) return;
-  await store
-    .insert(sightings)
-    .values({ id: randomUUID(), issue: issue.key, status: "open", message: null, watchId: null, createdAt: now(), decidedAt: null });
+  const watched = await first(
+    store
+      .select({ id: watches.id })
+      .from(watches)
+      .where(and(eq(watches.issue, issue.key), eq(watches.team, issue.team)))
+      .limit(1),
+  );
+  if (watched) return;
+  await store.insert(sightings).values({
+    id: randomUUID(),
+    issue: issue.key,
+    team: issue.team,
+    status: "open",
+    message: null,
+    watchId: null,
+    createdAt: now(),
+    decidedAt: null,
+  });
 }
 
 export function sightingRoutes(db: Api) {
@@ -74,12 +91,12 @@ export function sightingRoutes(db: Api) {
     .get("/", async (c) => {
       const { status, team } = validate(SightingListQuery, teamQuery(c));
       const rows = await selectSightings(db)
-        .where(and(status ? eq(sightings.status, status) : undefined, team ? keyOfTeam(sightings.issue, team) : undefined))
+        .where(and(status ? eq(sightings.status, status) : undefined, team ? eq(sightings.team, team) : undefined))
         .orderBy(desc(sightings.createdAt), desc(sightings.seq));
       return c.json(rows satisfies Sighting[]);
     })
     // The open sightings that wait for a hint, oldest first. A sighting without a row for its issue has
-    // no text to read. A team token gets only the sightings of the issues of its team.
+    // no text to read. A team token gets only the sightings of its team.
     .get("/hints/pending", async (c) => {
       const { team } = validate(TeamFilter, teamQuery(c));
       const rows = await db
@@ -93,7 +110,7 @@ export function sightingRoutes(db: Api) {
         .from(sightings)
         .innerJoin(issues, eq(issues.key, sightings.issue))
         .leftJoin(sightingHints, currentHint)
-        .where(and(eq(sightings.status, "open"), isNull(sightingHints.id), team ? keyOfTeam(sightings.issue, team) : undefined))
+        .where(and(eq(sightings.status, "open"), isNull(sightingHints.id), team ? eq(sightings.team, team) : undefined))
         .orderBy(asc(sightings.createdAt), asc(sightings.seq));
       return c.json(rows satisfies PendingHint[]);
     })
@@ -137,8 +154,10 @@ export function sightingRoutes(db: Api) {
             );
           }
           const kind = input.action === "dev" ? "dev" : "scoping";
+          const { team } = (await first(tx.select({ team: sightings.team }).from(sightings).where(eq(sightings.id, id)).limit(1)))!;
           await startWatch(tx, {
             issue: sighting.issue,
+            team,
             kind,
             prompt: input.message ?? "",
             fromSighting: kind === "dev",

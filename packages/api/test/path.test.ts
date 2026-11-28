@@ -232,7 +232,7 @@ describe("GET /watches/:id/path", () => {
 
   it("gives a queued run that no runner claimed Queued from its createdAt, not partial", async () => {
     const s = await setup();
-    const { watch, run } = await s.client.watches.create({ issue: "WT-1" });
+    const { watch, run } = await s.client.watches.create({ issue: "WT-1" }, { team: "WT" });
     expect((await s.client.watches.path(watch.id)).runs).toEqual([
       { id: run.id, kind: run.kind, partial: false, spans: [{ state: "Queued", startedAt: run.createdAt, endedAt: null }] },
     ]);
@@ -240,7 +240,7 @@ describe("GET /watches/:id/path", () => {
 
   it("gives a run canceled before a claim Queued from its createdAt to its statusAt, then Failed, not partial", async () => {
     const s = await setup();
-    const { watch, run } = await s.client.watches.create({ issue: "WT-1" });
+    const { watch, run } = await s.client.watches.create({ issue: "WT-1" }, { team: "WT" });
     const canceled = await s.client.runs.cancel(run.id);
     expect((await s.client.watches.path(watch.id)).runs).toEqual([
       {

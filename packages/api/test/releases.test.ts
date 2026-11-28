@@ -198,11 +198,11 @@ describe("releases", () => {
 
   it("fills the issue of each PR from the newest watch with its PR URL, and null without one", async () => {
     const { client } = await setup();
-    const { watch: old } = await client.watches.create({ issue: "WT-1" });
+    const { watch: old } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     await client.watches.setPr(old.id, { prUrl: PR(5) });
-    const { watch: newer } = await client.watches.create({ issue: "WT-2" });
+    const { watch: newer } = await client.watches.create({ issue: "WT-2" }, { team: "WT" });
     await client.watches.setPr(newer.id, { prUrl: PR(5) });
-    const { watch: other } = await client.watches.create({ issue: "WT-3" });
+    const { watch: other } = await client.watches.create({ issue: "WT-3" }, { team: "WT" });
     await client.watches.setPr(other.id, { prUrl: PR(6) });
     // The runs of the watches stay queued, and only ops runs count for an active ops run.
     const { run } = await startRelease(client);
@@ -219,7 +219,7 @@ describe("releases", () => {
     const body = { status: "done", sha: SHA1, failedStep: null, prs: [] };
     const { run: pull } = await client.ops.start({ action: "pull", team: "WT" });
     await client.runs.update(pull.id, { status: "done" });
-    const { run: dev } = await client.watches.create({ issue: "WT-1" });
+    const { run: dev } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     for (const id of [pull.id, dev.id, "no-such-run"]) {
       expect((await call("PUT", `/runs/${id}/release`, body)).status, id).toBe(404);
     }

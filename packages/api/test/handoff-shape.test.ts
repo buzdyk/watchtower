@@ -19,7 +19,7 @@ const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 
 // A new handoff run that the runner claimed: it is running.
 async function runningHandoff(client: Awaited<ReturnType<typeof setup>>["client"]) {
-  const { run } = await client.watches.create({ issue: "WT-1", kind: "handoff" });
+  const { run } = await client.watches.create({ issue: "WT-1", kind: "handoff" }, { team: "WT" });
   expect(await client.runs.claim({ team: "WT" })).toMatchObject({ id: run.id, status: "running" });
   return run;
 }
@@ -186,7 +186,7 @@ describe("Run.handoffShape", () => {
 
   it("refuses a shape on a queued or a done run with 409 RUN_IS_NOT_RUNNING, and keeps it null", async () => {
     const { client } = await setup();
-    const { run } = await client.watches.create({ issue: "WT-1", kind: "handoff" });
+    const { run } = await client.watches.create({ issue: "WT-1", kind: "handoff" }, { team: "WT" });
     for (const body of [{ handoffShape: safeShape }, { status: "running" as const, handoffShape: safeShape }]) {
       expect(await errorOf(client.runs.update(run.id, body))).toMatchObject({ status: 409, body: { error: RUN_IS_NOT_RUNNING } });
     }
@@ -212,7 +212,7 @@ describe("Run.handoffShape", () => {
   // the turn of A does not take the place of the shape of B.
   it("refuses a shape from the runner of an earlier turn with 409 RUN_TURN_OF_OTHER_RUNNER", async () => {
     const { client } = await setup();
-    const { run } = await client.watches.create({ issue: "WT-1", kind: "handoff" });
+    const { run } = await client.watches.create({ issue: "WT-1", kind: "handoff" }, { team: "WT" });
     expect(await client.runs.claim({ runner: RUNNER_A, team: "WT" })).toMatchObject({ id: run.id, status: "running" });
     await client.runs.interrupt(run.id, "No heartbeat.");
     await client.runs.update(run.id, { status: "running", runner: RUNNER_B });
@@ -277,7 +277,7 @@ describe("Run.handoffShape", () => {
 
   it("refuses a shape on a run that is not a handoff run with 409, and writes nothing of the PATCH", async () => {
     const { client } = await setup();
-    const { run } = await client.watches.create({ issue: "WT-1" });
+    const { run } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     const err = await errorOf(client.runs.update(run.id, { status: "running", handoffShape: safeShape }));
     expect(err).toMatchObject({ status: 409, body: { error: NOT_A_HANDOFF_RUN } });
     expect(await client.runs.get(run.id)).toMatchObject({ status: "queued", handoffShape: null });
@@ -322,14 +322,14 @@ describe("Run.handoffShape", () => {
 describe("Watch.fullHandoff", () => {
   it("is false on a new watch", async () => {
     const { client } = await setup();
-    const { watch } = await client.watches.create({ issue: "WT-1" });
+    const { watch } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     expect(watch.fullHandoff).toBe(false);
     expect((await client.watches.get(watch.id)).fullHandoff).toBe(false);
   });
 
   it("POST /watches/:id/full-handoff sets and clears it, and the watch reads give it", async () => {
     const { client } = await setup();
-    const { watch } = await client.watches.create({ issue: "WT-1" });
+    const { watch } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     expect(await client.watches.setFullHandoff(watch.id, { fullHandoff: true })).toMatchObject({ id: watch.id, fullHandoff: true });
     expect((await client.watches.get(watch.id)).fullHandoff).toBe(true);
     expect((await client.watches.list({ issue: "WT-1" })).map((w) => w.fullHandoff)).toEqual([true]);
@@ -341,7 +341,7 @@ describe("Watch.fullHandoff", () => {
 
   it("a done watch takes it too", async () => {
     const { client } = await setup();
-    const { watch, run } = await client.watches.create({ issue: "WT-1" });
+    const { watch, run } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     await client.runs.update(run.id, { status: "done" });
     await client.watches.done(watch.id);
     expect((await client.watches.setFullHandoff(watch.id, { fullHandoff: true })).fullHandoff).toBe(true);
@@ -349,7 +349,7 @@ describe("Watch.fullHandoff", () => {
 
   it("gives 400 for a body without a boolean, and 404 for a watch that does not exist", async () => {
     const { call, client } = await setup();
-    const { watch } = await client.watches.create({ issue: "WT-1" });
+    const { watch } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     for (const body of [{}, { fullHandoff: "true" }, { fullHandoff: null }]) {
       expect((await call("POST", `/watches/${watch.id}/full-handoff`, body)).status).toBe(400);
     }

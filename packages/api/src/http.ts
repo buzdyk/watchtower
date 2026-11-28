@@ -144,5 +144,3 @@ export const teamOf = (c: Context) => validate(TeamQuery, teamQuery(c)).team;
 // not a team key, and 403 for another team than the team of the token.
 export const pathTeamOf = (c: Context): Team => tokenTeamOf(c, validate(Team, c.req.param("team")));
 
-// The team of an issue key: the part before the "-".
-export const teamOfKey = (key: string): Team => key.slice(0, key.indexOf("-"));

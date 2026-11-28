@@ -65,7 +65,7 @@ async function twoTeams() {
     await client.asks.record({ runId: run.id, title: "Merge the PR", body: "Merge it." });
     await client.reviews.create(reviewInput((await asHandoff(db, run)).id));
     await client.chats.start({ prompt: "Look", team });
-    await db.insert(sightings).values({ id: crypto.randomUUID(), issue: key, status: "open", message: null, watchId: null, createdAt: at, decidedAt: null });
+    await db.insert(sightings).values({ id: crypto.randomUUID(), issue: key, team, status: "open", message: null, watchId: null, createdAt: at, decidedAt: null });
     const e = await client.extractions.record({ runId: run.id, title: "Retry the sync", team });
     const [top, status] = team === "WT" ? (["fix", "fixed"] as const) : (["drop", "dropped"] as const);
     const probabilities = { file: 0.05, drop: 0.05, fix: 0.05, scope: 0.05, dev: 0.05, [top]: 0.8 };
@@ -303,12 +303,12 @@ describe("team tokens", () => {
       ["POST", "/issues/rescope?team=WT"],
       ["GET", "/extractions/hints/pending?question=q&team=WT"],
       ["GET", "/runner/chat-titles/pending?team=WT"],
-      ["POST", "/watches", { issue: "WT-1" }],
+      ["POST", "/watches?team=WT", { issue: "WT-1" }],
+      ["POST", "/issues/remove?team=WT", ["WT-1"]],
       ["POST", "/chats", { prompt: "Look", team: "WT" }],
       ["POST", "/ops", { action: "runner", team: "WT" }],
       ["GET", "/ops?team=WT"],
       ...LISTS.map((path) => ["GET", `${path}?team=WT`] as const),
-      ["GET", "/issues/WT-1"],
     ] as const) {
       expect([method, path, await call(method, path, body, token)]).toEqual([method, path, forTeam("NS")]);
     }
@@ -357,7 +357,7 @@ describe("team tokens", () => {
     const { call, db, token } = await withToken();
     expect((await call("PUT", "/issues", [issueInput({ key: "WT-5" })])).status).toBe(200);
 
-    for (const issue of [issueInput({ key: "WT-6" }), issueInput({ key: "WT-6", team: "NS" }), issueInput({ key: "NS-6", team: "WT" })]) {
+    for (const issue of [issueInput({ key: "WT-6" }), issueInput({ key: "NS-6", team: "WT" })]) {
       const batch = [issueInput({ key: "NS-1", team: "NS" }), issue];
       expect(await call("PUT", "/issues", batch, token)).toEqual(forTeam("NS"));
     }
@@ -373,14 +373,16 @@ describe("team tokens", () => {
     expect((await call("PUT", "/issues", [issueInput({ key: "WT-7" })])).status).toBe(200);
   });
 
-  it("removes only the keys of the team of the token on POST /issues/remove", async () => {
+  // WT-1076: the remove skips a row of another team with no 403, and the team of the call is checked.
+  it("removes only the rows of the team of the token on POST /issues/remove, and skips the rows of another team", async () => {
     const { call, db, token } = await withToken();
     await call("PUT", "/issues", [issueInput({ key: "WT-5" }), issueInput({ key: "NS-5", team: "NS" })]);
-    expect(await call("POST", "/issues/remove", ["NS-5", "WT-5"], token)).toEqual(forTeam("NS"));
     const keys = async () => (await db.select({ key: issues.key }).from(issues)).map((r) => r.key).sort();
+    expect(await call("POST", "/issues/remove?team=WT", ["WT-5"], token)).toEqual(forTeam("NS"));
     expect(await keys()).toEqual(["NS-5", "WT-5"]);
-    expect(await call("POST", "/issues/remove", ["NS-5"], token)).toEqual({ status: 200, body: ["NS-5"] });
-    expect(await call("POST", "/issues/remove", ["WT-5"])).toEqual({ status: 200, body: ["WT-5"] });
+    expect(await call("POST", "/issues/remove", ["NS-5", "WT-5"], token)).toEqual({ status: 200, body: ["NS-5"] });
+    expect(await keys()).toEqual(["WT-5"]);
+    expect(await call("POST", "/issues/remove?team=WT", ["WT-5"])).toEqual({ status: 200, body: ["WT-5"] });
     expect(await keys()).toEqual([]);
   });
 
@@ -398,6 +400,31 @@ describe("team tokens", () => {
     // The global token as before.
     expect((await call("PUT", "/issues/blockers?team=WT", [{ issue: "WT-1", blocker: blocker("NS-1") }])).status).toBe(200);
     expect(await blocked("WT-1")).toEqual(["NS-1"]);
+  });
+
+  // WT-1076: the team of a key is the team of its row. NS has issues with DEV-n keys, and WT shares DEV.
+  it("checks the row team, not the key prefix, on the issue routes and on the start of a watch", async () => {
+    const { call, client, token } = await withToken();
+    await client.runner.report(report, { team: "NS" });
+    // PUT /issues: the team of the issue, not the prefix of its key.
+    expect((await call("PUT", "/issues", [issueInput({ key: "DEV-1", team: "NS" })], token)).status).toBe(200);
+    expect(await call("PUT", "/issues", [issueInput({ key: "DEV-2", team: "WT" })], token)).toEqual(forTeam("NS"));
+    await client.issues.upsert([issueInput({ key: "DEV-2", team: "WT" })]);
+    // GET /issues/:key: 403 for a row of another team, 404 with no row.
+    expect((await call("GET", "/issues/DEV-1", undefined, token)).status).toBe(200);
+    expect(await call("GET", "/issues/DEV-2", undefined, token)).toEqual(forTeam("NS"));
+    expect((await call("GET", "/issues/DEV-3", undefined, token)).status).toBe(404);
+    // PUT /issues/blockers: 403 for a blocked issue whose row is of another team. A key with no row passes.
+    const blocker = { key: "DEV-9", status: "Todo", closedAt: null };
+    expect(await call("PUT", "/issues/blockers", [{ issue: "DEV-2", blocker }], token)).toEqual(forTeam("NS"));
+    expect((await call("PUT", "/issues/blockers", [{ issue: "DEV-1", blocker }, { issue: "DEV-3", blocker }], token)).status).toBe(200);
+    // POST /issues/remove: a row of another team is skipped, with no 403.
+    expect(await call("POST", "/issues/remove", ["DEV-2"], token)).toEqual({ status: 200, body: [] });
+    // The start of a watch: the row team, else the team of the token.
+    expect(await call("POST", "/watches", { issue: "DEV-2" }, token)).toEqual(forTeam("NS"));
+    const started = await call("POST", "/watches", { issue: "DEV-4" }, token);
+    expect([started.status, started.body.watch.team]).toEqual([201, "NS"]);
+    expect((await call("POST", "/watches", { issue: "DEV-1" }, token)).body.watch.team).toBe("NS");
   });
 
   it("gives 403 to a team token on the writes of the bundle store, and serves its reads", async () => {
@@ -462,9 +489,10 @@ describe("team tokens", () => {
 });
 
 // The rows of each kind of the routes by ID, all of team WT, and an NS run. A row with no route that makes it goes
-// straight into the store. A draft needs no row: its team is the team of its root key.
+// straight into the store. A draft that does not exist has the team of the row of its root key (WT-1076).
 async function rowsOfWt(ctx: Awaited<ReturnType<typeof withToken>>) {
   const { client, db } = ctx;
+  await client.issues.upsert([issueInput({ key: "WT-1" }), issueInput({ key: "WT-2" })]);
   await ctx.call("PUT", "/runner?team=NS", { claimStop: null, usageLimit: null });
   const run = await agentRun(client, "WT-1");
   const nsRun = await agentRun(client, "NS-1");
@@ -488,7 +516,7 @@ async function rowsOfWt(ctx: Awaited<ReturnType<typeof withToken>>) {
     .insert(replies)
     .values({ id: crypto.randomUUID(), roundId: round!.id, threadId: "t", pr: 1, triage: "answer", body: "Done.", resolve: false })
     .returning();
-  const [sighting] = await db.insert(sightings).values({ id: crypto.randomUUID(), issue: "WT-7", status: "open", createdAt: at }).returning();
+  const [sighting] = await db.insert(sightings).values({ id: crypto.randomUUID(), issue: "WT-7", team: "WT", status: "open", createdAt: at }).returning();
   // A closed exchange of the run.
   const [exchange] = await db
     .insert(exchanges)
@@ -597,7 +625,7 @@ describe("team tokens on the routes by ID", () => {
     const { call, db, token } = ctx;
     const { run, nsFinding } = await rowsOfWt(ctx);
     // A WT watch with no active run: the global token queues a run on it.
-    const idle = await ctx.client.watches.create({ issue: "WT-8" });
+    const idle = await ctx.client.watches.create({ issue: "WT-8" }, { team: "WT" });
     await ctx.client.runs.update(idle.run.id, { status: "done" });
     const before = await dump(db);
     const search = { question: "Which?", status: "failed", summary: null, sources: [], queries: ["q"], fetched: [], error: "No page." };

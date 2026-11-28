@@ -552,7 +552,8 @@ describe("the team of a chat", () => {
     expect(client.chats.start).toHaveBeenCalledWith({ prompt: "Look into the logs", team }, { timeoutMs: 30_000 });
   });
 
-  it("sends no team for a watch with an issue key", async ({ signal }) => {
+  // The team of the page is the team of the watch only when the store has no row of the issue (WT-1076).
+  it("sends the team of the page as the query team of a watch with an issue key", async ({ signal }) => {
     const user = setupUser(signal);
     const client = fakeClient(twoTeams({ createWatch: async () => ({ watch: watch({ id: "w9", issue: "NS-4" }), run: run({ id: "r9", watchId: "w9", issue: "NS-4" }) }) }));
     const v = view(client, "/ns/chats");
@@ -561,7 +562,7 @@ describe("the team of a chat", () => {
     await user.type(v.getByRole("textbox", { name: "Issue key" }), "NS-4");
     expect(picker(v)).toBeNull();
     await user.click(v.getByRole("button", { name: "Start watch" }));
-    expect(client.watches.create).toHaveBeenCalledWith({ prompt: "", issue: "NS-4" }, { timeoutMs: 30_000 });
+    expect(client.watches.create).toHaveBeenCalledWith({ prompt: "", issue: "NS-4" }, { team: "NS", timeoutMs: 30_000 });
   });
 });
 

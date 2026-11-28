@@ -121,10 +121,13 @@ export async function setup({
   return { app, db, call, client, changes, listener };
 }
 
+// The team of the prefix of the key: the team of a watch on an issue with no row in a test (WT-1076).
+export const prefixTeam = (issue: string) => issue.slice(0, issue.indexOf("-"));
+
 // A run whose agent started: running, with a heartbeat. An issue has one active run at a time, so two
 // active runs need two issues. Null: a chat run (ADR 0038).
 export async function agentRun(client: Client, issue: string | null = "WT-1"): Promise<Run> {
-  const { run } = issue ? await client.watches.create({ issue }) : await client.chats.start({ prompt: "Look into the logs" });
+  const { run } = issue ? await client.watches.create({ issue }, { team: prefixTeam(issue) }) : await client.chats.start({ prompt: "Look into the logs" });
   await client.runs.update(run.id, { status: "running" });
   return client.runs.heartbeat(run.id);
 }
@@ -180,7 +183,7 @@ export const answerInput = (authorRunId: string) => ({
 });
 
 // Starts a watch on the issue and returns its first run.
-export const startRun = async (client: Client, issue: string) => (await client.watches.create({ issue })).run;
+export const startRun = async (client: Client, issue: string) => (await client.watches.create({ issue }, { team: prefixTeam(issue) })).run;
 
 // The createdAt is the updatedAt when the test does not give it.
 export const issueInput = (over: Partial<UpsertIssue> = {}): UpsertIssue => ({

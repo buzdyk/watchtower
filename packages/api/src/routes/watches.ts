@@ -34,6 +34,7 @@ import {
   type StartedWatch,
   type UnsettledPr,
   type Team,
+  TeamFilter,
   type WatchWithRuns,
   TEST_WATCH_FIRST_RUN,
   type Via,
@@ -59,7 +60,8 @@ import {
   watchPrs,
   watches,
 } from "../db/schema.ts";
-import { conflict, notFound, now, readBody, teamOf, teamOfKey, teamQuery, tokenTeamOf, validate } from "../http.ts";
+import { conflict, HttpError, notFound, now, readBody, teamOf, teamQuery, tokenTeamOf, validate } from "../http.ts";
+import { issueTeam } from "../row-team.ts";
 import { startedBy, writerOf } from "../writer.ts";
 import { ACTIVITY_RETENTION_DAYS, listWatchActivity } from "./activity.ts";
 import { listAsks } from "./asks.ts";
@@ -155,7 +157,8 @@ async function hasRunOfKind(store: Reader, watchId: string, kind: "ops" | "check
 
 // Starts the watch and its first run. startedBy: who starts it. An open sighting of the issue becomes watched, with the
 // prompt as its message. A scoping run needs an issue that is not closed in the store (requireOpenIssue). The team of
-// a watch is the team of its issue (the refine of CreateWatch gates it). Each watch of a team other than WT gets 400
+// a watch is the team of the row of its issue (WT-1076). With no row: team, the team of the request, and 400 with no
+// team. Each watch of a team other than WT gets 400
 // while the team has no runner report: no runner claims its runs (ADR 0033). A watch always has an issue: a chat
 // starts at POST /chats (ADR 0038). branch: the branch of the first run. stopFirstRun: the first run stops at once, so
 // the watch is open with no active run (the watch of the test PR, ADR 0027).
@@ -163,6 +166,7 @@ export async function startWatch(
   store: Store,
   input: {
     issue: string;
+    team?: Team | undefined;
     kind: StartKind;
     prompt: string;
     fromSighting: boolean;
@@ -172,7 +176,11 @@ export async function startWatch(
     stopFirstRun?: boolean;
   },
 ): Promise<StartedWatch> {
-  const team = teamOfKey(input.issue);
+  const team = (await issueTeam(store, input.issue)) ?? input.team;
+  if (team === undefined) {
+    const error = `issue ${input.issue} is not synced: give the team of the watch`;
+    throw new HttpError(400, { error, issues: [{ path: "team", message: error }] });
+  }
   await requireRunnerTeam(store, team, "issue");
   if (input.kind === "scoping") await requireOpenIssue(store, input.issue);
   await requireNoOpenWatch(store, input.issue);
@@ -616,11 +624,22 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
     // Starts the watch and its first run in one transaction.
     .post("/", async (c) => {
       const input = await readBody(c, CreateWatch);
-      // The team of a watch is the team of its issue: a team token starts a watch of its team only.
-      tokenTeamOf(c, teamOfKey(input.issue));
+      // The team of the request: of the body, else of the query, else of the team token. 403 for a team token of
+      // another team.
+      const team = input.team !== undefined ? tokenTeamOf(c, input.team) : validate(TeamFilter, teamQuery(c)).team;
       const started = await db.write(async (tx) => {
+        // The team of a watch is the team of the row of its issue: a team token starts a watch of its team only, and
+        // another team of the body gives 400.
+        const rowTeam = await issueTeam(tx, input.issue);
+        if (rowTeam !== undefined) {
+          tokenTeamOf(c, rowTeam);
+          if (input.team !== undefined && input.team !== rowTeam) {
+            const error = `the team of a watch with an issue is the team of the issue: ${rowTeam}`;
+            throw new HttpError(400, { error, issues: [{ path: "team", message: error }] });
+          }
+        }
         if (input.kind === "dev" && input.issue) await requireDevStatus(tx, input.issue);
-        return startWatch(tx, { ...input, ...startedBy(input.startedBy, writerOf(c)), fromSighting: false });
+        return startWatch(tx, { ...input, team, ...startedBy(input.startedBy, writerOf(c)), fromSighting: false });
       });
       return c.json(started satisfies StartedWatch, 201);
     })

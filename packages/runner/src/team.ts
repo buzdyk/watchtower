@@ -40,6 +40,8 @@ type TeamCalls = {
   disk: "report" | "get";
   stacks: "put" | "get";
   runs: "claim" | "list" | "listReadable";
+  // The team of a watch on an issue that the store has no row of (WT-1076).
+  watches: "create";
   wakeups: "pending";
   issues: "cursor" | "setBlockers" | "synced" | "syncStatus";
   extractions: "pendingHints";
@@ -94,6 +96,9 @@ export function teamClient(client: Client, team: Team): TeamClient {
       claim: (params = {}) => client.runs.claim({ ...params, team }),
       list: (params = {}) => client.runs.list({ ...params, team }),
       listReadable: (params = {}) => client.runs.listReadable({ ...params, team }),
+    },
+    watches: {
+      create: (input, options = {}) => client.watches.create(input, { ...options, team }),
     },
     wakeups: {
       pending: (params = {}) => client.wakeups.pending({ ...params, team }),

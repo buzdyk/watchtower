@@ -1613,4 +1613,23 @@ describe("migrations", { timeout: 60_000 }, () => {
       { watch_id: "open", url: pr(1), opened: true, created: false, merged: null, closed_at: null },
     ]);
   });
+
+  it("give each sighting the team of the row of its issue, else the prefix of its key, and each sync status a null Linear team", async () => {
+    const db = emptyDb();
+    await migrate(db, migrationsUpTo("20261128040729_issue_sync_project"), silent);
+    const at = "2026-01-01T00:00:00.000Z";
+    await db.execute(
+      sql`INSERT INTO issues (key, team, title, status, labels, description, prs, updated_at, synced_at) VALUES ('DEV-1', 'NS', '', 'Todo', '[]', '', '[]', ${at}, ${at})`,
+    );
+    await db.execute(
+      sql`INSERT INTO sightings (id, issue, status, created_at) VALUES ('row', 'DEV-1', 'open', ${at}), ('no-row', 'WT-9', 'dismissed', ${at})`,
+    );
+    await db.execute(sql`INSERT INTO issue_sync_status (team, last_sync_at) VALUES ('NS', ${at})`);
+    await migrate(db, migrationsFolder, silent);
+    expect(await rows(db, sql`SELECT id, team FROM sightings ORDER BY id`)).toEqual([
+      { id: "no-row", team: "WT" },
+      { id: "row", team: "NS" },
+    ]);
+    expect(await rows(db, sql`SELECT team, linear_team FROM issue_sync_status`)).toEqual([{ team: "NS", linear_team: null }]);
+  });
 });

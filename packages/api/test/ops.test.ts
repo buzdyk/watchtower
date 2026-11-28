@@ -102,9 +102,9 @@ describe("ops", () => {
 
   it("does not take an ops run in POST /runs, POST /watches/:id/runs or POST /watches", async () => {
     const { call, client, db } = await setup();
-    const { watch } = await client.watches.create({ issue: "WT-99", prompt: "Look into the logs" });
+    const { watch } = await client.watches.create({ issue: "WT-99", prompt: "Look into the logs" }, { team: "WT" });
     // A watch with an issue and no active run takes a new run of each start kind: only the schema stops ops.
-    const { watch: idle, run } = await client.watches.create({ issue: "WT-1" });
+    const { watch: idle, run } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     await client.runs.update(run.id, { status: "done" });
     const { run: opsRun } = await client.ops.start({ action: "pull", team: "WT" });
     // The schema error on kind, not the 400 of a check after the schema.
@@ -113,7 +113,7 @@ describe("ops", () => {
       expect(await call("POST", "/runs", { watchId, kind: "ops", prompt: "go" }), watchId).toMatchObject(badKind);
       expect(await call("POST", `/watches/${watchId}/runs`, { kind: "ops", prompt: "go" }), watchId).toMatchObject(badKind);
     }
-    expect(await call("POST", "/watches", { issue: "WT-2", kind: "ops" })).toMatchObject(badKind);
+    expect(await call("POST", "/watches?team=WT", { issue: "WT-2", kind: "ops" })).toMatchObject(badKind);
     expect((await client.runs.list()).filter((r) => r.kind === "ops")).toEqual([opsRun]);
   });
 
@@ -166,7 +166,7 @@ describe("ops", () => {
   it("takes a message to a watch that is not an ops watch, while an ops watch is open", async () => {
     const { client, db } = await setup();
     await client.ops.start({ action: "pull", team: "WT" });
-    const { run } = await client.watches.create({ issue: "WT-100", prompt: "Look into the logs" });
+    const { run } = await client.watches.create({ issue: "WT-100", prompt: "Look into the logs" }, { team: "WT" });
     const message = await client.watches.addMessage(run.watchId!, { text: "And the errors?" });
     expect(message).toMatchObject({ watchId: run.watchId, author: "user", text: "And the errors?" });
     expect(await client.watches.messages(run.watchId!)).toEqual([message]);
@@ -195,7 +195,7 @@ describe("ops", () => {
 
   it("does not show other runs in the last ops runs", async () => {
     const { client, db } = await setup();
-    await client.watches.create({ issue: "WT-101", prompt: "Look into the logs" });
+    await client.watches.create({ issue: "WT-101", prompt: "Look into the logs" }, { team: "WT" });
     expect((await client.ops.get({ team: "WT" })).last).toEqual({ runner: null, pull: null, up: null, release: null });
   });
 });
@@ -432,8 +432,8 @@ describe("the watch of an ops run", () => {
 
   it("does not end the watch of a run of another kind", async () => {
     const { client, db } = await setup();
-    const { run: chat } = await client.watches.create({ issue: "WT-102", prompt: "Look into the logs" });
-    const { run: dev } = await client.watches.create({ issue: "WT-1" });
+    const { run: chat } = await client.watches.create({ issue: "WT-102", prompt: "Look into the logs" }, { team: "WT" });
+    const { run: dev } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     await client.runs.update(chat.id, { status: "done" });
     await client.runs.update(dev.id, { status: "failed", error: "gone" });
     expect((await inProgress(client)).sort()).toEqual([chat.watchId, dev.watchId].sort());
@@ -569,7 +569,7 @@ describe("messageWaits of an ops watch", () => {
   it("is true for a message with no wakeup in a watch of another kind", async () => {
     const { call, client } = await setup();
     // Not a chat: a chat can end with a message that waits.
-    const { run } = await client.watches.create({ issue: "WT-1" });
+    const { run } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     await client.runs.update(run.id, { status: "done" });
     await client.watches.addMessage(run.watchId!, { text: "And the errors?" });
     expect(await client.wakeups.pending({ team: "WT" })).toEqual([]);
@@ -616,8 +616,8 @@ describe("the claim and the wakeups of ops runs", () => {
   it("gives the runner the oldest queued run that is not ops, and the supervisor the oldest queued ops run", async () => {
     const { call, client, db } = await setup();
     const { run: ops } = await client.ops.start({ action: "runner", team: "WT" });
-    const { run: scoping } = await client.watches.create({ issue: "WT-103", prompt: "Look into the logs" });
-    const { run: dev } = await client.watches.create({ issue: "WT-1" });
+    const { run: scoping } = await client.watches.create({ issue: "WT-103", prompt: "Look into the logs" }, { team: "WT" });
+    const { run: dev } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
 
     expect(await client.runs.claim({ team: "WT" })).toMatchObject({ id: scoping.id, status: "running" });
     expect(await client.runs.claim({ team: "WT" })).toMatchObject({ id: dev.id, status: "running" });
@@ -631,14 +631,14 @@ describe("the claim and the wakeups of ops runs", () => {
 
   it("gives the supervisor no run that is not ops", async () => {
     const { call, client } = await setup();
-    await client.watches.create({ issue: "WT-1" });
+    await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     expect(await call("POST", "/runs/claim?kind=ops&team=WT")).toEqual({ status: 204, body: null });
     expect(await client.runs.claim({ team: "WT" })).not.toBeNull();
   });
 
   it("gives the runner a queued run from before watches, which has no kind", async () => {
     const { client, db } = await setup();
-    const { run } = await client.watches.create({ issue: "WT-1" });
+    const { run } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     await db.update(runs).set({ kind: null }).where(eq(runs.id, run.id));
     expect(await client.runs.claim({ team: "WT" })).toMatchObject({ id: run.id, kind: null });
   });
@@ -655,7 +655,7 @@ describe("the claim and the wakeups of ops runs", () => {
     const { client } = await setup();
     const { run: ops } = await client.ops.start({ action: "up", team: "WT" });
     await client.runs.claim({ kind: "ops", team: "WT" });
-    const { run: dev } = await client.watches.create({ issue: "WT-1" });
+    const { run: dev } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     await client.runs.claim({ team: "WT" });
     await client.runs.interrupt(ops.id, "The supervisor restarted.");
     await client.runs.interrupt(dev.id, "The runner restarted.");

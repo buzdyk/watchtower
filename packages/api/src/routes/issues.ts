@@ -21,10 +21,9 @@ import {
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { fields, issueBlockers, issues, issueStatusSpans, issueSync, issueSyncStatus, questions, runs, sightings, suggestions, watches } from "../db/schema.ts";
-import { notFound, now, parseJson, readBody, teamOf, teamOfKey, teamQuery, tokenTeamOf, validate } from "../http.ts";
+import { notFound, now, parseJson, readBody, teamOf, teamQuery, tokenTeamOf, validate } from "../http.ts";
 import { blockersOf, byKey } from "./blockers.ts";
 import { failPublishesOf } from "./drafts.ts";
-import { keyOfTeam } from "./owner.ts";
 import { dropChecks } from "./checks.ts";
 import { active, stopRun } from "./runs.ts";
 import { sight } from "./sightings.ts";
@@ -66,12 +65,13 @@ async function firstSync(store: Store, team: Team, at: string, fetchStartedAt: s
 // On a key whose open watch ends (endWatchesOf), the watched sighting goes: of that watch, or of an earlier watch
 // that is done. The new key then gets an open sighting when it waits for work (sight): the new team sees the issue as
 // a new issue. The PUT of the new key and POST /remove of the old key call it before endWatchesOf, so the two orders
-// of the two calls give the same rows.
-async function deleteWatchedSightingsOf(tx: Store, keys: string[]) {
+// of the two calls give the same rows. team: only the watches of the team.
+async function deleteWatchedSightingsOf(tx: Store, keys: string[], team?: Team) {
+  if (!keys.length) return;
   const ending = tx
     .select({ issue: watches.issue })
     .from(watches)
-    .where(and(inArray(watches.issue, keys), isNull(watches.doneAt)));
+    .where(and(inArray(watches.issue, keys), isNull(watches.doneAt), team ? eq(watches.team, team) : undefined));
   await tx.delete(sightings).where(and(inArray(sightings.issue, ending), eq(sightings.status, "watched"), isNotNull(sightings.watchId)));
 }
 
@@ -80,12 +80,13 @@ async function deleteWatchedSightingsOf(tx: Store, keys: string[]) {
 // runner fails with PUBLISH_ISSUE_LEFT_TEAM (failPublishesOf). The watch keeps the key: a move back does not open it
 // again, and reopen gives 409 while the issue has another key. As in Mark done, the waits close and a watch with no PR
 // drops its waiting checks. The caller deletes the watched sighting of the watch first (deleteWatchedSightingsOf).
-async function endWatchesOf(tx: Store, keys: string[]) {
+// team: only the watches of the team.
+async function endWatchesOf(tx: Store, keys: string[], team?: Team) {
   if (!keys.length) return;
   const open = await tx
     .select({ id: watches.id, prUrl: watches.prUrl })
     .from(watches)
-    .where(and(inArray(watches.issue, keys), isNull(watches.doneAt)));
+    .where(and(inArray(watches.issue, keys), isNull(watches.doneAt), team ? eq(watches.team, team) : undefined));
   for (const watch of open) {
     // A done or failed scoping run can have a publish that waits too: each run of the watch, not only the active ones.
     const all = await tx.select({ id: runs.id }).from(runs).where(eq(runs.watchId, watch.id));
@@ -107,17 +108,17 @@ export function issueRoutes(db: Api) {
     // An issue that moved to another team gets a new key. The rows of its previous keys go, and their children,
     // sightings and the items of the issue lists point to the new key. The open watch of a previous key ends
     // (endWatchesOf), and its watched sighting goes. The watches, runs and questions keep the previous key.
-    // A team token writes only the issues of its team: 403 for an issue whose team or key is of another team, before
-    // any write. A previous key can be of another team: the issue moved in.
+    // The team of a key is the team of its row (WT-1076). A key whose row is of another team moves to the team of the
+    // input (a takeover): two teams can share a Linear team, each with its own Linear project. The open watch of the
+    // key ends, and its open and watched sightings go, as for a moved key. Its decided sighting moves to the new team.
+    // A team token writes only the issues of its team: 403 for an issue whose team is of another team, before any
+    // write. The key prefix is not checked. A previous key can be of another team: the issue moved in.
     // statusSpans replace the stored spans of the issue, also when the row does not change, and set spansReadAt. No
     // statusSpans: the spans and spansReadAt stay.
     .put("/", async (c) => {
       const { fetchStartedAt } = validate(UpsertIssuesQuery, c.req.query());
       const input = await readBody(c, UpsertIssues);
-      for (const issue of input) {
-        tokenTeamOf(c, issue.team);
-        tokenTeamOf(c, teamOfKey(issue.key));
-      }
+      for (const issue of input) tokenTeamOf(c, issue.team);
       const at = now();
       const written = await db.write(async (tx) => {
         // The first sync of each team of the input. The sightable rule of an issue reads the first sync of its team.
@@ -153,7 +154,7 @@ export function issueRoutes(db: Api) {
             const moved = goneSightings.find((s) => s.status !== "open") ?? goneSightings[0];
             if (moved && (!sighted || (sighted.status === "open" && moved.status !== "open"))) {
               if (sighted) await tx.delete(sightings).where(eq(sightings.id, sighted.id));
-              await tx.update(sightings).set({ issue: issue.key }).where(eq(sightings.id, moved.id));
+              await tx.update(sightings).set({ issue: issue.key, team: issue.team }).where(eq(sightings.id, moved.id));
             }
             await tx.delete(sightings).where(and(inArray(sightings.issue, gone), eq(sightings.status, "open")));
             await endWatchesOf(tx, gone);
@@ -165,6 +166,13 @@ export function issueRoutes(db: Api) {
               const moved = items.map((item) => (gone.includes(item.issue) ? { ...item, issue: issue.key } : item));
               await tx.update(suggestions).set({ items: moved }).where(eq(suggestions.id, id));
             }
+          }
+          const held = await first(tx.select({ team: issues.team }).from(issues).where(eq(issues.key, issue.key)).limit(1));
+          if (held && held.team !== issue.team) {
+            await deleteWatchedSightingsOf(tx, [issue.key]);
+            await tx.delete(sightings).where(and(eq(sightings.issue, issue.key), eq(sightings.status, "open")));
+            await endWatchesOf(tx, [issue.key]);
+            await tx.update(sightings).set({ team: issue.team }).where(eq(sightings.issue, issue.key));
           }
           const row = {
             ...issue,
@@ -196,7 +204,8 @@ export function issueRoutes(db: Api) {
                 ...changes,
                 sightable: sql`${issues.sightable} or (excluded.updated_at > ${firstSyncAt}::timestamptz and excluded.status <> ${issues.status})`,
               },
-              setWhere: sql`excluded.updated_at > ${issues.updatedAt}`,
+              // A takeover writes the row also when it is not newer.
+              setWhere: sql`excluded.updated_at > ${issues.updatedAt} or excluded.team <> ${issues.team}`,
             })
             .returning();
           if (statusSpans) {
@@ -226,14 +235,19 @@ export function issueRoutes(db: Api) {
       return c.json(written satisfies Issue[]);
     })
     // Replaces the stored "blocks" relations, so a relation that is not in the input goes. The runner sends its team
-    // (ADR 0033): the call replaces only the relations whose blocked issue is of the team. A relation of the input to
-    // an issue of another team is written too. Only the difference with the stored rows is written: a set with no
-    // change writes no row, so GET /events sends no change of issue_blockers. A team token sets only the relations
-    // whose blocked issue is of its team: 403 for a blocked issue of another team, before any write.
+    // (ADR 0033): the call replaces only the relations whose blocked issue has a row of the team. A relation of the
+    // input to an issue of another team is written too. Only the difference with the stored rows is written: a set
+    // with no change writes no row, so GET /events sends no change of issue_blockers. A team token sets only the
+    // relations whose blocked issue has no row or a row of its team: 403 for a blocked issue whose row is of another
+    // team, before any write.
     .put("/blockers", async (c) => {
       const team = teamOf(c);
       const input = await readBody(c, SetIssueBlockers);
-      for (const { issue } of input) tokenTeamOf(c, teamOfKey(issue));
+      if (c.get("tokenTeam") && input.length) {
+        const blocked = [...new Set(input.map((r) => r.issue))];
+        const rows = await db.select({ team: issues.team }).from(issues).where(inArray(issues.key, blocked));
+        for (const row of rows) tokenTeamOf(c, row.team);
+      }
       // A relation that comes twice is stored once, with its first value.
       const wanted = new Map<string, typeof issueBlockers.$inferInsert>();
       for (const { issue, blocker } of input) {
@@ -245,10 +259,14 @@ export function issueRoutes(db: Api) {
         // The write lock serializes the sets, so no other set writes between the select and the writes.
         const gone: { issue: string; blocker: string }[] = [];
         const changed: (typeof issueBlockers.$inferInsert)[] = [];
-        for (const row of await tx.select().from(issueBlockers)) {
+        const relations = await tx
+          .select({ ...fields(issueBlockers), team: issues.team })
+          .from(issueBlockers)
+          .leftJoin(issues, eq(issues.key, issueBlockers.issue));
+        for (const row of relations) {
           const key = relation(row.issue, row.blocker);
           const next = wanted.get(key);
-          if (!next && teamOfKey(row.issue) === team) gone.push(row);
+          if (!next && row.team === team) gone.push(row);
           else if (next && (next.status !== row.status || (next.closedAt ?? null) !== row.closedAt)) changed.push(next);
           wanted.delete(key);
         }
@@ -282,24 +300,31 @@ export function issueRoutes(db: Api) {
         all.map(({ issue, blocker, status, closedAt }) => ({ issue, blocker: { key: blocker, status, closedAt } })) satisfies IssueBlocking[],
       );
     })
-    // Deletes the rows of the issues that Linear deleted or moved out of the team of the runner. The open watch of
-    // each key ends, also when the store has no row of the key (endWatchesOf), and its watched sighting goes, as in
-    // the PUT (deleteWatchedSightingsOf). The open sightings of the keys go with their hints. The other decided
-    // sightings, the watches, runs and questions stay. The children keep the parent: on a move, the PUT of the new
-    // key, before or after this call, changes it to the new key. The runner of the new team sends that PUT, so the
-    // two orders give the same rows. Returns the keys of the rows it deleted. A team token removes only the keys of
-    // its team: 403 for a key of another team, before any write.
+    // Deletes the rows of the team (the runner sends its team, ADR 0033) of the issues that Linear deleted or moved
+    // out of the scope of the team. A key whose row is of another team stays, with no 403: the other team took it
+    // over (WT-1076). The open watch of each deleted key ends (endWatchesOf), and its watched sighting goes, as in the
+    // PUT (deleteWatchedSightingsOf). A key with no row ends only the open watch of the team. The open sightings and
+    // the "blocks" relations of the deleted keys go, the sightings with their hints. The other decided sightings, the
+    // watches, runs and questions stay. The children keep the parent: on a move, the PUT of the new key, before or
+    // after this call, changes it to the new key. The runner of the new team sends that PUT, so the two orders give
+    // the same rows. Returns the keys of the rows it deleted. A team token gets 403 for another team.
     .post("/remove", async (c) => {
+      const team = teamOf(c);
       const keys = await readBody(c, RemoveIssues);
-      for (const key of keys) tokenTeamOf(c, teamOfKey(key));
       if (!keys.length) return c.json([] satisfies string[]);
       const removed = await db.write(async (tx) => {
-        await deleteWatchedSightingsOf(tx, keys);
-        await endWatchesOf(tx, keys);
-        const removed = (await tx.delete(issues).where(inArray(issues.key, keys)).returning({ key: issues.key })).map((r) => r.key);
-        if (!removed.length) return removed;
-        await tx.delete(sightings).where(and(inArray(sightings.issue, removed), eq(sightings.status, "open")));
-        return removed;
+        const rows = await tx.select({ key: issues.key, team: issues.team }).from(issues).where(inArray(issues.key, keys));
+        const ours = rows.filter((r) => r.team === team).map((r) => r.key);
+        const unknown = keys.filter((key) => !rows.some((r) => r.key === key));
+        await deleteWatchedSightingsOf(tx, ours);
+        await deleteWatchedSightingsOf(tx, unknown, team);
+        await endWatchesOf(tx, ours);
+        await endWatchesOf(tx, unknown, team);
+        if (!ours.length) return ours;
+        await tx.delete(issues).where(inArray(issues.key, ours));
+        await tx.delete(sightings).where(and(inArray(sightings.issue, ours), eq(sightings.status, "open")));
+        await tx.delete(issueBlockers).where(inArray(issueBlockers.issue, ours));
+        return ours;
       });
       return c.json(removed.sort() satisfies string[]);
     })
@@ -327,25 +352,33 @@ export function issueRoutes(db: Api) {
       ).map((r) => r.key);
       const status = await first(
         db
-          .select({ project: issueSyncStatus.project, rescoping: issueSyncStatus.rescoping })
+          .select({ project: issueSyncStatus.project, rescoping: issueSyncStatus.rescoping, linearTeam: issueSyncStatus.linearTeam })
           .from(issueSyncStatus)
           .where(eq(issueSyncStatus.team, teamOf(c)))
           .limit(1),
       );
-      return c.json({ at, keys, noSpans, project: status?.project ?? null, rescoping: status?.rescoping ?? false } satisfies IssueCursor);
+      return c.json({
+        at,
+        keys,
+        noSpans,
+        project: status?.project ?? null,
+        rescoping: status?.rescoping ?? false,
+        linearTeam: status?.linearTeam ?? null,
+      } satisfies IssueCursor);
     })
     // The API stamps the time with its own clock, as it does for syncedAt.
-    // One sync status for each team. The body gives the Linear project of the sync. No body: the whole team.
+    // One sync status for each team. The body gives the key of the Linear team and the Linear project of the sync. No
+    // body: the whole team, and no Linear team.
     .post("/sync", async (c) => {
       const team = teamOf(c);
       const text = await c.req.text();
-      const { project } = validate(SyncIssues, text ? parseJson(text) : {});
+      const { linearTeam, project } = validate(SyncIssues, text ? parseJson(text) : {});
       const lastSyncAt = now();
       await db.write((tx) =>
         tx
           .insert(issueSyncStatus)
-          .values({ team, lastSyncAt, project, rescoping: false })
-          .onConflictDoUpdate({ target: issueSyncStatus.team, set: { lastSyncAt, project, rescoping: false } }),
+          .values({ team, lastSyncAt, project, rescoping: false, linearTeam })
+          .onConflictDoUpdate({ target: issueSyncStatus.team, set: { lastSyncAt, project, rescoping: false, linearTeam } }),
       );
       return c.json({ lastSyncAt } satisfies IssueSyncStatus);
     })
@@ -374,16 +407,16 @@ export function issueRoutes(db: Api) {
       const rows = await db
         .select({ key: issues.key, title: issues.title })
         .from(issues)
-        .where(team ? keyOfTeam(issues.key, team) : undefined)
+        .where(team ? eq(issues.team, team) : undefined)
         .orderBy(...listOrder);
       return c.json(rows satisfies IssueTitle[]);
     })
-    // One synced issue. 404 when the store has no row for the key. A team token gets 403 for a key of another team.
+    // One synced issue. 404 when the store has no row for the key. A team token gets 403 for a row of another team.
     .get("/:key", async (c) => {
       const key = validate(IssueKey, c.req.param("key"));
-      tokenTeamOf(c, teamOfKey(key));
       const row = await first(db.select(issueColumns).from(issues).where(eq(issues.key, key)).limit(1));
       if (!row) throw notFound("issue");
+      tokenTeamOf(c, row.team);
       return c.json(row satisfies Issue);
     })
     .get("/", async (c) => {
@@ -395,7 +428,7 @@ export function issueRoutes(db: Api) {
           and(
             status ? eq(issues.status, status) : undefined,
             keys ? inArray(issues.key, keys) : undefined,
-            team ? keyOfTeam(issues.key, team) : undefined,
+            team ? eq(issues.team, team) : undefined,
           ),
         )
         .orderBy(...listOrder);

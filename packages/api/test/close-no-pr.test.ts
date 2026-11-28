@@ -20,7 +20,7 @@ async function scoping(prior?: (client: Client) => Promise<string>) {
   const t = await setup();
   const run = prior
     ? await t.client.runs.create({ watchId: await prior(t.client), kind: "scoping" })
-    : (await t.client.watches.create({ issue: "WT-1", kind: "scoping" })).run;
+    : (await t.client.watches.create({ issue: "WT-1", kind: "scoping" }, { team: "WT" })).run;
   await t.client.runs.update(run.id, { status: "running" });
   await t.client.drafts.open("WT-1", { runId: run.id, members });
   const save = (doc: Record<string, unknown>) =>
@@ -45,7 +45,7 @@ async function epic(prior?: (client: Client) => Promise<string>) {
 
 // A scoping run of a new watch of WT-1 that sets the PR and ends done. Gives the ID of the watch.
 async function withPr(client: Client): Promise<string> {
-  const { run } = await client.watches.create({ issue: "WT-1" });
+  const { run } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
   await client.runs.update(run.id, { status: "running" });
   await client.watches.setPr(run.watchId!, { prUrl: PR(7) });
   await client.runs.update(run.id, { status: "done" });
@@ -67,7 +67,7 @@ async function devRun(client: Client, watchId: string, prUrl: string, extract = 
 // A check of a watch with PR 7, a done release with PR 7, and its check run that failed the check and ended. The
 // extraction of the failed check keeps the check watch open.
 async function failedCheck(client: Client) {
-  const source = (await client.watches.create({ issue: "WT-5" })).run;
+  const source = (await client.watches.create({ issue: "WT-5" }, { team: "WT" })).run;
   await client.runs.update(source.id, { status: "running" });
   await client.watches.setPr(source.watchId!, { prUrl: PR(7) });
   const recorded = await client.checks.record({ runId: source.id, title: "The Asks page lists the asks", body: "GET /asks gives 200." });
@@ -301,7 +301,7 @@ describe("close after the last unfiled extraction", () => {
 
   it("keeps a dev watch with no merged PR open", async () => {
     const { client } = await setup();
-    const { run } = await client.watches.create({ issue: "WT-1" });
+    const { run } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     await client.runs.update(run.id, { status: "running" });
     const recorded = await client.extractions.record({ runId: run.id, ...extraction });
     await client.runs.update(run.id, { status: "done" });

@@ -72,7 +72,7 @@ describe("the PR log of a watch", () => {
     const { client, db, watch, log } = await withPr();
     await client.watches.setPr(watch.id, { prUrl: other, expectedPrUrl: null });
     expect((await log()).map((r) => r.url)).toEqual([pr]);
-    const { watch: empty } = await client.watches.create({ issue: "WT-2" });
+    const { watch: empty } = await client.watches.create({ issue: "WT-2" }, { team: "WT" });
     const set = await client.watches.setPr(empty.id, { prUrl: other, openedAt, expectedPrUrl: null });
     expect(await db.select(watchPrFields).from(watchPrs).where(eq(watchPrs.watchId, empty.id))).toEqual([{ url: other, openedAt: set.prOpenedAt, mergedAt: null, closedAt: null }]);
   });

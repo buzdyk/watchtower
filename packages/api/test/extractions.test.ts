@@ -484,7 +484,7 @@ describe("scope and dev", () => {
     const e = await client.extractions.record({ runId: run.id, ...extraction });
     await client.extractions.file(e.id, { then: "scope" });
     // A watch on WT-200 with a queued run blocks a second active run of the issue.
-    const blocker = await client.watches.create({ issue: "WT-200" });
+    const blocker = await client.watches.create({ issue: "WT-200" }, { team: "WT" });
     expect(await client.extractions.link(e.id, { issue: "WT-200" })).toMatchObject({ status: "filed", issue: "WT-200", startedWatchId: null });
     expect((await startedOn(client)).watches).toEqual([expect.objectContaining({ id: blocker.watch.id })]);
   });
@@ -494,7 +494,7 @@ describe("scope and dev", () => {
     const { client, run } = await running();
     const e = await client.extractions.record({ runId: run.id, ...extraction });
     await client.extractions.file(e.id, { then: "scope" });
-    const other = await client.watches.create({ issue: "WT-200" });
+    const other = await client.watches.create({ issue: "WT-200" }, { team: "WT" });
     await client.runs.update(other.run.id, { status: "done" });
     expect(await client.extractions.link(e.id, { issue: "WT-200" })).toMatchObject({ status: "filed", issue: "WT-200", startedWatchId: null });
     const open = (await client.watches.list({ issue: "WT-200" })).filter((w) => !w.doneAt);

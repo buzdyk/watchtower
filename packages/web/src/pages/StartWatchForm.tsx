@@ -65,7 +65,8 @@ export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChang
       // The page of the new item, under its team.
       const item = chat
         ? (await client.chats.start({ prompt, team }, { timeoutMs: START_TIMEOUT_MS })).chat
-        : (await client.watches.create({ prompt, issue: issueKey }, { timeoutMs: START_TIMEOUT_MS })).watch;
+        : // The team of the page is the team of the watch when the store has no row of the issue.
+          (await client.watches.create({ prompt, issue: issueKey }, { team, timeoutMs: START_TIMEOUT_MS })).watch;
       const path = chat ? chatPath(item.id, item.team) : watchPath(item.id, item.team);
       onPromptChange("");
       setKey("");

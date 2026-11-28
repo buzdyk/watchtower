@@ -319,9 +319,10 @@ export function createClient(options: ClientOptions) {
     },
     watches: {
       // Starts the watch and its first run. 409 when the issue has a watch that is not done or an active run,
-      // and for a dev run when the issue is not in Todo or In Progress.
-      create: (input: s.CreateWatch, options?: RequestOptions) =>
-        call("POST", "/watches", s.StartedWatch, input, options),
+      // and for a dev run when the issue is not in Todo or In Progress. team: the team of the watch when the store has
+      // no row of the issue. The team of a row wins over it.
+      create: (input: s.CreateWatch, { team, ...options }: RequestOptions & { team?: s.Team } = {}) =>
+        call("POST", `/watches${query({ team })}`, s.StartedWatch, input, options),
       // Newest first.
       // See WatchListQuery. An empty issues sends no filter, so the api gives all the watches.
       list: ({ issues = [], ...params }: { issue?: string; issues?: string[]; team?: s.Team } = {}) =>
@@ -640,10 +641,10 @@ export function createClient(options: ClientOptions) {
       // when the sync started to get all the issues from Linear.
       upsert: (issues: s.UpsertIssue[], opts: { fetchStartedAt?: string } = {}) =>
         call("PUT", `/issues${query(opts)}`, z.array(s.Issue), issues),
-      // Deletes the rows of the issues that Linear deleted or moved out of the teams, and returns the keys
-      // of the rows it deleted. A key with no row is not in the answer. The open watch of each key ends, also
-      // for a key with no row.
-      remove: (keys: string[]) => call("POST", "/issues/remove", z.array(s.IssueKey), keys),
+      // Deletes the rows of the team of the issues that Linear deleted or moved out of the scope of the team, and returns
+      // the keys of the rows it deleted. A key with no row or with a row of another team is not in the answer. The open
+      // watch of each deleted key ends, and of the team for a key with no row.
+      remove: (keys: string[], { team }: TeamOption) => call("POST", `/issues/remove${query({ team })}`, z.array(s.IssueKey), keys),
       // See IssueListQuery. An empty keys sends no filter, so the api gives all the rows.
       list: ({ keys = [], ...params }: { status?: string; keys?: string[]; team?: s.Team } = {}) =>
         call("GET", `/issues${query({ ...params, keys: keys.join(",") || undefined })}`, z.array(s.Issue)),
@@ -658,10 +659,10 @@ export function createClient(options: ClientOptions) {
         call("PUT", `/issues/blockers${query({ team })}`, z.array(s.IssueBlocking), blockings),
       // Only the cursor of the sync of the team, so that the runner does not get every row on each sync.
       cursor: ({ team }: TeamOption) => call("GET", `/issues/cursor${query({ team })}`, s.IssueCursor),
-      // Records a sync of the team that ended with no error, and the Linear project that it read (null: the whole team).
-      // The API stamps the time.
-      synced: ({ team, project = null }: TeamOption & { project?: string | null }) =>
-        call("POST", `/issues/sync${query({ team })}`, s.IssueSyncStatus, { project } satisfies s.SyncIssues),
+      // Records a sync of the team that ended with no error, the key of the Linear team and the Linear project that it
+      // read (null: the whole team). The API stamps the time.
+      synced: ({ team, linearTeam = null, project = null }: TeamOption & { linearTeam?: string | null; project?: string | null }) =>
+        call("POST", `/issues/sync${query({ team })}`, s.IssueSyncStatus, { linearTeam, project } satisfies s.SyncIssues),
       syncStatus: ({ team }: TeamOption) => call("GET", `/issues/sync${query({ team })}`, s.IssueSyncStatus),
       // Marks the start of the writes of a sync of a new scope of the team. The cursor gives the mark until the next
       // synced. The time of the last sync with no error stays.
