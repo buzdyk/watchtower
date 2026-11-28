@@ -115,7 +115,7 @@ describe("cli run", () => {
     await expect(cli(["run", "--prompt", "Write an ADR"], { WATCHTOWER_TEAM: "wt" })).rejects.toMatchObject({
       code: 1,
       killed: false,
-      stderr: 'WATCHTOWER_TEAM must be the key of a Linear team, such as WT, not "wt".\n',
+      stderr: 'WATCHTOWER_TEAM must be a team key, such as WT, not "wt".\n',
     });
   }, 60_000);
 
@@ -169,8 +169,8 @@ describe("cli serve", () => {
   // ADR 0033: a runner with no team, or a bad one, takes no lease. The api is a fake that counts the requests.
   it.each([
     ["", "WATCHTOWER_TEAM is not set, and WATCHTOWER_TOKEN is not a team token. Set WATCHTOWER_TEAM to the key of the Linear team of the runner, for example WT.\n"],
-    ["wt", 'WATCHTOWER_TEAM must be the key of a Linear team, such as WT, not "wt".\n'],
-    ["W-T", 'WATCHTOWER_TEAM must be the key of a Linear team, such as WT, not "W-T".\n'],
+    ["wt", 'WATCHTOWER_TEAM must be a team key, such as WT, not "wt".\n'],
+    ["W-T", 'WATCHTOWER_TEAM must be a team key, such as WT, not "W-T".\n'],
   ])("fails with WATCHTOWER_TEAM %j, says why and sends no request to the api", async (team, stderr) => {
     let requests = 0;
     const server = createServer((_req, res) => {
@@ -650,7 +650,7 @@ describe("cli supervise", () => {
     for (const team of ["ns", "1N", "N-1"]) {
       expect(await supervise({ WATCHTOWER_RUN: "", WATCHTOWER_TEAM: team })).toEqual({
         code: 1,
-        stderr: `supervise: WATCHTOWER_TEAM must be the key of a Linear team, such as WT, not ${JSON.stringify(team)}.\n`,
+        stderr: `supervise: WATCHTOWER_TEAM must be a team key, such as WT, not ${JSON.stringify(team)}.\n`,
       });
     }
   }, 120_000);

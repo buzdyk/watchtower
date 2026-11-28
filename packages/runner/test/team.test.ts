@@ -14,7 +14,7 @@ describe("teamFromEnv", () => {
   });
 
   it.each(["wt", "W-T", "WT ", "WT-1", "12"])("throws on %j, which is not a team key of the contract", (value) => {
-    expect(() => teamFromEnv({ WATCHTOWER_TEAM: value })).toThrow(`WATCHTOWER_TEAM must be the key of a Linear team, such as WT, not ${JSON.stringify(value)}.`);
+    expect(() => teamFromEnv({ WATCHTOWER_TEAM: value })).toThrow(`WATCHTOWER_TEAM must be a team key, such as WT, not ${JSON.stringify(value)}.`);
   });
 });
 
@@ -22,7 +22,7 @@ describe("teamIfSet", () => {
   it("gives undefined with no WATCHTOWER_TEAM, and throws on a bad one", () => {
     expect(teamIfSet({})).toBeUndefined();
     expect(teamIfSet({ WATCHTOWER_TEAM: "NS" })).toBe("NS");
-    expect(() => teamIfSet({ WATCHTOWER_TEAM: "ns" })).toThrow("WATCHTOWER_TEAM must be the key");
+    expect(() => teamIfSet({ WATCHTOWER_TEAM: "ns" })).toThrow('WATCHTOWER_TEAM must be a team key, such as WT, not "ns".');
   });
 });
 
