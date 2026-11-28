@@ -477,6 +477,38 @@ describe.each(Object.keys(states) as State[])("each page, %s", (state) => {
   });
 });
 
+// A runner whose target repo misses make targets, with a make worktree that broke the contract: two warning lines and
+// the error in a details block (WT-1060).
+it("the Runners tab with the warnings of the target repo has no axe violations, its headings have no gaps, each item of a stack is a row and no paragraph holds a block", async () => {
+  const at = (ms: number) => new Date(Date.now() + ms).toISOString();
+  const worktreeFailure = { at: at(-60_000), runId: "r2", name: "wt-12", branch: "feat/wt-12", path: "/w/.worktrees/wt-12", error: "make: *** [worktree] Error 1" };
+  const runners = async () => [
+    {
+      team: "WT",
+      lease: { runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: at(30_000) },
+      drain: null,
+      heartbeatAt: null,
+      report: {
+        claimStop: null,
+        usageLimit: null,
+        repo: null,
+        contract: null,
+        slots: null,
+        host: null,
+        code: null,
+        openPrs: null,
+        targetRepo: { mode: "partial" as const, missing: ["up" as const, "down" as const], error: null, worktreeFailure },
+        reportedAt: at(0),
+      },
+    },
+  ];
+  renderApp(fakeClient({ ...states.data, runners }), "/ops?tab=runners");
+  await within(main()).findByText(/^Target repo: the Makefile misses/);
+  await within(main()).findByText(/failed on the ready worktree of/);
+  await waitFor(() => expect(screen.queryByText("Loading…")).not.toBeInTheDocument());
+  await checkA11y();
+});
+
 // An old report of the stacks shows each stack with its state unknown.
 it("the Stacks tab with an old report has no axe violations, its headings have no gaps, each item of a stack is a row and no paragraph holds a block", async () => {
   const old = new Date(Date.now() - STACK_REPORT_LIMIT_MS - 30_000).toISOString();
