@@ -1469,10 +1469,9 @@ export function ChatLog({ entries, facts, box, onStarted, marks, onMark }: ChatL
                 e.message.author === "user" ? (
                   <UserMessage text={e.message.text} createdAt={e.message.createdAt} withdrawn={e.message.withdrawnAt !== null} />
                 ) : (
-                  <>
-                    <AgentMessage message={e.message} box={box(boxKey("message", e.message.id))} />
+                  <AgentMessage message={e.message} box={box(boxKey("message", e.message.id))}>
                     {onMark && marks?.has(e.message.id) && <MarkControl target={marks.get(e.message.id)!} onMark={onMark} />}
-                  </>
+                  </AgentMessage>
                 )
               ) : null}
             </li>
@@ -1907,7 +1906,8 @@ function SubagentMessages({ group: { subagent, messages }, box }: { group: Subag
 
 // An agent message starts open. Minimized, it shows the label and its first line. The text describes the eye button:
 // the full text when the box is open, the first line when it is minimized.
-function AgentMessage({ message, box }: { message: Message; box: Box }) {
+// children: the mark control of the turn, in the box of the message and shown also when the message is minimized.
+function AgentMessage({ message, box, children }: { message: Message; box: Box; children?: ReactNode }) {
   const bodyId = useId();
   const { open, toggle } = useBoxOpen(box, true);
   const lineId = `${bodyId}-line`;
@@ -1937,6 +1937,7 @@ function AgentMessage({ message, box }: { message: Message; box: Box }) {
         {/* The message has no card title, so its headings go below the page title. */}
         <Markdown text={message.text} top={2} />
       </div>
+      {children}
     </article>
   );
 }

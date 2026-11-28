@@ -1130,7 +1130,7 @@ button.icon-button:disabled {
   opacity: 0.5;
 }
 
-/* The mark of the user on an agent turn, below the message. */
+/* The mark of the user on an agent turn, in the box of the message, below its text. */
 .mark-control {
   display: flex;
   flex-wrap: wrap;

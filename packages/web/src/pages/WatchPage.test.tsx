@@ -5925,6 +5925,13 @@ describe("the mark control of a turn", () => {
     expect(client.runs.labels).toHaveBeenCalledWith("r1");
   });
 
+  it("the control is in the box of its message, so it does not read as a part of the older message under it", async () => {
+    const { v } = watchView({ exchanges: async () => [exchange()] });
+    const control = await within(await itemOf(v, "Second.")).findByRole("group", { name: "Mark the turn" });
+    expect(control.closest("article")).toHaveAccessibleName("Agent message");
+    expect(within(control.closest("article")!).getByText("Second.")).toBeInTheDocument();
+  });
+
   it("a press on the other value puts it, and a press on the current value clears the mark", async ({ signal }) => {
     const user = setupUser(signal);
     const { client, v } = watchView({
