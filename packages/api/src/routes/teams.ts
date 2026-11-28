@@ -42,12 +42,13 @@ const teamTables: [PgTable, PgColumn][] = [
 
 const exists = async (tx: Store, table: PgTable, where: SQL | undefined) => Boolean(await first(tx.select({ one: sql`1` }).from(table).where(where).limit(1)));
 
-// True when the store has a row of the team: a token that is not revoked, an issue row, a settings version, or a row of
-// one of the team tables. The revoked tokens stay after a delete, so they do not count.
+// True when the store has a row of the team: a token that is not revoked, an issue row, a sighting, a settings version,
+// or a row of one of the team tables. The revoked tokens stay after a delete, so they do not count.
 async function hasTeam(tx: Store, team: Team): Promise<boolean> {
   const checks: [PgTable, SQL | undefined][] = [
     [teamTokens, and(eq(teamTokens.team, team), isNull(teamTokens.revokedAt))],
     [issues, eq(issues.team, team)],
+    [sightings, eq(sightings.team, team)],
     [teamSettingsVersions, eq(teamSettingsVersions.team, team)],
     ...teamTables.map(([table, column]): [PgTable, SQL] => [table, eq(column, team)]),
   ];
@@ -88,12 +89,15 @@ async function deleteTeam(tx: Store, team: Team): Promise<TeamDeleted> {
     .returning({ id: teamTokens.id });
   // The issue rows of the team by issues.team: a key of another prefix under the team goes too (WT-1075).
   const keys = (await tx.select({ key: issues.key }).from(issues).where(eq(issues.team, team))).map((row) => row.key);
-  let removedSightings = 0;
+  // The sightings of those issues, and the sightings of the team on an issue with no row, for example a decided
+  // sighting whose issue row went. The hints of a sighting go with it (on delete cascade).
+  const ofTeam = eq(sightings.team, team);
+  const removedSightings = (
+    await tx.delete(sightings).where(keys.length > 0 ? or(inArray(sightings.issue, keys), ofTeam) : ofTeam).returning({ id: sightings.id })
+  ).length;
   if (keys.length > 0) {
     await tx.delete(issueBlockers).where(inArray(issueBlockers.issue, keys));
     await tx.delete(issueStatusSpans).where(inArray(issueStatusSpans.issue, keys));
-    // The hints of a sighting go with it (on delete cascade).
-    removedSightings = (await tx.delete(sightings).where(inArray(sightings.issue, keys)).returning({ id: sightings.id })).length;
     await tx.delete(issues).where(inArray(issues.key, keys));
   }
   for (const [table, column] of teamTables) await tx.delete(table).where(eq(column, team));

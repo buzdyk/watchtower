@@ -56,6 +56,8 @@ user, and a cancel on behalf of the user, keep the error "Canceled by the user."
 
 A request with either header cannot write the settings of a team: `POST /teams/:team/settings/versions` gives
 403 ([ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md), Edit row).
+The make and the revoke of a team token and `DELETE /teams/:team` also give 403 with either header
+([ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md), Tokens and Delete of a team rows).
 
 The skill sends the headers from one shared line, `.claude/skills/oversee/api.sh`.
 

@@ -501,10 +501,12 @@ async function markMerged(store: Store, id: string, prUrl: string, mergedAt: str
 
 // The user opens a done watch again, to start more runs or send more messages in it. The runs stay as
 // they are. An open watch stays as it is. A watch on an issue that left its team stays done
-// (requireIssueInTeam).
+// (requireIssueInTeam). A watch of a team with no runner stays done (requireRunnerTeam), for example after the delete
+// of its team (ADR 0033): no runner claims its runs.
 async function reopen(store: Store, id: string): Promise<Watch> {
   const watch = await requireWatch(store, id);
   if (!watch.doneAt) return watch;
+  await requireRunnerTeam(store, watch.team, "team");
   if (watch.issue) {
     await requireIssueInTeam(store, watch.issue);
     await requireNoOpenWatch(store, watch.issue);
