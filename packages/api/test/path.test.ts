@@ -121,6 +121,23 @@ describe("GET /watches/:id/path", () => {
     expect((await client.watches.path(watchId)).prs[1]!.spans).toEqual([{ state: "PrOpen", startedAt: t(4), endedAt: null }]);
   });
 
+  // The web app sets a PR with openedAt now, and the runner writes the close or the merge time of GitHub, which can be
+  // earlier.
+  it("gives a PR that closed or merged before its openedAt one span of its end state from its openedAt", async () => {
+    for (const end of ["closed", "merged"] as const) {
+      const { client, watchId } = await withWatch();
+      await client.watches.setPr(watchId, { prUrl: pr });
+      const dayAgo = new Date(Date.now() - 86_400_000).toISOString();
+      if (end === "closed") await client.watches.prState(watchId, { prUrl: pr, state: "closed", at: dayAgo });
+      else await client.watches.merged(watchId, { prUrl: pr, mergedAt: dayAgo });
+      const { prs } = await client.watches.path(watchId);
+      const spans = prs.flatMap((p) => p.spans);
+      for (const span of spans) if (span.endedAt !== null) expect(Date.parse(span.endedAt), end).toBeGreaterThanOrEqual(Date.parse(span.startedAt));
+      expect(spans.map((s) => s.state), end).toEqual([end === "closed" ? "PrClosed" : "PrMerged"]);
+      expect(Date.parse(spans[0]!.startedAt), end).toBeGreaterThan(Date.parse(dayAgo));
+    }
+  });
+
   it("gives a replaced PR with no seen close an Unknown end at the openedAt of the next PR", async () => {
     const { client, watchId } = await withWatch();
     await client.watches.setPr(watchId, { prUrl: pr, openedAt: t(1) });
