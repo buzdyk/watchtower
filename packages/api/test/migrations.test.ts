@@ -2,11 +2,12 @@ import { PGlite } from "@electric-sql/pglite";
 import { is, type SQL, sql } from "drizzle-orm";
 import { pushSchema } from "drizzle-kit/api";
 import { getTableConfig, PgDialect, PgTable } from "drizzle-orm/pg-core";
+import { readFile } from "node:fs/promises";
 import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeAll, describe, expect, it, type RunnerTask, type RunnerTestCase } from "vitest";
+import { afterEach, beforeAll, describe, expect, inject, it, type RunnerTask, type RunnerTestCase } from "vitest";
 import { type Db, migrationsFolder } from "../src/db/index.ts";
 import { migrate, readMigrations } from "../src/db/migrate.ts";
 import { migrationName } from "../src/db/new.ts";
@@ -54,7 +55,7 @@ afterEach(async () => {
 });
 
 // One empty PGlite for the test file. Each emptyDb() gets a clone of it: the same initdb output, faster than a new
-// PGlite. helpers.ts does the same for the migrated store.
+// PGlite.
 let empty: PGlite | undefined;
 beforeAll(async () => {
   empty = new PGlite();
@@ -68,17 +69,14 @@ async function emptyDb() {
   return pgliteDb(client);
 }
 
-// One migrated PGlite for the tests that read a fully migrated store. It is made on the first call.
-let migrated: Promise<PGlite> | undefined;
+// The dump of the migrated template, from the globalSetup (template.ts), as in freshDb() of helpers.ts. One read for
+// the test file.
+let dump: Promise<Blob> | undefined;
 
-// A store with each migration applied: a clone of the migrated PGlite.
+// A store with each migration applied: it loads the dump of the migrated template.
 async function migratedDb() {
-  migrated ??= (async () => {
-    const client = (await empty!.clone()) as PGlite;
-    await migrate(pgliteDb(client), migrationsFolder, silent);
-    return client;
-  })();
-  const client = (await (await migrated).clone()) as PGlite;
+  dump ??= readFile(inject("templateDump")).then((bytes) => new Blob([bytes]));
+  const client = await PGlite.create({ loadDataDir: await dump });
   clients.push(client);
   return pgliteDb(client);
 }
