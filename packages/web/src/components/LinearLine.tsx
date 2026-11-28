@@ -1,8 +1,8 @@
 import type { LinearCheck } from "@watchtower/contract";
 import { useRunners } from "../runners.tsx";
 
-// The check of the Linear team of the runner of the team with LINEAR_TOKEN, from its last report. Nothing before the
-// first load and for a team with no report. After a failed refresh, the line of the last load stays. The status stays
+// The check of LINEAR_TOKEN against the Linear team of the runner, from its last report. Nothing before the first
+// load and for a team with no report. After a failed refresh, the line of the last load stays. The status stays
 // in the row while a report exists, empty while it has no warning, so a screen reader reads a warning that a later
 // report brings.
 export function LinearLine({ team }: { team: string }) {
