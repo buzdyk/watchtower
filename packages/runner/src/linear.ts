@@ -72,8 +72,7 @@ export type ListIssuesInput = {
   // The cursor of the page to get. Null: the first page.
   after: string | null;
   // The ID of the Linear project of the teams (resolveProject). Only the issues of the teams in the project; an issue
-  // of the teams that left the project is gone, as an issue that left the teams. Null or undefined: the whole teams,
-  // with the same requests as before the project.
+  // of the teams that left the project is gone, as an issue that left the teams. Null or undefined: the whole teams.
   project?: string | null;
   // When it aborts, the request stops.
   signal?: AbortSignal;
@@ -148,16 +147,17 @@ export type SaveDocumentInput =
 export type LinearComment = { body: string; createdAt: string };
 
 export type LinearPort = {
-  // All the issues of the teams, in all statuses and archived ones too, but not deleted ones. With
-  // updatedSince, also the keys of the deleted issues and of the issues that moved out of the teams: the
-  // pages of the other teams come last, with no issues, and give only the gone keys. Linear
+  // All the issues of the teams (of the project, when the input gives one), in all statuses and archived ones too,
+  // but not deleted ones. With updatedSince, also the keys of the deleted issues and of the issues that moved out of
+  // the teams: the pages of the other teams come last, with no issues, and give only the gone keys. Linear
   // gives only the issues that the user of the API key can read: an issue that moved to a private team of
   // which the user is not a member, or that Linear purged from the trash, does not come, and its row stays.
   listIssues: (input: ListIssuesInput) => Promise<IssuePage>;
   // The status spans of the issues of the keys, archived ones too: the stateHistory of each issue in Linear. A key
   // whose issue Linear deleted, moved to another team or does not show to the user is not in the result.
   listStatusSpans: (input: ListStatusSpansInput) => Promise<IssueSpans[]>;
-  // All the "blocks" relations to the issues of the teams. The blocker can be in any team.
+  // All the "blocks" relations to the issues of the teams, and of the project when the input gives one. The blocker can
+  // be in any team.
   listBlockings: (input: ListBlockingsInput) => Promise<BlockingPage>;
   // The ID of the Linear project with the ref: a project ID (a UUID), the project URL, or its slug ID. The part of the
   // URL after /project/ (the name and the slug ID) is also a ref.
@@ -694,8 +694,8 @@ export function toIssue(node: IssueNode, teams: readonly Team[]): UpsertIssue {
   };
 }
 
-// The port with each new issue of the team in its Linear project (WT-1066): createIssue resolves project, the ref of
-// linear_project of the settings, at each call. Null: no project, the same call as before. An issue of another team, or
+// The port with each new issue of the team in its Linear project: createIssue resolves project, the ref of
+// linear_project of the settings, at each call. Null: no project. An issue of another team, or
 // with a project, goes as it is.
 export function inProject(linear: LinearPort, team: Team, project: () => string | null): LinearPort {
   return {

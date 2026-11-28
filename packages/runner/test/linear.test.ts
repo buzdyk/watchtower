@@ -107,7 +107,7 @@ describe("listBlockings", () => {
   });
 });
 
-// WT-1066: the sync of the Linear project of the team.
+// The sync of the Linear project of the team.
 describe("the Linear project", () => {
   const P = "8b3f6a7e-1c2d-4e5f-9a0b-1c2d3e4f5a6b";
   const since = "2026-10-01T00:00:00.000Z";

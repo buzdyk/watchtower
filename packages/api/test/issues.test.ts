@@ -368,7 +368,7 @@ describe("issues", () => {
     expect(await client.issues.syncStatus({ team: "WT" })).toEqual(second);
   });
 
-  // WT-1066: the sync stores the Linear project that it read, and the cursor of the team gives it.
+  // The sync stores the Linear project that it read, and the cursor of the team gives it.
   it("stores the project of each successful sync of the team, and the cursor of the team gives it", async () => {
     const { client, call } = await setup();
     const project = "8b3f6a7e-1c2d-4e5f-9a0b-1c2d3e4f5a6b";

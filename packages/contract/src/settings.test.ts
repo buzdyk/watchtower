@@ -51,7 +51,7 @@ describe("settings.ts", () => {
     for (const bad of [0, -1, 1.5, "2"]) expect(write({ ...DEFAULT_TEAM_SETTINGS, maxOpenPrs: bad })).toBe(false);
   });
 
-  // linear_project (WT-1066): a version from before the key reads null, the whole Linear team. A write trims the ref.
+  // linear_project: a version from before the key reads null, the whole Linear team. A write trims the ref.
   it("reads a version with no linearProject key with null, and a write takes null or a ref that is not blank", () => {
     const { linearProject: _p, ...old } = DEFAULT_TEAM_SETTINGS;
     expect(DEFAULT_TEAM_SETTINGS.linearProject).toBeNull();

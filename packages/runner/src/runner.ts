@@ -210,7 +210,7 @@ export function createRunner({
 }: RunnerDeps) {
   // Each call of the runner to a route of one team sends the team of the runner.
   const client = teamClient(apiClient, team);
-  // Each new issue of the team goes in the Linear project of the settings of the team, when it has one (WT-1066).
+  // Each new issue of the team goes in the Linear project of the settings of the team, when it has one.
   const linear = inProject(linearPort, team, () => settings.current().linearProject);
   // True when the runs get record_check and the runner runs the checks and the publish (ADR 0033).
   const checks = isChecksTeam(team);

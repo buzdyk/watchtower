@@ -92,7 +92,7 @@ const SEED: TeamSettings = {
   maxHandoffRounds: 2,
   // The seed has no runModels: the read gives {} (ADR 0036, Read).
   runModels: {},
-  // The seed has no linearProject: the read gives null, the whole Linear team (WT-1066).
+  // The seed has no linearProject: the read gives null, the whole Linear team.
   linearProject: null,
 };
 
@@ -388,7 +388,7 @@ describe("team settings", () => {
     }
   });
 
-  // WT-1066: linear_project of a version from before the key reads null, the whole Linear team.
+  // linear_project of a version from before the key reads null, the whole Linear team.
   it("a stored version with no linearProject key reads with null, and a write and a read keep the given project", async () => {
     const { db, call } = await setup();
     const { linearProject: _p, ...old } = settings;

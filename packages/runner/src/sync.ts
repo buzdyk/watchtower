@@ -10,7 +10,7 @@ const CHUNK = 100;
 const MOVED_SKEW_MS = 60_000;
 
 // team: the team of the runner (ADR 0033). The sync reads and stores only the issues of the team. project: linear_project
-// of the settings of the team at each sync (WT-1066), the ref of the Linear project of the team. Null or no project: the
+// of the settings of the team at each sync, the ref of the Linear project of the team. Null or no project: the
 // whole team.
 export type SyncDeps = {
   client: Client;
@@ -57,7 +57,7 @@ export function createSync({ client, linear, team, project = () => null }: SyncD
     // next sync reads it all again, also when the setting went back to the project of the cursor.
     const rescope = cursor.at !== null && (scope !== (cursor.project ?? null) || cursor.rescoping);
     const from: Cursor = rescope ? { at: null, keys: new Set() } : { at: cursor.at, keys: new Set(cursor.keys) };
-    // The project goes to Linear only when it is set, so a sync of the whole team sends the requests of before WT-1066.
+    // With no project, the requests carry no project key.
     const inScope = scope ? { project: scope } : {};
     // On a fetch of all the issues of the team, the API can set the first sync of the team to this time, so an issue that Linear creates
     // during the fetch comes after the first sync. The full read of a new scope is not a first sync: the first sync of

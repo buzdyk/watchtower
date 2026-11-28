@@ -731,7 +731,7 @@ describe("the status spans of the sync", () => {
   });
 });
 
-// WT-1066: linear_project of the settings limits the sync to the issues of the team in the project.
+// linear_project of the settings limits the sync to the issues of the team in the project.
 describe("the Linear project of the team", () => {
   const P = "8b3f6a7e-1c2d-4e5f-9a0b-1c2d3e4f5a6b";
   const Q = "0c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f";
@@ -786,7 +786,7 @@ describe("the Linear project of the team", () => {
     expect([...store.rows.keys()]).toEqual(["WT-5"]);
   });
 
-  // The example of WT-1066: Nest Scout becomes the team DEV with linear_project Nest Scout, the issues of Linear on
+  // An example: Nest Scout becomes the team DEV with linear_project Nest Scout, the issues of Linear on
   // 2026-11-28. DEV-1 to DEV-4 have no project.
   it("a DEV runner with the Nest Scout project stores DEV-5 to DEV-16, and not DEV-1 to DEV-4", async () => {
     const nestScout = "nest-scout-id";
@@ -1059,7 +1059,7 @@ describe("serve", () => {
     await runner.stop();
   }
 
-  // WT-1066: the sync reads linear_project of the settings of the team.
+  // The sync reads linear_project of the settings of the team.
   it("syncs only the issues of the Linear project of the settings", async () => {
     const { fake, linear, runner } = setup(0, fixedSettings({ linearProject: "5f0c1a2b3c4d" }));
     linear.resolveProject.mockResolvedValue("project-p");

@@ -2001,7 +2001,7 @@ export const SetIssueBlockers = z.array(IssueBlocking);
 // Where the sync continues: the highest stored updatedAt of the issues of the team, and the keys of those issues
 // with that updatedAt. With no team, of all the issues. Null and no keys when no such issue is stored. noSpans: up to
 // ISSUE_NO_SPANS_MAX keys of the stored issues of the team whose spans were never read, the newest update first.
-// project: the Linear project of the last sync of the team with no error, as the sync resolved it (WT-1066). Null for the
+// project: the Linear project of the last sync of the team with no error, as the sync resolved it. Null for the
 // whole team, and before the first such sync. rescoping: a sync of a new scope started to remove or write issues, and no
 // sync ended with no error after it. The store can then hold the issues of two scopes. An api from before it gives none.
 export const IssueCursor = z.object({

@@ -309,7 +309,7 @@ describe("settings page", () => {
     expect(writeSettings).toHaveBeenCalledWith("WT", { base: 2, note: "No limit", settings: { ...v2.settings, maxOpenPrs: null } });
   });
 
-  // linear_project (WT-1066): an empty field saves null, the whole team, and a project is saved trimmed.
+  // linear_project: an empty field saves null, the whole team, and a project is saved trimmed.
   it("Linear project: the field of the Linear group saves the trimmed project, and an empty field saves the whole team", async ({ signal }) => {
     const user = setupUser(signal);
     const writeSettings = vi.fn(async () => settingsVersion({ id: "sv3", number: 3, settings: { ...v2.settings, linearProject: "nest-scout-5f0c1a2b3c4d" } }));

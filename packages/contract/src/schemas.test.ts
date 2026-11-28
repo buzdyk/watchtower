@@ -587,7 +587,7 @@ describe("the status spans of an issue", () => {
     expect(IssueCursor.safeParse({ ...cursor, noSpans: ["wt-1"] }).success).toBe(false);
   });
 
-  // WT-1066: the project of the last sync with no error. An api from before it gives none: the whole team.
+  // The project of the last sync with no error. An api from before it gives none: the whole team.
   it("gives the cursor the project of the last sync, null with none", () => {
     const cursor = { at: null, keys: [], noSpans: [] };
     expect(IssueCursor.parse({ ...cursor, project: "p1" }).project).toBe("p1");
