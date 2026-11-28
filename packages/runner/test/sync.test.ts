@@ -52,7 +52,11 @@ function fakeLinearIssues(issues: UpsertIssue[], blockings: IssueBlocking[] = []
     const last = Math.max(Math.ceil(matching.length / 2) - 1, 0);
     const onPage = (j: number) => Math.min(Math.floor(j / 2), last) === start / 2;
     const gone = updatedSince ? state.gone.filter((g) => since(g.updatedAt)).map((g) => g.key).filter((_, j) => onPage(j)) : [];
-    return { issues: matching.slice(start, start + 2), gone, next };
+    // movedIn as toIssue sets it: a previous key outside the teams.
+    const issues = matching
+      .slice(start, start + 2)
+      .map((i) => (i.previousKeys?.length ? { ...i, movedIn: i.previousKeys.some((k) => !teams.some((t) => k.startsWith(`${t}-`))) } : i));
+    return { issues, gone, next };
   });
   const listBlockings = vi.fn(async ({ after, project }: ListBlockingsInput) => {
     const matching = state.blockings.filter((b) => inProject(b.issue, project));
@@ -85,6 +89,8 @@ function fakeStore(stored: Issue[] = []) {
       if (statusSpans) spans.set(i.key, statusSpans);
       return { ...i, syncedAt: `2026-10-24T00:00:0${tick}.000Z`, blockers: [] } as Issue;
     });
+    // The API removes the rows of the previous keys of an issue: the row moves.
+    for (const i of issues) for (const k of i.previousKeys ?? []) if (k !== i.key) rows.delete(k);
     for (const i of written) rows.set(i.key, i);
     return written;
   });
@@ -1031,7 +1037,8 @@ describe("the Linear team of the settings", () => {
   });
 
   // Linear moves DEV-1 and DEV-2 to OPS, and the user sets linear_team to OPS. The new keys carry the old ones, so the
-  // API ends their open watches (ADR 0033).
+  // API ends their open watches (ADR 0033). DEV-1 and DEV-2 are not removed: the PUT of OPS-1 and OPS-2 moves their rows
+  // with the sightable flag, and movedIn false keeps the flag, as DEV was the Linear team of the stored issues.
   it("on a change of linear_team, reads all of the new Linear team, removes the keys of NS that the read does not give, and records the new Linear team", async () => {
     const settings = { linearTeam: "DEV" as string | null };
     const { state, linear, store, sync } = setup(settings);
@@ -1039,19 +1046,28 @@ describe("the Linear team of the settings", () => {
     state.issues = [
       linearIssue({ key: "OPS-1", team: "OPS", previousKeys: ["DEV-1"], updatedAt: at("01") }),
       linearIssue({ key: "OPS-2", team: "OPS", previousKeys: ["DEV-2"], updatedAt: at("07") }),
+      // Moved in from WT, a Linear team outside the old and the new scope of NS.
+      linearIssue({ key: "OPS-3", team: "OPS", previousKeys: ["WT-5"], updatedAt: at("06") }),
       dev(3),
     ];
     vi.clearAllMocks();
     settings.linearTeam = "OPS";
     await sync();
-    expect(linear.listIssues.mock.calls.map(([input]) => [input.teams, input.updatedSince])).toEqual([[["OPS"], null]]);
+    expect(linear.listIssues.mock.calls.map(([input]) => [input.teams, input.updatedSince])).toEqual([
+      [["OPS"], null],
+      [["OPS"], null],
+    ]);
     expect(store.rescoping).toHaveBeenCalledExactlyOnceWith({ team: "NS" });
-    expect(store.remove).toHaveBeenCalledExactlyOnceWith(["DEV-1", "DEV-2", "DEV-3"], { team: "NS" });
+    expect(store.remove).toHaveBeenCalledExactlyOnceWith(["DEV-3"], { team: "NS" });
     expect(store.upsert).toHaveBeenCalledExactlyOnceWith(
-      [expect.objectContaining({ key: "OPS-1", team: "NS", previousKeys: ["DEV-1"] }), expect.objectContaining({ key: "OPS-2", team: "NS", previousKeys: ["DEV-2"] })],
+      [
+        expect.objectContaining({ key: "OPS-1", team: "NS", previousKeys: ["DEV-1"], movedIn: false }),
+        expect.objectContaining({ key: "OPS-3", team: "NS", previousKeys: ["WT-5"], movedIn: true }),
+        expect.objectContaining({ key: "OPS-2", team: "NS", previousKeys: ["DEV-2"], movedIn: false }),
+      ],
       {},
     );
-    expect([...store.rows.keys()].sort()).toEqual(["OPS-1", "OPS-2"]);
+    expect([...store.rows.keys()].sort()).toEqual(["OPS-1", "OPS-2", "OPS-3"]);
     expect(store.synced).toHaveBeenCalledExactlyOnceWith({ team: "NS", linearTeam: "OPS" });
     // The next sync is incremental again.
     await sync();

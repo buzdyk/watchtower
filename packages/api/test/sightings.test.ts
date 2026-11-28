@@ -511,6 +511,17 @@ describe("sightings", () => {
     });
   });
 
+  // A change of linear_team (WT-1077): Linear moved the issue to the new Linear team of the same team. The runner keeps
+  // the old key out of its remove and sends movedIn false, as the previous key is of the old Linear team of the team.
+  it("gives no sighting to an issue of the first sync that moves to the new Linear team of its team and keeps its status", async () => {
+    const { client } = await synced();
+    expect(await client.sightings.list()).toEqual([]);
+
+    await client.issues.upsert([issueInput({ key: "OPS-1", previousKeys: ["WT-1"], movedIn: false, updatedAt: after() })]);
+    expect(await client.sightings.list()).toEqual([]);
+    expect((await client.issues.list()).map((i) => [i.key, i.team])).toEqual([["OPS-1", "WT"]]);
+  });
+
   it("opens a sighting for the new key when the move ends a later watch and the sighting points to an earlier done watch", async () => {
     const { client } = await synced();
     await client.issues.upsert([issueInput({ key: "WT-2", updatedAt: after(1) })]);
