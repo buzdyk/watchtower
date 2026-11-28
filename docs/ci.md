@@ -13,21 +13,24 @@ The check runs on each PR and on each push to `main`. It runs `pnpm install --fr
 
 1. Vitest: 2 packages at a time, each with at most `VITEST_MAX_WORKERS` vitest workers. With
    `VITEST_MAX_WORKERS` unset or empty, the cap is 2. A local run on a free host can set more,
-   for example `VITEST_MAX_WORKERS=6 make test`.
+   for example `make test VITEST_MAX_WORKERS=6`.
 2. The shell tests: `scripts/test-shell` runs them in parallel, at most `SHELL_TEST_JOBS` at a
    time. With `SHELL_TEST_JOBS` unset or empty, the cap is 4. A positive integer sets the cap.
-   Another value stops the script with exit code 2 before a test starts. The cap is there
-   because `test/make.sh` and `test/worktree.sh` flake under load. The list of the shell tests
-   is in `scripts/test-shell`, the longest tests first. Each test runs with the env that it
-   needs, for example `WATCHTOWER_RUN=1` for `test/make.sh`.
+   Another value stops the script with exit code 2 before a test starts.
+
+The cap of the shell tests is there because `test/make.sh` and `test/worktree.sh` flake under
+load. The list of the shell tests is in `scripts/test-shell`, the longest tests first. Each test
+runs with the env that it needs, for example `WATCHTOWER_RUN=1` for `test/make.sh`.
 
 The shell tests start after vitest, also when vitest fails. Thus one run reports each failure,
 and the load of vitest and the load of the shell tests do not add up. `pnpm test` exits 1 when
-one of the two parts failed. The output of a shell test prints as one block when the test ends,
-with its name, its exit code and its time. At the end, a summary gives the time of the shell
-part and lists each failed test. INT or TERM to `scripts/test-shell` sends TERM to the process
-group of each running test, and prints the block of each running test with its output so far.
-`test/test-shell.sh` checks the script and the test script of `package.json`.
+one of the two parts failed.
+
+The output of a shell test prints as one block when the test ends, with its name, its exit code
+and its time. At the end, a summary gives the time of the shell part and lists each failed test.
+Each test runs in its own process group. INT or TERM to `scripts/test-shell` sends TERM to the
+process group of each running test. Then the script prints the block of each running test, with
+its output so far. `test/test-shell.sh` checks the script and the test script of `package.json`.
 
 The CI job sets no `VITEST_MAX_WORKERS` and no `SHELL_TEST_JOBS`: it keeps 2 workers and a cap
 of 4.
