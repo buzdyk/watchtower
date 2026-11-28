@@ -112,7 +112,8 @@ export function createTeamSettings({
     return `${NAMES[key]}: ${show(key, settings)} (${source(key)})`;
   }
 
-  // One read. It logs a line for each changed value, and calls the listeners.
+  // One read. On another version, it logs the version line, then a line for each changed value. It calls the
+  // listeners when a value changed.
   async function readOnce(): Promise<void> {
     let next: SettingsVersion | null;
     try {
@@ -124,10 +125,15 @@ export function createTeamSettings({
       return;
     }
     const prev = settings;
+    const prevVersion = version;
     version = next?.number ?? null;
     versionId = next?.id ?? null;
     settings = withFlag(next?.settings ?? DEFAULT_TEAM_SETTINGS);
     const changed = KEYS.filter((key) => show(key, prev) !== show(key, settings));
+    // One version line for each other version, also with no changed value: the log shows that the runner read it.
+    if (version !== null && version !== prevVersion) {
+      log(`settings: store v${version}${changed.length === 0 ? " (no value changed)" : `, ${changed.length} ${changed.length === 1 ? "value" : "values"} changed`}`);
+    }
     for (const key of changed) log(`settings: ${line(key)}`);
     if (changed.length > 0) for (const listener of listeners) listener(settings, prev);
   }
