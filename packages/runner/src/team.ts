@@ -1,7 +1,8 @@
 import { type Client, Team } from "@watchtower/contract";
 import { TOKEN_ENV, tokenPayload } from "./token.ts";
 
-// The Linear team of the runner and of the supervisor (ADR 0033). Only this module reads it.
+// The Watch Tower team of the runner and of the supervisor (ADR 0033). Only this module reads it. The Linear team of the
+// team is linear_team of its settings.
 export const TEAM_ENV = "WATCHTOWER_TEAM";
 
 // The team of WATCHTOWER_TEAM, else the team of the team token of WATCHTOWER_TOKEN. Throws when neither
@@ -45,6 +46,8 @@ type TeamCalls = {
   wakeups: "pending";
   issues: "cursor" | "setBlockers" | "synced" | "syncStatus";
   extractions: "pendingHints";
+  // The team of the sighting, not the prefix of its key (WT-1076).
+  sightings: "pendingHints";
   chats: "pendingTitles";
 };
 
@@ -112,6 +115,9 @@ export function teamClient(client: Client, team: Team): TeamClient {
     extractions: {
       pendingHints: (question) => client.extractions.pendingHints(question, team),
     },
+    sightings: {
+      pendingHints: (options = {}) => client.sightings.pendingHints({ ...options, team }),
+    },
     chats: {
       pendingTitles: (params = {}) => client.chats.pendingTitles({ ...params, team }),
     },
@@ -119,13 +125,7 @@ export function teamClient(client: Client, team: Team): TeamClient {
   const groups = Object.fromEntries(
     Object.entries(calls).map(([group, own]) => [group, withCalls(client[group as keyof TeamCalls], own)]),
   );
-  return withCalls(client, {
-    ...groups,
-    // The route has no team: the runner keeps the sightings of the issues of its team.
-    sightings: withCalls(client.sightings, {
-      pendingHints: async () => (await client.sightings.pendingHints()).filter((p) => p.issue.startsWith(`${team}-`)),
-    }),
-  }) as unknown as TeamClient;
+  return withCalls(client, groups) as unknown as TeamClient;
 }
 
 // The object with the calls of calls in place of its own. The other members are read from the object at each

@@ -361,7 +361,21 @@ describe("createSyncJob: the check of the Linear team", () => {
 
   // readTeam gives the next answer of answers on each call: a boolean, or an error to throw.
   function checkJobOf(...answers: (boolean | Error)[]) {
-    const client = { issues: { cursor: vi.fn(async () => ({ at: null, keys: [], noSpans: [] })), setBlockers: vi.fn(async () => {}), synced: vi.fn(async () => {}) } } as unknown as TeamClient;
+    return checkJobWith(() => null, ...answers);
+  }
+
+  // As checkJobOf, with linear_team of the settings from linearTeam at each sync.
+  function checkJobWith(linearTeam: () => string | null, ...answers: (boolean | Error)[]) {
+    const client = {
+      issues: {
+        cursor: vi.fn(async () => ({ at: null, keys: [], noSpans: [] })),
+        list: vi.fn(async () => []),
+        rescoping: vi.fn(async () => {}),
+        remove: vi.fn(async () => {}),
+        setBlockers: vi.fn(async () => {}),
+        synced: vi.fn(async () => {}),
+      },
+    } as unknown as TeamClient & { issues: Record<"cursor" | "list" | "remove" | "synced", ReturnType<typeof vi.fn>> };
     const readTeam = vi.fn(async (_key: string) => {
       const answer = answers.shift();
       if (answer instanceof Error) throw answer;
@@ -377,6 +391,7 @@ describe("createSyncJob: the check of the Linear team", () => {
     let at = T0;
     const job = createSyncJob({
       team: "NS",
+      linearTeam,
       client,
       linear,
       syncMs: 60_000,
@@ -386,7 +401,7 @@ describe("createSyncJob: the check of the Linear team", () => {
       now: () => at,
       log: (line) => lines.push(line),
     });
-    return { job, linear, readTeam, lines, tick: () => (at += 1000) };
+    return { job, client, linear, readTeam, lines, tick: () => (at += 1000) };
   }
 
   it("the token reads the team: problem null, one line, and the sync runs", async () => {
@@ -399,6 +414,44 @@ describe("createSyncJob: the check of the Linear team", () => {
     // The same answer logs no line.
     expect(await job.syncIssues(true)).toBe(true);
     expect(lines).toEqual([READS]);
+    await job.stop();
+  });
+
+  // The check reads linear_team of the settings at each sync, and a change of the Linear team logs a line (WT-1077).
+  it("checks the Linear team of linear_team, not the team key, and logs a change of the Linear team", async () => {
+    let linearTeam: string | null = "DEV";
+    const { job, readTeam, lines } = checkJobWith(() => linearTeam, true, true, true);
+    expect(await job.syncIssues(true)).toBe(true);
+    expect(readTeam).toHaveBeenCalledWith("DEV", expect.any(AbortSignal));
+    expect(readTeam).not.toHaveBeenCalledWith("NS", expect.anything());
+    expect(job.linear()).toMatchObject({ key: "DEV", problem: null });
+    linearTeam = null;
+    expect(await job.syncIssues(true)).toBe(true);
+    expect(readTeam).toHaveBeenLastCalledWith("NS", expect.any(AbortSignal));
+    expect(job.linear()).toMatchObject({ key: "NS", problem: null });
+    expect(lines).toEqual(["linear: LINEAR_TOKEN reads the Linear team DEV.", READS]);
+    await job.stop();
+  });
+
+  // linear_team changes while Linear answers the check: the sync uses the Linear team that the check read, not the new
+  // setting, so it does not rescope a Linear team that no check ran on (WT-1077).
+  it("a change of linear_team during the check: the sync uses the Linear team of the check", async () => {
+    let linearTeam: string | null = "DEV";
+    const { job, linear, readTeam, client } = checkJobWith(() => linearTeam);
+    // The last sync read DEV, and the store holds DEV-1: a sync of XX would read all of XX and remove DEV-1.
+    client.issues.cursor.mockResolvedValue({ at: "2026-11-28T08:00:00.000Z", keys: [], noSpans: [], linearTeam: "DEV" });
+    client.issues.list.mockResolvedValue([{ key: "DEV-1", team: "NS", updatedAt: "2026-11-28T08:00:00.000Z" }]);
+    readTeam.mockImplementationOnce(async () => {
+      linearTeam = "XX";
+      return true;
+    });
+    expect(await job.syncIssues(true)).toBe(true);
+    expect(readTeam).toHaveBeenCalledWith("DEV", expect.any(AbortSignal));
+    expect(linear.listIssues).toHaveBeenCalledWith(expect.objectContaining({ teams: ["DEV"] }));
+    expect(linear.listIssues).not.toHaveBeenCalledWith(expect.objectContaining({ teams: ["XX"] }));
+    expect(client.issues.synced).toHaveBeenCalledWith(expect.objectContaining({ linearTeam: "DEV" }));
+    expect(client.issues.synced).not.toHaveBeenCalledWith(expect.objectContaining({ linearTeam: "XX" }));
+    expect(client.issues.remove).not.toHaveBeenCalled();
     await job.stop();
   });
 

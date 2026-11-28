@@ -510,7 +510,7 @@ it("the Runners tab with the warnings of the target repo and of Linear has no ax
   await within(main()).findByText(/failed on the ready worktree of/);
   await within(main()).findByText(/^Target repo: these merge hold paths match no file/);
   await within(main()).findByText(/^Target repo: these full review paths match no file/);
-  await within(main()).findByText(/^Linear: LINEAR_TOKEN sees no team WT\./);
+  await within(main()).findByText(/^Linear: LINEAR_TOKEN sees no Linear team WT\./);
   await waitFor(() => expect(screen.queryByText("Loading…")).not.toBeInTheDocument());
   await checkA11y();
 });

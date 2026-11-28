@@ -1,4 +1,4 @@
-import { ApiRequestError, isClosed, type Client, type HeldByPaths, type InProgressWatch, type Issue, type Run } from "@watchtower/contract";
+import { ApiRequestError, isClosed, type Client, type HeldByPaths, type InProgressWatch, type Issue, type Run, type Team } from "@watchtower/contract";
 import type { GitHubPort } from "./github.ts";
 import type { LinearPort } from "./linear.ts";
 import { overlapping, parsePaths } from "./paths.ts";
@@ -49,7 +49,8 @@ export type OrderPort = {
 
 const free: Order = { base: null, heldBy: [], heldByPaths: [] };
 
-// The team of a key: the part before the number, for example WT of WT-12.
+// The Linear team of a key: the part before the number, for example WT of WT-12. The Watch Tower team of an issue can
+// have another key (linear_team): the team of a run is the team of the runner that claims it.
 const teamOf = (key: string) => key.slice(0, key.lastIndexOf("-"));
 const numberOf = (key: string) => Number(key.slice(key.lastIndexOf("-") + 1));
 
@@ -99,6 +100,7 @@ export function pickOrder(
 
 export function createOrder({
   client,
+  team,
   linear,
   github,
   root,
@@ -107,6 +109,8 @@ export function createOrder({
   log = () => {},
 }: {
   client: TeamClient;
+  // The team of the runner: the team of each run that it orders, and of its open work.
+  team: Team;
   linear: Pick<LinearPort, "blockers">;
   github: GitHubPort;
   root: string;
@@ -206,7 +210,6 @@ export function createOrder({
     if (run.forcedAt !== null) return [];
     const mine = parsePaths(description);
     if (!mine) return [];
-    const team = teamOf(run.issue);
     const work = (await pass.openWork()).filter(
       (w): w is InProgressWatch & { issue: string } =>
         isOpenWork(w, { team, closed }) && w.issue !== run.issue && !blockers.has(w.issue!),
@@ -337,9 +340,11 @@ export function createOrder({
       found = copy.blockers;
       text = copy.description;
     }
-    // A blocker in another team has its code in another repo: it is no base and does not hold the run.
-    const team = teamOf(run.issue);
-    const open = found.filter((b) => !isClosed(b) && teamOf(b.key) === team);
+    // A blocker of another Linear team (the prefix of its key) has its code in another repo: it is no base and does not
+    // hold the run. The copy of a blocker has no Watch Tower team: a blocker of another Watch Tower team with the same
+    // Linear team holds the run.
+    const linearTeam = teamOf(run.issue);
+    const open = found.filter((b) => !isClosed(b) && teamOf(b.key) === linearTeam);
     let order: Omit<Order, "heldByPaths"> = free;
     if (earlierBase !== undefined) order = { base: earlierBase, heldBy: [] };
     else if (open.length) {

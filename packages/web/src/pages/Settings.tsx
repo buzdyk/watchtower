@@ -224,7 +224,7 @@ const HINTS: Record<SettingKey, string> = {
   linearTeam:
     "The key of the Linear team of this team, for example DEV. Two teams can have the same Linear team when each has its own Linear project. Empty: the Linear team whose key is the key of this team.",
   linearProject:
-    "The project URL, its slug ID or the project ID of a Linear project of the team. The runner then syncs and runs only the issues of the team in the project, and puts each new issue in it. An issue that leaves the project leaves the store, and its watch ends. Each sync reads it: a project that is not in the team fails the sync. Empty: the whole team.",
+    "The project URL, its slug ID or the project ID of a Linear project of the Linear team. The runner then syncs and runs only the issues of the team in the project, and puts each new issue in it. An issue that leaves the project leaves the store, and its watch ends. Each sync reads it: a project that is not in the Linear team fails the sync. Empty: the whole Linear team.",
   runModels:
     "The model and the effort of each turn of a run of the kind, and of its search session. An empty model or the default effort: the default of the Agent SDK. A model that the SDK does not know fails the turn. A change applies to the next turn.",
 };

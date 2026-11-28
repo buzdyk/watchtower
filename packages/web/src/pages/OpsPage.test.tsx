@@ -2051,10 +2051,10 @@ describe("the Runners tab and the runner warning line", () => {
     expect(warning(v)).toBeNull();
   });
 
-  // An older runner, a runner with no answer of Linear yet, and a token that reads the team: no state of Linear.
+  // An older runner, a runner with no answer of Linear yet, and a token that reads the Linear team: no state of Linear.
   it.each([
     ["the report has no check of Linear", null],
-    ["LINEAR_TOKEN reads the team", { key: "WT", problem: null, checkedAt: ago(60_000) }],
+    ["LINEAR_TOKEN reads the Linear team", { key: "WT", problem: null, checkedAt: ago(60_000) }],
   ] as const)("shows no warning line when %s", async (_, linear) => {
     const client = healthy({ runners: async () => [runnerState("WT", { lease, report: runnerReport({ linear }) })] });
     const v = view(client, "/ops");

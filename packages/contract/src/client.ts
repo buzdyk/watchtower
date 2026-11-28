@@ -820,7 +820,7 @@ export function createClient(options: ClientOptions) {
       decide: (sightingId: string, input: s.DecideSighting) =>
         call("POST", `/sightings/${id(sightingId)}/decision`, s.Sighting, input),
       // The open sightings with no hint for the updatedAt of their issue.
-      pendingHints: () => call("GET", "/sightings/hints/pending", z.array(s.PendingHint)),
+      pendingHints: ({ team }: { team?: s.Team } = {}) => call("GET", `/sightings/hints/pending${query({ team })}`, z.array(s.PendingHint)),
       addHint: (sightingId: string, input: s.CreateSightingHint) =>
         call("POST", `/sightings/${id(sightingId)}/hints`, s.SightingHint, input),
     },
