@@ -1,9 +1,16 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { act, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { extraction, feedEvent, inProgressWatch, issue, question, run, sighting, watch } from "../test/fixtures.ts";
-import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
+import { changes, fakeClient, InTeam, reload, setupUser, view, type View } from "../test/render.tsx";
+import { ClientProvider } from "../client.tsx";
+import { IssueTitlesProvider } from "../issueTitles.tsx";
+import { Blockers } from "./Blockers.tsx";
+import { IssueIconLink } from "./IconLinks.tsx";
+import { IssueLink } from "./IssueLink.tsx";
+import { Markdown } from "./Markdown.tsx";
 
 // Vitest gives an empty string for a CSS import, so the test reads the file.
 const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
@@ -83,7 +90,7 @@ describe("issue title next to the key", () => {
     await waitFor(() => expect(client.issues.titles).toHaveBeenCalled());
     await act(async () => {});
     expect(within(card).getAllByText("Store the runs")).toHaveLength(1);
-    expect(within(card).getByRole("link", { name: "Store the runs" })).toHaveAttribute("href", "/wt/watches/w1");
+    expect(within(card).getByRole("link", { name: "Store the runs" })).toHaveAttribute("href", "/watches/w1");
     expectNoTitle(within(card).getByRole("link", { name: "WT-12" }));
   });
 
@@ -241,5 +248,52 @@ describe("issue title next to the key", () => {
       const card = await v.findByRole("article", { name: "WT-40" });
       expect(within(card).getAllByText("Show the done issues")).toHaveLength(1);
     });
+  });
+});
+
+// Team NS syncs the issues of Linear team DEV: a link to an issue goes under the team of its row in the titles, not
+// under the prefix of its key. Before the titles load, and for a key with no row, the link has no team.
+describe("the team of an issue link", () => {
+  const links = (client: ReturnType<typeof fakeClient>) =>
+    render(
+      <ClientProvider client={client}>
+        <IssueTitlesProvider>
+          <MemoryRouter>
+            <InTeam team="NS">
+              <IssueLink issue="DEV-4" />
+              <IssueIconLink issue="DEV-4" />
+              <Markdown text="See https://linear.app/vibegarage/issue/DEV-4/sync" />
+              <Blockers blockers={[{ key: "DEV-4", title: null, status: "Todo", closedAt: null }]} />
+              <IssueLink issue="DEV-9" />
+            </InTeam>
+          </MemoryRouter>
+        </IssueTitlesProvider>
+      </ClientProvider>,
+    );
+  const hrefs = () => screen.getAllByRole("link").map((a) => [a.textContent || a.getAttribute("aria-label"), a.getAttribute("href")]);
+
+  it("goes under the team of the row, and has no team with no row or before the titles load", async () => {
+    let release = () => {};
+    const loaded = new Promise<void>((resolve) => (release = resolve));
+    const client = fakeClient({ issues: async () => (await loaded, [issue({ key: "DEV-4", team: "NS" })]) });
+    links(client);
+    expect(hrefs()).toEqual([
+      ["DEV-4", "/issues/DEV-4"],
+      ["Issue DEV-4", "/issues/DEV-4"],
+      ["https://linear.app/vibegarage/issue/DEV-4/sync", "/issues/DEV-4"],
+      ["DEV-4", "/issues/DEV-4"],
+      ["DEV-9", "/issues/DEV-9"],
+    ]);
+    await act(async () => release());
+    await waitFor(() =>
+      expect(hrefs()).toEqual([
+        ["DEV-4", "/ns/issues/DEV-4"],
+        ["Issue DEV-4", "/ns/issues/DEV-4"],
+        ["https://linear.app/vibegarage/issue/DEV-4/sync", "/ns/issues/DEV-4"],
+        ["DEV-4", "/ns/issues/DEV-4"],
+        ["DEV-9", "/issues/DEV-9"],
+      ]),
+    );
+    expect(hrefs().some(([, href]) => href?.startsWith("/dev/"))).toBe(false);
   });
 });

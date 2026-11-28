@@ -2,7 +2,7 @@
 
 ## The team is the first segment
 
-Each page of the web app is under a team. The first segment of the path is the Linear key of the team, in lowercase: `/wt/inbox/questions`, `/ns/ops`. The routes are in `packages/web/src/App.tsx`, and the team routes are in `packages/web/src/teamRoutes.tsx`.
+Each page of the web app is under a team. The first segment of the path holds the key of the Watch Tower team, in lowercase: `/wt/inbox/questions`, `/ns/ops`. It is not the Linear key: team `NS` can sync the issues of Linear team `DEV`, so `/ns/issues/DEV-4` is the page of an issue of `NS`. The routes are in `packages/web/src/App.tsx`, and the team routes are in `packages/web/src/teamRoutes.tsx`.
 
 - The teams are the teams of `GET /runners`. `WT` is always a team, also before its first runner report.
 - A lowercase key that is not in the teams after the load of `GET /runners` shows the not found page. The pages of items and the settings of a team are exceptions: see below. An uppercase key (`/WT/ops`) also shows the not found page.
@@ -49,7 +49,14 @@ An old URL of a list goes to the last team. With no last team, it goes to `WT`. 
 
 The page of a watch, a chat, a run or an issue shows under each valid lowercase key. A watch of a team with no runner report has no other page. When the team of the URL is not the team of the item, the page goes to the same path under the team of the item.
 
-A link to an item uses the team of the item: `/ns/watches/w1` from a page of `WT`. A link with no team for its item uses the old URL, and that URL loads the item to find its team.
+The team of an item is the `team` of its row, never the prefix of an issue key. The issue page loads the row of the issue (`GET /issues/:key`), and goes to the page under the team of the row when the row is of another team: `/wt/issues/DEV-4` goes to `/ns/issues/DEV-4`. With no row (404), or when the load fails, the issue page stays under the team of the URL. The page does not use the titles for this: the titles are empty until their load succeeds.
+
+A link to an item uses the team of the item: `/ns/watches/w1` from a page of `WT`. A link to an issue uses the team of its row in the titles. A link with no team for its item uses the old URL (`/watches/w1`, `/issues/DEV-4`), and that URL loads the item to find its team. These links have no team:
+
+- A link to an issue with no row in the titles, or before the titles load.
+- A link to the watch or the chat of a row with no team: an ask, a feed event, a merged PR on the Metrics page, a stack run or the last op on the Ops page.
+
+A running run in a runner row, or in the drain line of the Ops page, links under the team of the runner row or of the drain: the runner claims only the runs of its team.
 
 ## The settings of a team
 
@@ -69,5 +76,5 @@ The old URLs have no team. Each one goes to a URL with a team, except an issue k
 | `/settings/:team`, `/settings/:team/versions/:number` | `/:team/settings`, `/:team/settings/versions/:number` |
 | `/bundles/*` | `/<last team>/settings/bundles/*` |
 | `/watches/:id`, `/chats/:id` | The page under the team of the item. When the load of the item fails, the page under the last team. It shows the error. A watch ID that no watch has can be a chat ID: then the watch page goes on to the chat |
-| `/issues/:key` | `/<team of the key>/issues/:key`. A key that is not an issue key shows the not found page |
+| `/issues/:key` | Loads `GET /issues/:key`, then `/<team of the row>/issues/:key`. With no row (404) or a failed load, `/<last team>/issues/:key`. A key that is not an issue key shows the not found page |
 | A URL with a team in the query, from the old team pickers of Ops and Metrics (`/wt/ops?team=NS&tab=commands`, `/wt/metrics?team=NS`, `/ops?team=NS`) | The same path and query under the team of the query, with no team in the query: `/ns/ops?tab=commands`. The key can be in lowercase. A team that is not in the teams after the load of `GET /runners`, or after a failed first load, goes to the same URL with no team in the query |

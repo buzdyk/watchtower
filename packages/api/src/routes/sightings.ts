@@ -25,13 +25,10 @@ const iso = (at: string) => new Date(at).toISOString();
 
 const { id: _hintId, ...hintColumns } = fields(sightingHints);
 
-// The columns of the contract Sighting: the team of a sighting is a filter of the store, not a field of the contract.
-const { team: _team, ...sightingColumns } = fields(sightings);
-
 // The columns of a sighting, with the title, the description, the status and the blockers of its issue from the
 // synced issues, and the hint for the current updatedAt of the issue.
 const withIssue = {
-  ...sightingColumns,
+  ...fields(sightings),
   issueTitle: issues.title,
   issueDescription: issues.description,
   issueStatus: issues.status,
@@ -154,10 +151,9 @@ export function sightingRoutes(db: Api) {
             );
           }
           const kind = input.action === "dev" ? "dev" : "scoping";
-          const { team } = (await first(tx.select({ team: sightings.team }).from(sightings).where(eq(sightings.id, id)).limit(1)))!;
           await startWatch(tx, {
             issue: sighting.issue,
-            team,
+            team: sighting.team,
             kind,
             prompt: input.message ?? "",
             fromSighting: kind === "dev",

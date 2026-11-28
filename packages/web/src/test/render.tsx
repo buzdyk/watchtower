@@ -7,7 +7,6 @@ import { ApiRequestError, type Ask, type ChangeTopic, type Extraction, type Ques
 import { App } from "../App.tsx";
 import { type ChangeSignal, type ChangeSource, ChangesProvider } from "../changes.tsx";
 import { ClientProvider, type WebClient } from "../client.tsx";
-import { teamOfIssue } from "../runners.tsx";
 import { TeamContext } from "../team.tsx";
 import { CLOCK_MS } from "../useLive.ts";
 
@@ -45,7 +44,6 @@ export const reload = (ms = CLOCK_MS) =>
 // fake cannot tell stays.
 const ofTeam = <T,>(rows: T[], team: string | undefined, teamOfRow: (row: T) => string | null): T[] =>
   team === undefined ? rows : rows.filter((row) => [null, team].includes(teamOfRow(row)));
-const keyTeam = (key: string | null) => (key === null ? null : teamOfIssue(key));
 
 type QuestionsParams = NonNullable<Parameters<WebClient["questions"]["list"]>[0]>;
 
@@ -341,14 +339,15 @@ export function fakeClient(overrides: {
     asks: {
       list: vi.fn<WebClient["asks"]["list"]>(async (params = {}) => {
         // The team of the watch or of the chat of the ask, as in the api (ownedByTeam), from the watches and the chats.
-        // An ask whose watch or chat is in neither list gets the team of the key of its watch.
+        // An ask whose watch or chat is in neither list has no team in the fake, so each team gets it: the api takes the
+        // team of the owner, not the prefix of the key of its watch.
         const [watched, open, closed] = await Promise.all([
           overrides.watches?.() ?? [],
           overrides.chats?.({ closed: false }) ?? [],
           overrides.chats?.({ closed: true }) ?? [],
         ]);
         const ownerTeam = (a: Ask) =>
-          watched.find((w) => w.id === a.watchId)?.team ?? [...open, ...closed].find((c) => c.id === a.chatId)?.team ?? keyTeam(a.watchIssue);
+          watched.find((w) => w.id === a.watchId)?.team ?? [...open, ...closed].find((c) => c.id === a.chatId)?.team ?? null;
         const all = ofTeam(await (overrides.allAsks ?? (() => Promise.resolve([])))(), params.team, ownerTeam);
         return params.status ? all.filter((a) => a.status === params.status) : all;
       }),
@@ -364,7 +363,7 @@ export function fakeClient(overrides: {
     },
     sightings: {
       list: vi.fn<WebClient["sightings"]["list"]>(async (params) =>
-        ofTeam(await (overrides.sightings ?? (() => Promise.resolve([])))(), params?.team, (s) => keyTeam(s.issue)),
+        ofTeam(await (overrides.sightings ?? (() => Promise.resolve([])))(), params?.team, (s) => s.team),
       ),
       decide: vi.fn<WebClient["sightings"]["decide"]>(
         overrides.decide ?? (() => Promise.reject(new Error("not stubbed"))),
@@ -372,11 +371,11 @@ export function fakeClient(overrides: {
     },
     issues: {
       list: vi.fn<WebClient["issues"]["list"]>(async (params) =>
-        ofTeam(await (overrides.issues ?? (() => Promise.resolve([])))(params), params?.team, (i) => keyTeam(i.key)),
+        ofTeam(await (overrides.issues ?? (() => Promise.resolve([])))(params), params?.team, (i) => i.team),
       ),
       // From the issues override, so that a test sets its issues once for list and titles.
       titles: vi.fn<WebClient["issues"]["titles"]>(async () =>
-        (overrides.issues ? await overrides.issues() : []).map(({ key, title }) => ({ key, title })),
+        (overrides.issues ? await overrides.issues() : []).map(({ key, title, team }) => ({ key, title, team })),
       ),
       syncStatus: vi.fn<WebClient["issues"]["syncStatus"]>(
         overrides.syncStatus ?? (() => Promise.resolve({ lastSyncAt: null })),
@@ -392,8 +391,10 @@ export function fakeClient(overrides: {
     },
     done: {
       list: vi.fn<WebClient["done"]["list"]>(async (params) =>
+        // A done issue row has no team in the fake, so each team gets it: the api takes the team of the issue row, not
+        // the prefix of the key.
         ofTeam(await (overrides.done ?? (() => Promise.resolve([])))(params), params?.team, (r) =>
-          r.kind === "watch" ? r.watch.team : keyTeam(r.issue.key),
+          r.kind === "watch" ? r.watch.team : null,
         ),
       ),
     },
@@ -484,12 +485,14 @@ export function renderApp(client: WebClient, path = "/") {
   );
 }
 
-// The App at path, and the path and the search of the URL after each change.
-export function viewAt(client: WebClient, path: string): { v: View; at: { current: string } } {
-  const at = { current: "" };
+// The App at path, and the path and the search of the URL after each change. visited: each path and search in order, so
+// a test can tell a direct move from a move through a redirect.
+export function viewAt(client: WebClient, path: string): { v: View; at: { current: string; visited: string[] } } {
+  const at = { current: "", visited: [] as string[] };
   const Probe = () => {
     const location = useLocation();
     at.current = location.pathname + location.search;
+    if (at.visited.at(-1) !== at.current) at.visited.push(at.current);
     return null;
   };
   const v = within(

@@ -6,7 +6,7 @@ import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
 import { issueUrl } from "./IssueLink.tsx";
 import { useScrollBox } from "./scrollBox.ts";
-import { issuePath } from "../team.tsx";
+import { useIssuePath } from "../issueTitles.tsx";
 
 const schemes = new Set(["http:", "https:", "mailto:"]);
 // The URL of a Linear issue of the workspace, without the key.
@@ -33,13 +33,17 @@ function allowed(href: string): boolean {
 // opens in a new tab. A link with a different scheme, or with no scheme, shows as text.
 function MessageLink({ href, children }: ComponentProps<"a">) {
   const issue = href ? linearIssue(href) : null;
-  if (issue) return <Link to={issuePath(issue)}>{children}</Link>;
+  if (issue) return <IssuePageLink issue={issue}>{children}</IssuePageLink>;
   if (!href || !allowed(href)) return <>{children}</>;
   return (
     <a href={href} target="_blank" rel="noopener noreferrer">
       {children}
     </a>
   );
+}
+
+function IssuePageLink({ issue, children }: { issue: string; children: ComponentProps<"a">["children"] }) {
+  return <Link to={useIssuePath(issue)}>{children}</Link>;
 }
 
 // A wide table scrolls in its own box, so the page does not scroll to the side.

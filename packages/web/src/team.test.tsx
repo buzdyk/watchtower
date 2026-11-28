@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useLocation, useNavigationType } from "react-router";
 import { describe, expect, it } from "vitest";
 import { ApiRequestError, CONTRACT_STOP_LEAD, type RunnerReport } from "@watchtower/contract";
@@ -9,7 +9,7 @@ import { switcherName } from "./components/TeamSwitcher.tsx";
 import { ChangesProvider } from "./changes.tsx";
 import { ClientProvider } from "./client.tsx";
 import { LAST_TEAM_KEY, switchPath, teamPath } from "./team.tsx";
-import { chatWithRuns, extraction, inProgressWatch, question, run, runnerState, settingsVersion, watch } from "./test/fixtures.ts";
+import { chatWithRuns, extraction, inProgressWatch, issue, question, run, runnerState, settingsVersion, watch } from "./test/fixtures.ts";
 import { changes, fakeClient, setupUser } from "./test/render.tsx";
 
 type Overrides = Parameters<typeof fakeClient>[0];
@@ -175,9 +175,20 @@ describe("an old URL of an item, with no team", () => {
     await expectAt(at, "/ns/watches/w1");
   });
 
-  it("/issues/:key goes to the page under the team of the key", async () => {
-    const { at } = renderAt("/issues/NS-3");
-    await expectAt(at, "/ns/issues/NS-3");
+  // Team NS syncs the issues of Linear team DEV: the team is of the row, not the prefix of the key.
+  it("/issues/:key loads the issue and goes to the page under the team of its row", async () => {
+    const { at, client } = renderAt("/issues/DEV-4", twoTeams({ getIssue: async () => issue({ key: "DEV-4", team: "NS" }) }));
+    await expectAt(at, "/ns/issues/DEV-4");
+    expect(client.issues.get).toHaveBeenCalledWith("DEV-4");
+  });
+
+  it("/issues/:key of a key with no row, or after a failed load, goes to the page under the last team", async () => {
+    localStorage.setItem(LAST_TEAM_KEY, "NS");
+    const { at } = renderAt("/issues/DEV-4");
+    await expectAt(at, "/ns/issues/DEV-4");
+    cleanup();
+    const failed = renderAt("/issues/DEV-5", twoTeams({ getIssue: async () => Promise.reject(new ApiRequestError(500, { error: "boom" })) }));
+    await expectAt(failed.at, "/ns/issues/DEV-5");
   });
 
   it("/issues/-1 shows Not found", async () => {
@@ -204,9 +215,35 @@ describe("the page of an item under another team", () => {
     await expectAt(at, "/wt/watches/w1");
   });
 
-  it("/ns/issues/WT-1 goes to /wt/issues/WT-1", async () => {
-    const { at } = renderAt("/ns/issues/WT-1");
-    await expectAt(at, "/wt/issues/WT-1");
+  it("/wt/issues/DEV-4 of an NS row goes to /ns/issues/DEV-4", async () => {
+    const { at } = renderAt(
+      "/wt/issues/DEV-4",
+      twoTeams({ issues: async () => [issue({ key: "DEV-4", team: "NS" })], getIssue: async () => issue({ key: "DEV-4", team: "NS" }) }),
+    );
+    await expectAt(at, "/ns/issues/DEV-4");
+  });
+
+  it("/dev/issues/DEV-4 of an NS row goes to /ns/issues/DEV-4: dev is not a team", async () => {
+    const { at } = renderAt(
+      "/dev/issues/DEV-4",
+      twoTeams({ issues: async () => [issue({ key: "DEV-4", team: "NS" })], getIssue: async () => issue({ key: "DEV-4", team: "NS" }) }),
+    );
+    await expectAt(at, "/ns/issues/DEV-4");
+  });
+
+  it("keeps /ns/issues/DEV-4 for an NS row, and for a key with no row", async () => {
+    const getIssue = async () => issue({ key: "DEV-4", team: "NS", title: "Sync DEV" });
+    const { at, client } = renderAt("/ns/issues/DEV-4", twoTeams({ issues: async () => [issue({ key: "DEV-4", team: "NS" })], getIssue }));
+    expect(await screen.findByRole("heading", { level: 1, name: /DEV-4/ })).toBeInTheDocument();
+    await waitFor(() => expect(client.issues.titles).toHaveBeenCalled());
+    await act(async () => {});
+    expect(at.path).toBe("/ns/issues/DEV-4");
+    cleanup();
+    const none = renderAt("/ns/issues/DEV-9");
+    expect(await screen.findByRole("heading", { level: 1, name: /DEV-9/ })).toBeInTheDocument();
+    await waitFor(() => expect(none.client.issues.titles).toHaveBeenCalled());
+    await act(async () => {});
+    expect(none.at.path).toBe("/ns/issues/DEV-9");
   });
 
   it("shows the watch of a team with no runner report under that team, and keeps the last team", async () => {

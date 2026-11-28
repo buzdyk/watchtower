@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigate } from "react-router";
 import { useOpenQuestions } from "./openQuestions.tsx";
 import { ownerPath } from "./owner.ts";
-import { teamOfIssue } from "./runners.tsx";
 import { teamPath, useTeam } from "./team.tsx";
 
 export const APP_NAME = "Watch Tower";
@@ -82,7 +81,7 @@ export function useQuestionAlerts() {
       }
       markDelivery("shown");
       // A question without an issue opens its watch or its chat: the alert names no issue to find on the questions page.
-      const path = q.issue ? teamPath(teamOfIssue(q.issue), QUESTIONS_PATH) : (ownerPath(q) ?? teamPath(team, QUESTIONS_PATH));
+      const path = q.issue ? teamPath(q.team, QUESTIONS_PATH) : (ownerPath(q, q.team) ?? teamPath(team, QUESTIONS_PATH));
       n.onclick = () => {
         window.focus();
         void navigate(path);

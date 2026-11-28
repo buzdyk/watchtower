@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { ApiRequestError, type FeedPage } from "@watchtower/contract";
 import type { WebClient } from "../client.tsx";
-import { feedEvent, question, run, runnerState, sighting, sightingHint, watch } from "../test/fixtures.ts";
+import { feedEvent, issue, question, run, runnerState, sighting, sightingHint, watch } from "../test/fixtures.ts";
 import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
 import { formatDate, formatRelative } from "../time.ts";
 import { expectWatchIcon } from "../test/iconLinks.ts";
@@ -47,7 +47,7 @@ describe("events", () => {
       "Store the runs: Scoping run started.",
     ]);
     expect(within(cards[0]!).getByText("needs answer")).toBeInTheDocument();
-    expect(within(cards[0]!).getByRole("link", { name: "Answer in the watch" })).toHaveAttribute("href", "/wt/watches/w1");
+    expect(within(cards[0]!).getByRole("link", { name: "Answer in the watch" })).toHaveAttribute("href", "/watches/w1");
     expect(within(cards[1]!).queryByText("needs answer")).not.toBeInTheDocument();
     expect(client.feed).toHaveBeenCalledWith({ before: undefined, actor: undefined, team: "WT" });
     expect(client.runs.list).not.toHaveBeenCalled();
@@ -215,8 +215,9 @@ describe("events", () => {
     const v = view(client, "/events");
     const card = await v.findByRole("article", { name: "Fix the sync: Done." });
     const link = within(card).getByRole("link", { name: "Fix the sync" });
-    expect(link).toHaveAttribute("href", "/wt/watches/w7");
-    expect(within(card).getByRole("link", { name: "WT-12" })).toHaveAttribute("href", "/wt/issues/WT-12");
+    // An event has no team: the path with no team loads the watch.
+    expect(link).toHaveAttribute("href", "/watches/w7");
+    expect(within(card).getByRole("link", { name: "WT-12" })).toHaveAttribute("href", "/issues/WT-12");
     await user.click(link);
     expect(await v.findByRole("heading", { level: 1, name: "WT-12" })).toBeInTheDocument();
     expect(client.watches.get).toHaveBeenCalledWith("w7");
@@ -318,18 +319,20 @@ describe("questions", () => {
     );
   });
 
-  it("links the watch of a question to the page under the team of its issue", async () => {
+  // Team NS syncs the issues of Linear team DEV: the links are under the team of the rows, not the prefix of the key.
+  it("links the watch and the issue of a question under the team of its rows", async () => {
     const client = fakeClient({
       runs: async () => runs,
       runners: async () => [runnerState("WT"), runnerState("NS")],
-      open: async () => [question({ issue: "NS-4", team: "NS" })],
+      open: async () => [question({ issue: "DEV-4", team: "NS" })],
+      issues: async () => [issue({ key: "DEV-4", team: "NS", status: "Todo" })],
     });
     const v = view(client, "/ns/inbox/questions");
     const open = await card(v);
     // The link of the watch shows after the load of the runs, which can end after the card shows.
     await within(open).findByRole("link", { name: "Open the watch" });
     expectWatchIcon(open, "Open the watch", "/ns/watches/w1");
-    expect(within(open).getByRole("link", { name: "NS-4" })).toHaveAttribute("href", "/ns/issues/NS-4");
+    await waitFor(() => expect(within(open).getByRole("link", { name: "DEV-4" })).toHaveAttribute("href", "/ns/issues/DEV-4"));
   });
 
   it("does not show an auto-resolved question: the agent decided it, and it does not wait for the user", async () => {
@@ -370,12 +373,12 @@ describe("questions", () => {
       "/inbox/questions",
     );
     const open = await card(v);
-    expect(within(open).getByRole("link", { name: "Watch" })).toHaveAttribute("href", "/watches/w2");
+    expect(within(open).getByRole("link", { name: "Watch" })).toHaveAttribute("href", "/wt/watches/w2");
     expect(within(open).queryByText("No issue")).not.toBeInTheDocument();
     expect(within(open).queryByRole("link", { name: /^WT-/ })).not.toBeInTheDocument();
     expect(within(open).getByRole("radio", { name: "SQLite file Recommended" })).toBeInTheDocument();
     // The "Watch" text link is the one link to the watch: no icon opens the same page again.
-    expect(within(open).getAllByRole("link").filter((a) => a.getAttribute("href") === "/watches/w2")).toHaveLength(1);
+    expect(within(open).getAllByRole("link").filter((a) => a.getAttribute("href") === "/wt/watches/w2")).toHaveLength(1);
     expect(within(open).queryByRole("link", { name: /^Open / })).not.toBeInTheDocument();
   });
 
@@ -671,7 +674,7 @@ describe("routing", () => {
       "WT-29 Sync the relations open",
       "NS-8 Done",
     ]);
-    expect(within(dialog).getByRole("link", { name: "WT-28" })).toHaveAttribute("href", "/wt/issues/WT-28");
+    expect(within(dialog).getByRole("link", { name: "WT-28" })).toHaveAttribute("href", "/issues/WT-28");
     expect(within(dialog).getByRole("button", { name: "Close" })).toHaveFocus();
 
     await user.keyboard("{Escape}");

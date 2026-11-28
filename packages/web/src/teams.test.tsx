@@ -339,10 +339,20 @@ describe.each(["/ops?tab=runners", ""])("the heartbeat, the host, the code and t
     const list = await within(await row(v, "WT")).findByRole("list", { name: "Running runs of WT" });
     expect([...list.children].map((li) => li.textContent)).toEqual(["WT-553 dev", "Chat"]);
     expect(within(list).getByRole("link", { name: "WT-553" })).toHaveAttribute("href", "/wt/watches/w1");
-    expect(within(list).getByRole("link", { name: "Chat c1" })).toHaveAttribute("href", "/chats/c1");
+    expect(within(list).getByRole("link", { name: "Chat c1" })).toHaveAttribute("href", "/wt/chats/c1");
     expect(runs).toHaveBeenCalledWith({ team: "WT", status: "running" });
     // NS is online with no running run.
     expect(await within(await row(v, "NS")).findByText("No run running.")).toBeInTheDocument();
+  });
+
+  // Team NS syncs the issues of Linear team DEV: a run has no team, so its page is under the team of the runner row.
+  it("links a running run with a key of another Linear team to its page under the team of the runner row", async () => {
+    const runs = vi.fn(async (params?: { team?: string; status?: string }) =>
+      params?.status === "running" && params.team === "NS" ? [run({ id: "r5", watchId: "w5", issue: "DEV-5", kind: "dev", status: "running" })] : [],
+    );
+    const v = pagesOf(fakeClient(twoTeams({ runs })), path);
+    const list = await within(await row(v, "NS")).findByRole("list", { name: "Running runs of NS" });
+    expect(within(list).getByRole("link", { name: "DEV-5" })).toHaveAttribute("href", "/ns/watches/w5");
   });
 
   it("shows no run list for an offline team", async () => {
@@ -385,7 +395,7 @@ describe.each(["/ops?tab=runners", ""])("the heartbeat, the host, the code and t
     const link = within(list).getByRole("link");
     expect(link).not.toHaveTextContent("Chat");
     expect(link).toHaveTextContent("Watch");
-    expect(link).toHaveAttribute("href", "/watches/w9");
+    expect(link).toHaveAttribute("href", "/wt/watches/w9");
   });
 
   it("gives the links of two running chats different names", async () => {
@@ -398,7 +408,7 @@ describe.each(["/ops?tab=runners", ""])("the heartbeat, the host, the code and t
     const links = within(list).getAllByRole("link");
     expect(links.map((l) => l.textContent)).toEqual(["Chat", "Chat"]);
     expect(links.map((l) => l.getAttribute("aria-label"))).toEqual(["Chat c1", "Chat c2"]);
-    expect(within(list).getByRole("link", { name: "Chat c2" })).toHaveAttribute("href", "/chats/c2");
+    expect(within(list).getByRole("link", { name: "Chat c2" })).toHaveAttribute("href", "/wt/chats/c2");
   });
 
   it("says run for a running run with no kind", async () => {
@@ -570,7 +580,7 @@ describe("the team of a sighting and of a watch", () => {
   const meta = (el: HTMLElement) => el.querySelector(".card-meta")!;
 
   // A team with no runner report has no list pages, so its sightings show on no page.
-  it("shows the team of the key and the repo of its runner on a sighting, and only the sightings of the team of the context", async () => {
+  it("shows the team of the sighting and the repo of its runner on a sighting, and only the sightings of the team of the context", async () => {
     const v = view(
       fakeClient(twoTeams({ runners: async () => [runner("NS")], sightings: async () => [sighting({ id: "s1", issue: "NS-4" }), sighting({ id: "s2", issue: "AB2-7" })] })),
       "/ns/inbox/routing",
@@ -578,6 +588,19 @@ describe("the team of a sighting and of a watch", () => {
     const ns = await v.findByRole("article", { name: "NS-4 New issue" });
     await waitFor(() => expect(parts(meta(ns))).toEqual(expect.arrayContaining(["Team NS", "acme/ns"])));
     expect(v.queryByRole("article", { name: "AB2-7 New issue" })).not.toBeInTheDocument();
+  });
+
+  // Team NS syncs the issues of Linear team DEV: the card and its link are of the team of the sighting, not the prefix
+  // of the key.
+  it("shows the team of the sighting and the repo of its runner on a sighting with a key of another Linear team", async () => {
+    const v = view(
+      fakeClient(twoTeams({ runners: async () => [runner("NS")], sightings: async () => [sighting({ id: "s1", issue: "DEV-4", team: "NS" })] })),
+      "/ns/inbox/routing",
+    );
+    const ns = await v.findByRole("article", { name: "DEV-4 New issue" });
+    await waitFor(() => expect(parts(meta(ns))).toEqual(expect.arrayContaining(["Team NS", "acme/ns"])));
+    expect(ns).not.toHaveTextContent(/DEV(?!-4)/);
+    expect(within(ns).getByRole("link", { name: "Issue DEV-4" })).toHaveAttribute("href", "/ns/issues/DEV-4");
   });
 
   const withRuns = (over: Partial<ReturnType<typeof watch>>) => ({

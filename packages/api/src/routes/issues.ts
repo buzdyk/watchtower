@@ -426,7 +426,7 @@ export function issueRoutes(db: Api) {
     .get("/titles", async (c) => {
       const { team } = validate(TeamFilter, teamQuery(c));
       const rows = await db
-        .select({ key: issues.key, title: issues.title })
+        .select({ key: issues.key, title: issues.title, team: issues.team })
         .from(issues)
         .where(team ? eq(issues.team, team) : undefined)
         .orderBy(...listOrder);

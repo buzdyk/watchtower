@@ -2003,8 +2003,9 @@ export const IssueListQuery = z.object({ status: z.string().optional(), keys: Is
 // No filter gives all the watches.
 export const WatchListQuery = z.object({ issue: IssueKey.optional(), issues: IssueKeyList.optional() }).extend(TeamFilter.shape);
 
-// Only the key and the title of a synced issue.
-export const IssueTitle = Issue.pick({ key: true, title: true });
+// Only the key, the title and the team of a synced issue. The team is the team of the row, not the prefix of the key
+// (an issue that moves to another team can keep its key).
+export const IssueTitle = Issue.pick({ key: true, title: true, team: true });
 
 // The Linear statuses of a closed issue. An issue in another status is closed when it has a closedAt: a team can
 // name its own completed status, for example "Released".
@@ -3193,6 +3194,9 @@ export const SightingStatus = z.enum(["open", "dismissed", "watched"]);
 export const Sighting = z.object({
   id: Id,
   issue: IssueKey,
+  // The team of the sighting: the team of the issue row at its last write by a sync, kept after the row goes
+  // (ADR 0033). Not the prefix of the key.
+  team: Team,
   status: SightingStatus,
   // The message of the decision: the first user message of the run that the decision started, or the reason
   // for a dismiss. Null when the decision had no message.
