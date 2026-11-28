@@ -1085,7 +1085,8 @@ describe("runs", () => {
 // the run with the prompt "race". The rival gets the id "rival", or the id of the run when rivalId is "NEW.id".
 describe("the active run indexes", () => {
   async function race(rivalWatch: "same" | string, rivalId = "'rival'", rivalIssue = "NEW.issue") {
-    const ctx = await setup();
+    // A fresh store: the trigger stays after the reset of the shared store.
+    const ctx = await setup({ isolated: true });
     const watchId = rivalWatch === "same" ? "NEW.watch_id" : `'${rivalWatch}'`;
     await ctx.db.execute(
       sql.raw(`CREATE FUNCTION rival() RETURNS trigger AS $$ BEGIN

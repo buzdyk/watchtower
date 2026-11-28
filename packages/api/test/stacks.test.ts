@@ -236,7 +236,8 @@ describe("run stacks", () => {
   // The test explains the queries that the routes send, not a copy of them.
   it("finds the newest run of a worktree through the index, with no scan and sort of all the runs", async () => {
     const sent: { query: string; params: unknown[] }[] = [];
-    const { client, db } = await setup({ logger: { logQuery: (query, params) => sent.push({ query, params }) } });
+    // A fresh store: the statistics of ANALYZE stay after the reset of the shared store.
+    const { client, db } = await setup({ isolated: true, logger: { logQuery: (query, params) => sent.push({ query, params }) } });
     const { rows: indexes } = await db.$client.query<{ indexdef: string }>(
       `select indexdef from pg_indexes where tablename = 'runs' and indexname like 'runs_worktree%'`,
     );
