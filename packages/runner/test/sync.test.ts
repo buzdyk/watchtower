@@ -1007,7 +1007,8 @@ describe("the Linear team of the settings", () => {
     expect(store.remove).not.toHaveBeenCalled();
   });
 
-  it("reads the issues page and the moved page of DEV, and removes the gone keys in NS: a key of another team stays", async () => {
+  // The sync sends each gone key, also DEV-9 of OPS: the store keeps a row of another team (WT-1076).
+  it("reads the issues page and the moved page of DEV, and sends the gone keys to remove with the team NS", async () => {
     const other = { ...dev(9), team: "OPS", syncedAt: at("09"), blockers: [] };
     const { linear, store, sync } = setup({ linearTeam: "DEV" }, [other]);
     await sync();
@@ -1019,6 +1020,7 @@ describe("the Linear team of the settings", () => {
     expect(issuesPage).toMatchObject({ teams: ["DEV"], updatedSince: at("03"), after: null });
     expect(movedPage).toMatchObject({ teams: ["DEV"], after: "moved:" });
     expect(store.remove).toHaveBeenCalledExactlyOnceWith(["DEV-2", "DEV-9"], { team: "NS" });
+    // DEV-9 stays by the copy of the rule of WT-1076 in the fake store, not by the sync.
     expect([...store.rows.keys()].sort()).toEqual(["DEV-1", "DEV-3", "DEV-9"]);
     expect(store.rows.get("DEV-9")?.team).toBe("OPS");
     expect(store.rows.get("DEV-3")).toMatchObject({ team: "NS", title: "New" });
