@@ -1,29 +1,16 @@
 import { parseArgs } from "node:util";
-import { query } from "@anthropic-ai/claude-agent-sdk";
 import { CreateChat, createClient, CreateWatch, type Team } from "@watchtower/contract";
-import { bundleRootFor } from "./bundle.ts";
-import { createCheckout } from "./checkout.ts";
 import { cliCheckout } from "./cli-checkout.ts";
 import { createTeamSettings, maxRunsFlag } from "./config.ts";
-import { createDisk, minFreeFromEnv, PRUNE_SCRIPT } from "./disk.ts";
+import { minFreeFromEnv } from "./disk.ts";
 import { DRAIN_POLL_MS, drainRunner } from "./drain.ts";
-import { sseChanges } from "./events.ts";
-import { createGitHub } from "./github.ts";
-import { readRunnerIdentity } from "./identity.ts";
-import { jevFromEnv } from "./jev.ts";
-import { publishCwdFromCheckout } from "./publish-check.ts";
-import { createLinear } from "./linear.ts";
-import { targetRepoLine } from "./makefile.ts";
-import { createOps, spawnExec } from "./ops.ts";
-import { runnerRepos } from "./repos.ts";
-import { createRunner, serveThenExit } from "./runner.ts";
-import { stackReportFromEnv } from "./stack-report.ts";
-import { stackSweepFromEnv } from "./stacks.ts";
-import { patientClient, readPackageDigest, superviseFromEnv, WAIT_OPS_IDLE_MS, waitOpsIdle } from "./supervisor.ts";
+import { WAIT_OPS_IDLE_MS, waitOpsIdle } from "./ops-idle.ts";
+import { readPackageDigest } from "./package-digest.ts";
 import { teamClient, teamFromEnv, teamIfSet } from "./team.ts";
 import { checkToken, ensureTokenClone } from "./token.ts";
-import { createUnmatchedPaths } from "./unmatched-paths.ts";
-import { createWorktrees, repoRoot } from "./worktree.ts";
+
+// serve and supervise load the runner, the supervisor, the agent SDK and Linear with import(), after their checks.
+// run, drain and wait-ops-idle do not need them, and each test of cli.test.ts starts the cli in a new process.
 
 const usage = `Usage:
   cli serve [--max-runs 5]
@@ -127,6 +114,43 @@ async function serve(): Promise<void> {
   } catch (err) {
     fail((err as Error).message);
   }
+  const [
+    { query },
+    { bundleRootFor },
+    { createCheckout },
+    { createDisk, PRUNE_SCRIPT },
+    { sseChanges },
+    { createGitHub },
+    { readRunnerIdentity },
+    { jevFromEnv },
+    { publishCwdFromCheckout },
+    { createLinear },
+    { targetRepoLine },
+    { runnerRepos },
+    { createRunner, serveThenExit },
+    { stackReportFromEnv },
+    { stackSweepFromEnv },
+    { createUnmatchedPaths },
+    { createWorktrees, repoRoot },
+  ] = await Promise.all([
+    import("@anthropic-ai/claude-agent-sdk"),
+    import("./bundle.ts"),
+    import("./checkout.ts"),
+    import("./disk.ts"),
+    import("./events.ts"),
+    import("./github.ts"),
+    import("./identity.ts"),
+    import("./jev.ts"),
+    import("./publish-check.ts"),
+    import("./linear.ts"),
+    import("./makefile.ts"),
+    import("./repos.ts"),
+    import("./runner.ts"),
+    import("./stack-report.ts"),
+    import("./stacks.ts"),
+    import("./unmatched-paths.ts"),
+    import("./worktree.ts"),
+  ]);
   // The runner settings of the team, from the store (ADR 0036). A team with no settings version gets the defaults.
   // Another failed read stops the start, as no lease does. The runner reads them again on each change.
   const settings = createTeamSettings({
@@ -223,6 +247,11 @@ async function supervise(): Promise<void> {
   } catch (err) {
     fail(`supervise: ${(err as Error).message}`);
   }
+  const [{ query }, { createOps, spawnExec }, { patientClient, superviseFromEnv }] = await Promise.all([
+    import("@anthropic-ai/claude-agent-sdk"),
+    import("./ops.ts"),
+    import("./supervisor.ts"),
+  ]);
   const checkout = cliCheckout();
   const shutdown = new AbortController();
   // The DIGEST of the runner package. The checkout of WT has none.
