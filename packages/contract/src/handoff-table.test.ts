@@ -87,15 +87,42 @@ describe("checkHandoffFiles (ADR 0031, ADR 0034)", () => {
     expect(errorsOf(version({ table: withRules("review", size) }))[0]).toMatch(/size gives the skim review/);
   });
 
-  it("passes a table that changes the order and the combination of the rules", () => {
-    // The light rule before rule 4: a sure Jev gets the light review also on a full review path.
+  it("refuses a light rule before rule 4: a matched path needs review-path", () => {
     const light = TABLE.rules.review.find((r: { reason: string }) => r.reason === "jev");
     const reorder = TABLE.rules.review.filter((r: unknown) => r !== light);
-    // The contract gives review-path exactly when a path matched, so the light rule needs a branch with no full review path.
     expect(errorsOf(version({ table: withRules("review", [reorder[0], { ...light }, ...reorder.slice(1)]) }))[0]).toMatch(/review-path/);
-    // Skim of the size rule only for a sure light review too.
+  });
+
+  it("passes a size rule that also needs a sure light review", () => {
     const size = TABLE.rules.review.map((r: { reason: string; when: string[] }) => (r.reason === "size" ? { ...r, when: ["output", "small", "light"] } : r));
     expect(errorsOf(version({ table: withRules("review", size) }))).toEqual([]);
+  });
+
+  it("refuses a rule that gives size without small, or merge without merge", () => {
+    const at = TABLE.rules.review.findIndex((r: { reason: string }) => r.reason === "size");
+    const size = TABLE.rules.review.map((r: { reason: string }, i: number) => (i === at ? { when: ["output"], value: "skim", reason: "size" } : r));
+    expect(errorsOf(version({ table: withRules("review", size) }))).toContain(`${HANDOFF_TABLE}: rules.review.${at} gives the reason size also when small does not hold: size needs output and small`);
+    const mergeAt = TABLE.rules.review.findIndex((r: { reason: string; when: string[] }) => r.reason === "merge" && r.when.length === 1);
+    const merge = TABLE.rules.review.map((r: { reason: string }, i: number) => (i === mergeAt ? { when: ["range"], value: "skim", reason: "merge" } : r));
+    expect(errorsOf(version({ table: withRules("review", merge) }))).toContain(`${HANDOFF_TABLE}: rules.review.${mergeAt} gives the reason merge also when merge does not hold: merge needs merge`);
+  });
+
+  it("refuses a block that calls a skill which a review that can use the block does not load", () => {
+    // A review block: its review.
+    const light = { ...TABLE, reviews: { ...TABLE.reviews, light: { ...TABLE.reviews.light, skills: ["proof-pr"] } } };
+    expect(errorsOf(version({ table: light }))).toEqual(["the block handoff/light-review.md calls /grill-pr-review, which the light review does not load"]);
+    // A proof block: each review that the rules combine with the proof. The merge rule gives skim with each proof.
+    const skim = { ...TABLE, reviews: { ...TABLE.reviews, skim: { ...TABLE.reviews.skim, skills: [] } } };
+    expect(errorsOf(version({ table: skim })).sort()).toEqual([
+      "the block handoff/output-proof.md calls /proof-pr, which the skim review does not load",
+      "the block handoff/range-output-proof.md calls /proof-pr, which the skim review does not load",
+      "the block handoff/shots-proof.md calls /proof-pr, which the skim review does not load",
+    ]);
+    // A shared step block: each review.
+    expect(errorsOf(version({ blocks: { close: "Close PR #{{pr}}: run `/grill-pr` once more." } })).sort()).toEqual([
+      "the block handoff/close.md calls /grill-pr, which the light review does not load",
+      "the block handoff/close.md calls /grill-pr, which the skim review does not load",
+    ]);
   });
 });
 

@@ -863,6 +863,16 @@ describe("the handoff files of a version (ADR 0031, ADR 0034)", () => {
       [handoff.map((f) => (f.path === "handoff/close.md" ? { ...f, content: "{{sha}}" } : f)), /unknown placeholder \{\{sha\}\}/],
       [withTable({ ...table, rules: { ...table.rules, proof: [{ when: ["tiny"], value: "output", reason: "jev" }, ...table.rules.proof] } }), /rules\.proof\.0\.when\.0/],
       [withTable({ ...table, rules: { ...table.rules, review: table.rules.review.slice(0, -1) } }), /the last review rule has a condition/],
+      [
+        withTable({ ...table, rules: { ...table.rules, review: table.rules.review.map((r: { reason: string }) => (r.reason === "size" ? { when: ["output"], value: "skim", reason: "size" } : r)) } }),
+        /gives the reason size also when small does not hold: size needs output and small/,
+      ],
+      [
+        withTable({ ...table, rules: { ...table.rules, review: table.rules.review.map((r: { reason: string; when: string[] }) => (r.reason === "merge" && r.when.length === 1 ? { ...r, when: ["range"] } : r)) } }),
+        /gives the reason merge also when merge does not hold: merge needs merge/,
+      ],
+      [withTable({ ...table, reviews: { ...table.reviews, skim: { ...table.reviews.skim, skills: [] } } }), /the block handoff\/output-proof\.md calls \/proof-pr, which the skim review does not load/],
+      [handoff.map((f) => (f.path === "handoff/light-review.md" ? { ...f, content: "Run `/grill-pr` on PR #{{pr}}." } : f)), /the block handoff\/light-review\.md calls \/grill-pr, which the light review does not load/],
     ];
     for (const [files, error] of cases) {
       const res = await call("POST", "/bundles/wt/versions", { base: null, note: "", files: [...files, ...skills] });

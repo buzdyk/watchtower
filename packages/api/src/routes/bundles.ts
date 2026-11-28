@@ -134,8 +134,9 @@ function requireSize({ files, note }: WriteBundleVersion): void {
 
 // 400 when the handoff files of the version fail the checks (ADR 0031, ADR 0034): a block that the shape table names is
 // missing, a block has an unknown placeholder, the table names an unknown predicate or shape, a list of rules has no
-// default last rule, a review loads a skill that the version does not have, or a rule gives a shape that the contract
-// refuses. One bad edit would break each handoff run that loads the version. A version with no handoff files passes.
+// default last rule, a review loads a skill that the version does not have, a rule gives a shape that the contract
+// refuses or a reason whose predicates do not hold, or a block calls a skill that a review of the block does not load.
+// One bad edit would break each handoff run that loads the version. A version with no handoff files passes.
 function requireHandoff({ files }: WriteBundleVersion): void {
   const checked = checkHandoffFiles(files);
   if (checked && "errors" in checked) throw new HttpError(400, { error: `the handoff files fail the checks: ${checked.errors.join("; ")}` });

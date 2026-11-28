@@ -19,6 +19,16 @@ export const HANDOFF_PREDICATES = ["fullHandoff", "noJev", "reviewPath", "output
 export const HandoffPredicate = z.enum(HANDOFF_PREDICATES);
 export type HandoffPredicate = z.infer<typeof HandoffPredicate>;
 
+// The predicates that a reason needs: a rule that gives the reason when one of them does not hold stores a false
+// reason. The other reasons need no predicate.
+export const REASON_PREDICATES: Partial<Record<ShapeReason, readonly HandoffPredicate[]>> = {
+  user: ["fullHandoff"],
+  "no-jev": ["noJev"],
+  "review-path": ["reviewPath"],
+  merge: ["merge"],
+  size: ["output", "small"],
+};
+
 // The placeholders of a block. The runner fills them: pr is the number of the PR, rounds the round cap of the shape,
 // roundCap the round-cap block, proof and review the values of the shape. from and commits are only in the range block:
 // the start of the range and the list of its commits.
@@ -42,6 +52,7 @@ const rule = <T extends z.ZodType>(value: T) => z.object({ when: z.array(Handoff
 //   reviews: the block of each review and the skills that its blocks call.
 //   proofs: the block of each proof, and its block for a shape with a range.
 //   rules: the rules of each axis, in order.
+// A shape that a rule gives needs its entry: z.record of an enum needs each key.
 export const HandoffTable = z
   .object({
     header: BlockName,
@@ -89,10 +100,12 @@ export function predicates({ fullHandoff, answer, thresholds, small = false, rev
   };
 }
 
-// The first rule of the list whose predicates all hold. The checks make the last rule the default.
-function firstRule<R extends { when: HandoffPredicate[] }>(rules: R[], facts: Record<HandoffPredicate, boolean>): R {
-  return rules.find((r) => r.when.every((p) => facts[p])) ?? rules[rules.length - 1]!;
+// The index of the first rule of the list whose predicates all hold. The checks make the last rule the default.
+function firstRuleAt(rules: { when: HandoffPredicate[] }[], facts: Record<HandoffPredicate, boolean>): number {
+  const at = rules.findIndex((r) => r.when.every((p) => facts[p]));
+  return at >= 0 ? at : rules.length - 1;
 }
+const firstRule = <R extends { when: HandoffPredicate[] }>(rules: R[], facts: Record<HandoffPredicate, boolean>): R => rules[firstRuleAt(rules, facts)]!;
 
 // The shape of the facts by the rules of the table (ADR 0031). The rules give the value and the reason of each axis.
 // The facts that the shape records stay in code: the Jev keys with a Jev answer, the paths and the line counts unless
@@ -156,13 +169,19 @@ function pickCases(): PickFacts[] {
 }
 
 const placeholdersOf = (text: string) => [...text.matchAll(/\{\{([^{}]*)\}\}/g)].map((m) => m[1]!);
+// The skills that a block calls: each `/<name>` in backticks, also with arguments after the name.
+export const skillCallsOf = (text: string) => [...new Set([...text.matchAll(/`\/([a-z0-9]+(?:-[a-z0-9]+)*)(?=[`\s])/g)].map((m) => m[1]!))];
 
-// The handoff config of the files of a version, or the errors that refuse it. null: the version has no handoff files,
-// a version from before WT-949. The checks: the table is JSON with the schema; each block that the table names is a
-// file; each block has only known placeholders; the last rule of each list is the default; each skill of a review is a
-// skill of the version; and the table gives a shape that the contract accepts for each case of a pick (pickCases).
-// skills: the skills of the version, the skills of the files by default. null skips the check of the skills: the
-// default files of the runner have no skills.
+// The names of the blocks of the first message of a shape: the header, the range block of a shape with a range, the
+// steps of the table with the blocks of the review and the proof of the shape, and the round-cap block.
+function blocksOfShape(table: HandoffTable, shape: Pick<HandoffShape, "review" | "proof" | "range">): string[] {
+  const proof = table.proofs[shape.proof];
+  const steps = table.steps.map((s) => (s === "review" ? table.reviews[shape.review].block : s === "proof" ? (shape.range ? proof.rangeBlock : proof.block) : s));
+  return [table.header, ...(shape.range ? [table.range] : []), ...steps, table.roundCap];
+}
+
+// The handoff config of the files of a version, the errors that refuse it, or null with no handoff files.
+// skills: the skills of the version. null skips the skill check: the default files of the runner have no skills.
 export function checkHandoffFiles(
   files: { path: string; content: string }[],
   skills: string[] | null = bundleSkills(files.map((f) => f.path)),
@@ -208,7 +227,6 @@ export function checkHandoffFiles(
       if (!known.includes(p) || (name === table.roundCap && p === "roundCap")) errors.push(`the block ${HANDOFF_DIR}${name}.md has the unknown placeholder {{${p}}}`);
     }
   }
-  // A shape that a rule gives needs its entry: z.record of an enum needs each key, so this holds after the parse.
   for (const axis of ["review", "proof"] as const) {
     const rules = table.rules[axis];
     if (rules[rules.length - 1]!.when.length > 0) errors.push(`${HANDOFF_TABLE}: the last ${axis} rule has a condition: the last rule is the default`);
@@ -217,15 +235,34 @@ export function checkHandoffFiles(
     for (const skill of needs) if (skills && !skills.includes(skill)) errors.push(`${HANDOFF_TABLE}: the ${review} review loads the skill ${skill}, which the bundle does not have`);
   }
   if (errors.length > 0) return { errors };
-  // The stored shape of a run is a HandoffShape: a rule whose value and reason the contract refuses breaks each run that
-  // it picks.
+  // For each case of a pick: the stored shape of a run is a HandoffShape, so a rule whose value and reason the contract
+  // refuses breaks each run that it picks; the rule of each axis gives its reason only when the predicates of the reason
+  // hold (REASON_PREDICATES); and the review of the shape loads each skill that a block of its first message calls,
+  // else the skill gate of the turn denies the call.
   const refused = new Set<string>();
+  const falseReason = new Set<string>();
   for (const facts of pickCases()) {
     const shape = pickHandoffShape(table, facts);
+    const holds = predicates(facts);
+    const at = Object.entries(holds).filter(([, v]) => v).map(([k]) => k).join(", ") || "no predicate";
     const result = HandoffShape.safeParse(shape);
     if (!result.success) {
-      const at = Object.entries(predicates(facts)).filter(([, v]) => v).map(([k]) => k).join(", ") || "no predicate";
       refused.add(`${HANDOFF_TABLE}: with ${at}, the rules give ${shape.proof} (${shape.proofReason}) and ${shape.review} (${shape.reviewReason}), which a shape cannot have: ${result.error.issues[0]!.message}`);
+    }
+    for (const axis of ["review", "proof"] as const) {
+      const index = firstRuleAt(table.rules[axis], holds);
+      const { reason } = table.rules[axis][index]!;
+      const missing = (REASON_PREDICATES[reason] ?? []).filter((p) => !holds[p]);
+      if (missing.length > 0 && !falseReason.has(`${axis}.${index}`)) {
+        falseReason.add(`${axis}.${index}`);
+        refused.add(`${HANDOFF_TABLE}: rules.${axis}.${index} gives the reason ${reason} also when ${missing.join(" and ")} does not hold: ${reason} needs ${REASON_PREDICATES[reason]!.join(" and ")}`);
+      }
+    }
+    const loads = table.reviews[shape.review].skills;
+    for (const name of blocksOfShape(table, shape)) {
+      for (const skill of skillCallsOf(blocks[name]!)) {
+        if (!loads.includes(skill)) refused.add(`the block ${HANDOFF_DIR}${name}.md calls /${skill}, which the ${shape.review} review does not load`);
+      }
     }
   }
   if (refused.size > 0) return { errors: [...refused] };
