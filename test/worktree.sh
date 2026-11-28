@@ -744,9 +744,22 @@ wait_for() {
     sleep 0.1; i=$((i + 1))
   done
 }
-# no_signal <case> <file> <text>: a signal case fails with one line when wait_for runs out of time.
-# The case then sends no signal: the step of the run at the signal is not known.
-no_signal() { echo "FAIL $1: no '$3' in $2 after 10 s, so the case sends no signal"; fails=$((fails + 1)); }
+# no_signal <case> <file> <text> <pid> <gate> <name>: a signal case fails with one line when
+# wait_for runs out of time. The case then sends no signal: the step of the run at the signal is
+# not known. It opens the gate and waits for make, 10 s at most, then kills the group. It removes
+# the worktree and the branch <name>, so the later cases start clean.
+no_signal() {
+  echo "FAIL $1: no '$3' in $2 after 10 s, so the case sends no signal"; fails=$((fails + 1))
+  touch "$5"
+  local i=0
+  while kill -0 "$4" 2>/dev/null && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+  kill -KILL -- -"$4" 2>/dev/null
+  wait "$4" 2>/dev/null
+  git -C "$repo" worktree remove --force ".worktrees/$6" >/dev/null 2>&1
+  git -C "$repo" worktree prune
+  git -C "$repo" branch -D "$6" >/dev/null 2>&1
+  rm -f "$repo/.git/watchtower-worktree-making/$6"
+}
 # The failed installs above have no store path: they left a lock in the common git dir.
 rm -f "$repo/.git/worktree-install.lock"
 : >"$tmp/install-log"
@@ -957,9 +970,7 @@ if wait_for "$tmp/install-log" "start term"; then
     '! git -C "$repo" worktree list | grep -qF "/.worktrees/term"'
   touch "$tmp/install-gate"
 else
-  no_signal "a SIGTERM during the install" "$tmp/install-log" "start term"
-  touch "$tmp/install-gate"
-  wait "$pterm"
+  no_signal "a SIGTERM during the install" "$tmp/install-log" "start term" "$pterm" "$tmp/install-gate" term
 fi
 
 # A SIGHUP during the install: the trap of HUP runs the same undo.
@@ -987,9 +998,7 @@ if wait_for "$tmp/install-log" "start hup"; then
   fi
   touch "$tmp/install-gate"
 else
-  no_signal "a SIGHUP during the install" "$tmp/install-log" "start hup"
-  touch "$tmp/install-gate"
-  wait "$phup"
+  no_signal "a SIGHUP during the install" "$tmp/install-log" "start hup" "$phup" "$tmp/install-gate" hup
 fi
 
 # A SIGTERM while git worktree add runs for a new branch: the script made the branch, and the
@@ -1017,9 +1026,7 @@ if wait_for "$tmp/git-log" added; then
     '[ "$started" = yes ] && [ $rc -ne 0 ] && [ ! -e "$repo/.worktrees/termadd" ] && ! git -C "$repo" show-ref --verify --quiet refs/heads/termadd'
   touch "$tmp/git-gate"
 else
-  no_signal "a SIGTERM during git worktree add of a new branch" "$tmp/git-log" added
-  touch "$tmp/git-gate"
-  wait "$padd"
+  no_signal "a SIGTERM during git worktree add of a new branch" "$tmp/git-log" added "$padd" "$tmp/git-gate" termadd
 fi
 
 # A signal other than HUP, INT or TERM stops git worktree add, e.g. SIGUSR1: git exits with
