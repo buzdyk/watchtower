@@ -138,11 +138,31 @@ describe("digestSection", () => {
     const messages = (from: number, count: number) => Array.from({ length: count }, (_, i) => message({ text: long(from + i) }));
     const ends = (from: number, count: number) => Array.from({ length: count }, (_, i) => runEnd({ text: `end ${from + i} ${"z".repeat(280)}` }));
 
-    it("keeps a section at the cap as it is", () => {
-      const items = messages(0, 5);
-      const section = digestSection("merge", items)!;
-      expect(section.length).toBeLessThanOrEqual(DIGEST_MAX);
+    // Messages whose section is exactly `size` characters: each text grows by one character for each character of the
+    // section, up to the cut.
+    const sized = (size: number) => {
+      const texts = Array.from({ length: 20 }, (_, i) => `${i}`);
+      let gap = size - digestSection("merge", texts.map((text) => message({ text })))!.length;
+      for (let i = 0; gap > 0; i++) {
+        const add = Math.min(gap, CUT_LONG - texts[i]!.length);
+        texts[i] += "y".repeat(add);
+        gap -= add;
+      }
+      return texts.map((text) => message({ text }));
+    };
+
+    it("keeps a section of exactly the cap as it is", () => {
+      const section = digestSection("merge", sized(DIGEST_MAX))!;
+      expect(section.length).toBe(DIGEST_MAX);
       expect(section).not.toContain("dropped");
+    });
+
+    it("drops one item from a section one character over the cap", () => {
+      const section = digestSection("merge", sized(DIGEST_MAX + 1))!;
+      expect(section.length).toBeLessThanOrEqual(DIGEST_MAX);
+      expect(section.split("\n").filter((l) => l.includes("dropped"))).toEqual([
+        `1 older item dropped to keep this section under ${DIGEST_MAX} characters.`,
+      ]);
     });
 
     it("drops the oldest run ends first, then the oldest other items, and names the count in one line", () => {
