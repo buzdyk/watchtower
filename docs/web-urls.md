@@ -49,14 +49,14 @@ An old URL of a list goes to the last team. With no last team, it goes to `WT`. 
 
 The page of a watch, a chat, a run or an issue shows under each valid lowercase key. A watch of a team with no runner report has no other page. When the team of the URL is not the team of the item, the page goes to the same path under the team of the item.
 
-The team of an item is the `team` of its row, never the prefix of an issue key. The team of an issue is the `team` of its row in `GET /issues/titles`. The issue page goes to the page under the team of the row when the row is of another team: `/wt/issues/DEV-4` goes to `/ns/issues/DEV-4`. With no row, or before the titles load, the issue page stays under the team of the URL.
+The team of an item is the `team` of its row, never the prefix of an issue key. The issue page loads the row of the issue (`GET /issues/:key`), and goes to the page under the team of the row when the row is of another team: `/wt/issues/DEV-4` goes to `/ns/issues/DEV-4`. With no row (404), or when the load fails, the issue page stays under the team of the URL. The page does not use the titles for this: the titles are empty until their load succeeds.
 
 A link to an item uses the team of the item: `/ns/watches/w1` from a page of `WT`. A link to an issue uses the team of its row in the titles. A link with no team for its item uses the old URL (`/watches/w1`, `/issues/DEV-4`), and that URL loads the item to find its team. These links have no team:
 
 - A link to an issue with no row in the titles, or before the titles load.
-- A link to the watch or the chat of a row with no team: an ask, a feed event, a merged PR on the Metrics page, a run on the Ops page.
+- A link to the watch or the chat of a row with no team: an ask, a feed event, a merged PR on the Metrics page, a stack run or the last op on the Ops page.
 
-A running run in a runner row links under the team of the runner row: the runner claims only the runs of its team.
+A running run in a runner row, or in the drain line of the Ops page, links under the team of the runner row or of the drain: the runner claims only the runs of its team.
 
 ## The settings of a team
 
