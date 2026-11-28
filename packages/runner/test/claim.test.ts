@@ -528,7 +528,6 @@ describe("createClaim", () => {
       await settled();
     });
 
-    // The state of the target repo (WT-1059): each report reads it again, and a change of it sends a report.
     it("reports the state of the target repo, reads it at each report, and reports again when it changes", async () => {
       const stack: TargetRepo = { mode: "stack", missing: [], error: null, worktreeFailure: null };
       let state = stack;
