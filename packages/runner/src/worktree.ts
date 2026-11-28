@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
-import type { TargetRepo } from "@watchtower/contract";
+import type { TargetRepo, UnmatchedPaths } from "@watchtower/contract";
 import { type MakeTargets, partialError, readMakeTargets, stackMode, TARGET_REPO_DOC, TargetRepoError } from "./makefile.ts";
 import { queued, type SetupStep } from "./abort.ts";
 import { spawnStreams } from "./ops.ts";
@@ -57,8 +57,9 @@ export type WorktreePort = {
   // The make targets of the Makefile of the repo, read again on each call (docs/target-repo.md). It throws a
   // TargetRepoError when the Makefile does not read.
   targets: () => Promise<MakeTargets>;
-  // The state of the target repo for the runner report: the mode of the Makefile, read again on each call, and the last
-  // make worktree of this process that exited non-zero on a ready worktree of BRANCH (docs/target-repo.md).
+  // The state of the target repo for the runner report: the mode of the Makefile, read again on each call, the last
+  // make worktree of this process that exited non-zero on a ready worktree of BRANCH (docs/target-repo.md), and the
+  // hold and full review paths that match no file of the repo (unmatched-paths.ts).
   targetRepo: () => Promise<TargetRepo>;
 };
 
@@ -162,6 +163,7 @@ export function createWorktrees({
   targets = () => readMakeTargets(repo),
   env = process.env,
   timeout = WORKTREE_TIMEOUT_MS,
+  unmatchedPaths = async () => null,
 }: {
   repo: string;
   base: string;
@@ -178,6 +180,9 @@ export function createWorktrees({
   // The env of the runner. make worktree gets it without the secrets (docs/target-repo.md). The mask of the output of
   // make uses the secrets.
   env?: NodeJS.ProcessEnv;
+  // The check of the hold and full review paths of the current settings against the files of the repo, for targetRepo.
+  // Without it, unmatchedPaths is null.
+  unmatchedPaths?: () => Promise<UnmatchedPaths | null>;
 }): WorktreePort {
   // scripts/worktree fetches and adds worktrees in one repo, and picks host ports that the other
   // worktrees do not use. Two makes at the same time can collide, so they run in sequence.
@@ -322,14 +327,14 @@ export function createWorktrees({
     },
     targets,
     async targetRepo() {
-      let state: Omit<TargetRepo, "worktreeFailure">;
+      let state: Pick<TargetRepo, "mode" | "missing" | "error">;
       try {
         const mode = stackMode(await targets());
         state = { mode: mode.mode, missing: mode.mode === "partial" ? mode.missing : [], error: null };
       } catch (err) {
         state = { mode: "unreadable", missing: [], error: clip(masked(err instanceof Error ? err.message : String(err), env)) };
       }
-      return { ...state, worktreeFailure };
+      return { ...state, worktreeFailure, unmatchedPaths: await unmatchedPaths() };
     },
   };
 }
