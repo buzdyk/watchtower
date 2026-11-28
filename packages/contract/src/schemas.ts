@@ -12,8 +12,8 @@ export const Timestamp = z
 // The key of a team can have a digit after its first letter, for example AB2-3.
 export const IssueKey = z.string().regex(/^[A-Z][A-Z0-9]*-\d+$/, "Linear issue key, for example WT-12");
 
-// The key of a Linear team. The teams of the api are the teams that have a runner report (ADR 0033), not a fixed
-// list: the web app reads them from GET /runners.
+// The key of a team. Its Linear team is linear_team of its settings, else this key (ADR 0033). The teams of the api
+// are the teams that have a runner report (ADR 0033), not a fixed list: the web app reads them from GET /runners.
 export const Team = z.string().regex(/^[A-Z][A-Z0-9]*$/);
 
 // The optional team of a list query: only the items of the team. No team: the items of all the teams.
