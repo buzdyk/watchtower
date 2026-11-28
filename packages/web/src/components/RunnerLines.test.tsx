@@ -1,5 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import type { CheckoutReport, RunnerReport, RunnerState, TargetRepo } from "@watchtower/contract";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fakeClient, renderApp as renderAt, reload } from "../test/render.tsx";
 import { mockClipboard } from "../test/clipboard.ts";
@@ -467,6 +469,13 @@ describe("the target repo of the runner (WT-1060)", () => {
     expect(p).toHaveTextContent(new RegExp(`^${text.replace(/[().]/g, "\\$&")}$`));
     expect(p).not.toHaveClass("runner-warn");
     expect(p).not.toHaveAttribute("role");
+  });
+
+  // jsdom has no layout: the test reads the stylesheet. As a flex row of .card-meta, each code, time and link of the
+  // line is an item, with a gap before a comma and a break at each piece (WT-1060 proof).
+  it("flows the line as text, not as the flex row of .card-meta", () => {
+    const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
+    expect(css).toMatch(/\.card-meta\.runner-target \{[^}]*display: block;/);
   });
 
   it("warns with the missing targets of a partial set", async () => {
