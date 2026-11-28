@@ -351,11 +351,13 @@ describe("the turn log", () => {
 
   it("the claim of a run sent back to the queue after a usage-limit cut starts turn 2 with reason usage-limit, waiting from the dueAt", async () => {
     const { client, db } = await setup();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-20T09:00:00.000Z"));
     const run = await claimed(client);
-    const resumeAt = new Date(Date.now() + 1000).toISOString();
+    const resumeAt = "2026-10-20T09:00:01.000Z";
     const interrupted = await client.runs.interrupt(run.id, "Usage limit.", { resumeAt, runner: RUNNER });
     const wakeup = await wakeupOf(db, run.id);
-    await sleep(Date.parse(resumeAt) - Date.now() + 5);
+    vi.setSystemTime(new Date("2026-10-20T09:00:02.000Z"));
     // The cut came before the agent started: the runner sends the run back to the queue, and a claim starts its turn.
     await client.runs.update(run.id, { status: "queued", error: null });
     await client.wakeups.ack(wakeup.id);
@@ -365,6 +367,7 @@ describe("the turn log", () => {
       { n: 1, queuedAt: run.createdAt, startedAt: run.claimedAt, endedAt: interrupted.statusAt, endStatus: "interrupted", wakeupReason: null },
       { n: 2, queuedAt: resumeAt, startedAt: again.claimedAt, endedAt: null, endStatus: null, wakeupReason: "usage-limit" },
     ]);
+    expect(Date.parse(again.claimedAt!)).toBeGreaterThanOrEqual(Date.parse(resumeAt));
   });
 
   it("the claim of a run sent back to the queue after a drained cut starts turn 2 with reason drained, and with no cut a later turn waits from the time the run went back to the queue", async () => {
