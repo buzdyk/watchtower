@@ -1,6 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import type { HookCallback, Options } from "@anthropic-ai/claude-agent-sdk";
 import {
   ApiRequestError,
@@ -992,55 +990,6 @@ export async function superviseFromEnv(
   const supervisor = create({ ...deps, inLoop: env.SUPERVISOR_LOOP === "1" });
   stopOnSignals(signals, () => void supervisor.stop().then(() => shutdown.abort()), log);
   await superviseThenExit(supervisor, shutdown.signal, exit);
-}
-
-// The DIGEST of the runner package of this code: the file at the root of the package, which scripts/runner-package
-// writes. This module is packages/runner/src/supervisor.ts of the package.
-export const PACKAGE_DIGEST_FILE = fileURLToPath(new URL("../../../DIGEST", import.meta.url));
-
-// The DIGEST of the runner package of this code (PACKAGE_DIGEST_FILE). Null when the file does not exist or is not 64
-// lowercase hex characters: a checkout, such as the checkout of WT, has no DIGEST.
-export function readPackageDigest(path = PACKAGE_DIGEST_FILE): string | null {
-  try {
-    const digest = readFileSync(path, "utf8").trim();
-    return /^[0-9a-f]{64}$/.test(digest) ? digest : null;
-  } catch {
-    return null;
-  }
-}
-
-// The time between two reads of the running runs in waitOpsIdle.
-export const WAIT_OPS_IDLE_MS = 5_000;
-
-// Resolves when no ops run is running: a run of kind ops, or a run that the contract cannot read with the raw kind
-// ops. It reads GET /runs?status=running each pollMs. An api that does not answer, or that answers with an error,
-// gets a new read after pollMs. No time limit.
-export async function waitOpsIdle({
-  client,
-  pollMs = WAIT_OPS_IDLE_MS,
-  signal = new AbortController().signal,
-  log = console.error,
-}: { client: Client; pollMs?: number; signal?: AbortSignal; log?: (line: string) => void }): Promise<void> {
-  let last: string | null = null;
-  const say = (line: string) => {
-    if (line !== last) log(line);
-    last = line;
-  };
-  for (;;) {
-    signal.throwIfAborted();
-    try {
-      const { runs, unreadable } = await client.runs.listReadable({ status: "running" });
-      const ops = [
-        ...runs.filter((r) => r.kind === "ops" && r.status === "running").map((r) => r.id),
-        ...unreadable.filter((err) => rawKind(err) === "ops").map((err) => err.runId ?? "without an ID"),
-      ];
-      if (ops.length === 0) return;
-      say(`wait-ops-idle: the ops run ${ops.join(", ")} is running. A new read each ${pollMs / 1000} s.`);
-    } catch (err) {
-      say(`wait-ops-idle: no list of the running runs (${err}). A new read each ${pollMs / 1000} s.`);
-    }
-    await sleep(pollMs, signal);
-  }
 }
 
 // The client with each call tried again, each retryMs, until the api answers. make up recreates the api, and

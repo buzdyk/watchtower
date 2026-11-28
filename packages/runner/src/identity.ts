@@ -4,7 +4,7 @@ import { hostname } from "node:os";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { RunnerCode } from "@watchtower/contract";
-import { PACKAGE_DIGEST_FILE, readPackageDigest } from "./supervisor.ts";
+import { PACKAGE_DIGEST_FILE, readPackageDigest } from "./package-digest.ts";
 import type { ExecFn } from "./worktree.ts";
 
 const execFileAsync: ExecFn = promisify(execFile);
