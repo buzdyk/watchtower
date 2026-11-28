@@ -373,7 +373,7 @@ The store holds the runner settings of each team, with versions ([ADR 0036](adrs
 The runner reads the settings of its team (`GET /teams/:team/settings`) when it starts, and again on each change of the topic `team_settings_versions` and on each `ready` of the stream of changes ([events.md](events.md)). A change needs no commit and no restart: the next claim, merge check, merge queue, handoff queue, publish, check run or turn uses the new value.
 
 - **The start.** The start log has one line for each setting: `<key>: <value> (<source>)`. The source is `store vN`, `default: no settings version` when the team has no version (the 404 `settings of the team not found`), or `flag --max-runs`. When the read fails with another error, also with another 404, the runner does not start: `make runner` shows the error, and the runner exits 1.
-- **A change.** The runner logs one line for each changed setting with the new version, for example `settings: auto_merge: rules (store v3)`.
+- **A change.** On each read that gives another version, the runner logs one version line: `settings: store v3, 1 value changed`, `settings: store v3, 3 values changed`, or `settings: store v3 (no value changed)`. Then it logs one line for each changed setting with the new version, for example `settings: auto_merge: rules (store v3)`. A value that `--max-runs` hides does not count as changed. A read that gives the same version, for example on a `ready`, logs nothing.
 - **A failed read after the start.** The runner keeps the last values and logs the error. The next change or `ready` reads again. The api does not delete a version: after the runner read a version, a 404 of no settings version is a failed read.
 
 | Key | Values | Default |
