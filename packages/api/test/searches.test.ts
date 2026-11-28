@@ -70,12 +70,16 @@ describe("searches", () => {
     expect((await client.watches.get(run.watchId!)).searches).toEqual([]);
   });
 
-  it("returns 400 for a body with a quotes key, and stores nothing, and 404 for an unknown run", async () => {
+  it("returns 400 for a body with a quotes key or a nested issue, and stores nothing, and 404 for an unknown run", async () => {
     const { client, call, run } = await running();
     const res = await call("POST", "/searches", { runId: run.id, ...done, quotes: ["Strict objects refuse unknown keys."] });
     expect(res.status).toBe(400);
     const source = { ...done.sources[0], quote: "Strict objects refuse unknown keys." };
     expect((await call("POST", "/searches", { runId: run.id, ...done, sources: [source] })).status).toBe(400);
+    // The api writes the path of a nested issue as a dotted string. The contract tests have each url that RecordSearch refuses.
+    const ftp = "ftp://example.com/zod";
+    const nested = await call("POST", "/searches", { runId: run.id, ...done, sources: [{ ...done.sources[0], url: ftp }], fetched: [ftp] });
+    expect(nested.body.issues).toContainEqual({ path: "sources.0.url", message: "an http or https URL" });
     expect((await client.watches.get(run.watchId!)).searches).toEqual([]);
     expect(await call("POST", "/searches", { runId: "missing", ...done })).toEqual({ status: 404, body: { error: "run not found" } });
   });
