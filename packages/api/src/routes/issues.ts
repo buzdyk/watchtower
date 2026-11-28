@@ -325,10 +325,14 @@ export function issueRoutes(db: Api) {
           .orderBy(...listOrder)
           .limit(ISSUE_NO_SPANS_MAX)
       ).map((r) => r.key);
-      const project =
-        (await first(db.select({ project: issueSyncStatus.project }).from(issueSyncStatus).where(eq(issueSyncStatus.team, teamOf(c))).limit(1)))
-          ?.project ?? null;
-      return c.json({ at, keys, noSpans, project } satisfies IssueCursor);
+      const status = await first(
+        db
+          .select({ project: issueSyncStatus.project, rescoping: issueSyncStatus.rescoping })
+          .from(issueSyncStatus)
+          .where(eq(issueSyncStatus.team, teamOf(c)))
+          .limit(1),
+      );
+      return c.json({ at, keys, noSpans, project: status?.project ?? null, rescoping: status?.rescoping ?? false } satisfies IssueCursor);
     })
     // The API stamps the time with its own clock, as it does for syncedAt.
     // One sync status for each team. The body gives the Linear project of the sync. No body: the whole team.
@@ -340,10 +344,22 @@ export function issueRoutes(db: Api) {
       await db.write((tx) =>
         tx
           .insert(issueSyncStatus)
-          .values({ team, lastSyncAt, project })
-          .onConflictDoUpdate({ target: issueSyncStatus.team, set: { lastSyncAt, project } }),
+          .values({ team, lastSyncAt, project, rescoping: false })
+          .onConflictDoUpdate({ target: issueSyncStatus.team, set: { lastSyncAt, project, rescoping: false } }),
       );
       return c.json({ lastSyncAt } satisfies IssueSyncStatus);
+    })
+    // Marks the start of the writes of a sync of a new scope, until the next POST /issues/sync. The time and the project
+    // of the last sync with no error stay. With no row, the row gets no time and the whole team.
+    .post("/rescope", async (c) => {
+      const team = teamOf(c);
+      await db.write((tx) =>
+        tx
+          .insert(issueSyncStatus)
+          .values({ team, lastSyncAt: null, project: null, rescoping: true })
+          .onConflictDoUpdate({ target: issueSyncStatus.team, set: { rescoping: true } }),
+      );
+      return c.body(null, 204);
     })
     .get("/sync", async (c) => {
       const team = teamOf(c);

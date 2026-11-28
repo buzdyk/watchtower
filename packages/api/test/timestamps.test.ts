@@ -28,7 +28,7 @@ describe("timestamps", () => {
     // The blockers come from a jsonb select.
     expect(issue.blockers).toEqual([{ key: "NS-9", title: null, status: "Done", closedAt: "2026-10-02T00:00:00.000Z" }]);
     // The cursor comes from a max().
-    expect(await client.issues.cursor({ team: "WT" })).toEqual({ at: "2026-10-01T05:43:33.430Z", keys: ["WT-1"], noSpans: ["WT-1"], project: null });
+    expect(await client.issues.cursor({ team: "WT" })).toEqual({ at: "2026-10-01T05:43:33.430Z", keys: ["WT-1"], noSpans: ["WT-1"], project: null, rescoping: false });
   });
 
   it("come back as the same ISO string for a year before 100, in a session that is not in UTC", async () => {

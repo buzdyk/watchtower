@@ -663,6 +663,9 @@ export function createClient(options: ClientOptions) {
       synced: ({ team, project = null }: TeamOption & { project?: string | null }) =>
         call("POST", `/issues/sync${query({ team })}`, s.IssueSyncStatus, { project } satisfies s.SyncIssues),
       syncStatus: ({ team }: TeamOption) => call("GET", `/issues/sync${query({ team })}`, s.IssueSyncStatus),
+      // Marks the start of the writes of a sync of a new scope of the team. The cursor gives the mark until the next
+      // synced. The time of the last sync with no error stays.
+      rescoping: ({ team }: TeamOption) => call("POST", `/issues/rescope${query({ team })}`, z.undefined()),
     },
     checkout: {
       // The runner reports the result of each update of its primary checkout. The API keeps only the

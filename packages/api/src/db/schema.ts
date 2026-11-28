@@ -1057,11 +1057,13 @@ export const issueSync = pgTable("issue_sync", {
 });
 
 // One row for each team: when the last issue sync of the team ended with no error, and the Linear project that it read
-// (null: the whole team). No row before the first such sync.
+// (null: the whole team). rescoping: a sync of a new scope started to write, and no sync ended with no error after it.
+// No row before the first such sync or mark. A mark before the first sync with no error gives a null lastSyncAt.
 export const issueSyncStatus = pgTable("issue_sync_status", {
   team: text("team").primaryKey(),
-  lastSyncAt: timestamptz("last_sync_at").notNull(),
+  lastSyncAt: timestamptz("last_sync_at"),
   project: text("project"),
+  rescoping: boolean("rescoping").notNull().default(false),
 });
 
 // One row for each team: the last report of the update of the primary checkout of the runner of the team. No row

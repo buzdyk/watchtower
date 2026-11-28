@@ -32,8 +32,9 @@ type Cursor = { at: string | null; keys: Set<string> };
 // Then it reads all the "blocks" relations and replaces the stored ones: a change to a relation does not
 // always change the updatedAt of the issue.
 // With a project, the sync keeps only the issues of the team in the project, and an issue that leaves the project is
-// gone. When the resolved project is not the project of the last sync with no error (IssueCursor.project), the sync
-// reads all the issues of the new scope, and removes each stored issue of the team that the read did not give.
+// gone. When the resolved project is not the project of the last sync with no error (IssueCursor.project), or a sync of
+// a new scope did not end (IssueCursor.rescoping), the sync reads all the issues of the scope, and removes each stored
+// issue of the team that the read did not give.
 export function createSync({ client, linear, team, project = () => null }: SyncDeps) {
   const teams = [team];
   // The start of the last sync of this process that ended with no error. After it, the pages of the other teams get
@@ -51,8 +52,10 @@ export function createSync({ client, linear, team, project = () => null }: SyncD
     // Each call reads the cursor of the team from the API, so a restart or an emptied store continues from it.
     const cursor = await client.issues.cursor({ team });
     // A new scope: a change of the setting, also during a stop of the runner. Until a full read of the new scope ends
-    // with no error, the cursor keeps the old project, so the next sync reads it all again.
-    const rescope = cursor.at !== null && scope !== (cursor.project ?? null);
+    // with no error, the cursor keeps the old project, so the next sync reads it all again. A full read that removed or
+    // wrote issues and then failed leaves the mark of the cursor: the store can hold the issues of two scopes, so the
+    // next sync reads it all again, also when the setting went back to the project of the cursor.
+    const rescope = cursor.at !== null && (scope !== (cursor.project ?? null) || cursor.rescoping);
     const from: Cursor = rescope ? { at: null, keys: new Set() } : { at: cursor.at, keys: new Set(cursor.keys) };
     // The project goes to Linear only when it is set, so a sync of the whole team sends the requests of before WT-1066.
     const inScope = scope ? { project: scope } : {};
@@ -87,6 +90,11 @@ export function createSync({ client, linear, team, project = () => null }: SyncD
       const read = new Map(fetched.map((i) => [i.key, i]));
       gone.push(...stored.filter((i) => !read.has(i.key)).map((i) => i.key));
       unchanged = new Set(stored.filter((i) => read.has(i.key) && time(read.get(i.key)!.updatedAt) === time(i.updatedAt)).map((i) => i.key));
+      // Before the first remove or write. synced clears the mark.
+      if (!cursor.rescoping) {
+        signal?.throwIfAborted();
+        await client.issues.rescoping({ team });
+      }
     }
 
     // Before the upserts, so that a failed remove stops the sync before the cursor moves, and the next

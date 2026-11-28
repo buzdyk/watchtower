@@ -300,6 +300,7 @@ describe("team tokens", () => {
       ["PUT", "/issues/blockers?team=WT", []],
       ["POST", "/issues/sync?team=WT", {}],
       ["GET", "/issues/sync?team=WT"],
+      ["POST", "/issues/rescope?team=WT"],
       ["GET", "/extractions/hints/pending?question=q&team=WT"],
       ["GET", "/runner/chat-titles/pending?team=WT"],
       ["POST", "/watches", { issue: "WT-1" }],
