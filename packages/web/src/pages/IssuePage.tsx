@@ -205,6 +205,7 @@ function OpenQuestion({ question, watchId }: { question: Question; watchId: stri
 // watch that another tab marked done after the list also gets a new watch.
 function StartDevRun({ issue }: { issue: string }) {
   const client = useClient();
+  const team = useTeam();
   const navigate = useNavigate();
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -214,7 +215,8 @@ function StartDevRun({ issue }: { issue: string }) {
     setError(null);
     try {
       const watch = (await client.watches.list({ issue })).find((w) => !w.doneAt);
-      const newWatch = async () => (await client.watches.create({ issue, kind: "dev" })).watch.id;
+      // The team of the page is the team of the watch when the store has no row of the issue.
+      const newWatch = async () => (await client.watches.create({ issue, kind: "dev" }, { team })).watch.id;
       let watchId: string;
       try {
         watchId = watch
