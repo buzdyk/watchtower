@@ -1,6 +1,6 @@
 import { asc, eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { watchPrFields, watchPrs } from "../src/db/schema.ts";
+import { watchPrFields, watchPrs, watches } from "../src/db/schema.ts";
 import { agentRun, setup } from "./helpers.ts";
 
 describe("the PR log of a watch", () => {
@@ -140,18 +140,27 @@ describe("the PR log of a watch", () => {
   });
 
   describe("GET /watches/unsettled-prs", () => {
-    // A done watch of the issue with a PR, marked done by the user with no merge.
-    async function done(client: Awaited<ReturnType<typeof setup>>["client"], issue: string, prUrl: string) {
+    type Api = Awaited<ReturnType<typeof setup>>["client"];
+    // A watch of the issue with a PR and a done run.
+    async function prWatch(client: Api, issue: string, prUrl: string) {
       const run = await agentRun(client, issue);
       await client.runs.update(run.id, { status: "done" });
       await client.watches.setPr(run.watchId!, { prUrl, openedAt });
-      return client.watches.done(run.watchId!);
+      return run.watchId!;
+    }
+    // A done watch of the issue with a PR, marked done by the user with no merge.
+    async function done(client: Api, issue: string, prUrl: string) {
+      return client.watches.done(await prWatch(client, issue, prUrl));
     }
 
     it("lists the done watches of the team whose current PR has no merge and no close in the log, the oldest first", async () => {
       const t = await setup();
-      const first = await done(t.client, "WT-1", pr);
-      const second = await done(t.client, "WT-2", other);
+      // The older watch is the second row and is done last, so the order of the rows is not the order of createdAt.
+      const newer = await prWatch(t.client, "WT-2", other);
+      const older = await prWatch(t.client, "WT-1", pr);
+      await t.db.update(watches).set({ createdAt: "2026-10-28T07:00:00.000Z" }).where(eq(watches.id, older));
+      await t.client.watches.done(newer);
+      await t.client.watches.done(older);
       // An open watch with a PR.
       const open = await agentRun(t.client, "WT-3");
       await t.client.watches.setPr(open.watchId!, { prUrl: "https://github.com/buzdyk/watchtower/pull/11", openedAt });
@@ -164,8 +173,8 @@ describe("the PR log of a watch", () => {
       await t.client.runner.report({ claimStop: null, usageLimit: null }, { team: "NS" });
       await done(t.client, "NS-1", "https://github.com/buzdyk/watchtower/pull/14");
       expect(await t.client.watches.unsettledPrs({ team: "WT" })).toEqual([
-        { watchId: first.id, prUrl: pr },
-        { watchId: second.id, prUrl: other },
+        { watchId: older, prUrl: pr },
+        { watchId: newer, prUrl: other },
       ]);
       expect((await t.client.watches.unsettledPrs({ team: "NS" })).map((w) => w.prUrl)).toEqual(["https://github.com/buzdyk/watchtower/pull/14"]);
     });
