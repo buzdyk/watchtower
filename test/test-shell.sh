@@ -58,32 +58,71 @@ check "stderr goes to the block of the test" 'grep -A 1 -F "=== echo x >&2; exit
 check "all tests pass: exit 0, and no FAIL line" \
   'out=$(scripts/test-shell true "echo ok"); [ "$?" = 0 ] && ! grep -q "^FAIL" <<<"$out"'
 
-# long.sh DIR: a test that writes its pid, and on TERM touches DIR/term.<pid> and exits.
+# A test can trap INT and QUIT: scripts/test-shell does not start it with them ignored.
+check "a test that traps INT and gets INT: its trap runs" \
+  'scripts/test-shell "trap '"'"'exit 7'"'"' INT; kill -INT \$\$; sleep 1" | grep -qF "=== trap '"'"'exit 7'"'"' INT; kill -INT \$\$; sleep 1 (exit 7, "'
+
+# A bash where wait -n -p gives no pid (as bash 5.0 does) must not make the script loop: exit 2 with an error.
+echo 'wait() { [ "$1" = -n ] && return 2; builtin wait "$@"; }' >"$tmp/wait.sh"
+check "wait -n -p gives no pid: exit 2 with an error, and no loop" \
+  'err=$(BASH_ENV=$tmp/wait.sh SHELL_TEST_JOBS=1 timeout 5 scripts/test-shell true true 2>&1 >/dev/null); [ "$?" = 2 ] &&
+   grep -qF "wait -n -p gave no pid (exit 2)" <<<"$err"'
+
+# long.sh DIR: a test that starts a child that writes its pid to DIR/child.<pid>, prints a marker, and writes its pid.
+# On TERM, it touches DIR/term.<pid> and exits. Only a TERM to the process group of the test stops the child.
 cat >"$tmp/long.sh" <<'EOF'
 trap 'touch "$1/term.$$"; exit 143' TERM
+sleep 300 & echo $! >"$1/child.$$"
+echo "marker $$"
 echo $$ >"$1/pid.$$"
 while :; do sleep 0.05; done
 EOF
+# alive PID: the process PID runs and is not a zombie.
+alive() { local s; s=$(ps -o stat= -p "$1") && [[ $s != Z* ]]; }
 # stop SIGNAL: starts scripts/test-shell with 2 long tests and 1 test in the queue (SHELL_TEST_JOBS=2), sends
-# SIGNAL to it when the 2 long tests run, and prints its exit code. Job control (set -m) keeps INT on in the job.
+# SIGNAL to it when the 2 long tests run, and prints its exit code and its dir. Job control (set -m) and
+# env --default-signal keep INT on in the job, also when the parent of this test ignores INT. When the script does
+# not exit in 10 s, the exit code is "timeout", and the processes of the stop get KILL.
 stop() {
   local dir; dir=$(mktemp -d "$tmp/stop.XXXX")
   set -m
-  SHELL_TEST_JOBS=2 scripts/test-shell "bash $tmp/long.sh $dir" "bash $tmp/long.sh $dir" "touch $dir/queued" \
-    >/dev/null 2>&1 &
+  SHELL_TEST_JOBS=2 env --default-signal=INT,QUIT scripts/test-shell "bash $tmp/long.sh $dir" \
+    "bash $tmp/long.sh $dir" "touch $dir/queued" >"$dir/out" 2>&1 &
   local pid=$! i
   set +m
   for ((i = 0; i < 100; i++)); do [ "$(ls "$dir" | grep -c '^pid\.')" = 2 ] && break; sleep 0.05; done
   kill -"$1" "$pid"
+  for ((i = 0; i < 200; i++)); do alive "$pid" || break; sleep 0.05; done
+  if alive "$pid"; then
+    kill -KILL -- "-$pid" $(cat "$dir"/pid.* "$dir"/child.* 2>/dev/null) 2>/dev/null
+    wait "$pid"
+    echo "timeout $dir"
+    return
+  fi
   wait "$pid"
   echo "$? $dir"
 }
+# stopped SIGNAL RC DIR: the stop by SIGNAL exited RC, not 0. Each running test got TERM and ended, and its child
+# ended. The output has the block of each running test, with its marker. No queued test started.
+stopped() {
+  local p i
+  [ "$2" != 0 ] && [ "$2" != timeout ] && [ "$(ls "$3" | grep -c '^term\.')" = 2 ] && [ ! -e "$3/queued" ] || return 1
+  for p in $(cat "$3"/pid.*); do ! alive "$p" && grep -qxF "marker $p" "$3/out" || return 1; done
+  [ "$(grep -cF "=== bash $tmp/long.sh $3 (stopped by $1, " "$3/out")" = 2 ] || return 1
+  for p in $(cat "$3"/child.*); do
+    for ((i = 0; i < 40; i++)); do alive "$p" || break; sleep 0.05; done
+    ! alive "$p" || return 1
+  done
+}
 for signal in INT TERM; do
   read -r rc dir < <(stop "$signal")
-  check "$signal: exit not 0, each running test gets TERM and ends, and no queued test starts" \
-    '[ "$rc" != 0 ] && [ "$(ls "$dir" | grep -c "^term\.")" = 2 ] && [ ! -e "$dir/queued" ] &&
-     for p in $(cat "$dir"/pid.*); do ! kill -0 "$p" 2>/dev/null || exit 1; done'
+  check "$signal: exit not 0, each running test and its child end, the output has the block of each, no queued test starts" \
+    'stopped "$signal" "$rc" "$dir"'
+  kill -KILL $(cat "$dir"/child.*) 2>/dev/null
 done
+read -r rc dir < <(trap '' INT; stop INT)
+check "INT, with INT ignored in the parent of this test: the same stop" 'stopped INT "$rc" "$dir"'
+kill -KILL $(cat "$dir"/child.*) 2>/dev/null
 
 # The test script of package.json, with a fake pnpm that prints VITEST_MAX_WORKERS and exits PNPM_RC, and a fake
 # scripts/test-shell that touches ran and exits SHELL_RC.

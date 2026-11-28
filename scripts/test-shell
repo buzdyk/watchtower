@@ -6,9 +6,15 @@
 # The cap keeps the load of the host low: test/make.sh and test/worktree.sh flake under load, and CI has 2 vCPU.
 # The output of a test goes to a buffer, and prints as one block when the test ends, with its name, its exit
 # code and its time. At the end, a summary lists each failed test. Exit 1 when a test failed, else 0. A bad
-# SHELL_TEST_JOBS exits 2 and runs no test. INT or TERM sends TERM to each running test, waits for them, and
-# exits 130 or 143. See docs/ci.md.
+# SHELL_TEST_JOBS exits 2 and runs no test. Each test runs in its own process group, with INT and QUIT at their
+# default. INT or TERM sends TERM to the process group of each running test, waits for the tests, prints the block
+# of each running test with its output so far, and exits 130 or 143. The script needs bash 5.1 or later (wait -p):
+# an older bash exits 2. See docs/ci.md.
 set -u
+if ((BASH_VERSINFO[0] < 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] < 1))); then
+  echo "scripts/test-shell: needs bash 5.1 or later (wait -p), not $BASH_VERSION" >&2
+  exit 2
+fi
 cd "$(dirname "$0")/.."
 
 # The longest tests first, so that the cap does not put a long test last.
@@ -44,10 +50,22 @@ tmp=$(mktemp -d)
 declare -A name=() start=() out=()
 failed=()
 
+# block PID STATUS prints the block of the test PID: its name, STATUS and its time, then its output.
+block() {
+  local secs
+  secs=$(awk -v a="${start[$1]}" -v b="$EPOCHREALTIME" 'BEGIN { printf "%.1f", b - a }')
+  echo "=== ${name[$1]} ($2, ${secs}s)"
+  cat "${out[$1]}"
+  echo
+}
+
+# stop REASON CODE sends TERM to the process group of each running test, waits for the tests, prints the block of
+# each, and exits CODE. jobs -p also has a test that started before the script recorded its name.
 stop() {
   local pid
-  for pid in "${!name[@]}"; do kill -TERM "$pid" 2>/dev/null; done
-  for pid in "${!name[@]}"; do wait "$pid" 2>/dev/null; done
+  for pid in $(jobs -p); do kill -TERM -- "-$pid" 2>/dev/null; done
+  for pid in $(jobs -p); do wait "$pid" 2>/dev/null; done
+  for pid in "${!name[@]}"; do block "$pid" "stopped by $1"; done
   rm -rf "$tmp"
   echo "scripts/test-shell: stopped by $1" >&2
   exit "$2"
@@ -58,21 +76,23 @@ trap 'rm -rf "$tmp"' EXIT
 
 # finish PID RC prints the block of the test PID and removes it from the running tests.
 finish() {
-  local pid=$1 rc=$2 secs
-  secs=$(awk -v a="${start[$pid]}" -v b="$EPOCHREALTIME" 'BEGIN { printf "%.1f", b - a }')
-  echo "=== ${name[$pid]} (exit $rc, ${secs}s)"
-  cat "${out[$pid]}"
-  echo
-  [ "$rc" = 0 ] || failed+=("${name[$pid]} (exit $rc)")
-  unset 'name[$pid]' 'start[$pid]' 'out[$pid]'
+  block "$1" "exit $2"
+  [ "$2" = 0 ] || failed+=("${name[$1]} (exit $2)")
+  unset 'name[$1]' 'start[$1]' 'out[$1]'
 }
 
 # reap waits for one running test to end.
 reap() {
   local pid rc
   wait -n -p pid; rc=$?
-  # A trapped signal interrupts wait with no pid: the trap exits the script.
-  [ -n "${pid:-}" ] && finish "$pid" "$rc"
+  if [ -n "${pid:-}" ]; then
+    finish "$pid" "$rc"
+  elif [ "$rc" -le 128 ]; then
+    # Without a pid and without a signal, wait failed: a new try fails again.
+    echo "scripts/test-shell: wait -n -p gave no pid (exit $rc)" >&2
+    stop "an error of wait" 2
+  fi
+  # Else a trapped signal interrupted wait: the trap exits the script.
 }
 
 begin=$EPOCHREALTIME
@@ -80,7 +100,11 @@ n=0
 for t in "${tests[@]}"; do
   while [ "${#name[@]}" -ge "$jobs" ]; do reap; done
   n=$((n + 1))
+  # Job control gives the test its own process group, and keeps INT and QUIT at their default in it. Without job
+  # control, bash starts a background command with INT and QUIT ignored, and the test cannot trap them.
+  set -m
   bash -c "$t" >"$tmp/$n.out" 2>&1 </dev/null &
+  set +m
   name[$!]=$t
   out[$!]=$tmp/$n.out
   start[$!]=$EPOCHREALTIME
