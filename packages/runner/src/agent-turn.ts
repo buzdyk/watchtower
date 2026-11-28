@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { HookCallback, Options, SDKMessage, SDKRateLimitInfo } from "@anthropic-ai/claude-agent-sdk";
-import { ApiRequestError, type BundleVersion, type ChatBefore, type Client, type Run, type RunKind, samePr, STOPPED_BY_USER, type Team } from "@watchtower/contract";
+import { ApiRequestError, type BundleVersion, type ChatBefore, type Client, type HandBack, type Run, type RunKind, samePr, STOPPED_BY_USER, type Team } from "@watchtower/contract";
 import { type Bundles, NoBundleError, pluginSkill, type TurnBundle } from "./bundle.ts";
 import { modelOptions, type RunnerSettings } from "./config.ts";
 import { message } from "./errors.ts";
@@ -73,6 +73,8 @@ export type TurnEnd = {
   usageLimit?: { resumeAt: number; limit: string | null };
   prUrl?: string;
   handedBack?: boolean;
+  // The reason and the gap of the hand_back of the turn (Run.handBack). Only with handedBack.
+  handBack?: HandBack;
   // True when stop() came before the turn started: the runner did not call onStart and query().
   stoppedBeforeStart?: boolean;
   // True when the user stopped the run (STOPPED_BY_USER). The api failed the run and locked it.
@@ -827,7 +829,8 @@ export function createAgentTurn({
     // A call that failed after the push gives no PR here: the handoff reads the PR of the run from the watch.
     const opened = tools.pr();
     const prUrl = opened && "url" in opened ? { prUrl: opened.url } : {};
-    return end({ outcome: "done", error: null, handedBack: tools.handedBack(), ...prUrl });
+    const handBack = tools.handBack();
+    return end({ outcome: "done", error: null, handedBack: tools.handedBack(), ...(handBack ? { handBack } : {}), ...prUrl });
   }
 
   // True when the run has an open question. A failed read gives true: the run waits.

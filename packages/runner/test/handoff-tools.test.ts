@@ -449,11 +449,12 @@ describe("hand_back of a handoff run (WT-193)", () => {
     expect(toolset.handedBack()).toBe(true);
   });
 
-  it("hand_back stores handedBack on the run before it returns", async () => {
+  it("hand_back stores handedBack and handBack on the run before it returns (WT-1083)", async () => {
     const { toolset, client, linear, call } = setup();
     const res = await call("hand_back", { reason: "too-big", gap });
     expect(res.isError).toBeUndefined();
-    expect(client.runs.update).toHaveBeenCalledWith("run1", { handedBack: true, runner: RUNNER_ID });
+    expect(client.runs.update).toHaveBeenCalledWith("run1", { handedBack: true, handBack: { reason: "too-big", gap }, runner: RUNNER_ID });
+    expect(toolset.handBack()).toEqual({ reason: "too-big", gap });
     expect(linear.setStatus.mock.invocationCallOrder[0]!).toBeLessThan(client.runs.update.mock.invocationCallOrder[0]!);
     expect(toolset.handedBack()).toBe(true);
   });

@@ -6,7 +6,7 @@ import { useOpenChats } from "../openChats.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { useOpenSightings } from "../openSightings.tsx";
 import { useOpenWatches } from "../openWatches.tsx";
-import { STAGES, type Stage, stageOf } from "../stages.ts";
+import { inStage, STAGES, type Stage } from "../stages.ts";
 import { teamPath, useTeam } from "../team.tsx";
 import { useUnfiledExtractions } from "../unfiledExtractions.tsx";
 import { Count } from "./Count.tsx";
@@ -25,7 +25,7 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
   const watches = useOpenWatches();
   const chats = useOpenChats();
   const waiting = questions.data?.length ?? 0;
-  const stageCount = (stage: Stage) => watches.data?.filter((w) => stageOf(w) === stage).length ?? 0;
+  const stageCount = (stage: Stage) => watches.data?.filter((w) => inStage(w, stage)).length ?? 0;
   // Routing shows only when it needs the user: open sightings or a failed load. On its page it stays, also at 0.
   const onRouting = useMatch(to("/inbox/routing")) !== null;
   const showRouting = (sightings.data?.length ?? 0) > 0 || sightings.error !== undefined || onRouting;

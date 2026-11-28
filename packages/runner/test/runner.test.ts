@@ -1709,6 +1709,7 @@ describe("wakeups", () => {
       startedBy: null,
       startedVia: null,
       fullHandoff: false,
+      testPr: false,
       runs: [],
       messageWaits: false,
       answerWaits: false,
@@ -1779,6 +1780,7 @@ describe("wakeups", () => {
       startedBy: null,
       startedVia: null,
       fullHandoff: false,
+      testPr: false,
       runs: [run({ id: "run1", status: "done", sdkSessionId: "sdk-1" }), run({ id: "run2", status: "queued" })],
       messageWaits: true,
       answerWaits: false,
@@ -1940,6 +1942,7 @@ describe("wakeups", () => {
       startedBy: null,
       startedVia: null,
       fullHandoff: false,
+      testPr: false,
       runs: [],
       suggestions: [],
       searches: [],
@@ -3478,7 +3481,7 @@ describe("restarts", () => {
     await runner.stop();
     expect(await started).toBe("done");
     expect(fake.runs.interrupt).not.toHaveBeenCalled();
-    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done", runner: RUNNER_ID, commits: null });
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done", runner: RUNNER_ID, commits: null, handBack: { reason: null, gap: "No store chosen." } });
   });
 
   it("resumes an interrupted run with its SDK session ID and the restart prompt, and acks the wakeup on start", async () => {

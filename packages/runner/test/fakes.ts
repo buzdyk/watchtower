@@ -244,6 +244,7 @@ export function run(over: Partial<Run> = {}): Run {
     handoffShape: null,
     handoffOutcome: null,
     handedBack: false,
+    handBack: null,
     usage: null,
     forcedAt: null,
     exchangeHead: null,
@@ -266,6 +267,7 @@ export function watchWithRuns(over: Partial<WatchWithRuns> = {}): WatchWithRuns 
     startedBy: null,
     startedVia: null,
     fullHandoff: false,
+    testPr: false,
     runs: [],
     suggestions: [],
     searches: [],
@@ -807,7 +809,7 @@ export function fakeClient() {
       list: vi.fn(async (_params?: { issue?: string; issues?: string[] }): Promise<Watch[]> => []),
       // A new watch on the issue, with its first run queued.
       create: vi.fn(async (input: { issue?: string | null; kind?: string; startedBy?: string }) => ({
-        watch: { id: `w-${input.issue}`, issue: input.issue ?? null, createdAt: now, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null, fullHandoff: false },
+        watch: { id: `w-${input.issue}`, issue: input.issue ?? null, createdAt: now, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null, fullHandoff: false, testPr: false },
         run: run({ id: `run-${input.issue}`, watchId: `w-${input.issue}`, issue: input.issue ?? null, kind: "dev", status: "queued" }),
       })),
       // The rule of the API: a URL that is not a GitHub pull request URL fails, as the 400 of the route does.
@@ -826,6 +828,7 @@ export function fakeClient() {
         startedBy: null,
         startedVia: null,
         fullHandoff: false,
+        testPr: false,
       })),
       // No done watch of the team has a PR with no merge and no close in the PR log.
       unsettledPrs: vi.fn(async (_input: TeamOption): Promise<UnsettledPr[]> => []),
@@ -853,6 +856,7 @@ export function fakeClient() {
             startedBy: null,
             startedVia: null,
             fullHandoff: false,
+            testPr: false,
           },
           blocked: null,
         }),
@@ -872,9 +876,10 @@ export function fakeClient() {
         startedBy: null,
         startedVia: null,
         fullHandoff: false,
+        testPr: false,
       })),
       // The user ends the watch.
-      done: vi.fn(async (id: string) => ({ id, issue: "WT-12", createdAt: now, doneAt: now, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null, fullHandoff: false })),
+      done: vi.fn(async (id: string) => ({ id, issue: "WT-12", createdAt: now, doneAt: now, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null, fullHandoff: false, testPr: false })),
       messages: vi.fn(async (_watchId: string): Promise<Message[]> => []),
       extractions: vi.fn(async (_watchId: string): Promise<Extraction[]> => []),
       // Oldest first.

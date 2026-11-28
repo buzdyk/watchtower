@@ -119,6 +119,7 @@ export function run(overrides: Partial<Run> = {}): Run {
     handoffShape: null,
     handoffOutcome: null,
     handedBack: false,
+    handBack: null,
     usage: null,
     forcedAt: null,
     exchangeHead: null,
@@ -155,6 +156,7 @@ export function watch(overrides: Partial<Watch> = {}): Watch {
     mergeVerdict: null,
     startedBy: null,
     fullHandoff: false,
+    testPr: false,
     ...overrides,
   });
 }
