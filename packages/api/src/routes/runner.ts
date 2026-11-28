@@ -61,7 +61,7 @@ function stateOf(team: Team, row: typeof runnerReport.$inferSelect | undefined):
   const code = row.codeCommit !== null || row.codeDigest !== null ? { commit: row.codeCommit, digest: row.codeDigest } : null;
   const { openPrsCount, openPrsLimit } = row;
   const openPrs = openPrsCount !== null && openPrsLimit !== null ? { count: openPrsCount, limit: openPrsLimit } : null;
-  // A row from before unmatchedPaths (WT-1071) has none: null, as the default of the field.
+  // A stored row with no unmatchedPaths gets null, the default of the field.
   const targetRepo = row.targetRepo ? { ...row.targetRepo, unmatchedPaths: row.targetRepo.unmatchedPaths ?? null } : null;
   const report = { claimStop, usageLimit, repo, contract, slots, host, code, openPrs, targetRepo, reportedAt } satisfies RunnerReport;
   return { team, report, lease, drain, heartbeatAt };

@@ -130,6 +130,21 @@ describe("runner", () => {
     expect((await call("PUT", "/runner?team=WT", { claimStop: null, usageLimit: null, targetRepo: { ...states[0], unmatchedPaths: { ...unmatchedPaths, mergeHoldPaths: [1] } } })).status).toBe(400);
   });
 
+  it("gives unmatchedPaths null in GET /runners for a stored targetRepo with no unmatchedPaths (WT-1071)", async () => {
+    const { call, db } = await setup();
+    const unmatchedPaths = { settingsVersionId: "settings-v3", mergeHoldPaths: ["infra/**"], fullReviewPaths: [] };
+    const targetRepo = { mode: "stack", missing: [], error: null, worktreeFailure: null, unmatchedPaths };
+    expect((await call("PUT", "/runner?team=WT", { claimStop: null, usageLimit: null, targetRepo })).status).toBe(200);
+    // The stored value with no unmatchedPaths key, as the contract parse does not fill it.
+    const stored = { mode: "stack", missing: [], error: null, worktreeFailure: null };
+    await db.update(runnerReport).set({ targetRepo: stored as unknown as TargetRepo });
+    const { status, body } = await call("GET", "/runners");
+    expect(status).toBe(200);
+    const listed = body.find((state: RunnerState) => state.team === "WT");
+    expect(listed.report.targetRepo).toHaveProperty("unmatchedPaths", null);
+    expect(listed.report.targetRepo).toEqual({ ...stored, unmatchedPaths: null });
+  });
+
   it("stores the turns of the runner, and gives null slots for a report with none (WT-817)", async () => {
     const { call, client } = await setup();
     const slots = { maxRuns: 5, active: 6, forced: 1, chats: 2 };
