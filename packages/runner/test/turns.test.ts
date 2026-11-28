@@ -175,6 +175,31 @@ describe("createTurns", () => {
     });
   });
 
+  // The wait for the activity posts timed out (TurnEnd.activityPartial). A put back sends no activityPartial.
+  describe("the partial activity of the turn", () => {
+    const partial = run({ id: "run1", kind: "chat", issue: null, worktree: null });
+
+    it("sends activityPartial on the end and on the interrupt", async () => {
+      const t = turnsOf();
+      t.agentTurn.turn.mockResolvedValueOnce({ outcome: "done", error: null, activityPartial: true } as never);
+      await t.turns.run(partial, "go", "/repo");
+      expect(t.client.runs.update).toHaveBeenLastCalledWith("run1", { status: "done", runner: "runner-1", activityPartial: true, commits: [] });
+      t.agentTurn.turn.mockResolvedValueOnce({ outcome: "interrupted", error: "boom", activityPartial: true } as never);
+      await t.turns.run(partial, "go", "/repo");
+      expect(t.client.runs.interrupt).toHaveBeenLastCalledWith("run1", "boom", { runner: "runner-1", commits: [], activityPartial: true });
+    });
+
+    it("sends no activityPartial with the put back of the end or of the interrupt", async () => {
+      const t = turnsOf();
+      t.agentTurn.turn.mockResolvedValueOnce({ outcome: "waiting", error: null, putBack: true, activityPartial: true } as never);
+      await t.turns.run(partial, "go", "/repo");
+      expect(t.client.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", runner: "runner-1", putBack: true, commits: [] });
+      t.agentTurn.turn.mockResolvedValueOnce({ outcome: "interrupted", error: "boom", putBack: true, activityPartial: true } as never);
+      await t.turns.run(partial, "go", "/repo");
+      expect(t.client.runs.interrupt).toHaveBeenLastCalledWith("run1", "boom", { runner: "runner-1", commits: [], putBack: true });
+    });
+  });
+
   it("halts the run when a heartbeat gets RUN_IS_STOPPED", async () => {
     const { turns, halt, lines } = turnsOf({
       heartbeat: async () => {
