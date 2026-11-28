@@ -63,9 +63,16 @@ async function insert(tx: Store, run: Owner, input: ExchangeInput, inputText: st
     questionSeq: await highest(tx, questions, run.id),
     durationMs: 0,
     partStartedAt: at,
+    head,
     startedAt: at,
   });
   return setHead(tx, run.id, head);
+}
+
+// The first HEAD of the open exchange of the run: on the row, and on the run.
+async function setOpenHead(tx: Store, runId: string, head: string) {
+  await tx.update(exchanges).set({ head }).where(open(runId));
+  return setHead(tx, runId, head);
 }
 
 // The claim opens the start exchange of the run, on its prompt. The claim of a run that went back to the queue opens it
@@ -123,7 +130,7 @@ export async function startExchange(
   if (reason !== undefined && !cut) return undefined;
   const [row] = await tx.update(exchanges).set({ partStartedAt: at }).where(open(run.id)).returning({ id: exchanges.id });
   if (!row || run.exchangeHead !== null || !head) return undefined;
-  return setHead(tx, run.id, head);
+  return setOpenHead(tx, run.id, head);
 }
 
 // head of a write with no status: the runner read the HEAD of the worktree after the claim. Only for an open exchange
@@ -131,19 +138,28 @@ export async function startExchange(
 export async function fillExchangeHead(tx: Store, run: { id: string; status: RunStatus; exchangeHead: string | null }, head: string | null) {
   if (run.status !== "running" || run.exchangeHead !== null || head === null) return undefined;
   if (!(await openRow(tx, run.id))) return undefined;
-  return setHead(tx, run.id, head);
+  return setOpenHead(tx, run.id, head);
 }
 
 // The put back of a run whose agent did not start (UpdateRun.putBack): drops the open exchange that the change to
 // running of the turn opened (its startedAt is the statusAt of the running run). The input of that exchange waits for
 // a later turn, which opens it again. An exchange that the turn continued, for example a cut turn, stays open.
+// The change to running closed the exchange that a cut left open (its endedAt is the statusAt of the running run): it
+// opens again, as before the close, and the run gets its HEAD back. A later batch of the input closes it again.
 export async function dropPutBackExchange(tx: Store, run: { id: string; status: RunStatus; statusAt: string }) {
   if (run.status !== "running") return undefined;
   const dropped = await tx
     .delete(exchanges)
     .where(and(open(run.id), eq(exchanges.startedAt, run.statusAt)))
     .returning({ id: exchanges.id });
-  return dropped.length > 0 ? setHead(tx, run.id, null) : undefined;
+  if (dropped.length === 0) return undefined;
+  // The close of a cut exchange added no running time: the interrupt ended its part.
+  const [reopened] = await tx
+    .update(exchanges)
+    .set({ end: null, endedAt: null, facts: null, replyText: null, partStartedAt: null })
+    .where(and(eq(exchanges.runId, run.id), eq(exchanges.endedAt, run.statusAt)))
+    .returning({ head: exchanges.head });
+  return setHead(tx, run.id, reopened?.head ?? null);
 }
 
 // The ack with delivered false of a chat-reply wakeup (POST /wakeups/:id/ack): the runner gave the message back, for

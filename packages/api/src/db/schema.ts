@@ -684,6 +684,9 @@ export const exchanges = pgTable(
     // while a cut keeps the exchange open.
     durationMs: bigint("duration_ms", { mode: "number" }).notNull(),
     partStartedAt: timestamptz("part_started_at"),
+    // The HEAD of the worktree at the start of the exchange: the Run.exchangeHead that the open gave, or that a later
+    // write gave the open exchange. A put back that reopens the exchange gives it back to the run. Null when not known.
+    head: text("head"),
     // The activity flush of a turn of the open exchange timed out (InterruptRun.activityPartial): the close sets
     // ExchangeFacts.partial.
     partial: boolean("partial").notNull().default(false),
