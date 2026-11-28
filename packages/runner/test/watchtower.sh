@@ -107,7 +107,7 @@ pack() {
 }
 
 export STUB=$tmp PATH="$tmp/bin:$PATH" WATCHTOWER_HOME="$tmp/home" WATCHTOWER_WORKSPACE="$tmp/ws" \
-  WATCHTOWER_API_URL=http://api.test WATCHTOWER_TOKEN=secret WATCHTOWER_TEAM=NS WATCHTOWER_STOP_WAIT=2 WATCHTOWER_API_WAIT=2
+  WATCHTOWER_API_URL=http://api.test WATCHTOWER_TOKEN=secret WATCHTOWER_TEAM=NS WATCHTOWER_STOP_WAIT=1 WATCHTOWER_API_WAIT=1
 w() { "$repo/packages/runner/bin/watchtower" "$@"; }
 # tw runs w with a limit of 10 s, and exits 124 at the limit. A runner that holds the stdout of the bin then does not
 # hang the test: timeout kills cat, which reads that stdout. With pipefail, the exit code is the code of the bin.

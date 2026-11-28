@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Question } from "@watchtower/contract";
-import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { OP_EXECUTE, OP_FINISH, OP_HEALTH, OP_RESOLVE, type OpsToolContext, RESOLVE_NEXT, RESOLVE_STOP, type ResolveState, TEST_FAILURE_TAIL } from "../src/ops-tools.ts";
 import { TOOL_TIMEOUT_MS } from "../src/mcp-servers.ts";
 import { DRAIN_MS } from "@watchtower/contract";
@@ -46,44 +46,39 @@ const PASSED: TestPhaseRun = { exitCode: 0, output: "", timedOut: false };
 // A run of the test phase in the fake port: the line of the command, its cwd and the options of the run.
 type TestCall = { line: string; cwd: string; timeout: number; signal: AbortSignal };
 
-// A bare origin, the checkout of the supervisor and a second clone that pushes to origin. Each commit has its own
-// minute. The checkout logs MERGE_HEAD after each command of the supervisor, in mergeHeads.
-async function gitRepo() {
-  const root = await mkdtemp(join(tmpdir(), "ops-resolve-"));
-  onTestFinished(() => rm(root, { recursive: true, force: true }));
+// The env of the git commands of the tests: a fixed author and committer, and no signature.
+const GIT_ENV = {
+  ...process.env,
+  GIT_AUTHOR_NAME: "t",
+  GIT_AUTHOR_EMAIL: "t@x",
+  GIT_COMMITTER_NAME: "t",
+  GIT_COMMITTER_EMAIL: "t@x",
+  GIT_CONFIG_COUNT: "1",
+  GIT_CONFIG_KEY_0: "commit.gpgsign",
+  GIT_CONFIG_VALUE_0: "false",
+};
+
+// A git of the env that gives each command its own minute, from the minute start.
+function minuteGit(start: number) {
+  const clock = { minute: start };
+  const git = (cwd: string, ...args: string[]) => {
+    const at = `2026-11-27T10:${String(clock.minute++).padStart(2, "0")}:00Z`;
+    return execFileSync("git", args, { cwd, env: { ...GIT_ENV, GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  };
+  return { git, clock };
+}
+
+// The template of gitRepo, built once for the file: origin.git, checkout and other in root, the commit base, and the
+// minute of the next git command. Each test copies it, which is faster than the git commands of each build.
+let template: { root: string; base: string; minute: number };
+
+beforeAll(async () => {
+  const root = await mkdtemp(join(tmpdir(), "ops-resolve-template-"));
   const origin = join(root, "origin.git");
   const checkout = join(root, "checkout");
-  const other = join(root, "other");
-  let minute = 0;
-  const env = {
-    ...process.env,
-    GIT_AUTHOR_NAME: "t",
-    GIT_AUTHOR_EMAIL: "t@x",
-    GIT_COMMITTER_NAME: "t",
-    GIT_COMMITTER_EMAIL: "t@x",
-    GIT_CONFIG_COUNT: "1",
-    GIT_CONFIG_KEY_0: "commit.gpgsign",
-    GIT_CONFIG_VALUE_0: "false",
-  };
-  const git = (cwd: string, ...args: string[]) => {
-    const at = `2026-11-27T10:${String(minute++).padStart(2, "0")}:00Z`;
-    return execFileSync("git", args, { cwd, env: { ...env, GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-  };
-  const tryGit = (cwd: string, ...args: string[]) => {
-    try {
-      return git(cwd, ...args);
-    } catch {
-      return null;
-    }
-  };
-  const commit = async (cwd: string, file: string, text: string) => {
-    await writeFile(join(cwd, file), text);
-    git(cwd, "add", file);
-    git(cwd, "commit", "-q", "-m", `${file}: ${text.trim().split("\n").at(-1)}`);
-    return git(cwd, "rev-parse", "HEAD");
-  };
+  const { git, clock } = minuteGit(0);
   execFileSync("git", ["init", "-q", "--bare", "-b", "main", origin]);
-  execFileSync("git", ["clone", "-q", origin, checkout], { env, stdio: "ignore" });
+  execFileSync("git", ["clone", "-q", origin, checkout], { env: GIT_ENV, stdio: "ignore" });
   await writeFile(join(checkout, "Makefile"), "install:\n\t@echo installed\nrunner:\n\t@echo runner restarted\n");
   await writeFile(join(checkout, ".gitignore"), "/.worktrees\n");
   await writeFile(join(checkout, "ops.ts"), "export const step = 1;\nexport const abort = \"git merge --abort\";\n");
@@ -97,7 +92,41 @@ async function gitRepo() {
   git(checkout, "commit", "-q", "-m", "base");
   git(checkout, "push", "-q", "origin", "main");
   const base = git(checkout, "rev-parse", "HEAD");
-  execFileSync("git", ["clone", "-q", origin, other], { env, stdio: "ignore" });
+  execFileSync("git", ["clone", "-q", origin, join(root, "other")], { env: GIT_ENV, stdio: "ignore" });
+  template = { root, base, minute: clock.minute };
+});
+
+afterAll(async () => {
+  if (template) await rm(template.root, { recursive: true, force: true });
+});
+
+// A bare origin, the checkout of the supervisor and a second clone that pushes to origin: a copy of the template. Each
+// commit has its own minute. The checkout logs MERGE_HEAD after each command of the supervisor, in mergeHeads.
+async function gitRepo() {
+  const root = await mkdtemp(join(tmpdir(), "ops-resolve-"));
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  const origin = join(root, "origin.git");
+  const checkout = join(root, "checkout");
+  const other = join(root, "other");
+  const env = GIT_ENV;
+  execFileSync("cp", ["-a", `${template.root}/.`, root]);
+  // The clones of the copy push to the origin of the copy, not to the origin of the template.
+  for (const clone of [checkout, other]) execFileSync("git", ["remote", "set-url", "origin", origin], { cwd: clone, env });
+  const base = template.base;
+  const { git } = minuteGit(template.minute);
+  const tryGit = (cwd: string, ...args: string[]) => {
+    try {
+      return git(cwd, ...args);
+    } catch {
+      return null;
+    }
+  };
+  const commit = async (cwd: string, file: string, text: string) => {
+    await writeFile(join(cwd, file), text);
+    git(cwd, "add", file);
+    git(cwd, "commit", "-q", "-m", `${file}: ${text.trim().split("\n").at(-1)}`);
+    return git(cwd, "rev-parse", "HEAD");
+  };
   // MERGE_HEAD of the checkout after each command of the supervisor: the checkout never has a merge in progress.
   const mergeHeads: string[] = [];
   const lines: string[] = [];
@@ -697,9 +726,9 @@ describe("runTest of the ops port", () => {
   // The result settles only after the kill: op_resolve then removes the scratch worktree of a command that stopped.
   it("kills the command on an abort of the signal", async () => {
     const root = await scratch();
-    const ops = createOps({ exec: spawnExec, cwd: root, env: process.env });
+    const ops = createOps({ exec: spawnExec, cwd: root, env: process.env, killGrace: 100 });
     const controller = new AbortController();
-    // The command does not exit on SIGTERM: only the SIGKILL after KILL_GRACE_MS stops it.
+    // The command does not exit on SIGTERM: only the SIGKILL after killGrace stops it.
     const run = ops.runTest(root, ["sh", "-c", 'trap "" TERM; echo $$ > pid; exec sleep 30'], { timeout: 60_000, signal: controller.signal });
     await vi.waitFor(() => expect(existsSync(join(root, "pid"))).toBe(true));
     const pid = Number((await readFile(join(root, "pid"), "utf8")).trim());
@@ -715,7 +744,7 @@ describe("runTest of the ops port", () => {
     controller.abort();
     const run = await ops.runTest(root, ["sh", "-c", "echo started > started"], { timeout: 60_000, signal: controller.signal });
     expect(run).toMatchObject({ exitCode: 127, timedOut: false });
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await new Promise((resolve) => setTimeout(resolve, 50));
     expect(existsSync(join(root, "started"))).toBe(false);
   });
 

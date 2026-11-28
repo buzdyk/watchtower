@@ -20,7 +20,7 @@ export type ExecResult = { exitCode: number; output: string; stdout?: string; st
 export type Exec = (
   file: string,
   args: string[],
-  options: { cwd: string; env: NodeJS.ProcessEnv; timeout?: number; signal?: AbortSignal; whole?: boolean; inSession?: boolean },
+  options: { cwd: string; env: NodeJS.ProcessEnv; timeout?: number; signal?: AbortSignal; whole?: boolean; inSession?: boolean; killGrace?: number },
 ) => Promise<ExecResult>;
 
 type Step = readonly [string, ...string[]];
@@ -425,6 +425,7 @@ export function createOps({
   self = process.pid,
   origin = readOrigin,
   sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
+  killGrace = KILL_GRACE_MS,
 }: {
   exec: Exec;
   cwd: string;
@@ -438,6 +439,8 @@ export function createOps({
   origin?: (cwd: string) => Promise<OriginRead>;
   // The wait between two scans of /proc for the git of a merge step that got SIGKILL (LOCK_SCAN_MS).
   sleep?: (ms: number) => Promise<void>;
+  // The milliseconds from the SIGTERM to the SIGKILL of a command of the test phase (runTest), KILL_GRACE_MS.
+  killGrace?: number;
 }) {
   const options = { cwd, env: opsEnv(env) };
   const run = (file: string, ...args: string[]) => exec(file, args, options);
@@ -1270,11 +1273,11 @@ export function createOps({
   // session: no token (sessionEnv "merge"). After timeout, the command and its child processes are killed, and
   // timedOut is true. The command stays in the session of the supervisor (inSession), so the SIGKILL of make
   // supervisor-stop reaches it. An abort of the signal kills it as the timeout does: SIGTERM to the command and to its
-  // child processes, SIGKILL KILL_GRACE_MS later. The result settles after the kill, so op_resolve removes the scratch
+  // child processes, SIGKILL killGrace later. The result settles after the kill, so op_resolve removes the scratch
   // worktree only after the command stopped. A signal that aborted before the call starts no command. A process that
   // left the tree of the command before the kill does not stop: see the limit of inSession in StreamsOptions.
   async function runTest(path: string, [file, ...args]: TestCommand, { timeout, signal }: { timeout: number; signal: AbortSignal }): Promise<TestPhaseRun> {
-    const result = await exec(file, args, { cwd: path, env: sessionEnv(env, "merge"), timeout, signal, inSession: true });
+    const result = await exec(file, args, { cwd: path, env: sessionEnv(env, "merge"), timeout, signal, inSession: true, killGrace });
     // spawnExec gives killed only after a timeout.
     return { exitCode: result.exitCode, output: result.output, timedOut: result.killed !== undefined };
   }
