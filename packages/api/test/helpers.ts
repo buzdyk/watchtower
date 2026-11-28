@@ -14,7 +14,7 @@ export const TOKEN = "test-token";
 export const END_RUNNER = "00000000-0000-4000-8000-0000000000ff";
 
 // The dump of the migrated template, from the globalSetup (template.ts). One read for each test file. Each freshDb()
-// loads it: a fresh database with the migrations, and no build of a template in each file.
+// loads it: a fresh database with the migrations.
 let dump: Promise<Blob> | undefined;
 function templateDump(): Promise<Blob> {
   dump ??= readFile(inject("templateDump")).then((bytes) => new Blob([bytes]));
