@@ -1144,6 +1144,12 @@ button.icon-button:disabled {
   background: var(--accent-muted);
 }
 
+/* A press while the mark is sending does nothing: the button keeps the focus, so it is aria-disabled, not disabled. */
+.mark-control button.icon-button[aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
 .mark-control .state-error {
   flex-basis: 100%;
   margin: 0;

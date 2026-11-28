@@ -5955,6 +5955,26 @@ describe("the mark control of a turn", () => {
     expect(await v.findByRole("alert")).toHaveTextContent("Could not mark the turn: the exchange is open");
   });
 
+  it("keeps the focus on the button during the write, and sends no second write on a second press", async ({ signal }) => {
+    const user = setupUser(signal);
+    let resolve!: (label: ExchangeLabel) => void;
+    const { client, v } = watchView({
+      exchanges: async () => [exchange()],
+      putMark: () => new Promise<ExchangeLabel>((r) => (resolve = r)),
+    });
+    const right = await within(await itemOf(v, "Second.")).findByRole("button", { name: "Right" });
+    right.focus();
+    await user.keyboard("{Enter}");
+    expect(right).toHaveAttribute("aria-disabled", "true");
+    expect(right).not.toHaveAttribute("disabled");
+    expect(right).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(client.exchanges.putMark).toHaveBeenCalledTimes(1);
+    resolve(mark("right"));
+    await waitFor(() => expect(right).toHaveAttribute("aria-pressed", "true"));
+    expect(right).not.toHaveAttribute("aria-disabled");
+  });
+
   it("shows the error of a failed load of the marks, and no control", async () => {
     const { client, v } = watchView({ exchanges: async () => [exchange()], labels: async () => Promise.reject(new Error("the API is down")) });
     expect(await v.findByText("Could not load the marks: the API is down")).toHaveAttribute("role", "alert");

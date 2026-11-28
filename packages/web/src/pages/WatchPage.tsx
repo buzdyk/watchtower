@@ -1520,7 +1520,10 @@ export function markTargets(entries: Entry[], { exchanges, labels }: { exchanges
 function MarkControl({ target, onMark }: { target: MarkTarget; onMark: (exchangeId: string, value: LabelValue | null) => Promise<void> }) {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The buttons keep the focus during the write: they are aria-disabled then, not disabled. A press while sending
+  // sends nothing.
   const press = async (value: LabelValue) => {
+    if (sending) return;
     setSending(true);
     setError(null);
     try {
@@ -1545,7 +1548,7 @@ function MarkControl({ target, onMark }: { target: MarkTarget; onMark: (exchange
           aria-label={label}
           title={label}
           aria-pressed={target.value === value}
-          disabled={sending}
+          aria-disabled={sending || undefined}
           onClick={() => void press(value)}
         >
           <Icon size={16} aria-hidden="true" />
