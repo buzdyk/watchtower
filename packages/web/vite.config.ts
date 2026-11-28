@@ -31,8 +31,8 @@ export default defineConfig({
     testTimeout: 15_000,
     maxWorkers,
     ...report,
-    // vmThreads gives each file a new VM context, with no new jsdom for each file. src/proxy.test.ts starts a real
-    // Vite dev server, which fails in a VM, so it runs on forks.
+    // vmThreads runs each file in a new VM context in a worker that stays up, so no file starts a new worker.
+    // src/proxy.test.ts starts a real Vite dev server, which fails in a VM, so it runs on forks.
     projects: [
       {
         extends: true,
