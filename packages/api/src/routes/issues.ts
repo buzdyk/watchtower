@@ -205,7 +205,8 @@ export function issueRoutes(db: Api) {
           // this PUT, and the two orders must give the same flag. A stored or moved issue becomes sightable when a
           // change after the first sync of its team gives it another status, and never stops being sightable. A moved
           // issue keeps the flag of its previous rows. On a rescope, a new issue with no stored row of a previous key is
-          // not sightable: the team starts to see it now (ADR 0002). A later change of its status still counts.
+          // not sightable: the team starts to see it now (ADR 0002). A later change of its status still counts. Thus on a
+          // rescope the two orders can give different flags: before the remove, the flag of the previous row stays.
           const sightable =
             rescope && !goneRows.length
               ? false
