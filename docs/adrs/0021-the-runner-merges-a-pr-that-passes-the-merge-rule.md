@@ -6,7 +6,7 @@
 
 [ADR 0030](0030-a-search-session-reads-the-web-for-scoping-runs-and-chats.md) adds the file of the search session, `packages/runner/src/search.ts`, to the default hold paths: it holds the limits of the search session.
 
-[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves `auto_merge` and `merge_hold_paths` to the runner settings of the team in the store, and adds the check files of the settings and of the bundles to the default hold paths.
+[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves `auto_merge` and `merge_hold_paths` to the runner settings of the team in the store, and adds the check files of the settings and of the bundles to the default hold paths. It gives the defaults of each team (Team row): `WT` gets the default hold paths, and another team gets only `.github/**` and `.devcontainer/**`.
 
 Status: accepted
 Date: 2026-10-31
@@ -82,8 +82,9 @@ No runner tool merges a PR. A handoff run gets `GH_TOKEN`
   - `auto_merge`: `never` or `rules`. The default is `never`. With `never`, the rule holds
     each PR that passes the other rows, with the reason "auto_merge is never".
   - `merge_hold_paths`: the globs of the paths that a person merges. The default is the
-    `merge_hold_paths` of `DEFAULT_TEAM_SETTINGS` in `packages/contract/src/settings.ts`
-    ([ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md), Hold paths row).
+    `merge_hold_paths` of `defaultTeamSettings(team)` in `packages/contract/src/settings.ts`
+    ([ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md), Team row): for `WT`,
+    the default hold paths (Hold paths row); for another team, `.github/**` and `.devcontainer/**`.
 - A change to the rows of the rule needs a change to this ADR.
 
 Rejected: a merge tool for the agent of a handoff run. The decision then comes from a model,
@@ -100,8 +101,11 @@ test must cover each row.
   the path. A save of the `WT` settings with `auto_merge: rules` that drops a default hold path
   gets 400 ([ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md), Hold paths). The
   api does not check the list of another team.
-- The default hold paths are paths of the watchtower repo. A team with another target repo
-  sets `merge_hold_paths` in its settings: the list of the team replaces the default list.
+- The default hold paths of `WT` are paths of the watchtower repo. Another team gets only
+  `.github/**` and `.devcontainer/**` by default
+  ([ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md), Team row). It adds the
+  paths of its target repo to `merge_hold_paths` in its settings: the list of the team replaces
+  the default list.
 - With the default `auto_merge: never`, a person merges each PR, as before this ADR.
 - The watch page shows the verdict and its reasons, so a hold goes to the user.
 - The merged-PR check of [ADR 0016](0016-the-merge-of-a-pr-files-the-leftover-extractions.md)

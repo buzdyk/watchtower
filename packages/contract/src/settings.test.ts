@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as index from "./index.ts";
 import { globRegex } from "./merge.ts";
-import { DEFAULT_TEAM_SETTINGS, MODEL_KINDS, missingHoldPaths, REQUIRED_HOLD_PATHS, SettingsVersion, StoredTeamSettings, TeamSettings, WriteSettingsVersion } from "./settings.ts";
+import { DEFAULT_TEAM_SETTINGS, defaultTeamSettings, MODEL_KINDS, missingHoldPaths, REQUIRED_HOLD_PATHS, SettingsVersion, StoredTeamSettings, storedTeamSettings, TeamSettings, WriteSettingsVersion } from "./settings.ts";
 
 describe("settings.ts", () => {
   // ADR 0036 names this file as the source of DEFAULT_TEAM_SETTINGS.
@@ -11,8 +11,7 @@ describe("settings.ts", () => {
     expect(index.TeamSettings).toBe(TeamSettings);
   });
 
-  // ADR 0036, Read: a stored version with no value for a key reads with the value of DEFAULT_TEAM_SETTINGS, and the
-  // read drops a key that the schema does not name. A write stays strict.
+  // StoredTeamSettings alone gives a missing key the value of DEFAULT_TEAM_SETTINGS, and drops an unknown key.
   it("reads a stored version with a missing key with the default, and drops an unknown key", () => {
     const { maxRuns: _, ...missing } = { ...DEFAULT_TEAM_SETTINGS, autoMerge: "rules" as const };
     const version = { id: "v", team: "WT", number: 1, note: "", createdAt: "2026-11-14T00:00:00.000Z" };
@@ -270,5 +269,36 @@ describe("settings.ts", () => {
     expect(narrowGithub(".github/?**/?")).toEqual([".github/**"]);
     const dirs = REQUIRED_HOLD_PATHS.filter((p) => p.endsWith("/**"));
     expect(missingHoldPaths([...REQUIRED_HOLD_PATHS.filter((p) => !p.endsWith("/**")), "**/?**/?"])).toEqual(dirs);
+  });
+
+  // ADR 0036, Team: the defaults depend on the team (WT-1070).
+  it("defaultTeamSettings gives DEFAULT_TEAM_SETTINGS for WT, and the CI and devcontainer hold paths and no full review path for another team", () => {
+    expect(defaultTeamSettings("WT")).toEqual(DEFAULT_TEAM_SETTINGS);
+    expect(defaultTeamSettings("WT").mergeHoldPaths).not.toBe(DEFAULT_TEAM_SETTINGS.mergeHoldPaths);
+    for (const team of ["NS", "ACME"]) {
+      expect(defaultTeamSettings(team)).toEqual({ ...DEFAULT_TEAM_SETTINGS, mergeHoldPaths: [".github/**", ".devcontainer/**"], fullReviewPaths: [] });
+      expect(TeamSettings.parse(defaultTeamSettings(team))).toEqual(defaultTeamSettings(team));
+    }
+    expect(index.defaultTeamSettings).toBe(defaultTeamSettings);
+  });
+
+  // ADR 0036, Read: a missing key gets the default of the team of the version, and a stored value stays.
+  it("reads a stored version with no value for a key with the default of its team, and a stored value as it is", () => {
+    const { mergeHoldPaths: _h, fullReviewPaths: _f, ...old } = DEFAULT_TEAM_SETTINGS;
+    const version = { id: "v", number: 1, note: "", createdAt: "2026-11-14T00:00:00.000Z" };
+    // WT v1 has no fullReviewPaths: it keeps the WT list.
+    expect(SettingsVersion.parse({ ...version, team: "WT", settings: old }).settings).toEqual(DEFAULT_TEAM_SETTINGS);
+    expect(storedTeamSettings("WT", old)).toEqual(DEFAULT_TEAM_SETTINGS);
+    // Another team with no value gets its defaults.
+    expect(SettingsVersion.parse({ ...version, team: "NS", settings: old }).settings).toEqual(defaultTeamSettings("NS"));
+    expect(storedTeamSettings("NS", old)).toEqual(defaultTeamSettings("NS"));
+    expect(storedTeamSettings("NS", {})).toEqual(defaultTeamSettings("NS"));
+    // NS v1 holds the WT lists: they stay.
+    expect(SettingsVersion.parse({ ...version, team: "NS", settings: DEFAULT_TEAM_SETTINGS }).settings).toEqual(DEFAULT_TEAM_SETTINGS);
+    expect(storedTeamSettings("NS", DEFAULT_TEAM_SETTINGS)).toEqual(DEFAULT_TEAM_SETTINGS);
+    expect(storedTeamSettings("NS", { ...old, fullReviewPaths: ["src/**"] }).fullReviewPaths).toEqual(["src/**"]);
+    // A bad value still fails the read.
+    expect(() => storedTeamSettings("NS", { mergeHoldPaths: "x" })).toThrow();
+    expect(SettingsVersion.safeParse({ ...version, team: "NS", settings: null }).success).toBe(false);
   });
 });

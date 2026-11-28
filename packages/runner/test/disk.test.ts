@@ -770,6 +770,8 @@ describe("the disks of the runner", () => {
     expect(logs).toEqual([
       "disk: cannot read /var/lib/docker: statfs of /var/lib/docker did not answer in 0.02 s",
       "disk: cannot read /var/lib/docker: statfs of /var/lib/docker still hangs from an earlier check",
+      // The forced sync after the publish checks the Linear team first.
+      "linear: LINEAR_TOKEN reads the Linear team WT.",
     ]);
   });
 
@@ -806,8 +808,10 @@ describe("the disks of the runner", () => {
     expect(fake.drafts.published).toHaveBeenCalledExactlyOnceWith("WT-12", { runId: "run1", wakeupId: "w9" });
     // The killed child exits and frees the path, so a later check starts a new child.
     expect(readInChild.mock.calls.filter(([path]) => path === "/var/lib/docker").length).toBeGreaterThanOrEqual(2);
-    expect(logs.length).toBeGreaterThanOrEqual(1);
-    for (const line of logs) {
+    // The forced sync after the publish checks the Linear team first.
+    const diskLines = logs.filter((line) => line !== "linear: LINEAR_TOKEN reads the Linear team WT.");
+    expect(diskLines.length).toBeGreaterThanOrEqual(1);
+    for (const line of diskLines) {
       expect(line).toMatch(/^disk: cannot read \/var\/lib\/docker: statfs of \/var\/lib\/docker (did not answer in 0\.1 s|still hangs from an earlier check)$/);
     }
   });

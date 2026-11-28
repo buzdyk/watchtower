@@ -1,4 +1,4 @@
-import { ApiRequestError, DEFAULT_TEAM_SETTINGS, mergeVerdict, NO_SETTINGS_VERSION_ERROR, type SettingsVersion, type TeamSettings } from "@watchtower/contract";
+import { ApiRequestError, DEFAULT_TEAM_SETTINGS, defaultTeamSettings, mergeVerdict, NO_SETTINGS_VERSION_ERROR, type SettingsVersion, type TeamSettings } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
 import { createTeamSettings, fixedSettings, maxRunsFlag } from "../src/config.ts";
 import { teamHandoffShape } from "../src/handoff-shape.ts";
@@ -20,9 +20,9 @@ function fakeApi(...answers: (SettingsVersion | Error)[]) {
 // The 404 of GET /teams/:team/settings for a team with no settings version.
 const notFound = () => new ApiRequestError(404, { error: NO_SETTINGS_VERSION_ERROR });
 
-function holder(api: ReturnType<typeof fakeApi>, maxRuns?: number) {
+function holder(api: ReturnType<typeof fakeApi>, maxRuns?: number, team = "WT") {
   const lines: string[] = [];
-  const settings = createTeamSettings({ read: api.read, maxRuns, log: (line) => lines.push(line) });
+  const settings = createTeamSettings({ team, read: api.read, maxRuns, log: (line) => lines.push(line) });
   return { settings, lines };
 }
 
@@ -75,6 +75,26 @@ describe("the settings of the team", () => {
     expect(settings.current()).toEqual(DEFAULT_TEAM_SETTINGS);
   });
 
+  it("at the start, uses defaultTeamSettings of another team when it has no version (404)", async () => {
+    const { settings } = holder(fakeApi(notFound()), undefined, "NS");
+    const lines = await settings.start();
+    expect(lines).toContain("merge_hold_paths: .github/**, .devcontainer/** (default: no settings version)");
+    expect(lines).toContain("full_review_paths: none (default: no settings version)");
+    expect(settings.current()).toEqual(defaultTeamSettings("NS"));
+    expect(settings.current()).toEqual({ ...DEFAULT_TEAM_SETTINGS, mergeHoldPaths: [".github/**", ".devcontainer/**"], fullReviewPaths: [] });
+  });
+
+  it("keeps the defaults of another team on a refresh that gets the 404 of no settings version again, with no change and no log line", async () => {
+    const { settings, lines } = holder(fakeApi(notFound()), undefined, "NS");
+    await settings.start();
+    const changes: TeamSettings[] = [];
+    settings.onChange((next) => changes.push(next));
+    await settings.refresh();
+    expect(settings.current()).toEqual(defaultTeamSettings("NS"));
+    expect(changes).toEqual([]);
+    expect(lines).toEqual([]);
+  });
+
   it("at the start, throws on another error of the read, so the runner does not start", async () => {
     for (const err of [new ApiRequestError(500, { error: "db down" }), new ApiRequestError(401, null), new Error("fetch failed")]) {
       await expect(holder(fakeApi(err)).settings.start()).rejects.toBe(err);
@@ -97,7 +117,7 @@ describe("the settings of the team", () => {
     expect(settings.current().runModels).toEqual({ dev: { model: null, effort: "max" } });
     await settings.refresh();
     expect(settings.versionId()).toBe(version(2).id);
-    expect(fixedSettings().versionId()).toBeNull();
+    expect(fixedSettings("WT").versionId()).toBeNull();
   });
 
   it("on a read again, keeps the values of the version and logs a failed read for the 404 of no settings version", async () => {
@@ -174,9 +194,9 @@ describe("the settings of the team", () => {
     // Over the skimMaxLines of the settings, so the size rule does not apply.
     const lineCounts = async () => ({ files: [{ path: "docs/a.md", added: 60, removed: 0 }], paths: ["docs/a.md"] });
     const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", title: "t", description: "d" };
-    const hold = fixedSettings({ mergeHoldPaths: ["docs/**"], fullReviewPaths: [] });
+    const hold = fixedSettings("WT", { mergeHoldPaths: ["docs/**"], fullReviewPaths: [] });
     expect(await teamHandoffShape({ jev, settings: hold.current, lineCounts, log: () => {} })("run1", input)).toMatchObject({ review: "light", reviewReason: "jev", reviewPaths: [] });
-    const review = fixedSettings({ mergeHoldPaths: [], fullReviewPaths: ["docs/**"] });
+    const review = fixedSettings("WT", { mergeHoldPaths: [], fullReviewPaths: ["docs/**"] });
     expect(await teamHandoffShape({ jev, settings: review.current, lineCounts, log: () => {} })("run2", input)).toMatchObject({ review: "full", reviewReason: "review-path", reviewPaths: ["docs/a.md"] });
   });
 
@@ -311,7 +331,7 @@ describe("the settings of the team", () => {
     const first = deferred();
     const answers = [async () => (await first.promise, version(2, { autoMerge: "never" })), async () => version(3, { autoMerge: "rules" })];
     let reads = 0;
-    const settings = createTeamSettings({ read: () => answers[reads++]!(), log: () => {} });
+    const settings = createTeamSettings({ team: "WT", read: () => answers[reads++]!(), log: () => {} });
     const a = settings.refresh();
     const b = settings.refresh();
     const c = settings.refresh();
@@ -324,7 +344,7 @@ describe("the settings of the team", () => {
   it("reads the newest version for a refresh that comes in the microtasks after the end of a read", async () => {
     for (let n = 0; n <= 10; n += 1) {
       let stored = version(1, { autoMerge: "never" });
-      const settings = createTeamSettings({ read: async () => stored, log: () => {} });
+      const settings = createTeamSettings({ team: "WT", read: async () => stored, log: () => {} });
       const changes: TeamSettings[] = [];
       settings.onChange((next) => changes.push(next));
       const a = settings.refresh();
@@ -339,7 +359,12 @@ describe("the settings of the team", () => {
   });
 
   it("fixedSettings keeps the default of a key with undefined", () => {
-    expect(fixedSettings({ maxRuns: undefined, mergeMain: "never" }).current()).toEqual({ ...DEFAULT_TEAM_SETTINGS, mergeMain: "never" });
+    expect(fixedSettings("WT", { maxRuns: undefined, mergeMain: "never" }).current()).toEqual({ ...DEFAULT_TEAM_SETTINGS, mergeMain: "never" });
+  });
+
+  it("fixedSettings starts from the defaults of the team", () => {
+    expect(fixedSettings("NS", { mergeMain: "never" }).current()).toEqual({ ...defaultTeamSettings("NS"), mergeMain: "never" });
+    expect(fixedSettings("NS").current().fullReviewPaths).toEqual([]);
   });
 
   // A change to the merge rule, the merge check, the publish check, the test tools, the test PR file, the search

@@ -2,7 +2,7 @@
 
 [ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md) adds a process profile for each team, and [ADR 0034](0034-the-store-holds-the-instructions-of-the-runs.md) makes it the bundle of the team. The `light` profile is not the `light` review of this ADR. WT-430 picks the steps of the `light` bundle.
 
-[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) holds the threshold of each axis of rule 3, the limit and the test paths of the size rule and the full review paths of rule 4: the `outputProofThreshold`, the `lightReviewThreshold`, the `skimMaxLines`, the `testPaths` and the `fullReviewPaths` of the settings of the team. It also holds the round cap of the review, `maxHandoffRounds`. A change of a threshold, of the limit, of the test paths, of the full review paths or of the round cap goes to the settings, not to the contract.
+[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) holds the threshold of each axis of rule 3, the limit and the test paths of the size rule and the full review paths of rule 4: the `outputProofThreshold`, the `lightReviewThreshold`, the `skimMaxLines`, the `testPaths` and the `fullReviewPaths` of the settings of the team. It also holds the round cap of the review, `maxHandoffRounds`. A change of a threshold, of the limit, of the test paths, of the full review paths or of the round cap goes to the settings, not to the contract. It gives the defaults of each team (Team row): `WT` gets the default `fullReviewPaths` of rule 4, and another team gets no `fullReviewPaths`.
 
 [ADR 0027](0027-a-check-run-writes-to-one-test-pr-through-the-runner.md) changes the claim for the branch `watchtower/release-checks`: when the branch diverged from `origin`, the runner moves it to `origin/<branch>`, and the run does not fail.
 
@@ -112,13 +112,15 @@ the run fails, and the runner picks no shape, apart from the branch of the test 
    stays as rule 3 gives it, or is `shots` with the reason `no-jev` with a range of merges of the
    base and no Jev answer. Rule 4 reads the paths at the pick. A full review path that a fix of the run adds does not
    change the shape. When `fullReviewPaths` is empty, this rule never applies.
-   The default `fullReviewPaths` are the files that give powers to a run: the merge rule and its
+   The default `fullReviewPaths` of `WT` are the files that give powers to a run: the merge rule and its
    check (`packages/contract/src/merge.ts`, `packages/runner/src/merge-check.ts`), the gate
    (`packages/runner/src/gate.ts`), the env of a run (`packages/runner/src/run-env.ts`), the
    MCP server build (`packages/runner/src/mcp-servers.ts`), the tool lists
    (`packages/runner/src/tools.ts` and the `*-tools.ts` files of the handoff, answer, issue,
    scoping, ops and test runs), the find and the open of the test PR
    (`packages/runner/src/test-pr.ts`) and the PR URL check (`packages/runner/src/pr-url.ts`).
+   Another team has no default `fullReviewPaths`
+   ([ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md), Team row).
    Rule 4 does not read the merge hold paths
    ([ADR 0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md)). A PR that touches
    only a merge hold path gets its review from rule 3 and the size rule, and the merge rule of

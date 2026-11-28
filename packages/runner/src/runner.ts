@@ -32,6 +32,7 @@ import { branchFilesOf, createOrder } from "./order.ts";
 import type { RunnerIdentity } from "./identity.ts";
 import type { RunnerRepos } from "./repos.ts";
 import { createRunWorktree } from "./run-worktree.ts";
+import { masked } from "./run-env.ts";
 import { createSamePrOfRepo } from "./same-pr.ts";
 import { createSyncJob } from "./sync-job.ts";
 import { createWebSearch, type WebSearch } from "./search.ts";
@@ -199,7 +200,7 @@ export function createRunner({
   claimRetryMs = 60_000,
   mergeMs = 60_000,
   maxMergeRuns = 2,
-  settings = fixedSettings(),
+  settings = fixedSettings(team),
   publishCwd,
   now = Date.now,
   log = console.error,
@@ -270,7 +271,19 @@ export function createRunner({
   // The summary titles of the chats of the team, on the period of the hints.
   const titles = createTitles({ client, query, env, log });
   // The sync of the Linear issues with its resync, the Jev hints and the chat titles.
-  const syncing = createSyncJob({ client, team, project: () => settings.current().linearProject, linear, syncMs, hints, hintMs, titles, log });
+  const syncing = createSyncJob({
+    client,
+    team,
+    project: () => settings.current().linearProject,
+    linear,
+    syncMs,
+    hints,
+    hintMs,
+    titles,
+    mask: (text) => masked(text, env),
+    now,
+    log,
+  });
   // The fetches and pushes of the runner and the updates and checks of the checkout, one at a time.
   const fetchQueue = createFetchQueue(github);
   const { inFetchQueue, fetchOrigin, queuedGithub } = fetchQueue;
@@ -396,6 +409,7 @@ export function createRunner({
     ensureWorktree,
     targets: worktrees.targets,
     targetRepo: worktrees.targetRepo,
+    linearCheck: syncing.linear,
     watchPr: agentTurn.watchPr,
     mergeBaseError: agentTurn.mergeBaseError,
     handoffShape: teamHandoffShape({ jev, settings: settings.current, log }),

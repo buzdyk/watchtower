@@ -1507,3 +1507,86 @@ describe("comments", () => {
     );
   });
 });
+
+describe("readTeam", () => {
+  function stubTeam(status: number, body: unknown) {
+    const requests: { query: string; variables: Record<string, unknown> }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        requests.push(JSON.parse(init.body as string));
+        return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+      }),
+    );
+    return requests;
+  }
+
+  it("gives true when Linear has the team with the key", async () => {
+    const requests = stubTeam(200, { data: { teams: { nodes: [{ id: "t1" }] } } });
+    expect(await createLinear("lin_api_test").readTeam("NS")).toBe(true);
+    expect(requests[0]?.variables).toEqual({ team: { key: { eq: "NS" } } });
+  });
+
+  // Linear gives the same answer for a team that does not exist and for a team that a team-scoped key cannot read.
+  it.each([
+    ["no team with the key", 200, { data: { teams: { nodes: [] } } }],
+    ["Entity not found", 400, { data: null, errors: [{ message: "Entity not found: Team", extensions: { type: "invalid input", code: "INPUT_ERROR" } }] }],
+    // The answer of real Linear. The SDK puts userPresentableMessage in the message of its GraphQL error.
+    [
+      "Entity not found with a userPresentableMessage",
+      400,
+      {
+        data: null,
+        errors: [
+          {
+            message: "Entity not found: Team",
+            path: ["teams"],
+            extensions: { type: "invalid input", code: "INPUT_ERROR", userPresentableMessage: "Could not find referenced Team." },
+          },
+        ],
+      },
+    ],
+  ])("gives false for %s", async (_name, status, body) => {
+    stubTeam(status, body);
+    expect(await createLinear("lin_api_test").readTeam("NS")).toBe(false);
+  });
+
+  it("throws LinearWorkspaceError for a refused token", async () => {
+    stubTeam(401, { errors: [{ message: "Authentication required, not authenticated", extensions: { type: "authentication error" } }] });
+    await expect(createLinear("lin_api_test").readTeam("NS")).rejects.toBeInstanceOf(LinearWorkspaceError);
+  });
+
+  // Linear refuses the token for the team: the check reports problem token (WT-1073).
+  it.each([
+    ["a 403", 403, {}],
+    ["a forbidden GraphQL error", 200, { errors: [{ message: "Forbidden", extensions: { type: "forbidden" } }] }],
+  ])("throws LinearWorkspaceError for %s", async (_name, status, body) => {
+    stubTeam(status, body);
+    const err = await createLinear("lin_api_test").readTeam("NS").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LinearWorkspaceError);
+    expect((err as Error).message).toMatch(/^Linear could not read the team NS: /);
+  });
+
+  // Only "Entity not found" gives false: another input error of Linear is lasting, and the check reports no answer.
+  it("throws LinearLastingError, not false, for an input error other than Entity not found", async () => {
+    stubTeam(400, {
+      data: null,
+      errors: [
+        {
+          message: "Argument Validation Error",
+          extensions: { type: "invalid input", code: "INPUT_ERROR", userPresentableMessage: "The key of the team is not valid." },
+        },
+      ],
+    });
+    const err = await createLinear("lin_api_test").readTeam("NS").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LinearLastingError);
+    expect(err).not.toBeInstanceOf(LinearWorkspaceError);
+  });
+
+  it("throws an error that is not lasting for a 5xx", async () => {
+    stubTeam(503, {});
+    const err = await createLinear("lin_api_test").readTeam("NS").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(LinearLastingError);
+  });
+});
