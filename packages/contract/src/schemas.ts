@@ -3194,7 +3194,8 @@ export const SightingStatus = z.enum(["open", "dismissed", "watched"]);
 export const Sighting = z.object({
   id: Id,
   issue: IssueKey,
-  // The team of the sighting: the team of the issue row when the sighting opened, not the prefix of the key.
+  // The team of the sighting: the team of the issue row at its last write by a sync, kept after the row goes
+  // (ADR 0033). Not the prefix of the key.
   team: Team,
   status: SightingStatus,
   // The message of the decision: the first user message of the run that the decision started, or the reason
