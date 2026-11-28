@@ -112,7 +112,8 @@ export function createTeamSettings({
     return `${NAMES[key]}: ${show(key, settings)} (${source(key)})`;
   }
 
-  // One read. It logs a line for each changed value, and calls the listeners.
+  // One read. On another version, it logs the version line, then a line for each changed value. It calls the
+  // listeners when a value changed.
   async function readOnce(): Promise<void> {
     let next: SettingsVersion | null;
     try {
