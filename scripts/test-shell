@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# scripts/test-shell: runs the shell tests of the repo in parallel, at most SHELL_TEST_JOBS at a time (default 4).
+#
+# Usage: scripts/test-shell [command...]. Each command is one test, run by bash -c from the repo root. With no
+# command, the script runs the list below. Each test runs with its own env (WATCHTOWER_RUN=1 for test/make.sh).
+# The cap keeps the load of the host low: test/make.sh and test/worktree.sh flake under load, and CI has 2 vCPU.
+# The output of a test goes to a buffer, and prints as one block when the test ends, with its name, its exit
+# code and its time. At the end, a summary lists each failed test. Exit 1 when a test failed, else 0. A bad
+# SHELL_TEST_JOBS exits 2 and runs no test. INT or TERM sends TERM to each running test, waits for them, and
+# exits 130 or 143. See docs/ci.md.
+set -u
+cd "$(dirname "$0")/.."
+
+# The longest tests first, so that the cap does not put a long test last.
+tests=(
+  "bash test/worktree.sh"
+  "WATCHTOWER_RUN=1 bash test/make.sh"
+  "bash packages/runner/test/prune.sh"
+  "bash packages/runner/test/watchtower.sh"
+  "bash test/runner-package.sh"
+  "bash test/post-start.sh"
+  "bash test/devcontainer.sh"
+  "bash test/mode-repro.sh"
+  "bash test/handoff-stats.sh"
+  "bash test/interventions.sh"
+  "bash test/oversee.sh"
+  "bash test/ci.sh"
+  "bash test/test-report.sh"
+  "bash test/ci-runner.sh"
+  "bash test/prose-lint.sh"
+  "bash test/skills.sh"
+  "bash test/vitest-cap.sh"
+  "bash test/test-shell.sh"
+)
+[ $# -gt 0 ] && tests=("$@")
+
+jobs=${SHELL_TEST_JOBS:-4}
+if ! [[ $jobs =~ ^[1-9][0-9]*$ ]]; then
+  echo "scripts/test-shell: SHELL_TEST_JOBS must be a positive integer, not \"$jobs\"" >&2
+  exit 2
+fi
+
+tmp=$(mktemp -d)
+declare -A name=() start=() out=()
+failed=()
+
+stop() {
+  local pid
+  for pid in "${!name[@]}"; do kill -TERM "$pid" 2>/dev/null; done
+  for pid in "${!name[@]}"; do wait "$pid" 2>/dev/null; done
+  rm -rf "$tmp"
+  echo "scripts/test-shell: stopped by $1" >&2
+  exit "$2"
+}
+trap 'stop INT 130' INT
+trap 'stop TERM 143' TERM
+trap 'rm -rf "$tmp"' EXIT
+
+# finish PID RC prints the block of the test PID and removes it from the running tests.
+finish() {
+  local pid=$1 rc=$2 secs
+  secs=$(awk -v a="${start[$pid]}" -v b="$EPOCHREALTIME" 'BEGIN { printf "%.1f", b - a }')
+  echo "=== ${name[$pid]} (exit $rc, ${secs}s)"
+  cat "${out[$pid]}"
+  echo
+  [ "$rc" = 0 ] || failed+=("${name[$pid]} (exit $rc)")
+  unset 'name[$pid]' 'start[$pid]' 'out[$pid]'
+}
+
+# reap waits for one running test to end.
+reap() {
+  local pid rc
+  wait -n -p pid; rc=$?
+  # A trapped signal interrupts wait with no pid: the trap exits the script.
+  [ -n "${pid:-}" ] && finish "$pid" "$rc"
+}
+
+begin=$EPOCHREALTIME
+n=0
+for t in "${tests[@]}"; do
+  while [ "${#name[@]}" -ge "$jobs" ]; do reap; done
+  n=$((n + 1))
+  bash -c "$t" >"$tmp/$n.out" 2>&1 </dev/null &
+  name[$!]=$t
+  out[$!]=$tmp/$n.out
+  start[$!]=$EPOCHREALTIME
+done
+while [ "${#name[@]}" -gt 0 ]; do reap; done
+
+secs=$(awk -v a="$begin" -v b="$EPOCHREALTIME" 'BEGIN { printf "%.1f", b - a }')
+echo "=== shell tests: ${#tests[@]} run, ${#failed[@]} failed, ${secs}s, at most $jobs at a time"
+for f in "${failed[@]}"; do echo "FAIL $f"; done
+[ "${#failed[@]}" = 0 ]
