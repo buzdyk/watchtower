@@ -626,7 +626,17 @@ describe("the hold and full review paths that match no file (WT-1072)", () => {
   });
 
   // Ops shows the check of the runner whatever version it checked: only Settings compares the version.
-  it("warns for a check of another settings version, and for the defaults", async () => {
+  it("warns for a check of another settings version", async () => {
+    renderApp(
+      fakeClient({ runners: async () => [state(target({ settingsVersionId: "sv1", mergeHoldPaths: ["infra/**"], fullReviewPaths: ["gate.ts"] }))] }),
+    );
+    const [hold, full] = await pathStatuses();
+    await waitFor(() => expect(hold).toHaveTextContent("Target repo: these merge hold paths match no file: infra/**."));
+    expect(full).toHaveTextContent("Target repo: these full review paths match no file: gate.ts.");
+    expect(within(await row()).getAllByRole("link", { name: "Open the settings" })).toHaveLength(2);
+  });
+
+  it("warns for a check of the defaults", async () => {
     renderApp(
       fakeClient({ runners: async () => [state(target({ settingsVersionId: null, mergeHoldPaths: ["infra/**"], fullReviewPaths: ["gate.ts"] }))] }),
     );
