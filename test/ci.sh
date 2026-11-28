@@ -101,6 +101,18 @@ check "the prose-lint step fails when git diff fails" \
 check "the prose-lint step cannot fail the job" 'grep -qx "        continue-on-error: true" <<<"$prose_step"'
 check "the prose-lint step keeps its exit code in the log: no || true" '! grep -q "|| *true" <<<"$prose_step"'
 
+# The test report step: from its "- name:" line to the next step, or to the end of the file.
+report_step=$(awk '/^      - name: Test report$/ { on = 1; print; next } on && /^      - / { exit } on' .github/workflows/ci.yml)
+check "one test report step in the workflow" '[ "$(grep -c "^      - name: Test report$" .github/workflows/ci.yml)" = 1 ]'
+check "pnpm test writes the vitest reports to the dir of the report" \
+  'grep -A 2 -x "      - run: pnpm test" .github/workflows/ci.yml | grep -qxF "          VITEST_REPORT_DIR: \${{ runner.temp }}/vitest"'
+check "the test report step comes after pnpm test" \
+  'test=$(grep -nx "      - run: pnpm test" .github/workflows/ci.yml | cut -d: -f1); rep=$(grep -nx "      - name: Test report" .github/workflows/ci.yml | cut -d: -f1); [ -n "$test" ] && [ -n "$rep" ] && [ "$test" -lt "$rep" ]'
+check "the test report step writes the 10 slowest files to the job summary" \
+  'grep -qF "scripts/test-report \"\$RUNNER_TEMP/vitest\" 10 >> \"\$GITHUB_STEP_SUMMARY\"" <<<"$report_step"'
+check "the test report step runs also after a failed test" 'grep -qx "        if: always()" <<<"$report_step"'
+check "the test report step cannot fail the job" 'grep -qx "        continue-on-error: true" <<<"$report_step"'
+
 # setup-node before pnpm/action-setup: the VM of the self-hosted runner has no node, and the
 # install script of pnpm/action-setup calls node.
 check "node is set up before pnpm/action-setup" \

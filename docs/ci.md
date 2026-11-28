@@ -10,6 +10,21 @@ The check runs on each PR and on each push to `main`. It runs `pnpm install --fr
 `pnpm test` runs 2 packages at a time, each with at most 2 vitest workers (`VITEST_MAX_WORKERS=2`).
 `make test` runs the same `pnpm test` in a checkout, without the state of make in its env.
 
+After `pnpm test`, the step "Test report" writes the cost of the tests to the job summary: the
+wall time of each package and its 10 slowest test files. `pnpm test` runs with
+`VITEST_REPORT_DIR` set, so vitest also writes a time report of each package to that dir
+(`TimeReporter` in `vitest.shared.ts`). Vitest keeps its default reporters. The wall time of a
+package is from the start of vitest to the end of the run. The time of a test file is the sum of
+its environment setup, its `setupFiles`, its import and collection (top-level `await` included),
+and its tests and hooks (`beforeAll` and `afterAll` included). `scripts/test-report` reads the
+reports. A package with a vitest config and no report gets a "no report" row: `pnpm -r` stops
+after a failed package, and a vitest that crashes writes no report. When the dir does not exist
+(a failed typecheck skips `pnpm test`, or the first vitest crashes), each package gets a
+"no report" row. The step also runs after a failed test, and it cannot fail the job. The report
+has no time budget: load on the runner makes a budget flaky. See the "Test cost" section of
+`AGENTS.md`. `test/test-report.sh` checks the script, the time reporter and the report config of
+each package.
+
 The `vitest.config.ts` of each package sets `maxWorkers` from `vitest.shared.ts`. For web, the
 config is `packages/web/vite.config.ts`. With `VITEST_MAX_WORKERS` unset or empty, the cap is 2. A
 positive integer sets the cap. Another value stops vitest with an error. Vitest looks for its

@@ -1,7 +1,7 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 import { apiProxy } from "./proxy.ts";
-import { maxWorkers } from "../../vitest.shared.ts";
+import { maxWorkers, report } from "../../vitest.shared.ts";
 
 const proxy = apiProxy({
   target: process.env.WATCHTOWER_API_URL ?? "http://localhost:8100",
@@ -30,5 +30,6 @@ export default defineConfig({
     // In a full `pnpm test` 2 packages run at a time, and slow web tests go past the 5 s default.
     testTimeout: 15_000,
     maxWorkers,
+    ...report,
   },
 });

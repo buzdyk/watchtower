@@ -1,0 +1,98 @@
+#!/usr/bin/env node
+// scripts/test-report: the wall time of each package and its slowest test files, from the time reports of vitest.
+//
+// Usage: scripts/test-report <dir> [N]. <dir> holds one report for each package, <package dir>.json: vitest writes
+// it when VITEST_REPORT_DIR is set (TimeReporter in vitest.shared.ts). N: the number of files for each package,
+// default 10. The wall time of a package is from the start of vitest to the end of the run. The time of a file
+// includes its environment setup, its setupFiles, its import and collection, and its tests and hooks.
+// Prints Markdown: the CI job appends it to the job summary (docs/ci.md). The report only shows the cost of the
+// tests: a slow file does not fail it. A report that does not parse gets a line of its own, and the exit code is 1.
+// Each package with a vitest config (<packages dir>/*/vitest.config.ts or vite.config.ts) and no report gets
+// a "no report" row: pnpm -r stops after a failed package, and a vitest that crashes writes no report. A <dir> that
+// does not exist is an empty dir. The packages dir is TEST_REPORT_PACKAGES when it is set, else the packages dir of
+// this repo. A packages dir that the script cannot read gives an error, and the exit code is 1.
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const [dir, count = "10"] = process.argv.slice(2);
+if (!dir || !/^[1-9]\d*$/.test(count)) {
+  console.error("usage: scripts/test-report <dir> [N]");
+  process.exit(2);
+}
+const top = Number(count);
+
+// A dir that does not exist is an empty dir: pnpm test did not start (a failed typecheck), or the first vitest
+// crashed. Each package then gets a "no report" row.
+let names = [];
+try {
+  names = readdirSync(dir).filter((name) => name.endsWith(".json")).sort();
+} catch (err) {
+  if (err.code !== "ENOENT") {
+    console.error(`scripts/test-report: cannot read ${dir}: ${err.message}`);
+    process.exit(1);
+  }
+}
+
+const seconds = (ms) => `${(ms / 1000).toFixed(2)} s`;
+const lines = ["## Test time", ""];
+let failed = false;
+
+if (names.length === 0) lines.push(`No vitest reports in ${dir}.`, "");
+
+// The packages that have a vitest config, from TEST_REPORT_PACKAGES, else from the packages dir next to the dir of
+// this script.
+const packagesDir = process.env.TEST_REPORT_PACKAGES || join(dirname(fileURLToPath(import.meta.url)), "..", "packages");
+let expected;
+try {
+  expected = readdirSync(packagesDir, { withFileTypes: true })
+    .filter((d) => d.isDirectory())
+    .map((d) => d.name)
+    .filter((pkg) => ["vitest.config.ts", "vite.config.ts"].some((f) => existsSync(join(packagesDir, pkg, f))));
+} catch (err) {
+  console.error(`scripts/test-report: cannot read the packages dir ${packagesDir}: ${err.message}`);
+  process.exit(1);
+}
+const reported = names.map((name) => name.replace(/\.json$/, ""));
+const packages = [...new Set([...reported, ...expected])].sort();
+
+const rows = [];
+const sections = [];
+for (const pkg of packages) {
+  if (!reported.includes(pkg)) {
+    rows.push(`| ${pkg} | no report | |`);
+    continue;
+  }
+  const name = `${pkg}.json`;
+  let report;
+  try {
+    report = JSON.parse(readFileSync(join(dir, name), "utf8"));
+    if (!Array.isArray(report.files)) throw new Error("no files");
+  } catch (err) {
+    failed = true;
+    rows.push(`| ${pkg} | the report does not parse: ${err.message} | |`);
+    continue;
+  }
+  const files = report.files;
+  rows.push(`| ${pkg} | ${seconds(report.endTime - report.startTime)} | ${files.length} |`);
+  const slow = [...files].sort((a, b) => b.ms - a.ms).slice(0, top);
+  sections.push(
+    "",
+    `### ${pkg}: the ${slow.length} slowest test files`,
+    "",
+    "| File | Time |",
+    "| -- | --: |",
+    ...slow.map((f) => `| \`${shortName(f.name, pkg)}\` | ${seconds(f.ms)} |`),
+  );
+}
+
+if (rows.length > 0) lines.push("| Package | Wall time | Test files |", "| -- | --: | --: |", ...rows);
+console.log([...lines, ...sections].join("\n"));
+process.exit(failed ? 1 : 0);
+
+// shortName gives the path of a test file from its package dir, when the path has the package dir in it.
+function shortName(path, pkg) {
+  const marker = `/packages/${pkg}/`;
+  const at = path.lastIndexOf(marker);
+  return at >= 0 ? path.slice(at + marker.length) : relative(process.cwd(), path);
+}
