@@ -59,7 +59,7 @@ done
 out=$(scripts/test-shell "echo a1; sleep 0.2; echo a2; exit 3" "sleep 0.1; echo b1; sleep 0.2; echo b2"); rc=$?
 check "a block has the name, the exit code and the time of the test, then its output" \
   'grep -A 2 -F "=== echo a1; sleep 0.2; echo a2; exit 3 (exit 3, " <<<"$out" | tail -n 2 | tr "\n" / | grep -qxF "a1/a2/" &&
-   grep -qE "^=== echo a1; sleep 0.2; echo a2; exit 3 \(exit 3, [0-9]+\.[0-9]s\)$" <<<"$out"'
+   grep -qE "^=== echo a1; sleep 0.2; echo a2; exit 3 \(exit 3, [0-9]{1,3}\.[0-9]s\)$" <<<"$out"'
 check "the outputs of two tests do not mix" \
   'grep -A 2 -F "=== sleep 0.1; echo b1; sleep 0.2; echo b2 (exit 0, " <<<"$out" | tail -n 2 | tr "\n" / | grep -qxF "b1/b2/"'
 check "a failed test: exit 1, and the summary lists it" \
@@ -68,7 +68,7 @@ check "a failed test: exit 1, and the summary lists it" \
 out=$(scripts/test-shell "exit 4" true "echo x >&2; exit 5"); rc=$?
 check "two failed tests: the summary lists both" \
   '[ "$rc" = 1 ] && grep -qxF "FAIL exit 4 (exit 4)" <<<"$out" && grep -qxF "FAIL echo x >&2; exit 5 (exit 5)" <<<"$out" &&
-   [ "$(grep -c "^FAIL " <<<"$out")" = 2 ] && grep -qE "^=== shell tests: 3 run, 2 failed, [0-9]+\.[0-9]s, at most 4 at a time$" <<<"$out"'
+   [ "$(grep -c "^FAIL " <<<"$out")" = 2 ] && grep -qE "^=== shell tests: 3 run, 2 failed, [0-9]{1,3}\.[0-9]s, at most 4 at a time$" <<<"$out"'
 check "stderr goes to the block of the test" 'grep -A 1 -F "=== echo x >&2; exit 5 (exit 5, " <<<"$out" | grep -qxF x'
 check "all tests pass: exit 0, and no FAIL line" \
   'out=$(scripts/test-shell true "echo ok"); [ "$?" = 0 ] && ! grep -q "^FAIL" <<<"$out"'
@@ -83,25 +83,51 @@ check "wait -n -p gives no pid: exit 2 with an error, and no loop" \
   'err=$(BASH_ENV=$tmp/wait.sh SHELL_TEST_JOBS=1 timeout 5 scripts/test-shell true true 2>&1 >/dev/null); [ "$?" = 2 ] &&
    grep -qF "wait -n -p gave no pid (exit 2)" <<<"$err"'
 
+# A test that a signal stops while scripts/test-shell runs the awk of block for another test: bash must not remove
+# its job before wait gives its pid. The first awk waits until the killer test wrote its pid to DIR/pid and died.
+# The killer test waits until that awk runs, then sends KILL to itself.
+kdir=$(mktemp -d "$tmp/kill.XXXX")
+cat >"$tmp/awk.sh" <<EOF
+awk() {
+  local i p
+  if [ ! -e $kdir/inawk ]; then
+    touch $kdir/inawk
+    for ((i = 0; i < 200; i++)); do [ -s $kdir/pid ] && break; sleep 0.01; done
+    p=\$(cat $kdir/pid)
+    for ((i = 0; i < 200; i++)); do [ ! -e /proc/\$p ] || grep -q '^State:.Z' /proc/\$p/status 2>/dev/null && break; sleep 0.01; done
+  fi
+  command awk "\$@"
+}
+EOF
+killer="echo \$\$ >$kdir/pid; for ((i = 0; i < 200; i++)); do [ -e $kdir/inawk ] && break; sleep 0.01; done; kill -KILL \$\$"
+out=$(BASH_ENV=$tmp/awk.sh SHELL_TEST_JOBS=2 timeout 10 scripts/test-shell true "$killer" "touch $kdir/queued" 2>&1); rc=$?
+check "a test stops by KILL while the script prints a block: exit 137, an empty block, no report of KILL, exit 1, the other tests run" \
+  '[ "$rc" = 1 ] && ! grep -q Killed <<<"$out" && grep -qF "=== $killer (exit 137, " <<<"$out" &&
+   grep -qF "=== true (exit 0, " <<<"$out" && [ -z "$(grep -A 1 -F "=== $killer (exit 137, " <<<"$out" | tail -n 1)" ] && [ -e "$kdir/queued" ] &&
+   grep -qxF "FAIL $killer (exit 137)" <<<"$out"'
+
 # long.sh DIR: a test that starts a child that writes its pid to DIR/child.<pid>, prints a marker, and writes its pid.
-# On TERM, it touches DIR/term.<pid> and exits. Only a TERM to the process group of the test stops the child.
+# On TERM, it waits 0.1 s, prints "term <pid>", touches DIR/term.<pid> and exits: a script that does not wait for
+# the end of the test prints its block before the line. Only a TERM to the process group of the test stops the
+# child. The test and its child end after 20 s: the scripts/test-shell of stop has its own process group, and a
+# stop of this test does not reach it.
 cat >"$tmp/long.sh" <<'EOF'
-trap 'touch "$1/term.$$"; exit 143' TERM
-sleep 300 & echo $! >"$1/child.$$"
+trap 'sleep 0.1; echo "term $$"; touch "$1/term.$$"; exit 143' TERM
+sleep 20 & echo $! >"$1/child.$$"
 echo "marker $$"
 echo $$ >"$1/pid.$$"
-while :; do sleep 0.05; done
+for ((i = 0; i < 400; i++)); do sleep 0.05; done
 EOF
 # alive PID: the process PID runs and is not a zombie.
 alive() { local s; s=$(ps -o stat= -p "$1") && [[ $s != Z* ]]; }
 # stop SIGNAL: starts scripts/test-shell with 2 long tests and 1 test in the queue (SHELL_TEST_JOBS=2), sends
 # SIGNAL to it when the 2 long tests run, and prints its exit code and its dir. Job control (set -m) and
-# env --default-signal keep INT on in the job, also when the parent of this test ignores INT. When the script does
-# not exit in 10 s, the exit code is "timeout", and the processes of the stop get KILL.
+# env --default-signal keep HUP, INT and QUIT on in the job, also when the parent of this test ignores them. When
+# the script does not exit in 10 s, the exit code is "timeout", and the processes of the stop get KILL.
 stop() {
   local dir; dir=$(mktemp -d "$tmp/stop.XXXX")
   set -m
-  SHELL_TEST_JOBS=2 env --default-signal=INT,QUIT scripts/test-shell "bash $tmp/long.sh $dir" \
+  SHELL_TEST_JOBS=2 env --default-signal=HUP,INT,QUIT scripts/test-shell "bash $tmp/long.sh $dir" \
     "bash $tmp/long.sh $dir" "touch $dir/queued" >"$dir/out" 2>&1 &
   local pid=$! i
   set +m
@@ -118,18 +144,19 @@ stop() {
   echo "$? $dir"
 }
 # stopped SIGNAL RC DIR: the stop by SIGNAL exited RC, not 0. Each running test got TERM and ended, and its child
-# ended. The output has the block of each running test, with its marker. No queued test started.
+# ended. The output has the block of each running test, with its marker and its line of TERM. No queued test
+# started.
 stopped() {
   local p i
   [ "$2" != 0 ] && [ "$2" != timeout ] && [ "$(ls "$3" | grep -c '^term\.')" = 2 ] && [ ! -e "$3/queued" ] || return 1
-  for p in $(cat "$3"/pid.*); do ! alive "$p" && grep -qxF "marker $p" "$3/out" || return 1; done
+  for p in $(cat "$3"/pid.*); do ! alive "$p" && grep -qxF "marker $p" "$3/out" && grep -qxF "term $p" "$3/out" || return 1; done
   [ "$(grep -cF "=== bash $tmp/long.sh $3 (stopped by $1, " "$3/out")" = 2 ] || return 1
   for p in $(cat "$3"/child.*); do
     for ((i = 0; i < 40; i++)); do alive "$p" || break; sleep 0.05; done
     ! alive "$p" || return 1
   done
 }
-for signal in INT TERM; do
+for signal in HUP INT QUIT TERM; do
   read -r rc dir < <(stop "$signal")
   check "$signal: exit not 0, each running test and its child end, the output has the block of each, no queued test starts" \
     'stopped "$signal" "$rc" "$dir"'
@@ -141,7 +168,10 @@ kill -KILL $(cat "$dir"/child.*) 2>/dev/null
 
 # The test script of package.json, with a fake pnpm and a fake scripts/test-shell. The fake pnpm prints its args and
 # VITEST_MAX_WORKERS, sleeps PNPM_SLEEP seconds (default 0), touches pnpm-done and exits PNPM_RC. The fake
-# scripts/test-shell touches ran, also touches after when pnpm-done is there, and exits SHELL_RC.
+# scripts/test-shell touches ran, also touches after when pnpm-done is there, and exits SHELL_RC. The order check
+# needs the real wait of PNPM_SLEEP: only a pnpm that runs for a time can show that the shell tests do not start
+# before it ends. A handshake does not remove the wait: a pnpm that waits for a marker of the shell tests waits
+# to its limit when the order is correct.
 mkdir -p "$tmp/pkg/bin" "$tmp/pkg/scripts"
 printf '#!/bin/sh\necho "args=$*"\necho "workers=$VITEST_MAX_WORKERS"\nsleep "${PNPM_SLEEP:-0}"\ntouch pnpm-done\nexit "$PNPM_RC"\n' \
   >"$tmp/pkg/bin/pnpm"

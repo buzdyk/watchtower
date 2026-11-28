@@ -7,9 +7,9 @@
 # The output of a test goes to a buffer, and prints as one block when the test ends, with its name, its exit
 # code and its time. At the end, a summary lists each failed test. Exit 1 when a test failed, else 0. A bad
 # SHELL_TEST_JOBS exits 2 and runs no test. Each test runs in its own process group, with INT and QUIT at their
-# default. INT or TERM sends TERM to the process group of each running test, waits for the tests, prints the block
-# of each running test with its output so far, and exits 130 or 143. The script needs bash 5.1 or later (wait -p):
-# an older bash exits 2. See docs/ci.md.
+# default. HUP, INT, QUIT or TERM sends TERM to the process group of each running test, waits for the tests, prints
+# the block of each running test with its output so far, and exits 129, 130, 131 or 143. The script needs bash 5.1
+# or later (wait -p): an older bash exits 2. See docs/ci.md.
 set -u
 if ((BASH_VERSINFO[0] < 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] < 1))); then
   echo "scripts/test-shell: needs bash 5.1 or later (wait -p), not $BASH_VERSION" >&2
@@ -70,7 +70,10 @@ stop() {
   echo "scripts/test-shell: stopped by $1" >&2
   exit "$2"
 }
+# The tests have their own process groups: a HUP of a closed terminal or a QUIT of Ctrl-\ reaches only this script.
+trap 'stop HUP 129' HUP
 trap 'stop INT 130' INT
+trap 'stop QUIT 131' QUIT
 trap 'stop TERM 143' TERM
 trap 'rm -rf "$tmp"' EXIT
 
@@ -88,7 +91,8 @@ reap() {
   if [ -n "${pid:-}" ]; then
     finish "$pid" "$rc"
   elif [ "$rc" -le 128 ]; then
-    # Without a pid and without a signal, wait failed: a new try fails again.
+    # Each job exits with the code of its test, also when a signal stops the test, so bash keeps the job until wait
+    # gives its pid. Without a pid and without a signal, wait failed: a new try fails again.
     echo "scripts/test-shell: wait -n -p gave no pid (exit $rc)" >&2
     stop "an error of wait" 2
   fi
@@ -101,9 +105,13 @@ for t in "${tests[@]}"; do
   while [ "${#name[@]}" -ge "$jobs" ]; do reap; done
   n=$((n + 1))
   # Job control gives the test its own process group, and keeps INT and QUIT at their default in it. Without job
-  # control, bash starts a background command with INT and QUIT ignored, and the test cannot trap them.
+  # control, bash starts a background command with INT and QUIT ignored, and the test cannot trap them. The job is
+  # a subshell that exits with the code of the test. When a signal stops a job, bash can report the job and remove it
+  # before wait -n gives its pid, for example while the job ends during the awk of block. The trap of TERM makes the
+  # subshell wait until the test ends, and the subshell does not report the signal of the test: its stderr is
+  # /dev/null. The test gets TERM at its default.
   set -m
-  bash -c "$t" >"$tmp/$n.out" 2>&1 </dev/null &
+  ( trap : TERM; bash -c "$t" >"$tmp/$n.out" 2>&1; exit $? ) 2>/dev/null </dev/null &
   set +m
   name[$!]=$t
   out[$!]=$tmp/$n.out
