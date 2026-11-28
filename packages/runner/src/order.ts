@@ -340,8 +340,9 @@ export function createOrder({
       found = copy.blockers;
       text = copy.description;
     }
-    // A blocker in another Linear team has its code in another repo: it is no base and does not hold the run. A blocker
-    // has no row team in the copy, so its key gives its Linear team.
+    // A blocker of another Linear team (the prefix of its key) has its code in another repo: it is no base and does not
+    // hold the run. The copy of a blocker has no Watch Tower team: a blocker of another Watch Tower team with the same
+    // Linear team holds the run.
     const linearTeam = teamOf(run.issue);
     const open = found.filter((b) => !isClosed(b) && teamOf(b.key) === linearTeam);
     let order: Omit<Order, "heldByPaths"> = free;
