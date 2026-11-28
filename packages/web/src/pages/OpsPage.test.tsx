@@ -1234,6 +1234,29 @@ describe("ops page", () => {
       expect(c.runs.list).toHaveBeenCalledWith({ status: "running", team: "WT" });
     });
 
+    // The runner claims only the runs of its team: each running run links under the team of the drain, not the prefix of
+    // its key. A run with no issue too.
+    it("links the running runs under the team of the drain", async () => {
+      const c = client(() => null, {
+        ops: async () => ops({ last: { runner: null, pull: null, up: null, release: null } }),
+        runners: async () => [runnerState("NS", { drain: drain() })],
+        runs: async () => [
+          run({ id: "r5", issue: "DEV-5", kind: "dev", status: "running" }),
+          run({ id: "r6", watchId: null, issue: null, kind: "chat", status: "running" }),
+        ],
+      });
+      const v = view(c, "/ns/ops?tab=commands");
+      // The route of the team waits for the runners before it shows the page.
+      await v.findByRole("region", { name: "Ops" });
+      const region = await line(v);
+      const list = await within(region).findByRole("list", { name: "The restart waits for these runs:" });
+      expect(within(list).getAllByRole("link").map((l) => [l.textContent, l.getAttribute("href")])).toEqual([
+        ["DEV-5", "/ns/runs/r5"],
+        ["No issue", "/ns/runs/r6"],
+      ]);
+      expect(c.runs.list).toHaveBeenCalledWith({ status: "running", team: "NS" });
+    });
+
     // The api gives 409 to a stop of a drain with no ops run: the line has no Stop then. Force stays.
     it("names a drain of make runner or make up in a console, with Force and no Stop", async () => {
       const v = view(client(() => drain({ opsRunId: null })), COMMANDS);
