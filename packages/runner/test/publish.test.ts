@@ -1096,7 +1096,7 @@ describe("sync after a publish", () => {
 
   it("queues the dev run after the sync that starts after a sync in flight, with dev_after_scoping auto", async () => {
     const single = draft({ members: epic().map(epicMember), docs: [draftDoc({ ref: "WT-12", markdown: spec })] });
-    const { fake, linear, end } = served(single, { settings: fixedSettings({ devAfterScoping: "auto" }) });
+    const { fake, linear, end } = served(single, { settings: fixedSettings("WT", { devAfterScoping: "auto" }) });
     fake.runs.create.mockImplementation(async (input) => run({ id: "run9", watchId: input.watchId, kind: "dev", status: "queued" }));
     const hang = deferred();
     const list = linear.listIssues.getMockImplementation()!;
@@ -1118,7 +1118,7 @@ describe("sync after a publish", () => {
 
   it("queues no dev run when the sync that starts after a sync in flight fails, with one log line", async () => {
     const single = draft({ members: epic().map(epicMember), docs: [draftDoc({ ref: "WT-12", markdown: spec })] });
-    const { fake, linear, logs, end } = served(single, { settings: fixedSettings({ devAfterScoping: "auto" }) });
+    const { fake, linear, logs, end } = served(single, { settings: fixedSettings("WT", { devAfterScoping: "auto" }) });
     const hang = deferred();
     const list = linear.listIssues.getMockImplementation()!;
     linear.listIssues
@@ -1133,14 +1133,14 @@ describe("sync after a publish", () => {
     expect(linear.listIssues).toHaveBeenCalledTimes(2);
     expect(fake.runs.create).not.toHaveBeenCalled();
     expect(logs.filter((l) => l.startsWith("queue "))).toEqual([
-      "queue no dev run after the publish of WT-12: the sync failed. Start the dev runs by hand.",
+      "queue no dev run after the publish of WT-12: the sync failed or the check of the Linear team skipped it. Start the dev runs by hand.",
     ]);
     await end();
   });
 
   it("queues no dev run when the runner stops during the sync after the publish, with one log line", async () => {
     const single = draft({ members: epic().map(epicMember), docs: [draftDoc({ ref: "WT-12", markdown: spec })] });
-    const { fake, linear, logs, end } = served(single, { settings: fixedSettings({ devAfterScoping: "auto" }) });
+    const { fake, linear, logs, end } = served(single, { settings: fixedSettings("WT", { devAfterScoping: "auto" }) });
     const list = linear.listIssues.getMockImplementation()!;
     // The first tick syncs. The sync after the publish hangs until the stop aborts it.
     linear.listIssues.mockImplementationOnce(list).mockImplementationOnce(() => new Promise(() => {}));
@@ -1340,7 +1340,7 @@ describe("publishId", () => {
 
 // WT-72: with dev_after_scoping auto, the end of the publish queues a dev run for each published issue in Todo.
 describe("dev runs after a publish", () => {
-  const auto = (start?: ScopingDraft, settings: RunnerDeps["settings"] = fixedSettings({ devAfterScoping: "auto" })) => {
+  const auto = (start?: ScopingDraft, settings: RunnerDeps["settings"] = fixedSettings("WT", { devAfterScoping: "auto" })) => {
     const t = setup(start, {}, { settings });
     t.fake.runs.get.mockResolvedValue(run({ kind: "scoping", status: "waiting", watchId: "w-scope", sdkSessionId: "sdk-1" }));
     t.fake.runs.create.mockImplementation(async (input) =>
@@ -1520,7 +1520,20 @@ describe("dev runs after a publish", () => {
     expect(fake.runs.create).not.toHaveBeenCalled();
     expect(fake.watches.create).not.toHaveBeenCalled();
     expect(logs.filter((l) => l.startsWith("queue "))).toEqual([
-      "queue no dev run after the publish of WT-12: the sync failed. Start the dev runs by hand.",
+      "queue no dev run after the publish of WT-12: the sync failed or the check of the Linear team skipped it. Start the dev runs by hand.",
+    ]);
+  });
+
+  it("queues no dev run when the check of the Linear team skips the sync after the publish, with one log line (WT-1073)", async () => {
+    const { fake, linear, state, logs, publish } = auto(single());
+    linear.readTeam.mockResolvedValue(false);
+    await publish();
+    expect(state.draft.completedAt).not.toBeNull();
+    expect(linear.listIssues).not.toHaveBeenCalled();
+    expect(fake.runs.create).not.toHaveBeenCalled();
+    expect(fake.watches.create).not.toHaveBeenCalled();
+    expect(logs.filter((l) => l.startsWith("queue "))).toEqual([
+      "queue no dev run after the publish of WT-12: the sync failed or the check of the Linear team skipped it. Start the dev runs by hand.",
     ]);
   });
 

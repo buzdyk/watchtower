@@ -9,6 +9,7 @@ export const SETTING_GROUPS = [
   { title: "Capacity", keys: ["maxRuns", "maxOpenPrs"] },
   { title: "Release checks", keys: ["releaseCheckWrites"] },
   { title: "Models", keys: ["runModels"] },
+  { title: "Linear", keys: ["linearProject"] },
 ] as const satisfies readonly { title: string; keys: readonly (keyof TeamSettings)[] }[];
 
 // The keys in the order of the form, with the label of each.
@@ -32,6 +33,7 @@ export const SETTING_LABELS: Record<SettingKey, string> = {
   skimMaxLines: "Skim size limit",
   maxHandoffRounds: "Max handoff rounds",
   runModels: "Run models",
+  linearProject: "Linear project",
 };
 
 // The rows of the Run models table: the model kinds of the contract, in its order.
@@ -76,11 +78,14 @@ export const runModelText = (entry: { model: string | null; effort: Effort | nul
 export const runModelEntries = (value: TeamSettings["runModels"]) =>
   MODEL_KINDS.flatMap((kind) => (value[kind] ? [[kind, value[kind]] as const] : []));
 
-// The value of a key as text. A list gives one item on each line, and run models one kind on each line. Only
-// maxOpenPrs can be null: null is no limit.
-export const valueText = (value: TeamSettings[SettingKey]): string =>
+// The words of a null value of each key that can be null.
+const NULL_TEXT = { maxOpenPrs: "no limit", linearProject: "whole team" } as const;
+
+// The value of the key as text. A list gives one item on each line, and run models one kind on each line. A null is
+// the words of NULL_TEXT: no limit of maxOpenPrs, the whole team of linearProject.
+export const valueText = (key: SettingKey, value: TeamSettings[SettingKey]): string =>
   value === null
-    ? "no limit"
+    ? (NULL_TEXT as Partial<Record<SettingKey, string>>)[key] ?? "none"
     : typeof value === "boolean"
       ? value
         ? "on"

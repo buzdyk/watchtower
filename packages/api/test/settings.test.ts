@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { createSettingsWriter, DEFAULT_TEAM_SETTINGS, NO_SETTINGS_VERSION_ERROR, type TeamSettings } from "@watchtower/contract";
+import { createSettingsWriter, DEFAULT_TEAM_SETTINGS, defaultTeamSettings, NO_SETTINGS_VERSION_ERROR, type SettingsVersion, type TeamSettings } from "@watchtower/contract";
 import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { setup, TOKEN } from "./helpers.ts";
@@ -92,6 +92,8 @@ const SEED: TeamSettings = {
   maxHandoffRounds: 2,
   // The seed has no runModels: the read gives {} (ADR 0036, Read).
   runModels: {},
+  // The seed has no linearProject: the read gives null, the whole Linear team.
+  linearProject: null,
 };
 
 const settings: TeamSettings = { ...DEFAULT_TEAM_SETTINGS, mergeHoldPaths: ["docs/adrs/**"] };
@@ -349,13 +351,13 @@ describe("team settings", () => {
     expect(res.status).toBe(409);
   });
 
-  it("a stored version with no fullReviewPaths key reads with the default list, and a write and a read keep the given list", async () => {
+  it("a stored version with no fullReviewPaths key reads with the default list of its team, and a write and a read keep the given list", async () => {
     const { db, call } = await setup();
     const { fullReviewPaths: _f, ...old } = settings;
     await db.execute(
       sql`INSERT INTO team_settings_versions (id, team, number, note, settings, created_at) VALUES (gen_random_uuid(), 'NS', 1, 'old', ${JSON.stringify(old)}::jsonb, now())`,
     );
-    expect((await call("GET", "/teams/NS/settings")).body.settings.fullReviewPaths).toEqual(DEFAULT_TEAM_SETTINGS.fullReviewPaths);
+    expect((await call("GET", "/teams/NS/settings")).body.settings.fullReviewPaths).toEqual([]);
     for (const [base, fullReviewPaths] of [
       [1, ["packages/runner/src/*.ts"]],
       [2, []],
@@ -365,6 +367,28 @@ describe("team settings", () => {
       expect(res.body.settings.fullReviewPaths).toEqual(fullReviewPaths);
       expect((await call("GET", "/teams/NS/settings")).body.settings.fullReviewPaths).toEqual(fullReviewPaths);
     }
+  });
+
+  // ADR 0036, Read: a missing key gets the default of the team of the version (WT-1070).
+  it("a stored version with no hold paths and no full review paths reads with the defaults of its team, and a stored value stays", async () => {
+    const { db, call, client } = await setup();
+    const { mergeHoldPaths: _h, fullReviewPaths: _f, ...old } = settings;
+    const insert = (team: string, number: number, stored: unknown) =>
+      db.execute(
+        sql`INSERT INTO team_settings_versions (id, team, number, note, settings, created_at) VALUES (gen_random_uuid(), ${team}, ${number}, 'old', ${JSON.stringify(stored)}::jsonb, now())`,
+      );
+    await insert("NS", 1, DEFAULT_TEAM_SETTINGS);
+    await insert("NS", 2, old);
+    await insert("WT", 2, old);
+    // NS v1 holds the WT lists: they stay.
+    expect((await call("GET", "/teams/NS/settings/versions/1")).body.settings).toEqual(DEFAULT_TEAM_SETTINGS);
+    // NS v2 has no value: the NS defaults.
+    expect((await call("GET", "/teams/NS/settings")).body.settings).toEqual(defaultTeamSettings("NS"));
+    expect((await call("GET", "/teams/NS/settings/versions")).body.map((v: SettingsVersion) => v.settings)).toEqual([defaultTeamSettings("NS"), DEFAULT_TEAM_SETTINGS]);
+    expect((await client.teams.settings("NS")).settings).toEqual(defaultTeamSettings("NS"));
+    // WT v2 has no value: the WT defaults, as WT v1 keeps the WT fullReviewPaths.
+    expect((await call("GET", "/teams/WT/settings/versions/2")).body.settings).toEqual(defaultTeamSettings("WT"));
+    expect((await call("GET", "/teams/WT/settings/versions/1")).body.settings.fullReviewPaths).toEqual(DEFAULT_TEAM_SETTINGS.fullReviewPaths);
   });
 
   it("a stored version with no runModels key reads with {}, and a write and a read keep the given models", async () => {
@@ -384,6 +408,26 @@ describe("team settings", () => {
       expect(res.body.settings.runModels).toEqual(runModels);
       expect((await call("GET", "/teams/NS/settings")).body.settings.runModels).toEqual(runModels);
     }
+  });
+
+  // linear_project of a version from before the key reads null, the whole Linear team.
+  it("a stored version with no linearProject key reads with null, and a write and a read keep the given project", async () => {
+    const { db, call } = await setup();
+    const { linearProject: _p, ...old } = settings;
+    await db.execute(
+      sql`INSERT INTO team_settings_versions (id, team, number, note, settings, created_at) VALUES (gen_random_uuid(), 'NS', 1, 'old', ${JSON.stringify(old)}::jsonb, now())`,
+    );
+    expect((await call("GET", "/teams/NS/settings")).body.settings.linearProject).toBeNull();
+    for (const [base, linearProject] of [
+      [1, "nest-scout-5f0c1a2b3c4d"],
+      [2, null],
+    ] as const) {
+      const res = await call("POST", "/teams/NS/settings/versions", { base, note: "", settings: { ...settings, linearProject } });
+      expect(res.status).toBe(201);
+      expect((await call("GET", "/teams/NS/settings")).body.settings.linearProject).toBe(linearProject);
+    }
+    const blank = await call("POST", "/teams/NS/settings/versions", { base: 3, note: "", settings: { ...settings, linearProject: " " } });
+    expect(blank.status).toBe(400);
   });
 
   // ADR 0036, Read: the read drops what the schema does not name, so a stored entry of a kind that the runner does not

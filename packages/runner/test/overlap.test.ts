@@ -138,7 +138,7 @@ function setup(initial: Partial<State> = {}) {
     linear,
     github,
     worktrees,
-    settings: fixedSettings({ maxRuns: 1 }),
+    settings: fixedSettings("WT", { maxRuns: 1 }),
     log: (line) => lines.push(line),
   });
   const order = (closed?: (watchId: string, prUrl: string) => boolean) =>

@@ -341,6 +341,8 @@ export function fakeLinear(found: LinearIssue = issue()) {
     listIssues: vi.fn(async (_input: ListIssuesInput): Promise<IssuePage> => ({ issues: [], gone: [], next: null })),
     listStatusSpans: vi.fn(async (_input: ListStatusSpansInput): Promise<IssueSpans[]> => []),
     listBlockings: vi.fn(async (_input: ListBlockingsInput): Promise<BlockingPage> => ({ blockings: [], next: null })),
+    // Each ref is the ID of a project of the team.
+    resolveProject: vi.fn(async (_team: string, ref: string) => ref),
     getIssue: vi.fn(async (_key: string) => found),
     blockers: vi.fn(async (_key: string): Promise<Omit<IssueBlocker, "title">[]> => []),
     children: vi.fn(async (_key: string): Promise<LinearIssue[]> => []),
@@ -471,7 +473,7 @@ export function fakeWorktrees(path = "/repo/.worktrees/wt-12") {
     present: vi.fn(async (_path: string) => true),
     // A repo in stack mode, with make install.
     targets: vi.fn(async (): Promise<MakeTargets> => ({ ...STACK_TARGETS })),
-    targetRepo: vi.fn(async (): Promise<TargetRepo> => ({ mode: "stack", missing: [], error: null, worktreeFailure: null })),
+    targetRepo: vi.fn(async (): Promise<TargetRepo> => ({ mode: "stack", missing: [], error: null, worktreeFailure: null, unmatchedPaths: null })),
   };
 }
 
@@ -923,9 +925,10 @@ export function fakeClient() {
         syncedAt: now,
         blockers: [],
       })),
-      cursor: vi.fn(async (): Promise<IssueCursor> => ({ at: null, keys: [], noSpans: [] })),
+      cursor: vi.fn(async (): Promise<IssueCursor> => ({ at: null, keys: [], noSpans: [], project: null, rescoping: false })),
       synced: vi.fn(async (): Promise<IssueSyncStatus> => ({ lastSyncAt: now })),
       syncStatus: vi.fn(async (): Promise<IssueSyncStatus> => ({ lastSyncAt: now })),
+      rescoping: vi.fn(async (): Promise<undefined> => undefined),
     },
     checkout: {
       report: vi.fn(async (input: ReportCheckout) => ({ report: { ...input, reportedAt: now } })),
@@ -1313,7 +1316,7 @@ export async function storeSettings(first: Partial<TeamSettings> = {}) {
     return next;
   });
   const lines: string[] = [];
-  const settings = createTeamSettings({ read, log: (line) => lines.push(line) });
+  const settings = createTeamSettings({ team: "WT", read, log: (line) => lines.push(line) });
   await settings.start();
   return {
     settings,

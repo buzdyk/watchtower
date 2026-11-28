@@ -3,7 +3,6 @@ import {
   ForbiddenLinearError,
   InvalidInputLinearError,
   LinearClient,
-  LinearError,
   LinearGraphQLClient,
   UsageLimitExceededLinearError,
 } from "@linear/sdk";
@@ -26,7 +25,7 @@ export class LinearLastingError extends Error {}
 export class LinearDeletedIdError extends LinearLastingError {}
 
 // A lasting error of the whole workspace, not of one issue: Linear does not know the token, or the workspace
-// is over a limit of its plan. A new token or a new plan ends it.
+// is over a limit of its plan. A new token or a new plan ends it. readTeam also throws it for a 403.
 export class LinearWorkspaceError extends LinearLastingError {}
 
 // The SDK gives AuthenticationLinearError to each 4xx without a GraphQL error, other than 403 and 429.
@@ -72,6 +71,9 @@ export type ListIssuesInput = {
   updatedSince: string | null;
   // The cursor of the page to get. Null: the first page.
   after: string | null;
+  // The ID of the Linear project of the teams (resolveProject). Only the issues of the teams in the project; an issue
+  // of the teams that left the project is gone, as an issue that left the teams. Null or undefined: the whole teams.
+  project?: string | null;
   // When it aborts, the request stops.
   signal?: AbortSignal;
 };
@@ -84,6 +86,9 @@ export type ListBlockingsInput = {
   teams: readonly Team[];
   // The cursor of the page to get. Null: the first page.
   after: string | null;
+  // The ID of the Linear project of the teams: only the relations that block an issue in it. Null or undefined: the
+  // whole teams.
+  project?: string | null;
   // When it aborts, the request stops.
   signal?: AbortSignal;
 };
@@ -112,6 +117,8 @@ export type CreateIssueInput = {
   status: string;
   // The key of the parent issue. Undefined: no parent.
   parent?: string;
+  // The ID of the Linear project of the issue (resolveProject). Undefined: no project.
+  project?: string;
 };
 
 export type UploadInput = {
@@ -140,17 +147,22 @@ export type SaveDocumentInput =
 export type LinearComment = { body: string; createdAt: string };
 
 export type LinearPort = {
-  // All the issues of the teams, in all statuses and archived ones too, but not deleted ones. With
-  // updatedSince, also the keys of the deleted issues and of the issues that moved out of the teams: the
-  // pages of the other teams come last, with no issues, and give only the gone keys. Linear
+  // All the issues of the teams (of the project, when the input gives one), in all statuses and archived ones too,
+  // but not deleted ones. With updatedSince, also the keys of the deleted issues and of the issues that moved out of
+  // the teams: the pages of the other teams come last, with no issues, and give only the gone keys. Linear
   // gives only the issues that the user of the API key can read: an issue that moved to a private team of
   // which the user is not a member, or that Linear purged from the trash, does not come, and its row stays.
   listIssues: (input: ListIssuesInput) => Promise<IssuePage>;
   // The status spans of the issues of the keys, archived ones too: the stateHistory of each issue in Linear. A key
   // whose issue Linear deleted, moved to another team or does not show to the user is not in the result.
   listStatusSpans: (input: ListStatusSpansInput) => Promise<IssueSpans[]>;
-  // All the "blocks" relations to the issues of the teams. The blocker can be in any team.
+  // All the "blocks" relations to the issues of the teams, and of the project when the input gives one. The blocker can
+  // be in any team.
   listBlockings: (input: ListBlockingsInput) => Promise<BlockingPage>;
+  // The ID of the Linear project with the ref: a project ID (a UUID), the project URL, or its slug ID. The part of the
+  // URL after /project/ (the name and the slug ID) is also a ref.
+  // Throws when Linear gives no such project, or the project is not a project of the team.
+  resolveProject: (team: Team, ref: string) => Promise<string>;
   getIssue: (key: string) => Promise<LinearIssue>;
   // The issues that block the issue now: its "blocks" relations, read from Linear, not from the sync copy.
   // A deleted blocker is left out.
@@ -180,7 +192,8 @@ export type LinearPort = {
   findIssue: (id: string) => Promise<string | null>;
   // True when the token reads the team with the key. False when Linear has no team with the key, or answers "Entity not
   // found": Linear gives the same answer for a team that the token cannot read. Throws LinearWorkspaceError when Linear
-  // refuses the token or the workspace is over a limit of its plan, and another error when Linear gives no answer.
+  // refuses the token (also with a 403) or the workspace is over a limit of its plan, LinearLastingError for another
+  // lasting error, such as an input error other than "Entity not found", and another error when Linear gives no answer.
   readTeam: (key: Team, signal?: AbortSignal) => Promise<boolean>;
   // Uploads the file to Linear and attaches it to the issue. Returns the asset URL of the file.
   uploadAttachment: (input: UploadInput) => Promise<string>;
@@ -285,6 +298,17 @@ const MOVED_QUERY = `
   }
 `;
 
+// The issues that left the project or the teams, for an incremental sync of a project: as MOVED_QUERY, and the current key
+// of each issue, for an issue of the teams that left the project.
+const MOVED_PROJECT_QUERY = `
+  query WatchtowerMovedProjectIssues($filter: IssueFilter!, $after: String) {
+    issues(filter: $filter, after: $after, first: 250, orderBy: updatedAt, includeArchived: true) {
+      nodes { identifier previousIdentifiers }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+`;
+
 // The prefix of a cursor of MOVED_QUERY. A cursor of ISSUES_QUERY has no such prefix.
 const MOVED = "moved:";
 
@@ -305,6 +329,33 @@ const RELATIONS_QUERY = `
   }
 `;
 
+// The relations, as RELATIONS_QUERY, with the project of each blocked issue, for the sync of a project.
+const RELATIONS_PROJECT_QUERY = `
+  query WatchtowerRelations($after: String) {
+    issueRelations(after: $after, first: 250) {
+      nodes {
+        type
+        issue { identifier completedAt canceledAt trashed state { name } }
+        relatedIssue { identifier trashed team { key } project { id } }
+      }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+`;
+
+// The project with the filter, and the keys of its teams.
+const PROJECTS_QUERY = `
+  query WatchtowerProject($filter: ProjectFilter!) {
+    projects(filter: $filter, first: 1, includeArchived: true) {
+      nodes { id teams(first: 250) { nodes { key } } }
+    }
+  }
+`;
+
+type ProjectsData = { projects: { nodes: { id: string; teams: { nodes: { key: string }[] } }[] } };
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 type RelationNode = {
   type: string;
   // The blocker of a "blocks" relation.
@@ -315,20 +366,21 @@ type RelationNode = {
     trashed: boolean | null;
     state: { name: string } | null;
   } | null;
-  // The blocked issue of a "blocks" relation.
-  relatedIssue: { identifier: string; trashed: boolean | null; team: { key: string } | null } | null;
+  // The blocked issue of a "blocks" relation. project: only in RELATIONS_PROJECT_QUERY.
+  relatedIssue: { identifier: string; trashed: boolean | null; team: { key: string } | null; project?: { id: string } | null } | null;
 };
 
 type RelationsData = {
   issueRelations: { nodes: RelationNode[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } };
 };
 
-// The relation when the blocker blocks an issue of the teams. A deleted issue has no relation. The blocker
-// key can have a digit in the team, for example AB2-3, and the blocked issue has an IssueKey.
-export function toBlocking(node: RelationNode, teams: readonly Team[]): IssueBlocking | null {
+// The relation when the blocker blocks an issue of the teams, and of the project when it is given. A deleted issue has
+// no relation. The blocker key can have a digit in the team, for example AB2-3, and the blocked issue has an IssueKey.
+export function toBlocking(node: RelationNode, teams: readonly Team[], project?: string | null): IssueBlocking | null {
   const { type, issue: from, relatedIssue: to } = node;
   if (type !== "blocks" || !from || !to || from.trashed || to.trashed) return null;
   if (!teams.some((t) => t === to.team?.key)) return null;
+  if (project && to.project?.id !== project) return null;
   if (!BlockerKey.safeParse(from.identifier).success || !IssueKey.safeParse(to.identifier).success) return null;
   return {
     issue: to.identifier,
@@ -381,9 +433,11 @@ const TEAM_QUERY = `
 type TeamData = { teams: { nodes: { id: string }[] } };
 
 // True for the "Entity not found" answer of Linear (code INPUT_ERROR) in the cause of an error of request().
+// The SDK puts extensions.userPresentableMessage ("Could not find referenced Team.") in the message of each
+// GraphQL error, but the message of the LinearError starts with the raw message ("Entity not found: Team").
 const entityNotFound = (err: unknown): boolean => {
   const cause = err instanceof Error ? err.cause : undefined;
-  return cause instanceof LinearError && (cause.errors ?? []).some((e) => /entity not found/i.test(e.message));
+  return cause instanceof InvalidInputLinearError && /entity not found/i.test(cause.message);
 };
 
 // One request. The SDK createIssue gets the created issue with a second, lazy request.
@@ -629,7 +683,8 @@ type PageInfo = { hasNextPage: boolean; endCursor: string | null };
 
 type IssuesData = { issues: { nodes: IssueNode[]; pageInfo: PageInfo } };
 
-type MovedData = { issues: { nodes: { previousIdentifiers: string[] }[]; pageInfo: PageInfo } };
+// identifier: only in MOVED_PROJECT_QUERY.
+type MovedData = { issues: { nodes: { identifier?: string; previousIdentifiers: string[] }[]; pageInfo: PageInfo } };
 
 const GITHUB_PR = /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+/;
 
@@ -660,6 +715,20 @@ export function toIssue(node: IssueNode, teams: readonly Team[]): UpsertIssue {
     closedAt: node.completedAt ?? node.canceledAt ?? null,
     createdAt: node.createdAt,
     updatedAt: node.updatedAt,
+  };
+}
+
+// The port with each new issue of the team in its Linear project: createIssue resolves project, the ref of
+// linear_project of the settings, at each call. Null: no project. An issue of another team, or
+// with a project, goes as it is.
+export function inProject(linear: LinearPort, team: Team, project: () => string | null): LinearPort {
+  return {
+    ...linear,
+    async createIssue(input) {
+      const ref = project();
+      if (!ref || input.team !== team || input.project) return linear.createIssue(input);
+      return linear.createIssue({ ...input, project: await linear.resolveProject(team, ref) });
+    },
   };
 }
 
@@ -707,8 +776,23 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
   }
 
   return {
-    async listIssues({ teams, updatedSince, after, signal }) {
+    async listIssues({ teams, updatedSince, after, project, signal }) {
       const since = updatedSince ? { updatedAt: { gte: updatedSince } } : {};
+      if (updatedSince && isMovedCursor(after) && project) {
+        // An issue that left the teams, or an issue of the teams that left the project: its current key and its
+        // previous keys of the teams are gone.
+        const filter = {
+          or: [{ team: { key: { nin: teams } } }, { project: { null: true } }, { project: { id: { neq: project } } }],
+          ...since,
+        };
+        const variables = { filter, after: after.slice(MOVED.length) || null };
+        const data = await request<MovedData>(MOVED_PROJECT_QUERY, variables, "list the issues out of the project", signal);
+        if (!data) throw new Error("Linear sent no issues.");
+        const { nodes, pageInfo } = data.issues;
+        const gone = nodes.flatMap((n) => keysOf([...(n.identifier ? [n.identifier] : []), ...n.previousIdentifiers], teams));
+        const next = nextPage(pageInfo, "the issues out of the project");
+        return { issues: [], gone, next: next ? MOVED + next : null };
+      }
       if (updatedSince && isMovedCursor(after)) {
         // An issue of another team that has a previous key of the teams moved out of the teams.
         const filter = { team: { key: { nin: teams } }, ...since };
@@ -720,12 +804,12 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
         const next = nextPage(pageInfo, "the issues of the other teams");
         return { issues: [], gone, next: next ? MOVED + next : null };
       }
-      const filter = { team: { key: { in: teams } }, ...since };
+      const filter = { team: { key: { in: teams } }, ...(project ? { project: { id: { eq: project } } } : {}), ...since };
       const data = await request<IssuesData>(ISSUES_QUERY, { filter, after }, "list the issues", signal);
       if (!data) throw new Error("Linear sent no issues.");
       const { nodes, pageInfo } = data.issues;
       const issues = nodes.filter((n) => !n.trashed).map((n) => toIssue(n, teams));
-      // A deleted issue of the teams gives its key and its previous keys of the teams. The first sync
+      // A deleted issue of the teams (of the project) gives its key and its previous keys of the teams. The first sync
       // gives no gone keys: no row was stored before it.
       const deleted = updatedSince ? nodes.filter((n) => n.trashed) : [];
       const gone = deleted.flatMap((n) => keysOf([n.identifier, ...n.previousIdentifiers], teams));
@@ -758,12 +842,24 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
       return found;
     },
 
-    async listBlockings({ teams, after, signal }) {
-      const data = await request<RelationsData>(RELATIONS_QUERY, { after }, "list the relations", signal);
+    async listBlockings({ teams, after, project, signal }) {
+      const query = project ? RELATIONS_PROJECT_QUERY : RELATIONS_QUERY;
+      const data = await request<RelationsData>(query, { after }, "list the relations", signal);
       if (!data) throw new Error("Linear sent no relations.");
       const { nodes, pageInfo } = data.issueRelations;
-      const blockings = nodes.flatMap((n) => toBlocking(n, teams) ?? []);
+      const blockings = nodes.flatMap((n) => toBlocking(n, teams, project) ?? []);
       return { blockings, next: nextPage(pageInfo, "the relations") };
+    },
+
+    async resolveProject(team, ref) {
+      // A project URL, for example https://linear.app/ws/project/nest-scout-5dbb4cfb2f03/overview, has the name and the
+      // slug ID in the part after /project/. A slug ID has no "-".
+      const part = /\/project\/([^/?#]+)/.exec(ref)?.[1] ?? ref;
+      const filter = UUID.test(part) ? { id: { eq: part } } : { slugId: { eq: part.slice(part.lastIndexOf("-") + 1) } };
+      const data = await request<ProjectsData>(PROJECTS_QUERY, { filter }, `get the project ${ref}`);
+      const found = data?.projects.nodes[0];
+      if (!found || !found.teams.nodes.some((t) => t.key === team)) throw new Error(`Linear has no project ${ref} in team ${team}.`);
+      return found.id;
     },
 
     async getIssue(key) {
@@ -840,7 +936,7 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
       return updateIssue(found.id, input, `change the description of ${key}`);
     },
 
-    async createIssue({ id, team: teamKey, title, description, status, parent }) {
+    async createIssue({ id, team: teamKey, title, description, status, parent, project }) {
       // A retry after Linear created the issue finds it here. A failed lookup throws, so that no
       // second issue is created.
       const found = await request<CreateLookupData>(
@@ -867,7 +963,15 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
         parentId = (await request<IssueIdData>(ISSUE_ID_QUERY, { key: parent }, `get ${parent}`))?.issue?.id;
         if (!parentId) throw new Error(`Linear sent no issue ${parent}.`);
       }
-      const input = { id, teamId: team.id, title, description, stateId: state.id, ...(parentId ? { parentId } : {}) };
+      const input = {
+        id,
+        teamId: team.id,
+        title,
+        description,
+        stateId: state.id,
+        ...(parentId ? { parentId } : {}),
+        ...(project ? { projectId: project } : {}),
+      };
       const res = await request<IssueCreateData>(ISSUE_CREATE_MUTATION, { input }, `create the issue "${title}"`);
       const created = res?.issueCreate.success ? res.issueCreate.issue : null;
       if (!created) throw new Error(`Linear did not create the issue "${title}" in ${teamKey}.`);
@@ -938,6 +1042,10 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
         return data.teams.nodes.length > 0;
       } catch (err) {
         if (!(err instanceof LinearWorkspaceError) && entityNotFound(err)) return false;
+        // A 403 (ForbiddenLinearError) is a refused token for the check of the team. Only readTeam maps it: for the
+        // other calls of the port, a 403 stays a LinearLastingError of the one call.
+        if (err instanceof LinearLastingError && err.cause instanceof ForbiddenLinearError)
+          throw new LinearWorkspaceError(err.message, { cause: err.cause });
         throw err;
       }
     },

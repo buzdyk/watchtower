@@ -1307,7 +1307,7 @@ export const Run = z.object({
   bundleVersion: z.object({ bundle: BundleName, number: z.number().int().min(1) }).nullable(),
   // The version of the runner settings of the team that the turn of the run loaded (ADR 0036): it gives the model and
   // the effort of the turn. The claim sets it null. The runner sets it as it sets bundleVersionId. Null: the turn
-  // loaded no settings version, so it used DEFAULT_TEAM_SETTINGS, or no turn recorded one.
+  // loaded no settings version, so it used the defaults of its team, or no turn recorded one.
   settingsVersionId: Id.nullable(),
   // The team and the number of settingsVersionId, for the run card. Null when settingsVersionId is null.
   settingsVersion: z.object({ team: Team, number: z.number().int().min(1) }).nullable(),
@@ -2001,7 +2001,19 @@ export const SetIssueBlockers = z.array(IssueBlocking);
 // Where the sync continues: the highest stored updatedAt of the issues of the team, and the keys of those issues
 // with that updatedAt. With no team, of all the issues. Null and no keys when no such issue is stored. noSpans: up to
 // ISSUE_NO_SPANS_MAX keys of the stored issues of the team whose spans were never read, the newest update first.
-export const IssueCursor = z.object({ at: Timestamp.nullable(), keys: z.array(IssueKey), noSpans: z.array(IssueKey) });
+// project: the Linear project of the last sync of the team with no error, as the sync resolved it. Null for the
+// whole team, and before the first such sync. rescoping: a sync of a new scope started to remove or write issues, and no
+// sync ended with no error after it. The store can then hold the issues of two scopes. An api from before it gives none.
+export const IssueCursor = z.object({
+  at: Timestamp.nullable(),
+  keys: z.array(IssueKey),
+  noSpans: z.array(IssueKey),
+  project: z.string().nullable().default(null),
+  rescoping: z.boolean().default(false),
+});
+
+// The body of POST /issues/sync: the project of the sync, as the sync resolved it. Null or no body: the whole team.
+export const SyncIssues = z.strictObject({ project: z.string().min(1).nullable().default(null) });
 
 // The most keys in IssueCursor.noSpans.
 export const ISSUE_NO_SPANS_MAX = 50;
@@ -2207,6 +2219,19 @@ export const TargetRepo = z.object({
   worktreeFailure: z
     .object({ at: Timestamp, runId: Id, name: z.string(), branch: z.string(), path: z.string(), error: z.string().max(2000) })
     .nullable(),
+  // The entries of merge_hold_paths and full_review_paths of the current settings that match no file of the base ref of
+  // the runner (WATCHTOWER_BASE_REF, else origin/main), by globRegex as the merge check matches them. Null when the git
+  // call fails, and from an older runner.
+  unmatchedPaths: z
+    .object({
+      // The id of the settings version of the check, null for the defaults of a team with no version.
+      settingsVersionId: Id.nullable(),
+      // The entries that match no file, in the order of the list.
+      mergeHoldPaths: z.array(z.string()),
+      fullReviewPaths: z.array(z.string()),
+    })
+    .nullable()
+    .default(null),
 });
 
 // The check of the Linear team of the runner with LINEAR_TOKEN. key: the Linear team key that the runner checks, today
@@ -3671,6 +3696,7 @@ export type IssueStatusSpan = z.infer<typeof IssueStatusSpan>;
 export type UpsertIssue = z.input<typeof UpsertIssue>;
 export type IssueCursor = z.infer<typeof IssueCursor>;
 export type IssueSyncStatus = z.infer<typeof IssueSyncStatus>;
+export type SyncIssues = z.input<typeof SyncIssues>;
 export type CheckoutUpdateStatus = z.infer<typeof CheckoutUpdateStatus>;
 export type ReportCheckout = z.infer<typeof ReportCheckout>;
 export type CheckoutReport = z.infer<typeof CheckoutReport>;
@@ -3689,6 +3715,7 @@ export type ReportRunner = z.input<typeof ReportRunner>;
 export type RunnerSlots = z.infer<typeof RunnerSlots>;
 export type RunnerCode = z.infer<typeof RunnerCode>;
 export type TargetRepo = z.infer<typeof TargetRepo>;
+export type UnmatchedPaths = NonNullable<TargetRepo["unmatchedPaths"]>;
 export type LinearCheck = z.infer<typeof LinearCheck>;
 export type RunnerReport = z.infer<typeof RunnerReport>;
 export type RunnerState = z.infer<typeof RunnerState>;

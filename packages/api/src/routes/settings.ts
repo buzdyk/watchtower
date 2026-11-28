@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
 import { Hono } from "hono";
-import { INT4_MAX, missingHoldPaths, NO_SETTINGS_VERSION_ERROR, type SettingsVersion, StoredTeamSettings, type Team, type TeamSettings, WriteSettingsVersion } from "@watchtower/contract";
+import { INT4_MAX, missingHoldPaths, NO_SETTINGS_VERSION_ERROR, type SettingsVersion, storedTeamSettings, type Team, type TeamSettings, WriteSettingsVersion } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { teamSettingsVersions } from "../db/schema.ts";
 import { conflict, forbidden, HttpError, notFound, now, pathTeamOf, readBody, validate } from "../http.ts";
@@ -20,9 +20,9 @@ const columns = {
 
 type Row = Omit<SettingsVersion, "settings"> & { settings: unknown };
 
-// A stored version as the api gives it (ADR 0036, Read): a missing key has the value of DEFAULT_TEAM_SETTINGS, and
-// a key that the schema does not name is dropped.
-const readVersion = (row: Row): SettingsVersion => ({ ...row, settings: StoredTeamSettings.parse(row.settings) });
+// A stored version as the api gives it (ADR 0036, Read): a missing key has the value of defaultTeamSettings of the team
+// of the version, and a key that the schema does not name is dropped.
+const readVersion = (row: Row): SettingsVersion => ({ ...row, settings: storedTeamSettings(row.team, row.settings) });
 
 // The newest version of the settings of the team, or undefined for a team with no version.
 async function currentVersion(store: Reader, team: Team): Promise<SettingsVersion | undefined> {

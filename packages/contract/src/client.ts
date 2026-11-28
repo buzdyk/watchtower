@@ -658,9 +658,14 @@ export function createClient(options: ClientOptions) {
         call("PUT", `/issues/blockers${query({ team })}`, z.array(s.IssueBlocking), blockings),
       // Only the cursor of the sync of the team, so that the runner does not get every row on each sync.
       cursor: ({ team }: TeamOption) => call("GET", `/issues/cursor${query({ team })}`, s.IssueCursor),
-      // Records a sync of the team that ended with no error. The API stamps the time.
-      synced: ({ team }: TeamOption) => call("POST", `/issues/sync${query({ team })}`, s.IssueSyncStatus),
+      // Records a sync of the team that ended with no error, and the Linear project that it read (null: the whole team).
+      // The API stamps the time.
+      synced: ({ team, project = null }: TeamOption & { project?: string | null }) =>
+        call("POST", `/issues/sync${query({ team })}`, s.IssueSyncStatus, { project } satisfies s.SyncIssues),
       syncStatus: ({ team }: TeamOption) => call("GET", `/issues/sync${query({ team })}`, s.IssueSyncStatus),
+      // Marks the start of the writes of a sync of a new scope of the team. The cursor gives the mark until the next
+      // synced. The time of the last sync with no error stays.
+      rescoping: ({ team }: TeamOption) => call("POST", `/issues/rescope${query({ team })}`, z.undefined()),
     },
     checkout: {
       // The runner reports the result of each update of its primary checkout. The API keeps only the

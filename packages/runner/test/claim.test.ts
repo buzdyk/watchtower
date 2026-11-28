@@ -532,7 +532,7 @@ describe("createClaim", () => {
     });
 
     it("reports the state of the target repo, reads it at each report, and reports again when it changes", async () => {
-      const stack: TargetRepo = { mode: "stack", missing: [], error: null, worktreeFailure: null };
+      const stack: TargetRepo = { mode: "stack", missing: [], error: null, worktreeFailure: null, unmatchedPaths: null };
       let state = stack;
       const targetRepo = vi.fn(async () => state);
       const { claim, client } = claimOf({ targetRepo });
@@ -549,6 +549,8 @@ describe("createClaim", () => {
         { ...stack, mode: "partial", missing: ["down"] },
         { ...stack, mode: "unreadable", error: "The Makefile of /repo does not read: EISDIR" },
         { ...stack, worktreeFailure: failure },
+        // A new check of the hold and full review paths, e.g. after a new settings version (WT-1071).
+        { ...stack, unmatchedPaths: { settingsVersionId: "v2", mergeHoldPaths: ["gone/**"], fullReviewPaths: [] } },
         stack,
       ] as TargetRepo[]) {
         state = next;
@@ -576,6 +578,11 @@ describe("createClaim", () => {
       const reports = client.runner.report.mock.calls.length;
       await claim.claim();
       expect(client.runner.report).toHaveBeenCalledTimes(reports);
+      // Another key with the same problem: one more report.
+      check = { key: "NS", problem: null, checkedAt: iso(T0 + 60_000) };
+      await claim.claim();
+      expect(client.runner.report).toHaveBeenCalledTimes(reports + 1);
+      expect(client.runner.report).toHaveBeenLastCalledWith(expect.objectContaining({ linear: check }));
     });
 
     it("reports targetRepo null with no state of the target repo, and when the read of it fails", async () => {
@@ -818,7 +825,7 @@ describe("createClaim", () => {
       const lease = { gone: false };
       const targetRepo = vi.fn(async (): Promise<TargetRepo> => {
         lease.gone = true;
-        return { mode: "stack", missing: [], error: null, worktreeFailure: null };
+        return { mode: "stack", missing: [], error: null, worktreeFailure: null, unmatchedPaths: null };
       });
       const { claim, client } = claimOf({ targetRepo, lease });
       await claim.claim();

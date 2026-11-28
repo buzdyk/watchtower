@@ -75,7 +75,7 @@ function setup({
     worktrees,
     processes,
     heartbeatMs,
-    settings: fixedSettings({ maxRuns }),
+    settings: fixedSettings("WT", { maxRuns }),
     disk,
     log: (line) => lines.push(line),
   });

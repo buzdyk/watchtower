@@ -497,7 +497,7 @@ it("the Runners tab with the warnings of the target repo and of Linear has no ax
         host: null,
         code: null,
         openPrs: null,
-        targetRepo: { mode: "partial" as const, missing: ["up" as const, "down" as const], error: null, worktreeFailure },
+        targetRepo: { mode: "partial" as const, missing: ["up" as const, "down" as const], error: null, worktreeFailure, unmatchedPaths: null },
         linear: { key: "WT", problem: "team" as const, checkedAt: at(-60_000) },
         reportedAt: at(0),
       },

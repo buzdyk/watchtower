@@ -428,7 +428,7 @@ describe("the turns of the runner", () => {
 describe("the target repo of the runner (WT-1060)", () => {
   const at = (ms: number) => new Date(Date.now() + ms).toISOString();
   const lease = () => ({ runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: at(30_000) });
-  const target = (over: Partial<TargetRepo> = {}): TargetRepo => ({ mode: "stack", missing: [], error: null, worktreeFailure: null, ...over });
+  const target = (over: Partial<TargetRepo> = {}): TargetRepo => ({ mode: "stack", missing: [], error: null, worktreeFailure: null, unmatchedPaths: null, ...over });
   const state = (targetRepo: TargetRepo | null): RunnerState => ({
     team: "WT",
     lease: lease(),
