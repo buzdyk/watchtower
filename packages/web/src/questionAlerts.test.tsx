@@ -135,7 +135,7 @@ describe("question alerts", () => {
   it("names the watch for a new question without an issue, and a click opens the watch", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { state, client } = loaded([]);
-    const v = view(client, "/watches/done");
+    const { v, at } = viewAt(client, "/watches/done");
     await waitFor(() => expect(client.questions.list).toHaveBeenCalled());
     state.list = [question({ id: "q2", issue: null, watchId: "w9", question: "Which channel first?" })];
     await tick();
@@ -144,9 +144,12 @@ describe("question alerts", () => {
     ]);
 
     vi.spyOn(window, "focus").mockImplementation(() => {});
+    const before = at.visited.length;
     act(() => shown[0]!.onclick!());
     expect(shown[0]!.close).toHaveBeenCalled();
     expect(await v.findByRole("heading", { level: 1, name: "Watch" })).toBeInTheDocument();
+    // The question has no issue: the click opens the watch under the team of the question, with no redirect.
+    expect(at.visited[before]).toBe("/wt/watches/w9");
   });
 
   it("does not notify without permission", async () => {

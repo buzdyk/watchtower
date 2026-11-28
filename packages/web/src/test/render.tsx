@@ -485,12 +485,14 @@ export function renderApp(client: WebClient, path = "/") {
   );
 }
 
-// The App at path, and the path and the search of the URL after each change.
-export function viewAt(client: WebClient, path: string): { v: View; at: { current: string } } {
-  const at = { current: "" };
+// The App at path, and the path and the search of the URL after each change. visited: each path and search in order, so
+// a test can tell a direct move from a move through a redirect.
+export function viewAt(client: WebClient, path: string): { v: View; at: { current: string; visited: string[] } } {
+  const at = { current: "", visited: [] as string[] };
   const Probe = () => {
     const location = useLocation();
     at.current = location.pathname + location.search;
+    if (at.visited.at(-1) !== at.current) at.visited.push(at.current);
     return null;
   };
   const v = within(

@@ -445,8 +445,30 @@ describe("an issue of another Linear team", () => {
     });
     const { v, at } = viewAt(client, "/ns/issues/DEV-86");
     await v.findByText("No watches on this issue.");
+    const before = at.visited.length;
     await user.click(v.getByRole("button", { name: "Start dev run" }));
     await waitFor(() => expect(at.current).toBe("/ns/watches/w9"));
+    // A move to /dev/watches/w9 also ends at /ns/watches/w9, through the redirect of the watch page.
+    expect(at.visited[before]).toBe("/ns/watches/w9");
+    expect(at.visited.slice(before).filter((p) => p.startsWith("/dev/"))).toEqual([]);
+  });
+
+  it("opens the open watch of the issue under the team of the watch after a dev run starts in it", async ({ signal }) => {
+    const user = setupUser(signal);
+    const client = fakeClient({
+      runners: async () => [runnerState("WT"), runnerState("NS")],
+      watches: async () => [watch({ id: "w2", issue: "DEV-86", team: "NS" })],
+      createRun: async () => run({ id: "r9", watchId: "w2", issue: "DEV-86", kind: "dev" }),
+      getWatch: async () => nsWatch(),
+    });
+    const { v, at } = viewAt(client, "/ns/issues/DEV-86");
+    await v.findByRole("tablist");
+    const before = at.visited.length;
+    await user.click(v.getByRole("button", { name: "Start dev run" }));
+    await waitFor(() => expect(at.current).toBe("/ns/watches/w2"));
+    expect(client.runs.create).toHaveBeenCalledWith({ watchId: "w2", kind: "dev" });
+    expect(at.visited[before]).toBe("/ns/watches/w2");
+    expect(at.visited.slice(before).filter((p) => p.startsWith("/dev/"))).toEqual([]);
   });
 });
 
