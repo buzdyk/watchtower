@@ -1940,6 +1940,11 @@ button.link-button:disabled {
   color: var(--danger-fg);
 }
 
+/* A list glob that matches no file of the target repo: a warning, not an error. */
+.field-warn {
+  color: var(--attention-fg);
+}
+
 /* The message box is above the messages, so the space is below it. */
 .message-form,
 .message-unsent {

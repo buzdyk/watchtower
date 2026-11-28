@@ -17,8 +17,9 @@ import {
 import { useClient } from "../client.tsx";
 import { PageState } from "../components/PageBody.tsx";
 import { SettingsTabs } from "../components/SettingsTabs.tsx";
+import { CodeList } from "../components/TargetRepoLine.tsx";
 import { Time } from "../components/Time.tsx";
-import { MAIN_TEAM } from "../runners.tsx";
+import { MAIN_TEAM, useRunners } from "../runners.tsx";
 import {
   CHOICE_LABELS,
   changedKeys,
@@ -252,7 +253,8 @@ function SettingsForm({
   const client = useClient();
   const id = useId();
   // The version that the form edits: null and the defaults of the team for a team with no version.
-  const [base, setBase] = useState<{ number: number | null; settings: TeamSettings }>({
+  const [base, setBase] = useState<{ id: string | null; number: number | null; settings: TeamSettings }>({
+    id: start?.id ?? null,
     number: start?.number ?? null,
     settings: start?.settings ?? defaultTeamSettings(team),
   });
@@ -297,7 +299,7 @@ function SettingsForm({
 
   // The form moves to a version that has the settings of the form.
   const done = (version: SettingsVersion, text: string) => {
-    setBase({ number: version.number, settings: version.settings });
+    setBase({ id: version.id, number: version.number, settings: version.settings });
     setFields(fieldsOf(version.settings));
     setNote("");
     setSaved(text);
@@ -340,7 +342,7 @@ function SettingsForm({
           const mine = changedKeys(base.settings, draft);
           const theirs = changedKeys(base.settings, now.settings);
           const different = changedKeys(draft, now.settings);
-          setBase({ number: now.number, settings: now.settings });
+          setBase({ id: now.id, number: now.number, settings: now.settings });
           setFields(Object.assign(fieldsOf(now.settings), Object.fromEntries(mine.map((key) => [key, fields[key]]))));
           setConflict({ number: now.number, keys: mine.filter((key) => theirs.includes(key) && different.includes(key)) });
         } else if (err instanceof ApiTimeoutError)
@@ -357,6 +359,21 @@ function SettingsForm({
     } finally {
       setSending(false);
     }
+  };
+
+  // The entries of each list of the base that match no file of the target repo, from the last report of the runner of
+  // the team. None when the runner checked another version: it did not check the base yet.
+  const unmatched = useRunners().live.data?.find((r) => r.team === team)?.report?.targetRepo?.unmatchedPaths;
+  const checked = unmatched && unmatched.settingsVersionId === base.id ? unmatched : null;
+  const warningOf = (key: SettingKey): ReactNode | undefined => {
+    if (key !== "mergeHoldPaths" && key !== "fullReviewPaths") return undefined;
+    const paths = checked?.[key] ?? [];
+    if (paths.length === 0) return null;
+    return (
+      <>
+        In {base.number === null ? "the defaults" : `version ${base.number}`}, these globs match no file of the target repo: <CodeList items={paths} />.
+      </>
+    );
   };
 
   // A version that is newer than the base of the form.
@@ -504,6 +521,7 @@ function SettingsForm({
                 label={SETTING_LABELS[key]}
                 hint={hintOf(team, key)}
                 error={shown[key]}
+                warning={warningOf(key)}
                 note={key === "releaseCheckWrites" && team !== MAIN_TEAM ? `Only the ${MAIN_TEAM} runner uses this setting.` : undefined}
               >
                 {input(key)}
@@ -566,9 +584,26 @@ async function currentVersion(client: ReturnType<typeof useClient>, team: string
   }
 }
 
-// A label, the control, a hint, a note and the error. The control has the id and its aria-describedby names the
-// hint, the error and the note by the id with -hint, -error and -note.
-function Field({ id, label, hint, error, note, children }: { id: string; label: string; hint: string; error?: string; note?: string; children: ReactNode }) {
+// A label, the control, a hint, a note, the error and a warning. The control has the id and its aria-describedby names
+// the hint, the error and the note by the id with -hint, -error and -note. A field that can warn has warning null while
+// it has no warning: its status stays in the page, so that a screen reader reads a warning that a later report brings.
+function Field({
+  id,
+  label,
+  hint,
+  error,
+  note,
+  warning,
+  children,
+}: {
+  id: string;
+  label: string;
+  hint: string;
+  error?: string;
+  note?: string;
+  warning?: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <div className="field">
       <label htmlFor={id}>{label}</label>
@@ -584,6 +619,11 @@ function Field({ id, label, hint, error, note, children }: { id: string; label: 
       {error && (
         <span id={`${id}-error`} className="field-error">
           {error}
+        </span>
+      )}
+      {warning !== undefined && (
+        <span role="status" className="field-warn">
+          {warning}
         </span>
       )}
     </div>

@@ -3,10 +3,11 @@ import { Fragment } from "react";
 import { Link } from "react-router";
 import { runPath } from "../owner.ts";
 import { useRunners } from "../runners.tsx";
+import { settingsPath } from "../settings.ts";
 import { Time } from "./Time.tsx";
 
 // The state of the target repo of the runner of the team, from its last report: the mode of its Makefile and the last
-// make worktree that broke the contract. Nothing before the first load and for a team with no report. After a failed
+// make worktree that broke the contract, and the hold and full review paths that match no file. Nothing before the first load and for a team with no report. After a failed
 // refresh, the line of the last load stays.
 // Each line has a status that stays in the row while a report exists, empty while it has no warning, so a screen
 // reader reads a warning that a later report brings.
@@ -23,6 +24,16 @@ export function TargetRepoLine({ team }: { team: string }) {
         <span role="status">{warning}</span>
       </p>
       <WorktreeFailure team={team} failure={failure ?? null} />
+      <UnmatchedPaths
+        team={team}
+        paths={target?.unmatchedPaths?.mergeHoldPaths ?? []}
+        text={["Target repo: these merge hold paths match no file: ", ". A change to them needs no person."]}
+      />
+      <UnmatchedPaths
+        team={team}
+        paths={target?.unmatchedPaths?.fullReviewPaths ?? []}
+        text={["Target repo: these full review paths match no file: ", ". They give no full review."]}
+      />
     </>
   );
 }
@@ -39,12 +50,7 @@ function modeWarning(target: TargetRepo) {
       return (
         <>
           Target repo: the Makefile misses the make targets{" "}
-          {target.missing.map((t, i) => (
-            <Fragment key={t}>
-              {i > 0 && ", "}
-              <code>{t}</code>
-            </Fragment>
-          ))}
+          <CodeList items={target.missing} />
           . Each run in a worktree fails. See <code>docs/target-repo.md</code> of Watch Tower.
         </>
       );
@@ -83,4 +89,39 @@ function WorktreeFailure({ team, failure }: { team: string; failure: TargetRepo[
       )}
     </>
   );
+}
+
+// The entries of a list of the settings that match no file of the target repo, at the version of the last check of the
+// runner, and a link to the settings where the user fixes the list. The link is out of the status: it does not change.
+function UnmatchedPaths({ team, paths, text: [before, after] }: { team: string; paths: string[]; text: [string, string] }) {
+  const warn = paths.length > 0;
+  return (
+    <p className={warn ? "card-meta runner-target runner-warn" : "runner-target-none"}>
+      <span role="status">
+        {warn && (
+          <>
+            {before}
+            <CodeList items={paths} />
+            {after}
+          </>
+        )}
+      </span>
+      {warn && (
+        <>
+          {" "}
+          <Link to={settingsPath(team)}>Open the settings</Link>
+        </>
+      )}
+    </p>
+  );
+}
+
+// A list of the settings can hold an entry two times, so the key is the index.
+export function CodeList({ items }: { items: readonly string[] }) {
+  return items.map((t, i) => (
+    <Fragment key={i}>
+      {i > 0 && ", "}
+      <code>{t}</code>
+    </Fragment>
+  ));
 }

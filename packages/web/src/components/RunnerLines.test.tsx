@@ -532,15 +532,18 @@ describe("the target repo of the runner (WT-1060)", () => {
     const r = await row();
     await waitFor(() => expect(r).toHaveTextContent("Target repo: stack mode"));
     const statuses = within(r).getAllByRole("status").filter((s) => s.closest(".runner-target, .runner-target-none"));
-    expect(statuses).toHaveLength(2);
+    expect(statuses).toHaveLength(4);
     for (const s of statuses) expect(s).toBeEmptyDOMElement();
     const added = statuses.map(watchAdditions);
-    load = async () => [state(target({ mode: "partial", missing: ["down"], worktreeFailure: failure }))];
+    const unmatchedPaths = { settingsVersionId: null, mergeHoldPaths: ["infra/**"], fullReviewPaths: ["gate.ts"] };
+    load = async () => [state(target({ mode: "partial", missing: ["down"], worktreeFailure: failure, unmatchedPaths }))];
     await reload();
     await waitFor(() => expect(statuses[0]).toHaveTextContent("Target repo: the Makefile misses the make targets down."));
     expect(statuses[0]).toBeInTheDocument();
     expect(statuses[1]).toBeInTheDocument();
     expect(statuses[1]).toHaveTextContent(/^make worktree NAME=wt-12 failed on the ready worktree of feat\/wt-12$/);
+    expect(statuses[2]).toHaveTextContent("Target repo: these merge hold paths match no file: infra/**.");
+    expect(statuses[3]).toHaveTextContent("Target repo: these full review paths match no file: gate.ts.");
     for (const a of added) expect(a()).toBeGreaterThan(0);
   });
 
@@ -555,5 +558,81 @@ describe("the target repo of the runner (WT-1060)", () => {
     await waitFor(() => expect(r).toHaveTextContent("Could not refresh the lease."));
     expect(r).toHaveTextContent("Target repo: the Makefile misses the make targets down.");
     expect(r).toHaveTextContent("make worktree NAME=wt-12 failed on the ready worktree of feat/wt-12");
+  });
+});
+
+describe("the hold and full review paths that match no file (WT-1072)", () => {
+  const at = (ms: number) => new Date(Date.now() + ms).toISOString();
+  const lease = () => ({ runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: at(30_000) });
+  const target = (unmatchedPaths: TargetRepo["unmatchedPaths"]): TargetRepo => ({ mode: "stack", missing: [], error: null, worktreeFailure: null, unmatchedPaths });
+  const state = (targetRepo: TargetRepo | null): RunnerState => ({
+    team: "WT",
+    lease: lease(),
+    drain: null,
+    heartbeatAt: null,
+    report: { claimStop: null, usageLimit: null, repo: null, contract: null, slots: null, host: null, code: null, openPrs: null, targetRepo, reportedAt: at(0) },
+  });
+  const row = async () => (await within(await screen.findByRole("list", { name: "Runners" })).findByText("WT")).closest("article")!;
+  // The statuses of the two lines of the paths: the last two of the target repo in the row.
+  const pathStatuses = async () => {
+    const r = await row();
+    await waitFor(() => expect(r).toHaveTextContent("Runner pid 40 holds the lease."));
+    return within(r).getAllByRole("status").filter((s) => s.closest(".runner-target, .runner-target-none")).slice(-2);
+  };
+
+  it.each([
+    ["no report", { ...state(null), report: null }],
+    ["targetRepo null", state(null)],
+    ["unmatchedPaths null", state(target(null))],
+  ])("shows no warning for %s", async (_name, runner) => {
+    renderApp(fakeClient({ runners: async () => [runner] }));
+    const r = await row();
+    await waitFor(() => expect(r).toHaveTextContent("Runner pid 40 holds the lease."));
+    expect(r).not.toHaveTextContent(/match no file/);
+    expect(within(r).queryByRole("link", { name: "Open the settings" })).not.toBeInTheDocument();
+  });
+
+  it("shows no warning when both lists are empty, and keeps the two statuses in the row, empty", async () => {
+    renderApp(fakeClient({ runners: async () => [state(target({ settingsVersionId: "sv2", mergeHoldPaths: [], fullReviewPaths: [] }))] }));
+    const statuses = await pathStatuses();
+    expect(statuses).toHaveLength(2);
+    for (const s of statuses) {
+      expect(s).toBeEmptyDOMElement();
+      expect(s.closest("p")).not.toHaveClass("runner-warn");
+    }
+    expect(within(await row()).queryByRole("link", { name: "Open the settings" })).not.toBeInTheDocument();
+  });
+
+  it("warns with the merge hold paths that match no file, and links the settings", async () => {
+    renderApp(fakeClient({ runners: async () => [state(target({ settingsVersionId: "sv2", mergeHoldPaths: ["infra/**", "Dockerfile"], fullReviewPaths: [] }))] }));
+    const [hold, full] = await pathStatuses();
+    await waitFor(() => expect(hold).toHaveTextContent(/^Target repo: these merge hold paths match no file: infra\/\*\*, Dockerfile\. A change to them needs no person\.$/));
+    const p = hold!.closest("p")!;
+    expect(p).toHaveClass("runner-warn");
+    expect(p).toHaveTextContent(/A change to them needs no person\. Open the settings$/);
+    expect(within(p).getByRole("link", { name: "Open the settings" })).toHaveAttribute("href", "/wt/settings");
+    expect(within(hold!).getAllByText(/^(infra\/\*\*|Dockerfile)$/).map((c) => c.tagName)).toEqual(["CODE", "CODE"]);
+    expect(full).toBeEmptyDOMElement();
+  });
+
+  it("warns with the full review paths that match no file, and links the settings", async () => {
+    renderApp(fakeClient({ runners: async () => [state(target({ settingsVersionId: "sv2", mergeHoldPaths: [], fullReviewPaths: ["packages/gate/**"] }))] }));
+    const [hold, full] = await pathStatuses();
+    await waitFor(() => expect(full).toHaveTextContent(/^Target repo: these full review paths match no file: packages\/gate\/\*\*\. They give no full review\.$/));
+    const p = full!.closest("p")!;
+    expect(p).toHaveClass("runner-warn");
+    expect(within(p).getByRole("link", { name: "Open the settings" })).toHaveAttribute("href", "/wt/settings");
+    expect(hold).toBeEmptyDOMElement();
+  });
+
+  // Ops shows the check of the runner whatever version it checked: only Settings compares the version.
+  it("warns for a check of another settings version, and for the defaults", async () => {
+    renderApp(
+      fakeClient({ runners: async () => [state(target({ settingsVersionId: null, mergeHoldPaths: ["infra/**"], fullReviewPaths: ["gate.ts"] }))] }),
+    );
+    const [hold, full] = await pathStatuses();
+    await waitFor(() => expect(hold).toHaveTextContent("Target repo: these merge hold paths match no file: infra/**."));
+    expect(full).toHaveTextContent("Target repo: these full review paths match no file: gate.ts.");
+    expect(within(await row()).getAllByRole("link", { name: "Open the settings" })).toHaveLength(2);
   });
 });

@@ -478,10 +478,12 @@ describe.each(Object.keys(states) as State[])("each page, %s", (state) => {
 });
 
 // A runner whose target repo misses make targets, with a make worktree that broke the contract: two warning lines and
-// the error in a details block (WT-1060).
+// the error in a details block (WT-1060). A hold path and a full review path match no file: two more warning lines,
+// each with a link to the settings (WT-1072).
 it("the Runners tab with the warnings of the target repo has no axe violations, its headings have no gaps, each item of a stack is a row and no paragraph holds a block", async () => {
   const at = (ms: number) => new Date(Date.now() + ms).toISOString();
   const worktreeFailure = { at: at(-60_000), runId: "r2", name: "wt-12", branch: "feat/wt-12", path: "/w/.worktrees/wt-12", error: "make: *** [worktree] Error 1" };
+  const unmatchedPaths = { settingsVersionId: "sv2", mergeHoldPaths: ["infra/**"], fullReviewPaths: ["packages/gate/**", "gate.ts"] };
   const runners = async () => [
     {
       team: "WT",
@@ -497,7 +499,7 @@ it("the Runners tab with the warnings of the target repo has no axe violations, 
         host: null,
         code: null,
         openPrs: null,
-        targetRepo: { mode: "partial" as const, missing: ["up" as const, "down" as const], error: null, worktreeFailure, unmatchedPaths: null },
+        targetRepo: { mode: "partial" as const, missing: ["up" as const, "down" as const], error: null, worktreeFailure, unmatchedPaths },
         reportedAt: at(0),
       },
     },
@@ -505,6 +507,8 @@ it("the Runners tab with the warnings of the target repo has no axe violations, 
   renderApp(fakeClient({ ...states.data, runners }), "/ops?tab=runners");
   await within(main()).findByText(/^Target repo: the Makefile misses/);
   await within(main()).findByText(/failed on the ready worktree of/);
+  await within(main()).findByText(/^Target repo: these merge hold paths match no file/);
+  await within(main()).findByText(/^Target repo: these full review paths match no file/);
   await waitFor(() => expect(screen.queryByText("Loading…")).not.toBeInTheDocument());
   await checkA11y();
 });
@@ -562,6 +566,19 @@ it("the settings form with a glob that is not valid, a 400 and a 409 has no axe 
   await within(main()).findByRole("link", { name: "See v3" });
   act(() => fireEvent.change(globs, { target: { value: "/docs/{a,b}" } }));
   await waitFor(() => expect(globs).toHaveAttribute("aria-invalid", "true"));
+  await checkA11y();
+});
+
+// The settings form of a version whose hold and full review paths match no file of the target repo: a warning under
+// each list (WT-1072).
+it("the settings form with globs that match no file has no axe violations, its headings have no gaps, each item of a stack is a row and no paragraph holds a block", async () => {
+  const unmatchedPaths = { settingsVersionId: "sv2", mergeHoldPaths: ["infra/**"], fullReviewPaths: ["packages/gate/**", "gate.ts"] };
+  const targetRepo = { mode: "stack" as const, missing: [], error: null, worktreeFailure: null, unmatchedPaths };
+  const report = { claimStop: null, usageLimit: null, repo: null, contract: null, slots: null, host: null, code: null, openPrs: null, targetRepo, reportedAt: new Date().toISOString() };
+  const runners = async () => [{ team: "WT", lease: null, drain: null, heartbeatAt: null, report }];
+  renderApp(fakeClient({ ...states.data, runners }), "/wt/settings");
+  await waitFor(() => expect(within(main()).getAllByText(/^In version 2, these globs match no file of the target repo:/)).toHaveLength(2));
+  await waitFor(() => expect(screen.queryByText("Loading…")).not.toBeInTheDocument());
   await checkA11y();
 });
 
