@@ -12,25 +12,40 @@ check() {
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+# An outer SHELL_TEST_JOBS, for example of the scripts/test-shell that runs this test, must not reach the calls
+# below: a call that needs a cap sets it.
+unset SHELL_TEST_JOBS
 
-# cap.sh DIR: a test that is in DIR/run for 0.3s, and then adds the count of the running tests to DIR/counts.
+# cap.sh DIR JOBS N: a test of a run of N tests with a cap of JOBS. It registers in DIR/run, and waits at most 5 s
+# until min(JOBS, the tests not done yet) tests run. Then it adds the count of the running tests to DIR/counts, and
+# moves to DIR/done. More than JOBS tests at a time show in DIR/counts. Fewer make the wait time out, and the test
+# fails.
 cat >"$tmp/cap.sh" <<'EOF'
-touch "$1/run/$$"; sleep 0.3; ls "$1/run" | wc -l >>"$1/counts"; rm "$1/run/$$"
+touch "$1/run/$$"
+for ((i = 0; i < 500; i++)); do
+  running=$(ls "$1/run" | wc -l) done=$(ls "$1/done" | wc -l)
+  want=$(($3 - done < $2 ? $3 - done : $2))
+  [ "$running" -ge "$want" ] && break
+  sleep 0.01
+done
+echo "$running" >>"$1/counts"; mv "$1/run/$$" "$1/done/$$"
+[ "$running" -ge "$want" ]
 EOF
-# max_running JOBS N: runs N cap tests with SHELL_TEST_JOBS=JOBS (no JOBS: not set), and prints the most tests
+# max_running JOBS N: runs N cap tests with SHELL_TEST_JOBS=JOBS (JOBS "unset": not set), and prints the most tests
 # that ran at a time.
 max_running() {
-  local dir; dir=$(mktemp -d "$tmp/cap.XXXX"); mkdir "$dir/run"
-  local i list=()
-  for ((i = 0; i < $2; i++)); do list+=("bash $tmp/cap.sh $dir"); done
-  if [ -z "$1" ]; then
-    env -u SHELL_TEST_JOBS scripts/test-shell "${list[@]}" >/dev/null || return 1
+  local dir; dir=$(mktemp -d "$tmp/cap.XXXX"); mkdir "$dir/run" "$dir/done"
+  local i list=() cap=${1/#unset/}
+  for ((i = 0; i < $2; i++)); do list+=("bash $tmp/cap.sh $dir ${cap:-4} $2"); done
+  if [ "$1" = unset ]; then
+    scripts/test-shell "${list[@]}" >/dev/null || return 1
   else
     SHELL_TEST_JOBS=$1 scripts/test-shell "${list[@]}" >/dev/null || return 1
   fi
   [ "$(wc -l <"$dir/counts")" = "$2" ] && sort -n "$dir/counts" | tail -n 1 | tr -d ' '
 }
-check "SHELL_TEST_JOBS not set: at most 4 tests at a time" '[ "$(max_running "" 8)" = 4 ]'
+check "SHELL_TEST_JOBS not set: at most 4 tests at a time" '[ "$(max_running unset 8)" = 4 ]'
+check "SHELL_TEST_JOBS empty: at most 4 tests at a time" '[ "$(max_running "" 8)" = 4 ]'
 check "SHELL_TEST_JOBS=2: at most 2 tests at a time" '[ "$(max_running 2 5)" = 2 ]'
 check "SHELL_TEST_JOBS=1: 1 test at a time" '[ "$(max_running 1 3)" = 1 ]'
 
@@ -44,7 +59,7 @@ done
 out=$(scripts/test-shell "echo a1; sleep 0.2; echo a2; exit 3" "sleep 0.1; echo b1; sleep 0.2; echo b2"); rc=$?
 check "a block has the name, the exit code and the time of the test, then its output" \
   'grep -A 2 -F "=== echo a1; sleep 0.2; echo a2; exit 3 (exit 3, " <<<"$out" | tail -n 2 | tr "\n" / | grep -qxF "a1/a2/" &&
-   grep -qE "^=== echo a1; sleep 0.2; echo a2; exit 3 \(exit 3, 0\.[0-9]s\)$" <<<"$out"'
+   grep -qE "^=== echo a1; sleep 0.2; echo a2; exit 3 \(exit 3, [0-9]+\.[0-9]s\)$" <<<"$out"'
 check "the outputs of two tests do not mix" \
   'grep -A 2 -F "=== sleep 0.1; echo b1; sleep 0.2; echo b2 (exit 0, " <<<"$out" | tail -n 2 | tr "\n" / | grep -qxF "b1/b2/"'
 check "a failed test: exit 1, and the summary lists it" \
@@ -124,34 +139,41 @@ read -r rc dir < <(trap '' INT; stop INT)
 check "INT, with INT ignored in the parent of this test: the same stop" 'stopped INT "$rc" "$dir"'
 kill -KILL $(cat "$dir"/child.*) 2>/dev/null
 
-# The test script of package.json, with a fake pnpm that prints VITEST_MAX_WORKERS and exits PNPM_RC, and a fake
-# scripts/test-shell that touches ran and exits SHELL_RC.
+# The test script of package.json, with a fake pnpm and a fake scripts/test-shell. The fake pnpm prints its args and
+# VITEST_MAX_WORKERS, sleeps PNPM_SLEEP seconds (default 0), touches pnpm-done and exits PNPM_RC. The fake
+# scripts/test-shell touches ran, also touches after when pnpm-done is there, and exits SHELL_RC.
 mkdir -p "$tmp/pkg/bin" "$tmp/pkg/scripts"
-printf '#!/bin/sh\necho "workers=$VITEST_MAX_WORKERS"\nexit "$PNPM_RC"\n' >"$tmp/pkg/bin/pnpm"
-printf '#!/bin/sh\ntouch ran\nexit "$SHELL_RC"\n' >"$tmp/pkg/scripts/test-shell"
+printf '#!/bin/sh\necho "args=$*"\necho "workers=$VITEST_MAX_WORKERS"\nsleep "${PNPM_SLEEP:-0}"\ntouch pnpm-done\nexit "$PNPM_RC"\n' \
+  >"$tmp/pkg/bin/pnpm"
+printf '#!/bin/sh\ntouch ran\n[ -e pnpm-done ] && touch after\nexit "$SHELL_RC"\n' >"$tmp/pkg/scripts/test-shell"
 chmod +x "$tmp/pkg/bin/pnpm" "$tmp/pkg/scripts/test-shell"
 script=$(node -p 'require("./package.json").scripts.test')
 # run_script PNPM_RC SHELL_RC [VITEST_MAX_WORKERS]: runs the script with sh, and prints its output and its exit code.
 run_script() {
   (
-    cd "$tmp/pkg" && rm -f ran
+    cd "$tmp/pkg" && rm -f ran pnpm-done after
     export PATH="$tmp/pkg/bin:$PATH" PNPM_RC=$1 SHELL_RC=$2
     if [ $# = 2 ]; then unset VITEST_MAX_WORKERS; else export VITEST_MAX_WORKERS=$3; fi
     sh -c "$script"; echo "rc=$?"
     [ -e ran ] && echo "shell ran"
+    [ -e after ] && echo "shell ran after pnpm"
   )
 }
 check "pnpm test: VITEST_MAX_WORKERS not set gives 2 workers" 'run_script 0 0 | grep -qxF workers=2'
 check "pnpm test: VITEST_MAX_WORKERS empty gives 2 workers" 'run_script 0 0 "" | grep -qxF workers=2'
 check "pnpm test: VITEST_MAX_WORKERS=6 gives 6 workers" 'run_script 0 0 6 | grep -qxF workers=6'
+check "pnpm test: pnpm runs the test script of each package, 2 packages at a time" \
+  'run_script 0 0 | grep -qxF "args=-r --workspace-concurrency=2 test"'
+check "pnpm test: the shell tests start after vitest ends" 'PNPM_SLEEP=0.2 run_script 0 0 | grep -qxF "shell ran after pnpm"'
 check "pnpm test: both parts pass: exit 0" 'out=$(run_script 0 0); grep -qxF rc=0 <<<"$out" && grep -qxF "shell ran" <<<"$out"'
 check "pnpm test: vitest fails: the shell tests run, exit 1" \
   'out=$(run_script 1 0); grep -qxF rc=1 <<<"$out" && grep -qxF "shell ran" <<<"$out"'
 check "pnpm test: a shell test fails: exit 1" 'run_script 0 1 | grep -qxF rc=1'
 
-# The list of scripts/test-shell: each shell test of the repo, the longest first, with the env of the old chain.
+# The list of scripts/test-shell: each shell test of the repo, the longest first, and test/make.sh with
+# WATCHTOWER_RUN=1. The shell tests are test/*.sh and packages/*/test/*.sh, without the stubs.
 list=$(sed -n '/^tests=(/,/^)/p' scripts/test-shell)
-for t in test/*.sh packages/runner/test/*.sh; do
+for t in test/*.sh packages/*/test/*.sh; do
   case $t in test/stub-*.sh) continue ;; esac
   check "the list has $t" 'grep -qE "^  \"(WATCHTOWER_RUN=1 )?bash $t\"$" <<<"$list"'
 done
