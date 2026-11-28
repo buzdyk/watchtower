@@ -803,7 +803,7 @@ describe("settings page", () => {
   });
 });
 
-// The Delete team section of a team that is not WT (WT-1082). DELETE /teams/:team goes through createTeamWriter.
+// The Delete team section of a team that is not WT (WT-1082).
 describe("delete team", () => {
   const deleted = { team: "NS", revokedTokens: 1, issues: 3, sightings: 0, settingsVersions: 2 };
   // WT and NS have a runner report until the delete, then only WT.
@@ -932,9 +932,9 @@ describe("delete team", () => {
     const { v, at } = viewAt(client, "/ns/settings");
     await typeKey(user, v, "NS");
     await user.click(deleteButton(v));
-    expect(await within(await section(v)).findByRole("alert")).toHaveTextContent(
-      "The page does not know if the API deleted team NS. Reload the page and check the teams.",
-    );
+    const alert = await within(await section(v)).findByRole("alert");
+    expect(alert).toHaveTextContent("The page does not know if the API deleted team NS. Reload the page and check the teams.");
+    expect(deleteButton(v).compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(at.current).toBe("/ns/settings");
   });
 });
