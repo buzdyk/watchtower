@@ -166,9 +166,10 @@ export function createPrFlow({
   // ADR 0026).
   const publishing =
     publishCheck && periodic({ name: "publish", every: mergeMs, run: () => publishCheck.check(), now, log });
-  // Reads the PRs of the done watches with no merge and no close in the PR log, once at the start of the runner
-  // (settlePrs). every: Infinity, so no second pass starts.
-  const settling = periodic({ name: "unsettled PRs", every: Infinity, run: (signal) => settlePrs(signal), now, log });
+  // True after the list of the pass over the unsettled PRs (settlePrs) succeeded: no pass runs again until the next
+  // start of the runner. A failed list counts no pass, so the pass runs again at most once each mergeMs.
+  let listed = false;
+  const settling = periodic({ name: "unsettled PRs", every: mergeMs, run: (signal) => (listed ? Promise.resolve() : settlePrs(signal)), now, log });
   // The last error line of the filing of each leftover extraction. The same line logs once.
   const fileLines = new Map<string, string>();
 
@@ -464,6 +465,7 @@ export function createPrFlow({
   // GitHub. An open PR gets no write. A failure for one watch logs, and the pass goes on with the next watch.
   async function settlePrs(signal: AbortSignal): Promise<void> {
     const items = await client.watches.unsettledPrs({ team });
+    listed = true;
     const pass = items.length > 0 ? repos?.pass("unsettled PRs") : undefined;
     let merged = 0;
     let closed = 0;

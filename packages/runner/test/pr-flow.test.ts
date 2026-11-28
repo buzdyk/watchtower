@@ -341,6 +341,26 @@ describe("createPrFlow", () => {
       expect(client.watches.unsettledPrs).toHaveBeenCalledOnce();
     });
 
+    it("runs again after a failed list, at most once each mergeMs, and not after a list that succeeded", async () => {
+      const clock = { now: Date.parse("2026-10-28T09:00:00.000Z") };
+      const { flow, client, github, logs } = prFlowOf({ now: () => clock.now });
+      client.watches.unsettledPrs.mockRejectedValueOnce(new Error("HTTP 503"));
+      client.watches.unsettledPrs.mockResolvedValue([{ watchId: "w9", prUrl: pr(9) }]);
+      github.prState.mockResolvedValue({ state: "CLOSED", mergedAt: null, base: "main", closedAt });
+      await flow.checkUnsettledPrs();
+      expect(logs).toEqual(["unsettled PRs: Error: HTTP 503"]);
+      await flow.checkUnsettledPrs();
+      expect(client.watches.unsettledPrs).toHaveBeenCalledOnce();
+      clock.now += 60_000;
+      await flow.checkUnsettledPrs();
+      expect(client.watches.unsettledPrs).toHaveBeenCalledTimes(2);
+      expect(client.watches.prState).toHaveBeenCalledExactlyOnceWith("w9", { prUrl: pr(9), state: "closed", at: closedAt });
+      clock.now += 60_000;
+      await flow.checkUnsettledPrs();
+      expect(client.watches.unsettledPrs).toHaveBeenCalledTimes(2);
+      expect(github.prState).toHaveBeenCalledOnce();
+    });
+
     it("stops at the stop of the runner, and reads no more PRs", async () => {
       const github = fakeGitHub();
       const read = deferred();
