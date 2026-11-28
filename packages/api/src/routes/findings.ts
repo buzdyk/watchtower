@@ -6,6 +6,7 @@ import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { extractions, fields, findingAnswers, findings, findingVerdicts, reviews, type Row as StoredRow, wakeups } from "../db/schema.ts";
 import { conflict, forbidden, HttpError, notFound, now, readBody } from "../http.ts";
 import { requireRunTeam } from "../row-team.ts";
+import { addFindingLabel } from "./labels.ts";
 import { requireWatchRun } from "./owner.ts";
 import { requireRun } from "./runs.ts";
 import { addWakeup } from "./wakeups.ts";
@@ -91,6 +92,8 @@ export function findingRoutes(db: Api) {
           }
         }
         await tx.insert(findingAnswers).values({ id: randomUUID(), findingId: before.id, ...input, createdAt: now() });
+        // A fix answer labels the exchange that changed the file of the finding (WT-401).
+        if (input.triage === "fix") await addFindingLabel(tx, before, author.watchId);
         await tx.update(findings).set({ status: "answered" }).where(eq(findings.id, before.id));
         await reopenReview(tx, before.reviewId);
         // Only the first answer of the finding wakes the reviewer: a disputed finding is open, but has an answer.

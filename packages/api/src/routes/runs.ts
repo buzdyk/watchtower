@@ -37,6 +37,7 @@ import {
   type Activity,
   type Actor,
   type Exchange,
+  type ExchangeLabel,
   type Message,
   type ReplyRound,
   type RunDocument,
@@ -84,6 +85,7 @@ import { clearDrain } from "./runner.ts";
 import { listRunDocuments, putRunDocument } from "./run-documents.ts";
 import { insertUsage, runUsageSums, runUsageTotals, toUsage } from "./usage.ts";
 import { dropPutBackExchange, fillExchangeHead, listExchanges, putStoppedCommits } from "./exchanges.ts";
+import { listLabels } from "./labels.ts";
 import { endTurn, startClaimTurn, startTurn } from "./turns.ts";
 import { addWakeup } from "./wakeups.ts";
 import {
@@ -1037,6 +1039,11 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
     .get("/:id/exchanges", async (c) => {
       const run = await requireRun(db, c.req.param("id"));
       return c.json((await listExchanges(db, run.id)) satisfies Exchange[]);
+    })
+    // The labels of the exchanges of the run, by createdAt (WT-401).
+    .get("/:id/labels", async (c) => {
+      const run = await requireRun(db, c.req.param("id"));
+      return c.json((await listLabels(db, run.id)) satisfies ExchangeLabel[]);
     })
     // The runner of a stopped turn sends the commits of the exchange that the stop closed (putStoppedCommits). 409
     // RUN_TURN_OF_OTHER_RUNNER when the turn of the run is not of the runner, also when the stop cleared it.

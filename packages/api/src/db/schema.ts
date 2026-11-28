@@ -31,6 +31,8 @@ import type {
   ExchangeEnd,
   ExchangeFacts,
   ExchangeInput,
+  LabelSource,
+  LabelValue,
   ExtractionAction,
   ExtractionDecider,
   ExtractionStatus,
@@ -701,6 +703,36 @@ export const exchanges = pgTable(
     // At most one open exchange for a run.
     uniqueIndex("exchanges_open_unique").on(t.runId).where(sql`${t.endedAt} is null`),
     oneOwner("exchanges_one_owner", t),
+  ],
+);
+
+// The labels of the exchanges (WT-401, ExchangeLabel): what happened after the turn. A drop of the exchange drops its
+// labels. A put back that reopens the exchange keeps them. No retention limit, as for the exchanges.
+export const exchangeLabels = pgTable(
+  "exchange_labels",
+  {
+    seq,
+    id: text("id").primaryKey(),
+    exchangeId: text("exchange_id")
+      .notNull()
+      .references(() => exchanges.id, { onDelete: "cascade" }),
+    // The run of the exchange.
+    runId: text("run_id")
+      .notNull()
+      .references(() => runs.id),
+    source: text("source").$type<LabelSource>().notNull(),
+    value: text("value").$type<LabelValue>().notNull(),
+    // Set for a finding label only.
+    findingId: text("finding_id").references(() => findings.id),
+    createdAt: timestamptz("created_at").notNull(),
+  },
+  (t) => [
+    index("exchange_labels_run_idx").on(t.runId),
+    // One mark for each exchange.
+    uniqueIndex("exchange_labels_mark_unique").on(t.exchangeId).where(sql`${t.source} = 'mark'`),
+    // One label for each finding.
+    unique("exchange_labels_finding_unique").on(t.findingId),
+    check("exchange_labels_finding_source", sql`(${t.source} = 'finding') = (${t.findingId} is not null)`),
   ],
 );
 

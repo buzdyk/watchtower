@@ -870,6 +870,31 @@ export const Exchange = z.object({
   endedAt: Timestamp,
 });
 
+// --- Exchange labels ---------------------------------------------------------
+
+// A label says what happened after an exchange (WT-401). mark: the user marked the agent turn in the Messages tab of a
+// watch. finding: the author fixed a review finding on a file that a commit of the exchange changed.
+export const LabelSource = z.enum(["mark", "finding"]);
+// right: the turn did the right thing. missed: the turn missed something.
+export const LabelValue = z.enum(["right", "missed"]);
+
+// One mark for each exchange, and one label for each finding. The labels stay after the retention of the activity, as
+// the exchanges do. A drop of the exchange drops its labels.
+export const ExchangeLabel = z.object({
+  id: Id,
+  exchangeId: Id,
+  // The run of the exchange.
+  runId: Id,
+  source: LabelSource,
+  value: LabelValue,
+  // The finding of a finding label. Null for a mark.
+  findingId: Id.nullable(),
+  createdAt: Timestamp,
+});
+
+// The mark of the user on a closed exchange. It replaces the mark of the exchange.
+export const PutMark = z.object({ value: LabelValue });
+
 // --- Runs --------------------------------------------------------------------
 
 // The fixed ops actions (ADR 0017, ADR 0023). Each has one fixed command.
@@ -3547,6 +3572,10 @@ export type ExchangeEnd = z.infer<typeof ExchangeEnd>;
 export type ExchangeCommit = z.infer<typeof ExchangeCommit>;
 export type ExchangeFacts = z.infer<typeof ExchangeFacts>;
 export type Exchange = z.infer<typeof Exchange>;
+export type LabelSource = z.infer<typeof LabelSource>;
+export type LabelValue = z.infer<typeof LabelValue>;
+export type ExchangeLabel = z.infer<typeof ExchangeLabel>;
+export type PutMark = z.infer<typeof PutMark>;
 export type UsageSource = z.infer<typeof UsageSource>;
 export type CostBasis = z.infer<typeof CostBasis>;
 export type ModelUsage = z.infer<typeof ModelUsage>;

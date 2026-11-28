@@ -64,6 +64,7 @@ describe("icon size and stroke", () => {
         "pages/LiveWork.tsx",
         "pages/OpsPage.tsx",
         "pages/RunCard.tsx",
+        "pages/WatchPage.tsx",
       ].sort(),
     );
     for (const { file, text } of withIcons) expect(iconTags(text).length, file).toBeGreaterThan(0);

@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
+import { Check, X } from "lucide-react";
 import { Link, Navigate, useLocation, useParams } from "react-router";
 import {
   ApiRequestError,
@@ -11,7 +12,10 @@ import {
   type Actor,
   type Via,
   type Ask,
+  type Exchange,
+  type ExchangeLabel,
   type Extraction,
+  type LabelValue,
   type Message,
   type MessageSubagent,
   type Question,
@@ -36,6 +40,7 @@ import { Markdown } from "../components/Markdown.tsx";
 import { CopyButton, CopyValue } from "../components/CopyButton.tsx";
 import { PrIconLink } from "../components/IconLinks.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
+import { errorText } from "../errorText.ts";
 import { Time } from "../components/Time.tsx";
 import { useLive, type Live } from "../useLive.ts";
 import { topicsOf } from "../topics.ts";
@@ -184,6 +189,17 @@ function WatchChat({ watchId }: { watchId: string }) {
   const activity = useLive(() => client.watches.activity(watchId), topicsOf("activity"));
   const rounds = useLive(() => client.watches.replyRounds(watchId), topicsOf("replyRounds"));
   const path = useLive(() => client.watches.path(watchId), topicsOf("path"));
+  // The closed exchanges of the runs of the watch and their labels, for the mark controls (WT-401). The key loads them
+  // again for a new run.
+  const runIds = state.data?.watch.runs.map((r) => r.id) ?? [];
+  const exchanges = useLive(() => loadExchanges(client, runIds), topicsOf("labels"), runIds.join(","));
+  const marks = state.data && exchanges.data ? markTargets(state.data.entries, exchanges.data) : undefined;
+  // A press on the current value clears the mark. The labels of the page take the result of the write.
+  const mark = async (exchangeId: string, value: LabelValue | null) => {
+    const label = value === null ? await client.exchanges.clearMark(exchangeId) : await client.exchanges.putMark(exchangeId, { value });
+    const others = (l: ExchangeLabel) => l.exchangeId !== exchangeId || l.source !== "mark";
+    exchanges.update((data) => ({ ...data, labels: [...data.labels.filter(others), ...(label ? [label] : [])] }));
+  };
   // The review rounds of the PR of the watch, newest first. A watch with no PR reads none. The key drops the rounds of
   // an old PR.
   const pr = state.data?.watch.prUrl ? prOf(state.data.watch.prUrl) : null;
@@ -529,6 +545,8 @@ function WatchChat({ watchId }: { watchId: string }) {
             facts={state.data.facts}
             box={boxes.box}
             onStarted={started}
+            marks={marks}
+            onMark={mark}
           />
         )}
       </div>
@@ -1413,10 +1431,13 @@ type ChatLogProps = {
   // The minimized or open state of a box, by its key.
   box: (key: string) => Box;
   onStarted: (watch: Watch) => void;
+  // The mark controls, by the ID of the agent message that ends the turn of each closed exchange. Only a watch has them.
+  marks?: ReadonlyMap<string, MarkTarget>;
+  onMark?: (exchangeId: string, value: LabelValue | null) => Promise<void>;
 };
 
 // The questions are in the Inbox tab, not in the log.
-export function ChatLog({ entries, facts, box, onStarted }: ChatLogProps) {
+export function ChatLog({ entries, facts, box, onStarted, marks, onMark }: ChatLogProps) {
   const shown = entries.filter((e) => e.kind !== "question");
   return (
     // The log does not announce: a load re-renders its entries, and a subagent group moves to the top with each
@@ -1443,12 +1464,89 @@ export function ChatLog({ entries, facts, box, onStarted }: ChatLogProps) {
                 e.message.author === "user" ? (
                   <UserMessage text={e.message.text} createdAt={e.message.createdAt} withdrawn={e.message.withdrawnAt !== null} />
                 ) : (
-                  <AgentMessage message={e.message} box={box(boxKey("message", e.message.id))} />
+                  <>
+                    <AgentMessage message={e.message} box={box(boxKey("message", e.message.id))} />
+                    {onMark && marks?.has(e.message.id) && <MarkControl target={marks.get(e.message.id)!} onMark={onMark} />}
+                  </>
                 )
               ) : null}
             </li>
           ))}
         </ol>
+      )}
+    </div>
+  );
+}
+
+// The mark of the user on the turn of a closed exchange: the exchange, and the value of its mark, or null for no mark.
+export type MarkTarget = { exchangeId: string; value: LabelValue | null };
+
+// The closed exchanges of the runs, and their labels.
+async function loadExchanges(client: WebClient, runIds: string[]): Promise<{ exchanges: Exchange[]; labels: ExchangeLabel[] }> {
+  const perRun = await Promise.all(runIds.map((id) => Promise.all([client.runs.exchanges(id), client.runs.labels(id)])));
+  return { exchanges: perRun.flatMap(([e]) => e), labels: perRun.flatMap(([, l]) => l) };
+}
+
+// The mark target of each closed exchange, by the ID of the last message of the main agent of its run with createdAt
+// in (startedAt, endedAt]. A closed exchange with no such message gets no target. A subagent message is not a target.
+export function markTargets(entries: Entry[], { exchanges, labels }: { exchanges: Exchange[]; labels: ExchangeLabel[] }): Map<string, MarkTarget> {
+  const agent = entries.flatMap((e) => (e.kind === "message" && e.message.author === "agent" && !e.message.subagent ? [e.message] : []));
+  const targets = new Map<string, MarkTarget>();
+  for (const x of exchanges) {
+    const from = Date.parse(x.startedAt);
+    const to = Date.parse(x.endedAt);
+    let last: Message | undefined;
+    for (const m of agent) {
+      const at = Date.parse(m.createdAt);
+      if (m.runId === x.runId && at > from && at <= to && (!last || at >= Date.parse(last.createdAt))) last = m;
+    }
+    if (!last) continue;
+    const value = labels.find((l) => l.exchangeId === x.id && l.source === "mark")?.value ?? null;
+    targets.set(last.id, { exchangeId: x.id, value });
+  }
+  return targets;
+}
+
+// The mark of the user on the turn (WT-401): a toggle pair. Check puts right, X puts missed. A press on the current
+// value clears the mark.
+function MarkControl({ target, onMark }: { target: MarkTarget; onMark: (exchangeId: string, value: LabelValue | null) => Promise<void> }) {
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const press = async (value: LabelValue) => {
+    setSending(true);
+    setError(null);
+    try {
+      await onMark(target.exchangeId, target.value === value ? null : value);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setSending(false);
+    }
+  };
+  const buttons = [
+    { value: "right" as const, label: "Right", Icon: Check },
+    { value: "missed" as const, label: "Missed", Icon: X },
+  ];
+  return (
+    <div className="mark-control" role="group" aria-label="Mark the turn">
+      {buttons.map(({ value, label, Icon }) => (
+        <button
+          key={value}
+          type="button"
+          className="icon-button"
+          aria-label={label}
+          title={label}
+          aria-pressed={target.value === value}
+          disabled={sending}
+          onClick={() => void press(value)}
+        >
+          <Icon size={16} aria-hidden="true" />
+        </button>
+      ))}
+      {error && (
+        <p className="state-error" role="alert">
+          Could not mark the turn: {error}
+        </p>
       )}
     </div>
   );

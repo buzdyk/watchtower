@@ -1,10 +1,11 @@
 import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useNavigate } from "react-router";
-import { ACTIVITY_LIST_LIMIT, ApiRequestError, type Run, RunKind, type ScopingDraft, type WatchWithRuns } from "@watchtower/contract";
+import { ACTIVITY_LIST_LIMIT, ApiRequestError, type Exchange, type ExchangeLabel, type Run, RunKind, type ScopingDraft, type WatchWithRuns } from "@watchtower/contract";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.tsx";
+import { markTargets } from "./WatchPage.tsx";
 import { ClientProvider, type WebClient } from "../client.tsx";
 import { activity, ask, check, draft, draftDoc, extraction, finding, findingAnswer, findingVerdict, issue, message, question, review, run, runDocument, runnerState, search, usage, watch } from "../test/fixtures.ts";
 import { mockClipboard } from "../test/clipboard.ts";
@@ -5870,5 +5871,116 @@ describe("watch review", () => {
     expect(v.queryByRole("tab", { name: /could not load/ })).not.toBeInTheDocument();
     await openReview(user, v);
     expect(panel(v).getByRole("article", { name: "Round 1" })).toBeInTheDocument();
+  });
+});
+
+describe("the mark control of a turn", () => {
+  const exchange = (overrides: Partial<Exchange> = {}): Exchange => ({
+    id: "x1",
+    runId: "r1",
+    watchId: "w1",
+    chatId: null,
+    seq: 1,
+    input: "start",
+    inputText: "Store the runs",
+    replyText: "",
+    facts: { toolCalls: 0, toolErrors: 0, denied: 0, filesEdited: [], subagents: 0, durationMs: 0, trail: [], commits: [], partial: false },
+    end: "reply",
+    startedAt: "2026-10-20T09:58:00.000Z",
+    endedAt: "2026-10-20T10:00:00.000Z",
+    ...overrides,
+  });
+  const mark = (value: "right" | "missed", exchangeId = "x1"): ExchangeLabel => ({
+    id: `l-${exchangeId}`,
+    exchangeId,
+    runId: "r1",
+    source: "mark",
+    value,
+    findingId: null,
+    createdAt: "2026-10-20T10:01:00.000Z",
+  });
+  // The messages of r1: two of the main agent and one of a subagent in the time of x1, and one after it.
+  const messages = [
+    message({ id: "m1", text: "First.", createdAt: "2026-10-20T09:58:30.000Z" }),
+    message({ id: "m2", text: "Second.", createdAt: "2026-10-20T09:59:00.000Z" }),
+    message({ id: "m3", text: "Of the subagent.", createdAt: "2026-10-20T09:59:30.000Z", subagent: { id: "t1", label: "Explore" } }),
+    message({ id: "m4", text: "Later.", createdAt: "2026-10-20T10:02:00.000Z" }),
+  ];
+  const groups = (v: View) => within(v.getByRole("log", { name: "Messages" })).queryAllByRole("group", { name: "Mark the turn" });
+  const itemOf = async (v: View, text: string) => (await within(await v.findByRole("log", { name: "Messages" })).findByText(text)).closest("li")!;
+
+  function watchView(more: Parameters<typeof fakeClient>[0] = {}) {
+    const client = fakeClient({ getWatch: async () => withRuns(started), messages: async () => messages, ...more });
+    return { client, v: view(client, "/wt/watches/w1") };
+  }
+
+  it("shows one control after the last main-agent message in the time of the closed exchange, with its mark", async () => {
+    const { client, v } = watchView({ exchanges: async () => [exchange()], labels: async () => [mark("missed")] });
+    await within(await itemOf(v, "Second.")).findByRole("group", { name: "Mark the turn" });
+    expect(groups(v)).toHaveLength(1);
+    const group = within(await itemOf(v, "Second."));
+    expect(group.getByRole("button", { name: "Right" })).toHaveAttribute("aria-pressed", "false");
+    expect(group.getByRole("button", { name: "Missed" })).toHaveAttribute("aria-pressed", "true");
+    expect(client.runs.exchanges).toHaveBeenCalledWith("r1");
+    expect(client.runs.labels).toHaveBeenCalledWith("r1");
+  });
+
+  it("a press on the other value puts it, and a press on the current value clears the mark", async ({ signal }) => {
+    const user = setupUser(signal);
+    const { client, v } = watchView({
+      exchanges: async () => [exchange()],
+      putMark: async (id, { value }) => mark(value, id),
+      clearMark: async () => undefined,
+    });
+    const right = await within(await itemOf(v, "Second.")).findByRole("button", { name: "Right" });
+    expect(right).toHaveAttribute("aria-pressed", "false");
+    await user.click(right);
+    expect(client.exchanges.putMark).toHaveBeenCalledWith("x1", { value: "right" });
+    await waitFor(() => expect(right).toHaveAttribute("aria-pressed", "true"));
+    const missed = within(await itemOf(v, "Second.")).getByRole("button", { name: "Missed" });
+    await user.click(missed);
+    expect(client.exchanges.putMark).toHaveBeenLastCalledWith("x1", { value: "missed" });
+    await waitFor(() => expect(missed).toHaveAttribute("aria-pressed", "true"));
+    expect(right).toHaveAttribute("aria-pressed", "false");
+    await user.click(missed);
+    expect(client.exchanges.clearMark).toHaveBeenCalledWith("x1");
+    await waitFor(() => expect(missed).toHaveAttribute("aria-pressed", "false"));
+    expect(right).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("shows the error of a failed mark", async ({ signal }) => {
+    const user = setupUser(signal);
+    const { v } = watchView({ exchanges: async () => [exchange()], putMark: async () => Promise.reject(new Error("the exchange is open")) });
+    await user.click(await within(await itemOf(v, "Second.")).findByRole("button", { name: "Right" }));
+    expect(await v.findByRole("alert")).toHaveTextContent("Could not mark the turn: the exchange is open");
+  });
+
+  it("shows no control while the turn has not ended: no closed exchange", async () => {
+    const { client, v } = watchView();
+    await v.findByText("Second.");
+    await waitFor(() => expect(client.runs.labels).toHaveBeenCalled());
+    expect(groups(v)).toEqual([]);
+  });
+
+  it("shows no control for a closed exchange with no main-agent message in its time", async () => {
+    // Only the subagent message m3 is in the time of the exchange.
+    const { client, v } = watchView({ exchanges: async () => [exchange({ startedAt: "2026-10-20T09:59:10.000Z", endedAt: "2026-10-20T09:59:40.000Z" })] });
+    await v.findByText("Second.");
+    await waitFor(() => expect(client.runs.labels).toHaveBeenCalled());
+    expect(groups(v)).toEqual([]);
+  });
+
+  it("a message at endedAt is in the time of the exchange, a message at startedAt is not", async () => {
+    const { v } = watchView({ exchanges: async () => [exchange({ startedAt: "2026-10-20T09:58:30.000Z", endedAt: "2026-10-20T09:58:30.000Z" }), exchange({ id: "x2", startedAt: "2026-10-20T09:58:30.000Z", endedAt: "2026-10-20T10:02:00.000Z" })] });
+    await within(await itemOf(v, "Later.")).findByRole("group", { name: "Mark the turn" });
+    expect(groups(v)).toHaveLength(1);
+  });
+
+  it("a subagent message gets no control", () => {
+    const targets = markTargets(
+      messages.map((m) => ({ kind: "message" as const, message: m })),
+      { exchanges: [exchange({ startedAt: "2026-10-20T09:59:10.000Z" })], labels: [] },
+    );
+    expect(targets).toEqual(new Map());
   });
 });

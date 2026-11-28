@@ -63,6 +63,11 @@ export function fakeClient(overrides: {
   stopRun?: WebClient["runs"]["stop"];
   cancelRun?: WebClient["runs"]["cancel"];
   startNow?: WebClient["runs"]["startNow"];
+  // The closed exchanges of a run, and their labels. Default to none.
+  exchanges?: WebClient["runs"]["exchanges"];
+  labels?: WebClient["runs"]["labels"];
+  putMark?: WebClient["exchanges"]["putMark"];
+  clearMark?: WebClient["exchanges"]["clearMark"];
   watches?: WebClient["watches"]["list"];
   getWatch?: WebClient["watches"]["get"];
   // The chats (ADR 0038). getChat defaults to a 404: the store has no chat with the ID.
@@ -224,6 +229,12 @@ export function fakeClient(overrides: {
       stop: vi.fn<WebClient["runs"]["stop"]>(overrides.stopRun ?? (() => Promise.reject(new Error("not stubbed")))),
       cancel: vi.fn<WebClient["runs"]["cancel"]>(overrides.cancelRun ?? (() => Promise.reject(new Error("not stubbed")))),
       startNow: vi.fn<WebClient["runs"]["startNow"]>(overrides.startNow ?? (() => Promise.reject(new Error("not stubbed")))),
+      exchanges: vi.fn<WebClient["runs"]["exchanges"]>(overrides.exchanges ?? (() => Promise.resolve([]))),
+      labels: vi.fn<WebClient["runs"]["labels"]>(overrides.labels ?? (() => Promise.resolve([]))),
+    },
+    exchanges: {
+      putMark: vi.fn<WebClient["exchanges"]["putMark"]>(overrides.putMark ?? (() => Promise.reject(new Error("not stubbed")))),
+      clearMark: vi.fn<WebClient["exchanges"]["clearMark"]>(overrides.clearMark ?? (() => Promise.reject(new Error("not stubbed")))),
     },
     chats: {
       list: vi.fn<WebClient["chats"]["list"]>(async (params) =>
