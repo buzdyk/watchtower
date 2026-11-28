@@ -434,7 +434,9 @@ describe("watch messages", () => {
     expect(held.className).not.toMatch(/badge-failed/);
     expect(within(handoff).queryByText("failed")).not.toBeInTheDocument();
     expect(within(handoff).getByText(TEST_WATCH_FIRST_RUN)).toHaveClass("run-reason");
+    expect(within(handoff).queryByText(/Failed after/)).not.toBeInTheDocument();
     expect(within(answer).getByText("failed")).toHaveClass("badge-failed");
+    expect(within(answer).getByText(/Failed after/)).toBeInTheDocument();
     expect(within(answer).queryByText("Holds the branch")).not.toBeInTheDocument();
   });
 
