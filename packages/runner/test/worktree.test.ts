@@ -657,11 +657,15 @@ describe("targetRepo", () => {
     mkdirSync(path, { recursive: true });
     const outside = mkdtempSync(join(tmpdir(), "runner-outside-"));
     writeFileSync(join(outside, ".git"), "gitdir: x\n");
+    // A worktree of another branch, with its .git: only the branch rejects it.
+    const other = join(repo, ".worktrees", "wt-13");
+    mkdirSync(other, { recursive: true });
+    writeFileSync(join(other, ".git"), "gitdir: x\n");
     const gits: ExecFn[] = [
       // Only the main checkout.
       async () => ({ stdout: `worktree ${repo}\nHEAD ${"a".repeat(40)}\nbranch refs/heads/main\n\n`, stderr: "" }),
       async () => ({ stdout: porcelain(repo, outside, "b"), stderr: "" }),
-      async () => ({ stdout: porcelain(repo, path, "other"), stderr: "" }),
+      async () => ({ stdout: porcelain(repo, other, "other"), stderr: "" }),
       // The worktree has no .git.
       async () => ({ stdout: porcelain(repo, path, "b"), stderr: "" }),
       async () => {
