@@ -1329,7 +1329,8 @@ describe("runner report", () => {
     expect(ReportRunner.parse(base).targetRepo).toBeNull();
     expect(RunnerReport.parse({ ...base, reportedAt: "2026-11-28T09:00:00.000Z" }).targetRepo).toBeNull();
     const targetRepo = { mode: "partial", missing: ["down"], error: null, worktreeFailure: null };
-    expect(ReportRunner.parse({ ...base, targetRepo }).targetRepo).toEqual(targetRepo);
+    // A targetRepo with no unmatchedPaths, from a runner before WT-1071, gets null.
+    expect(ReportRunner.parse({ ...base, targetRepo }).targetRepo).toEqual({ ...targetRepo, unmatchedPaths: null });
   });
 
   it("TargetRepo takes each mode and a worktree failure, and rejects a long error or another target (WT-1059)", () => {

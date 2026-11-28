@@ -102,11 +102,15 @@ describe("runner", () => {
       path: "/repo/.worktrees/wt-12",
       error: "scripts/worktree: no",
     };
+    const unmatchedPaths = { settingsVersionId: "settings-v3", mergeHoldPaths: ["infra/**"], fullReviewPaths: [] };
     const states: TargetRepo[] = [
-      { mode: "stack", missing: [], error: null, worktreeFailure: null },
-      { mode: "no-stack", missing: [], error: null, worktreeFailure },
-      { mode: "partial", missing: ["worktree", "down"], error: null, worktreeFailure: null },
-      { mode: "unreadable", missing: [], error: "The Makefile of /repo does not read: EISDIR", worktreeFailure: null },
+      { mode: "stack", missing: [], error: null, worktreeFailure: null, unmatchedPaths: null },
+      { mode: "no-stack", missing: [], error: null, worktreeFailure, unmatchedPaths: null },
+      { mode: "partial", missing: ["worktree", "down"], error: null, worktreeFailure: null, unmatchedPaths: null },
+      { mode: "unreadable", missing: [], error: "The Makefile of /repo does not read: EISDIR", worktreeFailure: null, unmatchedPaths: null },
+      // The hold and full review paths that match no file of the target repo (WT-1071).
+      { mode: "stack", missing: [], error: null, worktreeFailure: null, unmatchedPaths },
+      { mode: "stack", missing: [], error: null, worktreeFailure: null, unmatchedPaths: { settingsVersionId: null, mergeHoldPaths: [], fullReviewPaths: ["a/*", "b/**"] } },
     ];
     for (const targetRepo of states) {
       expect((await client.runner.report({ claimStop: null, usageLimit: null, targetRepo }, { team: "WT" })).report?.targetRepo).toEqual(targetRepo);
@@ -118,6 +122,12 @@ describe("runner", () => {
     const [listed] = await client.runner.list();
     expect(isRunnerState(listed!) && listed.report?.targetRepo).toBeNull();
     expect((await call("PUT", "/runner?team=WT", { claimStop: null, usageLimit: null, targetRepo: { ...states[0], mode: "other" } })).status).toBe(400);
+    // A targetRepo with no unmatchedPaths, from a runner before WT-1071, stores and gives unmatchedPaths null.
+    const { unmatchedPaths: _, ...older } = states[0]!;
+    expect((await call("PUT", "/runner?team=WT", { claimStop: null, usageLimit: null, targetRepo: older })).status).toBe(200);
+    const [olderListed] = await client.runner.list();
+    expect(isRunnerState(olderListed!) && olderListed.report?.targetRepo).toEqual(states[0]);
+    expect((await call("PUT", "/runner?team=WT", { claimStop: null, usageLimit: null, targetRepo: { ...states[0], unmatchedPaths: { ...unmatchedPaths, mergeHoldPaths: [1] } } })).status).toBe(400);
   });
 
   it("stores the turns of the runner, and gives null slots for a report with none (WT-817)", async () => {

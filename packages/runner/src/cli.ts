@@ -22,6 +22,7 @@ import { stackSweepFromEnv } from "./stacks.ts";
 import { patientClient, readPackageDigest, superviseFromEnv, WAIT_OPS_IDLE_MS, waitOpsIdle } from "./supervisor.ts";
 import { teamClient, teamFromEnv, teamIfSet } from "./team.ts";
 import { checkToken, ensureTokenClone } from "./token.ts";
+import { createUnmatchedPaths } from "./unmatched-paths.ts";
 import { createWorktrees, repoRoot } from "./worktree.ts";
 
 const usage = `Usage:
@@ -155,6 +156,7 @@ async function serve(): Promise<void> {
   const worktrees = createWorktrees({
     repo,
     base: process.env.WATCHTOWER_BASE_REF || "origin/main",
+    unmatchedPaths: createUnmatchedPaths({ repo, settings }),
   });
   // The sweep never stops the stack of the main checkout, or the stack of this cli, whose api the runner uses.
   // Its make down runs in a slot of the queue of make worktree.
