@@ -189,6 +189,20 @@ describe("GET /watches/:id/digest", () => {
     ]);
   });
 
+  it("gives the run-end of an earlier run the time, the head and the reply from before the run before, when an exchange of the run closes after it", async () => {
+    const { db, client } = await setup();
+    await addWatch(db, "w1");
+    await addRun(db, "w1", "r1", { kind: "dev", status: "done", createdAt: t(1), statusAt: t(10) });
+    await addRun(db, "w1", "r2", { kind: "scoping", status: "queued", createdAt: t(15) });
+    await addMessage(db, "w1", "The PR is open.", t(9), { runId: "r1", author: "agent" });
+    await addExchange(db, "w1", "r1", 1, t(10), [commit(AAA)]);
+    // A chat turn of r1 after the creation of r2.
+    await addMessage(db, "w1", "Renamed.", t(18), { runId: "r1", author: "agent" });
+    await addExchange(db, "w1", "r1", 2, t(20), [commit(BBB)]);
+    const { items } = await client.watches.digest("w1", { before: "r2" });
+    expect(items).toEqual([{ kind: "run-end", at: t(10), run: { id: "r1", kind: "dev" }, head: AAA, status: "done", text: "The PR is open." }]);
+  });
+
   it("gives no run-end of an earlier run that is still queued", async () => {
     const { db, client } = await setup();
     await addWatch(db, "w1");

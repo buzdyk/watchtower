@@ -34,11 +34,12 @@ export async function watchDigest(store: Reader, watchId: string, before: string
   const ids = earlier.map((run) => run.id);
   const ref = (run: { id: string; kind: DigestRun["kind"] }): DigestRun => ({ id: run.id, kind: run.kind });
 
-  // The newest commit of each closed exchange of the watch with commits, in the order of the end.
+  // The newest commit of each exchange of the watch with commits that closed before the run before, in the order of the
+  // end. The heads and the ends of the runs below read only these, as the replies read only the messages from before.
   const closed = await store
     .select({ runId: exchanges.runId, endedAt: exchanges.endedAt, facts: exchanges.facts })
     .from(exchanges)
-    .where(and(eq(exchanges.watchId, watchId), isNotNull(exchanges.endedAt)))
+    .where(and(eq(exchanges.watchId, watchId), isNotNull(exchanges.endedAt), lt(exchanges.endedAt, cutoff)))
     .orderBy(asc(exchanges.endedAt), asc(exchanges.seq));
   const heads = closed.flatMap(({ endedAt, facts }) => {
     const sha = facts?.commits?.at(-1)?.sha;
