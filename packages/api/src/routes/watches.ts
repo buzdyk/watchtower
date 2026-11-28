@@ -7,6 +7,7 @@ import {
   CreateMessage,
   CreateWatch,
   DEV_STATUSES,
+  DigestQuery,
   DONE_WAITS,
   DropChecks,
   MergedWatch,
@@ -24,6 +25,7 @@ import {
   type Actor,
   type Ask,
   type Check,
+  type Digest,
   type Extraction,
   type MergedWatchResult,
   type Message,
@@ -64,6 +66,7 @@ import { startedBy, writerOf } from "../writer.ts";
 import { ACTIVITY_RETENTION_DAYS, listWatchActivity } from "./activity.ts";
 import { listAsks } from "./asks.ts";
 import { dropChecks, dropChecksOfPr, listChecks } from "./checks.ts";
+import { watchDigest } from "./digest.ts";
 import { listExtractions, unfixMerged } from "./extractions.ts";
 import { addUserMessage, latestRunUnstarted, listMessages, messageWaits } from "./messages.ts";
 import { ofWatch } from "./owner.ts";
@@ -694,6 +697,13 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
       const { limit } = validate(ActivityListQuery, c.req.query());
       const watch = await requireWatch(db, c.req.param("id"));
       return c.json((await listWatchActivity(db, ofWatch(watch.id), limit, activityRetentionDays)) satisfies Activity[]);
+    })
+    // The facts of the runs of the watch created before the run before, oldest first (WT-948). 404 when the run is not
+    // in the watch.
+    .get("/:id/digest", async (c) => {
+      const { before } = validate(DigestQuery, c.req.query());
+      const watch = await requireWatch(db, c.req.param("id"));
+      return c.json((await watchDigest(db, watch.id, before)) satisfies Digest);
     })
     .post("/:id/runs", async (c) => {
       const input = await readBody(c, StartWatchRun);

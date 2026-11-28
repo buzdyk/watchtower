@@ -33,6 +33,7 @@ const run = {
   handoffShape: null,
   handoffOutcome: null,
   handedBack: false,
+  handBack: null,
   usage: null,
   forcedAt: null,
   exchangeHead: null,

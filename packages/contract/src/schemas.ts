@@ -1227,6 +1227,13 @@ export const ChatBefore = z.object({ status: z.enum(["done", "failed", "waiting"
 // The name of a bundle of instructions (ADR 0034). See Bundle.
 export const BundleName = z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "lower-case words with - between them, for example wt");
 
+// The reasons of the hand_back of a handoff run (ADR 0039): the spec does not cover the work of the PR, or the fixes of
+// the grill are too much for one PR. The hand_back of a dev run has none.
+export const HandBackReason = z.enum(["underscoped", "too-big"]);
+
+// What a run said at its hand_back to Scoping. reason: null for a dev run.
+export const HandBack = z.object({ reason: HandBackReason.nullable(), gap: z.string().min(1) });
+
 export const Run = z.object({
   id: Id,
   // The watch or the chat of the row: exactly one of the two is set (ADR 0038).
@@ -1323,6 +1330,9 @@ export const Run = z.object({
   handoffOutcome: StoredHandoffOutcome.nullable(),
   // True after the handoff run handed its issue back to Scoping (ADR 0039). False for each other run.
   handedBack: z.boolean(),
+  // The reason and the gap of the hand_back of the run. Null when the run did not hand back, and for a run from before
+  // the column.
+  handBack: HandBack.nullable(),
   // The sums of the usage rows of the run. Null: the run has no usage row.
   usage: UsageTotals.nullable(),
   // When the user pressed Start now on the queued run (POST /runs/:id/start-now). A forced run takes a free slot of
@@ -1471,6 +1481,38 @@ export const WatchWithRuns = Watch.extend({
 });
 
 export const StartedWatch = z.object({ watch: Watch, run: Run });
+
+// --- Digest ------------------------------------------------------------------
+
+// GET /watches/:id/digest: the facts of the earlier runs of a watch, for the first message of a new run (WT-948). No
+// transcripts, no tool output, no subagent reports and no review findings.
+export const DigestQuery = z.object({
+  // Only the items of the runs of the watch created before this run. 404 when the run is not in the watch.
+  before: Id,
+});
+
+export const DigestRun = z.object({ id: Id, kind: RunKind.nullable() });
+
+// Each item has its run and head: the newest commit of the exchanges of the watch that ended at or before at. Null
+// when no such exchange has commits.
+const digestItem = { at: Timestamp, run: DigestRun, head: Sha.nullable() };
+
+export const DigestItem = z.discriminatedUnion("kind", [
+  // A question that the user or the overseer answered. option: the label of the picked option, null for a text answer.
+  z.object({ kind: z.literal("answer"), ...digestItem, question: z.string(), option: z.string().nullable(), text: z.string().nullable(), answeredBy: z.string(), via: Via }),
+  // A record_decision of the agent: pick is the label of the option, reason is the text of the answer.
+  z.object({ kind: z.literal("decision"), ...digestItem, question: z.string(), pick: z.string(), reason: z.string() }),
+  // A user message of the watch that is not withdrawn. run: the newest run created before it, else null. writer:
+  // overseer when the overseer sent it.
+  z.object({ kind: z.literal("message"), ...digestItem, run: DigestRun.nullable(), text: z.string(), writer: z.enum(["user", "overseer"]) }),
+  // An earlier run that ended done or failed. text: its last message of the main agent (no subagent, no note), else null.
+  z.object({ kind: z.literal("run-end"), ...digestItem, status: z.enum(["done", "failed"]), text: z.string().nullable() }),
+  // An earlier run with a hand_back (Run.handBack).
+  z.object({ kind: z.literal("hand-back"), ...digestItem, reason: HandBackReason.nullable(), gap: z.string() }),
+]);
+
+// Oldest first, by at.
+export const Digest = z.object({ items: z.array(DigestItem) });
 
 // --- Chats -------------------------------------------------------------------
 
@@ -1688,6 +1730,8 @@ export const UpdateRun = z
     // Only on a handoff run, with runner (ADR 0039). hand_back sets it alone on the running run, and the end of the
     // turn sends it again with the status.
     handedBack: z.literal(true),
+    // The hand_back of the run (Run.handBack), with runner. A second write replaces it.
+    handBack: HandBack,
     // The pending wakeup that starts the turn. Only with the change to running. The API refuses a wakeup
     // that is not pending. A retry with the wakeup and the runner of the turn of the run gets the run as it is.
     wakeupId: Id,
@@ -3633,6 +3677,11 @@ export type SetWatchPrState = z.input<typeof SetWatchPrState>;
 export type MergedWatchResult = z.infer<typeof MergedWatchResult>;
 export type ChatBefore = z.infer<typeof ChatBefore>;
 export type Run = z.infer<typeof Run>;
+export type HandBackReason = z.infer<typeof HandBackReason>;
+export type HandBack = z.infer<typeof HandBack>;
+export type DigestRun = z.infer<typeof DigestRun>;
+export type DigestItem = z.infer<typeof DigestItem>;
+export type Digest = z.infer<typeof Digest>;
 export type HeldByPaths = z.infer<typeof HeldByPaths>;
 export type ExchangeInput = z.infer<typeof ExchangeInput>;
 export type ExchangeEnd = z.infer<typeof ExchangeEnd>;

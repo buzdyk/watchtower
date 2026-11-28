@@ -2803,7 +2803,7 @@ describe("dev runs", () => {
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null }]);
   });
 
-  it("end done after hand_back, with the run done", async () => {
+  it("end done after hand_back, with the run done and its handBack with no reason (WT-1083)", async () => {
     let hookOutput: unknown;
     const { runner, linear, runUpdates } = setup({
       queue: [run()],
@@ -2820,7 +2820,30 @@ describe("dev runs", () => {
     await runner.idle();
     expect(hookOutput).toMatchObject({ continue: false });
     expect(linear.setStatus).toHaveBeenLastCalledWith("WT-12", "Scoping");
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null, handBack: { reason: null, gap: "No store chosen." } }]);
+  });
+
+  it("stores the handBack of a dev run at the hand_back call, so that a failed end write does not lose it (WT-1083)", async () => {
+    // The writes of the run up to the end of the hand_back call.
+    let inCall: unknown[] = [];
+    const { fake, runner, runUpdates } = setup({
+      queue: [run()],
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("hand_back", { gap: "No store chosen." });
+        inCall = runUpdates().map(([, body]) => body);
+        yield result({ subtype: "error_during_execution" });
+      },
+    });
+    // The end of the turn fails.
+    fake.runs.update.mockImplementation(async (id: string, input: unknown) => {
+      if ((input as { status?: string }).status === "done") throw new Error("HTTP 502");
+      return run({ id });
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(inCall).toContainEqual({ handBack: { reason: null, gap: "No store chosen." }, runner: RUNNER_ID });
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null, handBack: { reason: null, gap: "No store chosen." } }]);
   });
 
   // The drain request and drain_stop (WT-847). The drain record names the runner from the middle of the turn: a drain
@@ -2941,7 +2964,7 @@ describe("dev runs", () => {
       await runner.idle();
       expect(fake.runs.interrupt).not.toHaveBeenCalled();
       expect(linear.setStatus).toHaveBeenLastCalledWith("WT-12", "Scoping");
-      expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null }]);
+      expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null, handBack: { reason: null, gap: "No store chosen." } }]);
     });
 
     it("ends the run as after a hand back, not drained, when the agent calls hand_back and drain_stop in one turn", async () => {
@@ -2962,7 +2985,7 @@ describe("dev runs", () => {
       expect(fake.runs.interrupt).not.toHaveBeenCalled();
       expect(fake.runs.addMessage).not.toHaveBeenCalledWith("run1", { text: expect.stringContaining("drain"), note: true }, expect.anything());
       expect(linear.setStatus).toHaveBeenLastCalledWith("WT-12", "Scoping");
-      expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null }]);
+      expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null, handBack: { reason: null, gap: "No store chosen." } }]);
     });
 
     // agent-turn gives the hook the kind of the run: each kind gets its safe point.
@@ -3541,7 +3564,7 @@ describe("dev runs", () => {
     github.push.mockRejectedValueOnce(new Error("git push failed: rejected"));
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null, handBack: { reason: null, gap: "No store chosen." } }]);
   });
 
   it("end done when a later open_pr pushes to the PR of the run and the read of the watch fails", async () => {
@@ -5014,7 +5037,7 @@ describe("handoff runs that the runner queues", () => {
     fake.watches.get.mockResolvedValue(watchWithRuns({ runs: [run({ kind: "dev", status: "done" })] }));
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null, handBack: { reason: null, gap: "No store chosen." } }]);
     expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
@@ -5032,7 +5055,7 @@ describe("handoff runs that the runner queues", () => {
     );
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null, handBack: { reason: null, gap: "No store chosen." } }]);
     expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
@@ -5050,7 +5073,7 @@ describe("handoff runs that the runner queues", () => {
     afterDev(fake);
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null, handBack: { reason: null, gap: "No store chosen." } }]);
     expect(queued(fake)).toEqual([]);
   });
 
@@ -5802,7 +5825,7 @@ describe("handoff runs", () => {
     );
   });
 
-  it("put the PR back to draft at hand_back, stop at the call and end done with handedBack (WT-193)", async () => {
+  it("put the PR back to draft at hand_back, stop at the call and end done with handedBack and handBack (WT-193, WT-1083)", async () => {
     let hookOutput: unknown;
     let res: unknown;
     const { runner, linear, github, runUpdates } = setup({
@@ -5826,7 +5849,7 @@ describe("handoff runs", () => {
       "Handed back by Watch Tower (too-big): The fixes need a second PR.\n\nThis run opened no review round.",
     );
     expect(linear.setStatus).toHaveBeenLastCalledWith("WT-12", "Scoping");
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null, handedBack: true }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null, handedBack: true, handBack: { reason: "too-big", gap: "The fixes need a second PR." } }]);
   });
 
   it("the end write fails after hand_back and the run keeps handedBack (WT-193)", async () => {
@@ -5849,8 +5872,8 @@ describe("handoff runs", () => {
     });
     await runner.claim();
     await runner.idle();
-    expect(runUpdates()).toContainEqual(["run1", { handedBack: true, runner: RUNNER_ID }]);
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null, handedBack: true }]);
+    expect(runUpdates()).toContainEqual(["run1", { handedBack: true, handBack: { reason: "underscoped", gap: "The spec does not say which store." }, runner: RUNNER_ID }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null, handedBack: true, handBack: { reason: "underscoped", gap: "The spec does not say which store." } }]);
     expect(handedBack).toBe(true);
   });
 

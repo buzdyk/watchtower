@@ -3481,7 +3481,7 @@ describe("restarts", () => {
     await runner.stop();
     expect(await started).toBe("done");
     expect(fake.runs.interrupt).not.toHaveBeenCalled();
-    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done", runner: RUNNER_ID, commits: null });
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done", runner: RUNNER_ID, commits: null, handBack: { reason: null, gap: "No store chosen." } });
   });
 
   it("resumes an interrupted run with its SDK session ID and the restart prompt, and acks the wakeup on start", async () => {
