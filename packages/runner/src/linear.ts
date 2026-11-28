@@ -159,8 +159,8 @@ export type LinearPort = {
   listStatusSpans: (input: ListStatusSpansInput) => Promise<IssueSpans[]>;
   // All the "blocks" relations to the issues of the teams. The blocker can be in any team.
   listBlockings: (input: ListBlockingsInput) => Promise<BlockingPage>;
-  // The ID of the Linear project with the ref: a project ID (a UUID), a slug ID, or the last part of the project URL (the
-  // name and the slug ID).
+  // The ID of the Linear project with the ref: a project ID (a UUID), the project URL, or its slug ID. The part of the
+  // URL after /project/ (the name and the slug ID) is also a ref.
   // Throws when Linear gives no such project, or the project is not a project of the team.
   resolveProject: (team: Team, ref: string) => Promise<string>;
   getIssue: (key: string) => Promise<LinearIssue>;
@@ -828,8 +828,10 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
     },
 
     async resolveProject(team, ref) {
-      // The last part of the project URL is the name and the slug ID, for example nest-scout-5dbb4cfb2f03. A slug ID has no "-".
-      const filter = UUID.test(ref) ? { id: { eq: ref } } : { slugId: { eq: ref.slice(ref.lastIndexOf("-") + 1) } };
+      // A project URL, for example https://linear.app/ws/project/nest-scout-5dbb4cfb2f03/overview, has the name and the
+      // slug ID in the part after /project/. A slug ID has no "-".
+      const part = /\/project\/([^/?#]+)/.exec(ref)?.[1] ?? ref;
+      const filter = UUID.test(part) ? { id: { eq: part } } : { slugId: { eq: part.slice(part.lastIndexOf("-") + 1) } };
       const data = await request<ProjectsData>(PROJECTS_QUERY, { filter }, `get the project ${ref}`);
       const found = data?.projects.nodes[0];
       if (!found || !found.teams.nodes.some((t) => t.key === team)) throw new Error(`Linear has no project ${ref} in team ${team}.`);

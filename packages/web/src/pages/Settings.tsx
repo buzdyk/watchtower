@@ -215,7 +215,7 @@ const HINTS: Record<SettingKey, string> = {
   maxHandoffRounds:
     "A whole number of 0 or more. The most review rounds of a handoff run after its first review: each round fixes the open blockers and reviews the fixes again, and when the run fixes a blocker of the first review, those fixes are round 1. A fix of non-blocking findings alone is no round. After the last round, each open blocker goes to you as a question. With 0, the run fixes no blocker: each blocker of the first review goes to you as a question.",
   linearProject:
-    "The project ID or the slug ID of a Linear project of the team: the last part of the project URL. The runner then syncs and runs only the issues of the team in the project, and puts each new issue in it. An issue that leaves the project leaves the store, and its watch ends. Each sync reads it: a project that is not in the team fails the sync. Empty: the whole team.",
+    "The project URL, its slug ID or the project ID of a Linear project of the team. The runner then syncs and runs only the issues of the team in the project, and puts each new issue in it. An issue that leaves the project leaves the store, and its watch ends. Each sync reads it: a project that is not in the team fails the sync. Empty: the whole team.",
   runModels:
     "The model and the effort of each turn of a run of the kind, and of its search session. An empty model or the default effort: the default of the Agent SDK. A model that the SDK does not know fails the turn. A change applies to the next turn.",
 };

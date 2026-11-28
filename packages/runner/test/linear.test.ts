@@ -190,6 +190,12 @@ describe("the Linear project", () => {
     expect(requests[2]!.body.variables).toEqual({ filter: { slugId: { eq: "5dbb4cfb2f03" } } });
   });
 
+  it("resolves the project URL, with a page after the part of the project, to the ID of a project of the team", async () => {
+    const requests = stubFetch(projects([{ id: P, teams: { nodes: [{ key: "WT" }] } }]));
+    expect(await createLinear("lin_api_test").resolveProject("WT", "https://linear.app/ws/project/nest-scout-5dbb4cfb2f03/overview")).toBe(P);
+    expect(requests[0]!.body.variables).toEqual({ filter: { slugId: { eq: "5dbb4cfb2f03" } } });
+  });
+
   it("throws when Linear gives no project, or a project that is not of the team", async () => {
     stubFetch(projects([]));
     await expect(createLinear("lin_api_test").resolveProject("WT", "nope")).rejects.toThrow("Linear has no project nope in team WT.");

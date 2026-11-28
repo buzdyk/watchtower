@@ -97,9 +97,9 @@ export const TeamSettings = z.strictObject({
   // The model and the effort that the runner passes to query() for each turn of a run of the kind, and for its search
   // session. Each turn reads them.
   runModels: RunModels,
-  // The Linear project of the team (WT-1066): its ID (a UUID) or its slug ID, the last part of the project URL. The
-  // sync, and so the claims, keep only the issues of the team in the project, and each new issue of the team goes in
-  // it. Each sync resolves it. Null: the whole Linear team.
+  // The Linear project of the team (WT-1066): its ID (a UUID), the project URL, or its slug ID. The sync, and so the
+  // claims, keep only the issues of the team in the project, and each new issue of the team goes in it. Each sync
+  // resolves it. Null: the whole Linear team.
   linearProject: z.string().trim().min(1).nullable(),
 });
 
