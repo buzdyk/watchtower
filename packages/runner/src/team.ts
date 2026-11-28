@@ -11,7 +11,7 @@ export function teamFromEnv(env: NodeJS.ProcessEnv): Team {
   const team = teamIfSet(env);
   if (team === undefined) {
     throw new Error(
-      `${TEAM_ENV} is not set, and ${TOKEN_ENV} is not a team token. Set ${TEAM_ENV} to the key of the Linear team of the runner, for example WT.`,
+      `${TEAM_ENV} is not set, and ${TOKEN_ENV} is not a team token. Set ${TEAM_ENV} to the team key of the runner, for example WT.`,
     );
   }
   return team;

@@ -10,7 +10,7 @@ describe("teamFromEnv", () => {
   });
 
   it.each([[{}], [{ WATCHTOWER_TEAM: "" }]])("throws with no WATCHTOWER_TEAM (%o): the runner has no default team", (env) => {
-    expect(() => teamFromEnv(env)).toThrow("WATCHTOWER_TEAM is not set, and WATCHTOWER_TOKEN is not a team token. Set WATCHTOWER_TEAM to the key of the Linear team of the runner, for example WT.");
+    expect(() => teamFromEnv(env)).toThrow("WATCHTOWER_TEAM is not set, and WATCHTOWER_TOKEN is not a team token. Set WATCHTOWER_TEAM to the team key of the runner, for example WT.");
   });
 
   it.each(["wt", "W-T", "WT ", "WT-1", "12"])("throws on %j, which is not a team key of the contract", (value) => {

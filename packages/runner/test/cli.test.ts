@@ -168,7 +168,7 @@ describe("cli serve", () => {
 
   // ADR 0033: a runner with no team, or a bad one, takes no lease. The api is a fake that counts the requests.
   it.each([
-    ["", "WATCHTOWER_TEAM is not set, and WATCHTOWER_TOKEN is not a team token. Set WATCHTOWER_TEAM to the key of the Linear team of the runner, for example WT.\n"],
+    ["", "WATCHTOWER_TEAM is not set, and WATCHTOWER_TOKEN is not a team token. Set WATCHTOWER_TEAM to the team key of the runner, for example WT.\n"],
     ["wt", 'WATCHTOWER_TEAM must be a team key, such as WT, not "wt".\n'],
     ["W-T", 'WATCHTOWER_TEAM must be a team key, such as WT, not "W-T".\n'],
   ])("fails with WATCHTOWER_TEAM %j, says why and sends no request to the api", async (team, stderr) => {
@@ -674,7 +674,7 @@ describe("cli supervise", () => {
     for (const team of [undefined, ""]) {
       expect(await supervise({ WATCHTOWER_RUN: "", WATCHTOWER_TEAM: team })).toEqual({
         code: 1,
-        stderr: "supervise: WATCHTOWER_TEAM is not set, and WATCHTOWER_TOKEN is not a team token. Set WATCHTOWER_TEAM to the key of the Linear team of the runner, for example WT.\n",
+        stderr: "supervise: WATCHTOWER_TEAM is not set, and WATCHTOWER_TOKEN is not a team token. Set WATCHTOWER_TEAM to the team key of the runner, for example WT.\n",
       });
     }
   }, 120_000);
@@ -968,7 +968,7 @@ describe("cli drain", () => {
       }),
     ).rejects.toMatchObject({
       code: 1,
-      stderr: "drain: WATCHTOWER_TEAM is not set, and WATCHTOWER_TOKEN is not a team token. Set WATCHTOWER_TEAM to the key of the Linear team of the runner, for example WT.\n",
+      stderr: "drain: WATCHTOWER_TEAM is not set, and WATCHTOWER_TOKEN is not a team token. Set WATCHTOWER_TEAM to the team key of the runner, for example WT.\n",
     });
   }, 60_000);
 });
