@@ -1621,5 +1621,14 @@ describe("createClaim", () => {
         `run ${claimed.id}: the read of the digest of the watch failed: api down. The run starts with no digest.`,
       ]);
     });
+
+    it("keeps a stop by the user during the read as a stop: no failed line, no turn, no fail write", async () => {
+      const claimed = run({ kind: "merge" });
+      const { client, startRun, lines } = await claimDigest(claimed, new ApiRequestError(409, { error: RUN_IS_STOPPED }));
+      expect(startRun).not.toHaveBeenCalled();
+      expect(lines.filter((l) => l.includes("digest"))).toEqual([]);
+      expect(lines).toContain(`run ${claimed.id}: the user stopped the run before its turn. The runner starts no turn.`);
+      expect(client.runs.update).not.toHaveBeenCalledWith(claimed.id, expect.objectContaining({ status: "failed" }));
+    });
   });
 });
