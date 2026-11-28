@@ -1382,7 +1382,7 @@ describe("dev runs after a publish", () => {
       await store.write({ devAfterScoping: to });
       await publish();
       expect(fake.runs.create.mock.calls, `${from} to ${to}`).toHaveLength(runs);
-      expect(store.lines).toEqual([`settings: dev_after_scoping: ${to} (store v2)`]);
+      expect(store.lines).toEqual(["settings: store v2, 1 value changed", `settings: dev_after_scoping: ${to} (store v2)`]);
     }
   });
 
