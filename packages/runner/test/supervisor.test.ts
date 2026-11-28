@@ -2130,23 +2130,40 @@ describe("the restart of the supervisor after a run that changed it", () => {
       yield result();
     };
 
-  it("restarts after a done pull that changed the supervisor, and claims no other run first", async () => {
-    const s = await setup([pullTurn("done", "Pulled.")], { exec: { files: ["packages/runner/src/supervisor.ts"] } });
+  // Each row: the pull, its files, the end of the run, and whether the supervisor restarts. A supervisor that restarts
+  // claims no other run first. Out of the loop, an exit with SUPERVISOR_RESTART_EXIT starts no new supervisor.
+  it.each<[string, Turn, Parameters<typeof setup>[1], Record<string, unknown>, boolean]>([
+    [
+      "restarts after a done pull that changed the supervisor, and claims no other run first",
+      pullTurn("done", "Pulled."),
+      { exec: { files: ["packages/runner/src/supervisor.ts"] } },
+      { status: "done", summary: expect.stringContaining("The supervisor starts again on the new code after this run.") },
+      true,
+    ],
+    ["restarts after a failed pull that changed the supervisor, when its make install succeeded", pullTurn("failed", "The agent stopped."), { exec: { files: ["packages/contract/src/client.ts"] } }, { status: "failed" }, true],
+    [
+      "does not restart out of the loop, says to run make supervisor, and claims the next run",
+      pullTurn("done", "Pulled."),
+      { exec: { files: ["packages/runner/src/supervisor.ts"] }, inLoop: false },
+      { status: "done", summary: expect.stringContaining(`The pull changed the supervisor. ${NOT_IN_LOOP}`) },
+      false,
+    ],
+    [
+      "does not restart after a run whose steps changed no file that the supervisor loads",
+      pullTurn("done", "Pulled."),
+      { exec: { files: ["packages/api/src/app.ts", "packages/runner/test/runs.test.ts"] } },
+      { status: "done", opsFollowUp: "runner" },
+      false,
+    ],
+  ])("%s", async (_name, turn, over, end, restarts) => {
+    const s = await setup([turn], over);
     s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "pull" }));
     await tickAndWait(s.supervisor);
-    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "done", summary: expect.stringContaining("The supervisor starts again on the new code after this run.") }));
-    expect(s.supervisor.restarting()).toBe(true);
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining(end));
+    expect(s.supervisor.restarting()).toBe(restarts);
     await tickAndWait(s.supervisor);
-    expect(s.fake.runs.claim).toHaveBeenCalledTimes(1);
-    expect(s.fake.wakeups.pending).toHaveBeenCalledTimes(1);
-  });
-
-  it("restarts after a failed pull that changed the supervisor, when its make install succeeded", async () => {
-    const s = await setup([pullTurn("failed", "The agent stopped.")], { exec: { files: ["packages/contract/src/client.ts"] } });
-    s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "pull" }));
-    await tickAndWait(s.supervisor);
-    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed" }));
-    expect(s.supervisor.restarting()).toBe(true);
+    expect(s.fake.runs.claim).toHaveBeenCalledTimes(restarts ? 1 : 2);
+    if (restarts) expect(s.fake.wakeups.pending).toHaveBeenCalledTimes(1);
   });
 
   // A new start on the new code with the old node_modules can fail to import: the loop then ends with no supervisor.
@@ -2173,17 +2190,6 @@ describe("the restart of the supervisor after a run that changed it", () => {
       expect.objectContaining({ status: "done", summary: expect.stringContaining(`An earlier pull or release changed the supervisor, and the make install of this run succeeded. ${SUPERVISOR_RESTART}`) }),
     );
     expect(s.supervisor.restarting()).toBe(true);
-  });
-
-  // Out of the loop, an exit with SUPERVISOR_RESTART_EXIT starts no new supervisor.
-  it("does not restart out of the loop, says to run make supervisor, and claims the next run", async () => {
-    const s = await setup([pullTurn("done", "Pulled.")], { exec: { files: ["packages/runner/src/supervisor.ts"] }, inLoop: false });
-    s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "pull" }));
-    await tickAndWait(s.supervisor);
-    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "done", summary: expect.stringContaining(`The pull changed the supervisor. ${NOT_IN_LOOP}`) }));
-    expect(s.supervisor.restarting()).toBe(false);
-    await tickAndWait(s.supervisor);
-    expect(s.fake.runs.claim).toHaveBeenCalledTimes(2);
   });
 
   // The steps change the supervisor after the query threw: the end of the run waits for them (WT-800).
@@ -2239,16 +2245,6 @@ describe("the restart of the supervisor after a run that changed it", () => {
     const { summary } = s.fake.runs.update.mock.calls.at(-1)![1] as { summary: string };
     expect(summary).toMatch(new RegExp(`^Failed at op_finish: the ops agent ended the turn with no op_finish\\. Next: start a new release\\.\n\nerror_max_turns\\. ${NO_FINISH}`));
     expect(s.supervisor.restarting()).toBe(true);
-  });
-
-  it("does not restart after a run whose steps changed no file that the supervisor loads", async () => {
-    const s = await setup([pullTurn("done", "Pulled.")], { exec: { files: ["packages/api/src/app.ts", "packages/runner/test/runs.test.ts"] } });
-    s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "pull" }));
-    await tickAndWait(s.supervisor);
-    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "done", opsFollowUp: "runner" }));
-    expect(s.supervisor.restarting()).toBe(false);
-    await tickAndWait(s.supervisor);
-    expect(s.fake.runs.claim).toHaveBeenCalledTimes(2);
   });
 
   it("does not restart after a run with no op_execute", async () => {

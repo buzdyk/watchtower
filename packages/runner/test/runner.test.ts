@@ -16,6 +16,8 @@ import { POST_TIMEOUT_MS } from "../src/post.ts";
 import { createWorktrees, type ExecFn } from "../src/worktree.ts";
 import {
   assistant,
+  askInput,
+  calling,
   deferred,
   draft,
   extraction,
@@ -44,6 +46,10 @@ import {
 } from "./fakes.ts";
 
 // A claimed scoping run, and how the runner starts its agent.
+// A turn that ends at once.
+const ends: Script = async function* () {
+  yield result();
+};
 const claimed = run({ kind: "scoping" });
 const start = { kind: "scoping" as const, prompt: "Scope it.", cwd: "/repo", branch: null, worktree: null };
 // The default pollMs of createRunner.
@@ -628,14 +634,7 @@ describe("startRun", () => {
     let hookOutput: unknown;
     const { fake, runner } = setup(async function* ({ options, call }) {
       yield init("sdk-1");
-      await call("ask_question", {
-        question: "SQLite or Postgres?",
-        options: [
-          { key: "a", label: "SQLite" },
-          { key: "b", label: "Postgres" },
-        ],
-        recommendation: "a",
-      });
+      await call("ask_question", askInput("SQLite or Postgres?", "SQLite", "Postgres"));
       const matcher = options.hooks!.PostToolUse![0]!;
       expect(matcher.matcher).toBe("mcp__watchtower__ask_question");
       const hook = matcher.hooks[0] as HookCallback;
@@ -652,14 +651,7 @@ describe("startRun", () => {
   it("records a stop activity at the end of a turn that ask_question ends", async () => {
     const { fake, runner } = setup(async function* ({ call }) {
       yield init("sdk-1");
-      await call("ask_question", {
-        question: "Q?",
-        options: [
-          { key: "a", label: "A" },
-          { key: "b", label: "B" },
-        ],
-        recommendation: "a",
-      });
+      await call("ask_question", askInput("Q?", "A", "B"));
       yield result();
     });
     expect(await runner.startRun(claimed, start)).toBe("waiting");
@@ -669,14 +661,7 @@ describe("startRun", () => {
   it("records a stop activity when the query throws after ask_question", async () => {
     const { fake, runner } = setup(async function* ({ call }) {
       yield init("sdk-1");
-      await call("ask_question", {
-        question: "Q?",
-        options: [
-          { key: "a", label: "A" },
-          { key: "b", label: "B" },
-        ],
-        recommendation: "a",
-      });
+      await call("ask_question", askInput("Q?", "A", "B"));
       throw new Error("Claude Code process exited with code 1");
     });
     expect(await runner.startRun(claimed, start)).toBe("waiting");
@@ -686,14 +671,7 @@ describe("startRun", () => {
   it("records one stop activity when the Stop hook fires after ask_question", async () => {
     const { fake, runner } = setup(async function* ({ options, call }) {
       yield init("sdk-1");
-      await call("ask_question", {
-        question: "Q?",
-        options: [
-          { key: "a", label: "A" },
-          { key: "b", label: "B" },
-        ],
-        recommendation: "a",
-      });
+      await call("ask_question", askInput("Q?", "A", "B"));
       await options.hooks!.Stop![0]!.hooks[0]!(
         { session_id: "sdk-1", transcript_path: "/t", cwd: "/repo", hook_event_name: "Stop", stop_hook_active: false } as never,
         undefined,
@@ -709,14 +687,7 @@ describe("startRun", () => {
   it("logs a failed update to waiting after ask_question, as it logs a failed end of a run", async () => {
     const { fake, runner, logs } = setup(async function* ({ call }) {
       yield init("sdk-1");
-      await call("ask_question", {
-        question: "Q?",
-        options: [
-          { key: "a", label: "A" },
-          { key: "b", label: "B" },
-        ],
-        recommendation: "a",
-      });
+      await call("ask_question", askInput("Q?", "A", "B"));
       yield result();
     });
     fake.runs.update.mockImplementation(async (id: string, input: unknown) => {
@@ -732,14 +703,7 @@ describe("startRun", () => {
     let hookOutput: unknown;
     const { fake, runner } = setup(async function* ({ options, call }) {
       fake.questions.create.mockRejectedValueOnce(new Error("down"));
-      await call("ask_question", {
-        question: "Q?",
-        options: [
-          { key: "a", label: "A" },
-          { key: "b", label: "B" },
-        ],
-        recommendation: "a",
-      });
+      await call("ask_question", askInput("Q?", "A", "B"));
       const hook = options.hooks!.PostToolUse![0]!.hooks[0] as HookCallback;
       hookOutput = await hook({} as never, "tu1", { signal: new AbortController().signal });
       yield result();
@@ -829,9 +793,7 @@ describe("wakeups", () => {
   });
 
   it("logs the answer as a Linear comment on the issue of the question", async () => {
-    const { fake, runner, linear } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, linear } = setup(ends);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
     await runner.poll();
     await runner.idle();
@@ -844,9 +806,7 @@ describe("wakeups", () => {
 
   // A question in a watch without an issue has no issue to comment on.
   it("resumes a run in a watch without an issue with the answer, and logs no Linear comment", async () => {
-    const { fake, runner, linear, calls } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, linear, calls } = setup(ends);
     fake.runs.get.mockImplementation(async (id: string) => stored({ id, issue: null }));
     fake.questions.get.mockResolvedValue(question({ issue: null }));
     fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
@@ -860,9 +820,7 @@ describe("wakeups", () => {
   });
 
   it("goes on with the resume when the answer comment fails", async () => {
-    const { fake, runner, linear } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, linear } = setup(ends);
     linear.comment.mockRejectedValueOnce(new Error("Linear is down"));
     fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
     await runner.poll();
@@ -871,9 +829,7 @@ describe("wakeups", () => {
   });
 
   it("runs a failed run again on an answer: the same run, not a new one", async () => {
-    const { fake, runner, calls } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, calls } = setup(ends);
     fake.runs.get.mockResolvedValue(stored({ status: "failed", error: "The runner stopped before the turn ended." }));
     fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
     await runner.poll();
@@ -890,9 +846,7 @@ describe("wakeups", () => {
   // The run card shows the command that resumes the session in its directory. A run that has the directory of the
   // turn gets no write.
   it("sets cwd at the start of a resume turn only when the run has another directory", async () => {
-    const { fake, runner, calls } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, calls } = setup(ends);
     fake.runs.get.mockResolvedValue(stored({ status: "failed", error: "boom", cwd: "/repo" }));
     fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
     await runner.poll();
@@ -906,9 +860,7 @@ describe("wakeups", () => {
 
   // Only the run card reads cwd, so a failed write of it does not stop the turn.
   it("goes on with the resume when the write of cwd fails", async () => {
-    const { fake, runner, calls, logs } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, calls, logs } = setup(ends);
     fake.runs.get.mockResolvedValue(stored({ status: "failed", error: "boom" }));
     fake.runs.update.mockImplementation(async (id: string, body: unknown) => {
       if (typeof body === "object" && body !== null && "cwd" in body) throw new Error("HTTP 503");
@@ -925,9 +877,7 @@ describe("wakeups", () => {
   });
 
   it("does not comment for a review wakeup", async () => {
-    const { fake, runner, linear } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, linear } = setup(ends);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "review-answered", refId: "r1" })]);
     await runner.poll();
     await runner.idle();
@@ -935,9 +885,7 @@ describe("wakeups", () => {
   });
 
   it("builds the review prompt with findings and answers", async () => {
-    const { fake, runner, calls } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, calls } = setup(ends);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "review-answered", refId: "r1" })]);
     await runner.poll();
     await runner.idle();
@@ -949,9 +897,7 @@ describe("wakeups", () => {
   });
 
   it("resumes the author run with the dispute prompt on a review-disputed wakeup, and acks it", async () => {
-    const { fake, runner, calls } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, calls } = setup(ends);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "review-disputed", refId: "f1" })]);
     await runner.poll();
     await runner.idle();
@@ -969,9 +915,7 @@ describe("wakeups", () => {
     ["review-disputed", "f1"],
   ] as const) {
     it(`tells the agent in a ${reason} turn that its question is open, and the run waits again after the turn`, async () => {
-      const { fake, runner, calls } = setup(async function* () {
-        yield result();
-      });
+      const { fake, runner, calls } = setup(ends);
       openQuestion(fake);
       fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason, refId })]);
       await runner.poll();
@@ -987,9 +931,7 @@ describe("wakeups", () => {
   }
 
   it("leaves a waiting run with no open question waiting after a review turn", async () => {
-    const { fake, runner, calls } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, calls } = setup(ends);
     // The draft of the run is not published. The turn publishes it, and the publish ends the run done.
     fake.drafts.get.mockResolvedValue(draft());
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "review-answered", refId: "r1" })]);
@@ -1002,9 +944,7 @@ describe("wakeups", () => {
   });
 
   it("ends a done run done after a review turn, with no line of an open question and no chatBefore", async () => {
-    const { fake, runner, calls } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, calls } = setup(ends);
     fake.runs.get.mockResolvedValue(stored({ status: "done" }));
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "review-answered", refId: "r1" })]);
     await runner.poll();
@@ -1054,9 +994,7 @@ describe("wakeups", () => {
   });
 
   it("fails a run that has no SDK session ID to resume", async () => {
-    const { fake, runner, calls } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, calls } = setup(ends);
     // The poll reads the run for its kind, and the resume reads it again.
     fake.runs.get.mockResolvedValue(stored({ sdkSessionId: null }));
     fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
@@ -1068,9 +1006,7 @@ describe("wakeups", () => {
   });
 
   it("gives back a chat reply to a run that has no SDK session ID, and keeps its error", async () => {
-    const { fake, runner, calls } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, calls } = setup(ends);
     fake.runs.get.mockResolvedValue(stored({ status: "failed", error: "Linear is down", sdkSessionId: null }));
     fake.watches.messages.mockResolvedValue([message({ id: "m1" })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
@@ -1230,9 +1166,7 @@ describe("wakeups", () => {
     ["the sweep cleared the cwd", null],
     ["the read of the run came before the clear of the cwd", "/repo/.worktrees/wt-12"],
   ])("writes cwd when a resume makes the worktree again, when %s", async (_case, cwd) => {
-    const { fake, runner, calls, worktrees } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, calls, worktrees } = setup(ends);
     const branch = "greg/wt-12-store-the-runs";
     fake.runs.get.mockResolvedValue(stored({ kind: "dev", status: "done", branch, worktree: "/repo/.worktrees/wt-12", cwd }));
     worktrees.present.mockResolvedValue(false);
@@ -1247,9 +1181,7 @@ describe("wakeups", () => {
   });
 
   it("writes no cwd when the worktree of the resume is there and the run has its path", async () => {
-    const { fake, runner, calls, worktrees } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, calls, worktrees } = setup(ends);
     const worktree = "/repo/.worktrees/wt-12";
     fake.runs.get.mockResolvedValue(stored({ kind: "dev", status: "done", branch: "greg/wt-12", worktree, cwd: worktree }));
     worktrees.present.mockResolvedValue(true);
@@ -1263,9 +1195,7 @@ describe("wakeups", () => {
   });
 
   it("makes the worktree again with make worktree before the turn of a chat reply when the sweep removed it", async () => {
-    const { fake, runner, calls, worktrees, github, logs } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, calls, worktrees, github, logs } = setup(ends);
     // The done run of a watch that the user reopened. The sweep removed its worktree, and make worktree makes it
     // at another path: a worktree of another name has the branch.
     const branch = "greg/wt-12-store-the-runs";
@@ -1289,9 +1219,7 @@ describe("wakeups", () => {
   });
 
   it("a resume whose missing worktree is outside the .worktrees/ of the repo runs no make worktree and fails", async () => {
-    const { fake, runner, calls, worktrees, logs } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, calls, worktrees, logs } = setup(ends);
     // A run of the repo before a change of WATCHTOWER_REPO: its worktree is not in /repo/.worktrees/.
     fake.runs.get.mockResolvedValue(stored({ kind: "dev", status: "done", branch: "greg/wt-12", worktree: "/old/.worktrees/wt-12" }));
     worktrees.present.mockResolvedValue(false);
@@ -1351,9 +1279,7 @@ describe("wakeups", () => {
   });
 
   it("resumes in the worktree of the run with no make worktree when the worktree is there", async () => {
-    const { fake, runner, calls, worktrees } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, calls, worktrees } = setup(ends);
     fake.runs.get.mockResolvedValue(stored({ kind: "dev", status: "done", branch: "greg/wt-12", worktree: "/wt/WT-12" }));
     fake.watches.messages.mockResolvedValue([message({ id: "m1" })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
@@ -1588,9 +1514,7 @@ describe("wakeups", () => {
   // The change to running is the lock of the turn: a run that the runner reads as running gets the change
   // too, and its 409 starts no turn.
   it("starts no turn for a chat reply on a running run, and keeps the wakeup pending", async () => {
-    const { fake, runner, calls, logs, clock } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, calls, logs, clock } = setup(ends);
     fake.runs.get.mockResolvedValue(stored({ status: "running" }));
     fake.watches.get.mockImplementation(async (id: string) => ({
       ...(await fakeClient().client.watches.get(id)),
@@ -1621,9 +1545,7 @@ describe("wakeups", () => {
 
   // A note whose post fails is not marked, so the poll after the skip posts it.
   it("posts the note of a blocked chat reply on the poll after the skip when its post fails", async () => {
-    const { fake, runner, calls, logs, clock } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, calls, logs, clock } = setup(ends);
     fake.runs.get.mockResolvedValue(stored({ status: "running" }));
     fake.runs.update.mockRejectedValue(new ApiRequestError(409, { error: RUN_IS_RUNNING }));
     fake.runs.addMessage.mockRejectedValueOnce(new Error("api down"));
@@ -1643,9 +1565,7 @@ describe("wakeups", () => {
 
   // The 409 gives the reason, not a second read of the watch: the turn can end between the two reads.
   it("logs the case of the run on a 409 for a running run, also when the watch shows it waiting", async () => {
-    const { fake, runner, calls, logs } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, calls, logs } = setup(ends);
     fake.runs.get.mockResolvedValue(stored({ status: "running" }));
     fake.watches.get.mockImplementation(async (id: string) => ({
       ...(await fakeClient().client.watches.get(id)),
@@ -1690,35 +1610,10 @@ describe("wakeups", () => {
   });
 
   it("gives back a chat reply and resumes no run when the watch is done", async () => {
-    const { fake, runner, calls } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, calls } = setup(ends);
     fake.runs.get.mockResolvedValue(stored({ status: "done" }));
     fake.watches.messages.mockResolvedValue([message({ id: "m1" })]);
-    fake.watches.get.mockImplementationOnce(async (id: string) => ({
-      id,
-      issue: "WT-12",
-      team: "WT",
-      createdAt: "2026-10-23T10:00:00.000Z",
-      doneAt: "2026-10-23T11:00:00.000Z",
-      prUrl: null,
-      prOpenedAt: null,
-      prMergedAt: null,
-      mergeDoneAt: null,
-      mergeVerdict: null,
-      startedBy: null,
-      startedVia: null,
-      fullHandoff: false,
-      testPr: false,
-      runs: [],
-      messageWaits: false,
-      answerWaits: false,
-      latestRunUnstarted: false, draftWaitRunId: null,
-      issueStatus: null,
-      suggestions: [],
-      searches: [],
-      usage: null,
-    }));
+    fake.watches.get.mockImplementationOnce(async (id: string) => watchWithRuns({ id, doneAt: "2026-10-23T11:00:00.000Z" }));
     fake.runs.update.mockRejectedValueOnce(new ApiRequestError(409, { error: "the watch is done" }));
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
@@ -1730,9 +1625,7 @@ describe("wakeups", () => {
   });
 
   it("keeps a chat-reply wakeup pending while another run of the issue is active", async () => {
-    const { fake, runner, calls, logs, clock } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, calls, logs, clock } = setup(ends);
     fake.runs.get.mockResolvedValue(stored({ status: "done" }));
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "One more thing." })]);
     const conflict = new ApiRequestError(409, { error: "issue WT-12 already has a queued, running, waiting or interrupted run" });
@@ -1761,35 +1654,12 @@ describe("wakeups", () => {
   });
 
   it("gives a chat-reply wakeup back when a later run of the watch is active", async () => {
-    const { fake, runner, calls } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, calls } = setup(ends);
     fake.runs.get.mockResolvedValue(stored({ status: "done" }));
     fake.watches.messages.mockResolvedValue([message({ id: "m1" })]);
-    fake.watches.get.mockImplementationOnce(async (id: string) => ({
-      id,
-      issue: "WT-12",
-      team: "WT",
-      createdAt: "2026-10-23T10:00:00.000Z",
-      doneAt: null,
-      prUrl: null,
-      prOpenedAt: null,
-      prMergedAt: null,
-      mergeDoneAt: null,
-      mergeVerdict: null,
-      startedBy: null,
-      startedVia: null,
-      fullHandoff: false,
-      testPr: false,
-      runs: [run({ id: "run1", status: "done", sdkSessionId: "sdk-1" }), run({ id: "run2", status: "queued" })],
-      messageWaits: true,
-      answerWaits: false,
-      latestRunUnstarted: false, draftWaitRunId: null,
-      issueStatus: null,
-      suggestions: [],
-      searches: [],
-      usage: null,
-    }));
+    fake.watches.get.mockImplementationOnce(async (id: string) =>
+      watchWithRuns({ id, runs: [run({ id: "run1", status: "done", sdkSessionId: "sdk-1" }), run({ id: "run2", status: "queued" })], messageWaits: true }),
+    );
     const conflict = new ApiRequestError(409, { error: "the watch already has a queued, running, waiting or interrupted run" });
     fake.runs.update.mockRejectedValueOnce(conflict);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
@@ -1803,9 +1673,7 @@ describe("wakeups", () => {
   // The poll reads the running runs for the heartbeat check. While the run that blocks the wakeup is in them,
   // each change to running gets a 409, so the poll makes no call for the wakeup.
   it("skips a blocked wakeup with no call while the running run that blocks it is still running", async () => {
-    const { fake, runner, calls, clock } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, calls, clock } = setup(ends);
     const other = run({ id: "run2", status: "running", lastHeartbeatAt: claimed.createdAt });
     fake.runs.get.mockResolvedValue(stored({ status: "done" }));
     fake.watches.get.mockResolvedValue(watchWithRuns({ runs: [stored({ status: "done" }), other] }));
@@ -1834,9 +1702,7 @@ describe("wakeups", () => {
   });
 
   it("keeps the wakeup of an answer pending when another run is active, and logs it once", async () => {
-    const { fake, runner, calls, logs, clock } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, calls, logs, clock } = setup(ends);
     fake.runs.get.mockResolvedValue(stored({ status: "waiting" }));
     const conflict = new ApiRequestError(409, { error: "the watch already has a queued, running, waiting or interrupted run" });
     fake.runs.update.mockRejectedValueOnce(conflict).mockRejectedValueOnce(conflict);
@@ -1862,9 +1728,7 @@ describe("wakeups", () => {
   });
 
   it("keeps the wakeup of a review answer pending when another run is active", async () => {
-    const { fake, runner, calls } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, calls } = setup(ends);
     fake.runs.get.mockResolvedValue(stored({ status: "done" }));
     const conflict = new ApiRequestError(409, { error: "issue WT-12 already has a queued, running, waiting or interrupted run" });
     fake.runs.update.mockRejectedValueOnce(conflict);
@@ -1880,9 +1744,7 @@ describe("wakeups", () => {
 
   // The user sent nothing for a restart wakeup, so the messages get no note. The log has the 409.
   it("logs a blocked restart wakeup and posts no note", async () => {
-    const { fake, runner, calls, logs } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, calls, logs } = setup(ends);
     fake.runs.get.mockResolvedValue(stored({ status: "interrupted" }));
     const conflict = new ApiRequestError(409, { error: "issue WT-12 already has a queued, running, waiting or interrupted run" });
     fake.runs.update.mockRejectedValue(conflict);
@@ -1897,9 +1759,7 @@ describe("wakeups", () => {
 
   // A turn takes each pending answer of the run, so the answers get the 409 together, and one note.
   it("posts one note for a batch of blocked answers", async () => {
-    const { fake, runner, calls, logs, clock } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, calls, logs, clock } = setup(ends);
     fake.runs.get.mockResolvedValue(stored({ status: "running" }));
     fake.runs.update.mockRejectedValue(new ApiRequestError(409, { error: RUN_IS_RUNNING }));
     fake.wakeups.pending.mockResolvedValue([
@@ -1924,34 +1784,9 @@ describe("wakeups", () => {
   });
 
   it("acks the wakeup of an answer and resumes no run when the watch is done", async () => {
-    const { fake, runner, calls } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, calls } = setup(ends);
     fake.runs.get.mockResolvedValue(stored({ status: "waiting" }));
-    fake.watches.get.mockImplementationOnce(async (id: string) => ({
-      id,
-      issue: "WT-12",
-      team: "WT",
-      createdAt: "2026-10-23T10:00:00.000Z",
-      doneAt: "2026-10-23T11:00:00.000Z",
-      prUrl: null,
-      prOpenedAt: null,
-      prMergedAt: null,
-      mergeDoneAt: null,
-      mergeVerdict: null,
-      startedBy: null,
-      startedVia: null,
-      fullHandoff: false,
-      testPr: false,
-      runs: [],
-      suggestions: [],
-      searches: [],
-      usage: null,
-      messageWaits: false,
-      answerWaits: false,
-      latestRunUnstarted: false, draftWaitRunId: null,
-      issueStatus: null,
-    }));
+    fake.watches.get.mockImplementationOnce(async (id: string) => watchWithRuns({ id, doneAt: "2026-10-23T11:00:00.000Z" }));
     fake.runs.update.mockRejectedValueOnce(new ApiRequestError(409, { error: "the watch is done" }));
     fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
     await runner.poll();
@@ -1961,9 +1796,7 @@ describe("wakeups", () => {
   });
 
   it("keeps the chat-reply wakeup when the run cannot run again, so a later poll tries again", async () => {
-    const { fake, runner, calls } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, calls } = setup(ends);
     fake.runs.get.mockResolvedValue(stored({ status: "done" }));
     fake.watches.messages.mockResolvedValue([message({ id: "m1" })]);
     fake.runs.update.mockRejectedValueOnce(new ApiRequestError(500, { error: "boom" }));
@@ -1976,9 +1809,7 @@ describe("wakeups", () => {
   });
 
   it("files an extraction to Linear in Backlog with no model call, links it and acks", async () => {
-    const { fake, runner, calls, linear } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, calls, linear } = setup(ends);
     fake.extractions.get.mockResolvedValueOnce(extraction({ title: "Retry the sync", team: "NS" }));
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "wk1", reason: "file-extraction", refId: "e1" })]);
     await runner.poll();
@@ -2043,9 +1874,7 @@ describe("wakeups", () => {
     ["scope", "Scoping"],
     ["dev", "Todo"],
   ] as const)("files an extraction with then %s to Linear in %s", async (then, status) => {
-    const { fake, runner, calls, linear } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, calls, linear } = setup(ends);
     fake.extractions.get.mockResolvedValueOnce(extraction());
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "wk1", reason: "file-extraction", refId: "e1", then })]);
     await runner.poll();
@@ -2076,9 +1905,7 @@ describe("wakeups", () => {
   });
 
   it("only acks a filed extraction, and does not create a second issue", async () => {
-    const { fake, runner, linear } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, linear } = setup(ends);
     fake.extractions.get.mockResolvedValueOnce(extraction({ status: "filed", issue: "WT-200" }));
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "wk1", reason: "file-extraction", refId: "e1" })]);
     await runner.poll();
@@ -2089,9 +1916,7 @@ describe("wakeups", () => {
   });
 
   it("does not ack the wakeup when Linear fails, so the next poll tries again", async () => {
-    const { fake, runner, linear } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, linear } = setup(ends);
     linear.createIssue.mockRejectedValueOnce(new Error("Linear is down"));
     fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", reason: "file-extraction", refId: "e1" })]);
     await runner.poll();
@@ -2104,9 +1929,7 @@ describe("wakeups", () => {
   });
 
   it("reports a lasting Linear error after the first try", async () => {
-    const { fake, runner, linear } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, linear } = setup(ends);
     linear.createIssue.mockRejectedValue(new LinearLastingError('Linear team WT has no status "Backlog".'));
     fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", reason: "file-extraction", refId: "e1" })]);
     await runner.poll();
@@ -2159,9 +1982,7 @@ describe("wakeups", () => {
   });
 
   it("links the issue that Linear created on the last try, after the window, when the response was lost", async () => {
-    const { fake, runner, linear, clock } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, linear, clock } = setup(ends);
     linear.createIssue.mockRejectedValueOnce(new Error("Linear is down"));
     // Linear creates the issue, and the response does not come back.
     linear.createIssue.mockImplementationOnce(async (input) => {
@@ -2182,9 +2003,7 @@ describe("wakeups", () => {
   });
 
   it("reports the error after the window when the last lookup fails", async () => {
-    const { fake, runner, linear, logs, clock } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, linear, logs, clock } = setup(ends);
     linear.createIssue.mockRejectedValue(new Error("Linear is down"));
     linear.findIssue.mockRejectedValue(new Error("Linear could not look up the issue e1: timeout"));
     fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", reason: "file-extraction", refId: "e1" })]);
@@ -2199,9 +2018,7 @@ describe("wakeups", () => {
   });
 
   it("measures the time again from the next failure after a report that got 409", async () => {
-    const { fake, runner, linear, clock } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, linear, clock } = setup(ends);
     linear.createIssue.mockRejectedValue(new Error("Linear is down"));
     fake.extractions.fail.mockRejectedValueOnce(new ApiRequestError(409, { error: "the filing of the wakeup already ended" }));
     fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", reason: "file-extraction", refId: "e1" })]);
@@ -2218,9 +2035,7 @@ describe("wakeups", () => {
   });
 
   it("reports only the first line of a long error, with a maximum of 500 characters", async () => {
-    const { fake, runner, linear } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, linear } = setup(ends);
     const page = `<html><head><title>502 Bad Gateway</title>${"x".repeat(1000)}</head>\n${"<p>Bad Gateway</p>\n".repeat(250)}`;
     linear.createIssue.mockRejectedValue(new LinearLastingError(`Linear could not create the issue: ${page}`));
     fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", reason: "file-extraction", refId: "e1" })]);
@@ -2238,9 +2053,7 @@ describe("wakeups", () => {
     ],
     [" \n", "The filing failed with no error text."],
   ])("reports the first line that is not blank of the error %j", async (text, reported) => {
-    const { fake, runner, linear } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, linear } = setup(ends);
     linear.createIssue.mockRejectedValue(new LinearLastingError(text));
     fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", reason: "file-extraction", refId: "e1" })]);
     await runner.poll();
@@ -2249,9 +2062,7 @@ describe("wakeups", () => {
   });
 
   it("tries the filing and the report again when the report fails", async () => {
-    const { fake, runner, linear, logs } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, linear, logs } = setup(ends);
     linear.createIssue.mockRejectedValue(new LinearLastingError("Linear has no team WT."));
     fake.extractions.fail.mockRejectedValueOnce(new Error("the API is down"));
     fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", reason: "file-extraction", refId: "e1" })]);
@@ -2265,9 +2076,7 @@ describe("wakeups", () => {
   });
 
   it("measures the time again for a wakeup that was not pending at a poll", async () => {
-    const { fake, runner, linear, clock } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, linear, clock } = setup(ends);
     linear.createIssue.mockRejectedValue(new Error("Linear is down"));
     // The API ends the filing, and the response does not come back.
     fake.extractions.fail.mockRejectedValueOnce(new Error("the API is down"));
@@ -2294,9 +2103,7 @@ describe("wakeups", () => {
   });
 
   it("keeps the failure time of a filing in progress when its wakeup is not pending at a poll", async () => {
-    const { fake, runner, linear, clock } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, linear, clock } = setup(ends);
     linear.createIssue.mockRejectedValueOnce(new Error("Linear is down"));
     fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", reason: "file-extraction", refId: "e1" })]);
     await runner.poll();
@@ -2316,9 +2123,7 @@ describe("wakeups", () => {
   });
 
   it("makes one Linear issue when the link fails after Linear created the issue", async () => {
-    const { fake, runner, linear } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, linear } = setup(ends);
     fake.extractions.link.mockRejectedValueOnce(new Error("the API is down"));
     fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", reason: "file-extraction", refId: "e1" })]);
     await runner.poll();
@@ -2338,9 +2143,7 @@ describe("wakeups", () => {
 
   it("files one extraction once when two polls see its wakeup", async () => {
     const gate = deferred();
-    const { fake, runner, linear } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, linear } = setup(ends);
     linear.createIssue.mockImplementationOnce(async () => {
       await gate.promise;
       return "WT-200";
@@ -3438,14 +3241,7 @@ describe("restarts", () => {
   it("leaves the run waiting and does not interrupt it when stop comes after ask_question", async () => {
     const { fake, runner } = setup(async function* ({ options, call }) {
       yield init("sdk-1");
-      await call("ask_question", {
-        question: "SQLite or Postgres?",
-        options: [
-          { key: "a", label: "SQLite" },
-          { key: "b", label: "Postgres" },
-        ],
-        recommendation: "a",
-      });
+      await call("ask_question", askInput("SQLite or Postgres?", "SQLite", "Postgres"));
       await untilAborted(options);
     });
     const run = runner.startRun(claimed, start);
@@ -3555,9 +3351,7 @@ describe("restarts", () => {
   it.each(["runner-restarted", "drained", "usage-limit"] as const)(
     "puts an interrupted run with no SDK session ID back in the queue on a %s wakeup, and does not fail it",
     async (reason) => {
-      const { fake, runner, calls } = setup(async function* () {
-        yield result();
-      });
+      const { fake, runner, calls } = setup(ends);
       fake.runs.get.mockResolvedValue(stored({ status: "interrupted", sdkSessionId: null }));
       fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason, refId: "run1" })]);
       await runner.poll();
@@ -3569,9 +3363,7 @@ describe("restarts", () => {
   );
 
   it("keeps the wakeup of a cut run with no SDK session ID when the update fails, so the poll after the skip queues the run", async () => {
-    const { fake, runner, logs, clock } = setup(async function* () {
-      yield result();
-    });
+    const { fake, runner, logs, clock } = setup(ends);
     fake.runs.get.mockResolvedValue(stored({ status: "interrupted", sdkSessionId: null }));
     fake.runs.update.mockRejectedValueOnce(new Error("API down"));
     fake.wakeups.pending.mockResolvedValue([wakeup({ reason: "runner-restarted", refId: "run1" })]);
@@ -3589,9 +3381,7 @@ describe("restarts", () => {
   it.each(["done", "failed", "running", "waiting"] as const)(
     "acks a runner-restarted wakeup of a %s run with no turn",
     async (status) => {
-      const { fake, runner, calls } = setup(async function* () {
-        yield result();
-      });
+      const { fake, runner, calls } = setup(ends);
       fake.runs.get.mockResolvedValue(stored({ status }));
       fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "runner-restarted", refId: "run1" })]);
       await runner.poll();
@@ -3637,10 +3427,7 @@ describe("restarts", () => {
     let endDown!: () => void;
     let slot: Promise<void> | undefined = new Promise<void>((r) => (endDown = r));
     const { fake, runner, calls } = setup(
-      async function* () {
-        yield init("sdk-1");
-        yield result();
-      },
+      calling(),
       60_000,
       {},
       { stacks: { sweep: async () => {}, stop: () => {}, slot: () => slot }, worktrees: fakeWorktrees("/wt") },
@@ -3671,10 +3458,7 @@ describe("restarts", () => {
     await vi.waitFor(() => expect(make).toHaveBeenCalled());
     // No slot of the sweep runs.
     const { fake, runner, calls } = setup(
-      async function* () {
-        yield init("sdk-1");
-        yield result();
-      },
+      calling(),
       60_000,
       {},
       { stacks: { sweep: async () => {}, stop: () => {}, slot: () => undefined }, worktrees },
@@ -3690,9 +3474,7 @@ describe("restarts", () => {
   });
 
   it("interrupts a running run of no process here whose last heartbeat, else its claim, is older than 3 heartbeats", async () => {
-    const { fake, runner, clock } = setup(async function* () {
-      yield result();
-    }, 1_000);
+    const { fake, runner, clock } = setup(ends, 1_000);
     const at = new Date(0).toISOString();
     const recent = new Date(1_000).toISOString();
     fake.runs.list.mockResolvedValue([
@@ -3718,9 +3500,7 @@ describe("restarts", () => {
   });
 
   it("does not claim, resume or interrupt an ops run: the claim and the wakeups have no kind, and the check skips ops runs", async () => {
-    const { fake, runner, clock } = setup(async function* () {
-      yield result();
-    }, 1_000);
+    const { fake, runner, clock } = setup(ends, 1_000);
     const at = new Date(0).toISOString();
     // The supervisor runs the ops run, so the run beats in the supervisor, not here.
     fake.runs.list.mockResolvedValue([
@@ -3746,9 +3526,7 @@ describe("restarts", () => {
     const unreadableLines = (logs: string[]) => logs.filter((l) => l.includes("The run newer does not parse"));
 
     it("interrupts the stale readable run, leaves the unreadable run as it is, and logs it once", async () => {
-      const { fake, runner, clock, logs } = setup(async function* () {
-        yield result();
-      }, 1_000);
+      const { fake, runner, clock, logs } = setup(ends, 1_000);
       serveRuns(fake, rows);
       clock.now = 60_000;
       await runner.poll();
@@ -3767,9 +3545,7 @@ describe("restarts", () => {
     });
 
     it("starts no turn and does not ack a wakeup of the unreadable run, and logs it once", async () => {
-      const { fake, runner, calls, logs } = setup(async function* () {
-        yield result();
-      });
+      const { fake, runner, calls, logs } = setup(ends);
       serveRuns(fake, [{ ...run({ id: "newer", status: "interrupted", sdkSessionId: "sdk-1" }), kind: "deploy" }]);
       fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", runId: "newer", reason: "runner-restarted" })]);
       await runner.poll();
@@ -3786,9 +3562,7 @@ describe("restarts", () => {
     });
 
     it("skips with no log an unreadable running ops run: the supervisor checks it", async () => {
-      const { fake, runner, clock, logs } = setup(async function* () {
-        yield result();
-      }, 1_000);
+      const { fake, runner, clock, logs } = setup(ends, 1_000);
       serveRuns(fake, [{ ...run({ id: "newer", kind: "ops", lastHeartbeatAt: at, claimedAt: at, status: "running" }), opsAction: "reboot" }]);
       clock.now = 60_000;
       await runner.poll();
@@ -3797,9 +3571,7 @@ describe("restarts", () => {
     });
 
     it("does not say that a newer runner can read a claimed run that it fails later", async () => {
-      const { fake, runner, logs } = setup(async function* () {
-        yield result();
-      });
+      const { fake, runner, logs } = setup(ends);
       const raw = rows[0]!;
       // The claim sets the run running.
       const served: unknown[] = [];
@@ -3826,9 +3598,7 @@ describe("restarts", () => {
     });
 
     it("keys the log of a resume on the run ID of the wakeup, not on the ID of the error", async () => {
-      const { fake, runner, calls, logs } = setup(async function* () {
-        yield result();
-      });
+      const { fake, runner, calls, logs } = setup(ends);
       const raw = { id: 7, kind: "deploy" };
       fake.runs.get.mockRejectedValue(new UnreadableRunError(null, raw, Run.safeParse(raw).error!));
       fake.wakeups.pending.mockResolvedValue([
@@ -4050,14 +3820,7 @@ describe("restarts", () => {
       const script: Script = async function* ({ call }) {
         yield init("sdk-1");
         if (turns++ === 0) {
-          await call("ask_question", {
-            question: "SQLite or Postgres?",
-            options: [
-              { key: "a", label: "SQLite" },
-              { key: "b", label: "Postgres" },
-            ],
-            recommendation: "a",
-          });
+          await call("ask_question", askInput("SQLite or Postgres?", "SQLite", "Postgres"));
           await gate.promise;
         }
         yield result();
@@ -4097,14 +3860,7 @@ describe("restarts", () => {
       const script: Script = async function* ({ call }) {
         yield init("sdk-1");
         if (turns++ === 0) {
-          await call("ask_question", {
-            question: "SQLite or Postgres?",
-            options: [
-              { key: "a", label: "SQLite" },
-              { key: "b", label: "Postgres" },
-            ],
-            recommendation: "a",
-          });
+          await call("ask_question", askInput("SQLite or Postgres?", "SQLite", "Postgres"));
           openQuestion(fake);
           await gate.promise;
         }
@@ -4154,14 +3910,7 @@ describe("restarts", () => {
         async function* ({ call }) {
           yield init("sdk-1");
           if (turns++ === 0) {
-            await call("ask_question", {
-              question: "Which port?",
-              options: [
-                { key: "a", label: "3000" },
-                { key: "b", label: "8080" },
-              ],
-              recommendation: "a",
-            });
+            await call("ask_question", askInput("Which port?", "3000", "8080"));
           }
           yield result();
         },
@@ -4257,10 +4006,7 @@ describe("restarts", () => {
     // gets 409: the wakeup is not pending.
     it("starts one turn when the turn of another runner ends between the read of the wakeup and the change", async () => {
       const { client, pending, run: current } = store(stored({ status: "waiting" }), [wakeup()]);
-      const script: Script = async function* () {
-        yield init("sdk-1");
-        yield result();
-      };
+      const script = calling();
       const read = deferred();
       const reads = vi.fn();
       // The first read of B is the read of the kind of the run in the poll. The read of the resume waits.
@@ -4308,10 +4054,7 @@ describe("restarts", () => {
         await apply(id, input);
         throw new TypeError("fetch failed");
       });
-      const script: Script = async function* () {
-        yield init("sdk-1");
-        yield result();
-      };
+      const script = calling();
       const a = runner(client, script);
 
       await a.runner.poll();
@@ -4339,10 +4082,7 @@ describe("restarts", () => {
         throw new TypeError("fetch failed");
       });
     }
-    const oneResult: Script = async function* () {
-      yield init("sdk-1");
-      yield result();
-    };
+    const oneResult = calling();
 
     it.each([
       ["runner-restarted", RESTART_PROMPT],
@@ -4608,17 +4348,51 @@ describe("restarts", () => {
       expect(current()).toMatchObject({ status: "failed", error: "boom" });
     });
 
-    // The change to running of the first try applies, and its response is lost. Then the issue closes in Linear. The
-    // retry gives no turn, and the run gets back the status and the error of the read of the first try (WT-674).
-    it("puts a done run back to done when the issue closes before a retry of a chat turn whose response was lost", async () => {
-      const { fake, client, pending, run: current } = store(stored({ status: "done", error: null }), [
-        wakeup({ reason: "chat-reply", refId: "m1" }),
-      ]);
+    // The change to running of the first try applies, and its response is lost. Then the issue closes in Linear, or the
+    // retry cannot read it: Linear purged it, or the token lost its access. The retry gives no turn, and the run gets
+    // back the status and the error of the read of the first try (WT-674, WT-702). PATCH cannot set interrupted, so
+    // the put back interrupts an interrupted run again, with putBack: the api drops the exchange that the change to
+    // running opened. The api decides where the refused message goes (WT-701).
+    const purged = new LinearLastingError("Linear could not get WT-12: Entity not found: Issue");
+    type PutBack = { fake: ReturnType<typeof store>["fake"]; pending: ReturnType<typeof wakeup>[]; id: string };
+    it.each<[string, Partial<Run>, Error | null, (s: PutBack) => void]>([
+      [
+        "puts a done run back to done when the issue closes before a retry of a chat turn whose response was lost",
+        { status: "done", error: null },
+        null,
+        ({ fake, pending }) => {
+          expect(pending).toEqual([]);
+          expect(fake.runs.addMessage.mock.calls.filter(([, m]) => /did not reach the agent/.test(m.text))).toHaveLength(1);
+        },
+      ],
+      [
+        "puts a done run back to done when the retry of a chat turn whose response was lost cannot read the issue",
+        { status: "done", error: null },
+        purged,
+        ({ fake, pending, id }) => {
+          expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done", error: null, runner: id, putBack: true });
+          expect(pending).toEqual([]);
+          expect(fake.runs.addMessage.mock.calls.filter(([, m]) => /did not reach the agent: Linear could not get WT-12/.test(m.text))).toHaveLength(1);
+        },
+      ],
+      [
+        "interrupts an interrupted run again when the retry of a chat turn whose response was lost cannot read the issue",
+        { status: "interrupted", error: STOPPED },
+        purged,
+        ({ fake, pending, id }) => {
+          expect(fake.runs.interrupt).toHaveBeenCalledExactlyOnceWith("run1", STOPPED, { runner: id, putBack: true });
+          // The interrupt gives the run a runner-restarted wakeup, as at a stop before the turn.
+          expect(pending.map((w) => w.reason)).toEqual(["runner-restarted"]);
+        },
+      ],
+    ])("%s", async (_name, before, readError, then) => {
+      const { fake, client, pending, run: current } = store(stored(before), [wakeup({ reason: "chat-reply", refId: "m1" })]);
       fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "One more thing." })]);
       loseFirstResponse(fake);
       const linear = fakeLinear();
       linear.getIssue.mockResolvedValueOnce(issue({ status: "In Progress" }));
-      linear.getIssue.mockResolvedValue(issue({ status: "Done", closedAt: "2026-11-01T09:00:00.000Z" }));
+      if (readError) linear.getIssue.mockRejectedValue(readError);
+      else linear.getIssue.mockResolvedValue(issue({ status: "Done", closedAt: "2026-11-01T09:00:00.000Z" }));
       const a = runner(client, oneResult, { linear });
 
       await a.runner.poll();
@@ -4628,65 +4402,9 @@ describe("restarts", () => {
       await a.runner.poll();
       await a.runner.idle();
       expect(a.calls).toHaveLength(0);
-      expect(current()).toMatchObject({ status: "done", error: null });
-      // The api decides where the refused message goes (WT-701).
+      expect(current()).toMatchObject(before);
       expect(fake.wakeups.ack.mock.calls).toEqual([["w1", { delivered: false, refused: true }]]);
-      expect(pending).toEqual([]);
-      expect(fake.runs.addMessage.mock.calls.filter(([, m]) => /did not reach the agent/.test(m.text))).toHaveLength(1);
-    });
-
-    // As above, but the retry cannot read the issue: Linear purged it, or the token lost its access (WT-702).
-    it("puts a done run back to done when the retry of a chat turn whose response was lost cannot read the issue", async () => {
-      const { fake, client, pending, run: current } = store(stored({ status: "done", error: null }), [
-        wakeup({ reason: "chat-reply", refId: "m1" }),
-      ]);
-      fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "One more thing." })]);
-      loseFirstResponse(fake);
-      const linear = fakeLinear();
-      linear.getIssue.mockResolvedValueOnce(issue({ status: "In Progress" }));
-      linear.getIssue.mockRejectedValue(new LinearLastingError("Linear could not get WT-12: Entity not found: Issue"));
-      const a = runner(client, oneResult, { linear });
-
-      await a.runner.poll();
-      await a.runner.idle();
-      expect(current().status).toBe("running");
-      await a.nextPoll();
-      await a.runner.poll();
-      await a.runner.idle();
-      expect(a.calls).toHaveLength(0);
-      expect(current()).toMatchObject({ status: "done", error: null });
-      expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done", error: null, runner: a.id, putBack: true });
-      // The api decides where the refused message goes (WT-701).
-      expect(fake.wakeups.ack.mock.calls).toEqual([["w1", { delivered: false, refused: true }]]);
-      expect(pending).toEqual([]);
-      expect(fake.runs.addMessage.mock.calls.filter(([, m]) => /did not reach the agent: Linear could not get WT-12/.test(m.text))).toHaveLength(1);
-    });
-
-    // As above, on an interrupted run. PATCH cannot set interrupted, so the put back interrupts the run again, with
-    // putBack: the api drops the exchange that the change to running opened.
-    it("interrupts an interrupted run again when the retry of a chat turn whose response was lost cannot read the issue", async () => {
-      const { fake, client, pending, run: current } = store(stored({ status: "interrupted", error: STOPPED }), [
-        wakeup({ reason: "chat-reply", refId: "m1" }),
-      ]);
-      fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "One more thing." })]);
-      loseFirstResponse(fake);
-      const linear = fakeLinear();
-      linear.getIssue.mockResolvedValueOnce(issue({ status: "In Progress" }));
-      linear.getIssue.mockRejectedValue(new LinearLastingError("Linear could not get WT-12: Entity not found: Issue"));
-      const a = runner(client, oneResult, { linear });
-
-      await a.runner.poll();
-      await a.runner.idle();
-      expect(current().status).toBe("running");
-      await a.nextPoll();
-      await a.runner.poll();
-      await a.runner.idle();
-      expect(a.calls).toHaveLength(0);
-      expect(current()).toMatchObject({ status: "interrupted", error: STOPPED });
-      expect(fake.runs.interrupt).toHaveBeenCalledExactlyOnceWith("run1", STOPPED, { runner: a.id, putBack: true });
-      expect(fake.wakeups.ack.mock.calls).toEqual([["w1", { delivered: false, refused: true }]]);
-      // The interrupt gives the run a runner-restarted wakeup, as at a stop before the turn.
-      expect(pending.map((w) => w.reason)).toEqual(["runner-restarted"]);
+      then({ fake, pending, id: a.id });
     });
 
     // The put back fails once. The poll after the skip still has the read of the first try, and puts the run back.
@@ -4754,10 +4472,7 @@ describe("restarts", () => {
         stored({ kind: "handoff", status: "waiting", branch: "wt-12", lastHeartbeatAt: new Date(0).toISOString() }),
         [wakeup()],
       );
-      const script: Script = async function* () {
-        yield init("sdk-1");
-        yield result();
-      };
+      const script = calling();
       const pr = deferred();
       const githubA = fakeGitHub();
       const open = githubA.findOpenPr.getMockImplementation()!;
@@ -4788,10 +4503,7 @@ describe("restarts", () => {
           stored({ kind: "handoff", status: "waiting", branch: "wt-12", lastHeartbeatAt: new Date(0).toISOString() }),
           [wakeup()],
         );
-        const script: Script = async function* () {
-          yield init("sdk-1");
-          yield result();
-        };
+        const script = calling();
         const pr = deferred();
         const githubA = fakeGitHub();
         const open = githubA.findOpenPr.getMockImplementation()!;
@@ -4829,10 +4541,7 @@ describe("restarts", () => {
         const failure = { step: "check" as const, ref: null, error: "WT-12 changed.", changed: ["WT-12"] };
         fake.drafts.get.mockResolvedValue(draft({ publishFailure: failure }));
         fake.watches.messages.mockResolvedValue([message({ id: "m1" })]);
-        const script: Script = async function* () {
-          yield init("sdk-1");
-          yield result();
-        };
+        const script = calling();
         const read = deferred();
         const linearA = fakeLinear();
         const get = linearA.getIssue.getMockImplementation()!;
@@ -4901,10 +4610,7 @@ describe("restarts", () => {
       const clock = { now: 60_000 };
       const { runner: r, calls } = runner(
         client,
-        async function* () {
-          yield init("sdk-1");
-          yield result();
-        },
+        calling(),
         { heartbeatMs: 1_000, now: () => clock.now },
       );
 
@@ -4927,10 +4633,7 @@ describe("restarts", () => {
         await fake.runs.update("run1", { status: "running" });
         return current();
       });
-      const script: Script = async function* () {
-        yield init("sdk-1");
-        yield result();
-      };
+      const script = calling();
       const before = runner(client, script);
       // The restart: the stop of the runner interrupts the run before its turn.
       await client.runs.interrupt("run1", "The runner restarted.");
@@ -4963,10 +4666,7 @@ describe("restarts", () => {
           [],
         );
         fake.runs.claim.mockResolvedValueOnce(current());
-        const script: Script = async function* () {
-          yield init("sdk-1");
-          yield result();
-        };
+        const script = calling();
         const slow = deferred();
         const linearA = fakeLinear();
         linearA.getIssue.mockImplementation(async () => {
@@ -4999,10 +4699,7 @@ describe("restarts", () => {
       const clock = { now: 0 };
       const { runner: r, calls, logs } = runner(
         client,
-        async function* () {
-          yield init("sdk-1");
-          yield result();
-        },
+        calling(),
         { heartbeatMs: 1_000, now: () => clock.now },
       );
 

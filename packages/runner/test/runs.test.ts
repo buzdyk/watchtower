@@ -21,6 +21,8 @@ import type { ChangeStream, StreamEvent } from "../src/events.ts";
 import { createWorktrees, type ExecFn } from "../src/worktree.ts";
 import {
   assistant,
+  askInput,
+  calling,
   storeSettings,
   check as checkOf,
   deferred,
@@ -62,6 +64,12 @@ import {
 
 // The first message of a handoff run that starts with no Jev: the blocks of the safe shape (ADR 0031).
 const SAFE_PROMPT = handoffPrompt(9, { proof: "shots", review: "full", maxRounds: 2 });
+
+// The error of a dev run that ends with no PR, and the tool calls of a plan and of a PR.
+const NO_PR = "The agent ended without a PR.";
+const FAILED = { status: "failed" as const, error: NO_PR };
+const SAVE_PLAN: [string, Record<string, unknown>] = ["save_issue_document", { title: "WT-12 plan", content: "# Plan" }];
+const OPEN_PR: [string, Record<string, unknown>] = ["open_pr", { title: "Store the runs", body: "Adds a table." }];
 
 // A dev run ends done only with a PR, so it opens one. A scoping run has no open_pr.
 const done: Script = async function* ({ tools, call }) {
@@ -593,7 +601,26 @@ describe("claim", () => {
       if (watchPr && !open) expect(github.prState).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl });
       else expect(github.prState).not.toHaveBeenCalled();
       if (state instanceof Error) expect(lines.filter((l) => l.includes(state.message))).toHaveLength(1);
+      expect(fake.watches.setPr).not.toHaveBeenCalled();
+      expect(github.fastForward).not.toHaveBeenCalled();
       expect(runUpdates()).toEqual([["run1", { status: "failed", error, runner: RUNNER_ID }]]);
+    });
+
+    it("gives a watch with no PR the open PR of the branch, and works on it", async () => {
+      const prompts = { handoff: SAFE_PROMPT, answer: "/wt:answer-pr 9", merge: expect.stringContaining("Merge origin/main into the branch of PR #9.") };
+      const { fake, runner, calls } = setup({ queue: [run({ kind })], found: issue({ status: "In Review" }) });
+      await runner.claim();
+      await runner.idle();
+      expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl, openedAt: PR_OPENED_AT, expectedPrUrl: null });
+      expect(calls[0]!.prompt).toEqual(prompts[kind]);
+    });
+
+    it("fails in a watch without an issue", async () => {
+      const { runner, calls, runUpdates } = setup({ queue: [run({ kind, issue: null, prompt: "Go on" })] });
+      await runner.claim();
+      await runner.idle();
+      expect(calls).toHaveLength(0);
+      expect(runUpdates()).toEqual([["run1", { status: "failed", error: `The ${kind} run has no issue.`, runner: RUNNER_ID }]]);
     });
 
     it("makes the worktree, fetches and starts the turn when the open PR is the PR of the watch", async () => {
@@ -834,14 +861,7 @@ describe("claim", () => {
   it("leaves the run waiting after a question, and resumes the same run after a restart", async () => {
     const asks: Script = async function* ({ call }) {
       yield init("sdk-1");
-      await call("ask_question", {
-        question: "SQLite or Postgres?",
-        options: [
-          { key: "a", label: "SQLite" },
-          { key: "b", label: "Postgres" },
-        ],
-        recommendation: "a",
-      });
+      await call("ask_question", askInput("SQLite or Postgres?", "SQLite", "Postgres"));
       yield result();
     };
     const first = setup({ script: asks, queue: [run()] });
@@ -2929,27 +2949,15 @@ describe("dev runs", () => {
       expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null }]);
     });
 
-    it("ends the run as usual when the agent ends the turn another way after the request", async () => {
-      const shared = fakeClient();
-      const { runner, fake, runUpdates } = setup({
-        shared,
-        script: async function* ({ options, call }) {
-          yield init("sdk-1");
-          shared.drain.record = drainRecord();
-          await runner.poll();
-          expect(await contextOf(options, toolResult())).toEqual([drainRequest("dev")]);
-          await call("open_pr", { title: "Store the runs", body: "Adds a table." });
-          yield result();
-        },
-      });
-      await runner.claim();
-      await runner.idle();
-      expect(fake.runs.interrupt).not.toHaveBeenCalled();
-      expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null }]);
-    });
-
-    // A hand back ends the run, also after the request (WT-847: the usual end).
-    it("ends the run as after a hand back when the agent hands back after the request", async () => {
+    // Each row: the tool calls of the agent after the request, and the end of the run. A hand back ends the run, also
+    // after the request (WT-847: the usual end), and also with drain_stop in the same turn: the run is not drained.
+    const HAND_BACK: [string, Record<string, unknown>] = ["hand_back", { gap: "No store chosen." }];
+    it.each<[string, [string, Record<string, unknown>][], Record<string, unknown>]>([
+      ["ends the run as usual when the agent ends the turn another way after the request", [OPEN_PR], { status: "done" }],
+      ["ends the run as after a hand back when the agent hands back after the request", [HAND_BACK], { status: "done", handBack: { reason: null, gap: "No store chosen." } }],
+      ["ends the run as after a hand back, not drained, when the agent calls hand_back and drain_stop in one turn", [HAND_BACK, ["drain_stop", { note: NOTE }]], { status: "done", handBack: { reason: null, gap: "No store chosen." } }],
+      ["sets the run waiting after a question that comes after the request", [["ask_question", askInput("SQLite or Postgres?", "SQLite", "Postgres")]], { status: "waiting" }],
+    ])("%s", async (_name, made, end) => {
       const shared = fakeClient();
       const { runner, fake, linear, runUpdates } = setup({
         shared,
@@ -2958,36 +2966,16 @@ describe("dev runs", () => {
           shared.drain.record = drainRecord();
           await runner.poll();
           expect(await contextOf(options, toolResult())).toEqual([drainRequest("dev")]);
-          await call("hand_back", { gap: "No store chosen." });
-          yield result({ subtype: "error_during_execution" });
-        },
-      });
-      await runner.claim();
-      await runner.idle();
-      expect(fake.runs.interrupt).not.toHaveBeenCalled();
-      expect(linear.setStatus).toHaveBeenLastCalledWith("WT-12", "Scoping");
-      expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null, handBack: { reason: null, gap: "No store chosen." } }]);
-    });
-
-    it("ends the run as after a hand back, not drained, when the agent calls hand_back and drain_stop in one turn", async () => {
-      const shared = fakeClient();
-      const { runner, fake, linear, runUpdates } = setup({
-        shared,
-        script: async function* ({ call }) {
-          yield init("sdk-1");
-          shared.drain.record = drainRecord();
-          await runner.poll();
-          await call("hand_back", { gap: "No store chosen." });
-          await call("drain_stop", { note: NOTE });
-          yield result({ subtype: "error_during_execution" });
+          for (const [name, args] of made) await call(name, args);
+          yield result(made[0] === OPEN_PR ? {} : { subtype: "error_during_execution" });
         },
       });
       await runner.claim();
       await runner.idle();
       expect(fake.runs.interrupt).not.toHaveBeenCalled();
       expect(fake.runs.addMessage).not.toHaveBeenCalledWith("run1", { text: expect.stringContaining("drain"), note: true }, expect.anything());
-      expect(linear.setStatus).toHaveBeenLastCalledWith("WT-12", "Scoping");
-      expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null, handBack: { reason: null, gap: "No store chosen." } }]);
+      if (end.handBack) expect(linear.setStatus).toHaveBeenLastCalledWith("WT-12", "Scoping");
+      expect(runUpdates().at(-1)).toEqual(["run1", { ...end, runner: RUNNER_ID, commits: null }]);
     });
 
     // agent-turn gives the hook the kind of the run: each kind gets its safe point.
@@ -3024,41 +3012,12 @@ describe("dev runs", () => {
       expect(calls).toHaveLength(1);
       expect(contexts).toEqual([drainRequest(kind)]);
     });
-
-    it("sets the run waiting after a question that comes after the request", async () => {
-      const shared = fakeClient();
-      const { runner, fake, runUpdates } = setup({
-        shared,
-        script: async function* ({ call }) {
-          yield init("sdk-1");
-          shared.drain.record = drainRecord();
-          await runner.poll();
-          await call("ask_question", {
-            question: "SQLite or Postgres?",
-            options: [
-              { key: "a", label: "SQLite" },
-              { key: "b", label: "Postgres" },
-            ],
-            recommendation: "a",
-          });
-          yield result({ subtype: "error_during_execution" });
-        },
-      });
-      await runner.claim();
-      await runner.idle();
-      expect(fake.runs.interrupt).not.toHaveBeenCalled();
-      expect(runUpdates().at(-1)).toEqual(["run1", { status: "waiting", runner: RUNNER_ID, commits: null }]);
-    });
   });
 
   it("hand_back comments once and moves the issue to Scoping", async () => {
     const { runner, linear } = setup({
       queue: [run()],
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("hand_back", { gap: "No store chosen." });
-        yield result();
-      },
+      script: calling(["hand_back", { gap: "No store chosen." }]),
     });
     await runner.claim();
     await runner.idle();
@@ -3070,11 +3029,7 @@ describe("dev runs", () => {
   it("hand_back adds no second comment when the issue has the hand-back comment", async () => {
     const { runner, linear } = setup({
       queue: [run()],
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("hand_back", { gap: "No store chosen." });
-        yield result();
-      },
+      script: calling(["hand_back", { gap: "No store chosen." }]),
     });
     // A call of an earlier turn of the run saved the comment, and its commentCreate timed out.
     linear.comments.mockResolvedValue([linearComment("Handed back by Watch Tower: No store chosen.")]);
@@ -3108,11 +3063,7 @@ describe("dev runs", () => {
 
   it("open_pr sets the PR URL on the run and on the watch", async () => {
     const { fake, runner, github, runUpdates } = setup({
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
-        yield result();
-      },
+      script: calling(OPEN_PR),
     });
     await runner.claim();
     await runner.idle();
@@ -3123,11 +3074,7 @@ describe("dev runs", () => {
 
   it("open_pr keeps the URL and time of the watch when gh gives its PR with a new URL after a move of the repo", async () => {
     const { fake, runner, github, runUpdates } = setup({
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
-        yield result();
-      },
+      script: calling(OPEN_PR),
     });
     fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl: "https://github.com/greg/old-name/pull/9" }));
     // GitHub gives the repo greg/old-name its current name buzdyk/watchtower.
@@ -3141,11 +3088,7 @@ describe("dev runs", () => {
 
   it("open_pr gives the watch a new PR of the branch in place of its old PR", async () => {
     const { fake, runner } = setup({
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
-        yield result();
-      },
+      script: calling(OPEN_PR),
     });
     fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl: "https://github.com/buzdyk/watchtower/pull/7" }));
     await runner.claim();
@@ -3155,11 +3098,7 @@ describe("dev runs", () => {
 
   it("open_pr gives the watch its PR in place of a URL with no PR number", async () => {
     const { fake, runner, runUpdates } = setup({
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
-        yield result();
-      },
+      script: calling(OPEN_PR),
     });
     fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl: "https://example.com/review" }));
     await runner.claim();
@@ -3213,10 +3152,7 @@ describe("dev runs", () => {
 
   it("fail the run when the agent ends without a PR, and keep the issue in In Progress", async () => {
     const { fake, runner, linear, runUpdates } = setup({
-      script: async function* () {
-        yield init("sdk-1");
-        yield result();
-      },
+      script: calling(),
     });
     await runner.claim();
     await runner.idle();
@@ -3227,10 +3163,7 @@ describe("dev runs", () => {
 
   it("fail a dev run that opened no PR, also when the watch has a PR from an earlier run", async () => {
     const { fake, runner, runUpdates } = setup({
-      script: async function* () {
-        yield init("sdk-1");
-        yield result();
-      },
+      script: calling(),
     });
     fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl: "https://github.com/buzdyk/watchtower/pull/9" }));
     await runner.claim();
@@ -3272,80 +3205,33 @@ describe("dev runs", () => {
     expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
-  it("fail a dev run that saved a document and opened no PR when its branch has commits ahead of its base", async () => {
-    const { runner, github, linear, runUpdates } = setup({
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("save_issue_document", { title: "WT-12 plan", content: "# Plan" });
-        yield result();
+  // Each row: the git state of the branch, and the error of the run.
+  it.each<[string, (github: ReturnType<typeof setup>["github"]) => void, unknown]>([
+    ["when its branch has commits ahead of its base", (github) => github.ahead.mockResolvedValue(2), NO_PR],
+    [
+      "when its worktree has uncommitted changes",
+      (github) => {
+        github.ahead.mockResolvedValue(0);
+        github.uncommitted.mockResolvedValue(["src/a.ts"]);
       },
-    });
-    github.ahead.mockResolvedValue(2);
+      NO_PR,
+    ],
+    ["when the runner cannot read its branch", (github) => github.ahead.mockRejectedValue(new Error("git rev-list failed")), expect.stringContaining("could not read the branch of the run: git rev-list failed")],
+    ["when git gives no count of the commits ahead", (github) => github.ahead.mockResolvedValue(NaN), expect.stringContaining("could not read the branch of the run: git gave no count")],
+  ])("fail a dev run that saved a document and opened no PR %s", async (_name, arrange, error) => {
+    const { runner, github, linear, runUpdates } = setup({ script: calling(SAVE_PLAN) });
+    arrange(github);
     await runner.claim();
     await runner.idle();
-    expect(github.ahead).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", base: "main" });
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR.", runner: RUNNER_ID, commits: null }]);
-    expect(linear.setStatus).not.toHaveBeenCalledWith("WT-12", "In Review");
-  });
-
-  it("fail a dev run that saved a document and opened no PR when its worktree has uncommitted changes", async () => {
-    const { runner, github, linear, runUpdates } = setup({
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("save_issue_document", { title: "WT-12 plan", content: "# Plan" });
-        yield result();
-      },
-    });
-    github.ahead.mockResolvedValue(0);
-    github.uncommitted.mockResolvedValue(["src/a.ts"]);
-    await runner.claim();
-    await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR.", runner: RUNNER_ID, commits: null }]);
-    expect(linear.setStatus).not.toHaveBeenCalledWith("WT-12", "In Review");
-  });
-
-  it("fail a dev run that saved a document and opened no PR when the runner cannot read its branch", async () => {
-    const { runner, github, linear, runUpdates } = setup({
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("save_issue_document", { title: "WT-12 plan", content: "# Plan" });
-        yield result();
-      },
-    });
-    github.ahead.mockRejectedValue(new Error("git rev-list failed"));
-    await runner.claim();
-    await runner.idle();
-    expect(runUpdates().at(-1)).toEqual([
-      "run1",
-      { status: "failed", error: expect.stringContaining("could not read the branch of the run: git rev-list failed"), runner: RUNNER_ID, commits: null },
-    ]);
-    expect(linear.setStatus).not.toHaveBeenCalledWith("WT-12", "In Review");
-  });
-
-  it("fail a dev run that saved a document and opened no PR when git gives no count of the commits ahead", async () => {
-    const { runner, github, linear, runUpdates } = setup({
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("save_issue_document", { title: "WT-12 plan", content: "# Plan" });
-        yield result();
-      },
-    });
-    github.ahead.mockResolvedValue(NaN);
-    await runner.claim();
-    await runner.idle();
-    expect(runUpdates().at(-1)).toEqual([
-      "run1",
-      { status: "failed", error: expect.stringContaining("could not read the branch of the run: git gave no count"), runner: RUNNER_ID, commits: null },
-    ]);
+    // A branch with uncommitted changes fails before the read of the commits ahead.
+    for (const [input] of github.ahead.mock.calls) expect(input).toEqual({ cwd: "/repo/.worktrees/wt-12", base: "main" });
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error, runner: RUNNER_ID, commits: null }]);
     expect(linear.setStatus).not.toHaveBeenCalledWith("WT-12", "In Review");
   });
 
   it("read no git state of a dev run that ends with no PR and no document", async () => {
     const { runner, github, runUpdates } = setup({
-      script: async function* () {
-        yield init("sdk-1");
-        yield result();
-      },
+      script: calling(),
     });
     await runner.claim();
     await runner.idle();
@@ -3362,14 +3248,7 @@ describe("dev runs", () => {
         turns += 1;
         if (turns === 1) {
           await call("save_issue_document", { title: "WT-12 plan", content: "# Plan" });
-          await call("ask_question", {
-            question: "Plan or PR?",
-            options: [
-              { key: "a", label: "Plan" },
-              { key: "b", label: "PR" },
-            ],
-            recommendation: "a",
-          });
+          await call("ask_question", askInput("Plan or PR?", "Plan", "PR"));
         } else {
           await call("save_issue_document", { title: "WT-12 plan", content: "# Plan", id: "doc1" });
         }
@@ -3408,12 +3287,7 @@ describe("dev runs", () => {
 
   it("fail a dev run with the error of a failed open_pr call, also when it saved a document", async () => {
     const { runner, github, linear, runUpdates } = setup({
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("save_issue_document", { title: "WT-12 plan", content: "# Plan" });
-        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
-        yield result();
-      },
+      script: calling(SAVE_PLAN, OPEN_PR),
     });
     github.uncommitted.mockResolvedValueOnce(["src/a.ts"]);
     await runner.claim();
@@ -3427,10 +3301,7 @@ describe("dev runs", () => {
 
   it("fail a dev run with no PR when the runner cannot read the documents of the run after its tries", async () => {
     const { fake, runner, runUpdates } = setup({
-      script: async function* () {
-        yield init("sdk-1");
-        yield result();
-      },
+      script: calling(),
     });
     fake.runs.documents.mockRejectedValue(new ApiRequestError(503, null));
     await runner.claim();
@@ -3444,11 +3315,7 @@ describe("dev runs", () => {
 
   it("end a dev run done with its document when the first read of the documents gets no answer", async () => {
     const { fake, runner, github, linear, runUpdates } = setup({
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("save_issue_document", { title: "WT-12 plan", content: "# Plan" });
-        yield result();
-      },
+      script: calling(SAVE_PLAN),
     });
     github.ahead.mockResolvedValue(0);
     fake.runs.documents.mockRejectedValueOnce(new ApiRequestError(503, null));
@@ -3464,11 +3331,7 @@ describe("dev runs", () => {
 
   it("end a dev run done with its document when the move to In Review fails", async () => {
     const { runner, github, linear, runUpdates } = setup({
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("save_issue_document", { title: "WT-12 plan", content: "# Plan" });
-        yield result();
-      },
+      script: calling(SAVE_PLAN),
     });
     github.ahead.mockResolvedValue(0);
     linear.setStatus.mockImplementation(async (_key: string, status: string) => {
@@ -3496,11 +3359,7 @@ describe("dev runs", () => {
 
   it("fail the run with the error of the last open_pr call", async () => {
     const { runner, github, linear, runUpdates } = setup({
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
-        yield result();
-      },
+      script: calling(OPEN_PR),
     });
     github.push.mockRejectedValueOnce(new Error("git push failed: rejected"));
     await runner.claim();
@@ -3511,12 +3370,7 @@ describe("dev runs", () => {
 
   it("end done when open_pr fails and a later open_pr call opens the PR", async () => {
     const { runner, github, runUpdates } = setup({
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
-        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
-        yield result();
-      },
+      script: calling(OPEN_PR, OPEN_PR),
     });
     github.push.mockRejectedValueOnce(new Error("git push failed: rejected"));
     await runner.claim();
@@ -3528,12 +3382,7 @@ describe("dev runs", () => {
     const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
     const { fake, runner, github, runUpdates, stored } = setup({
       handoffAfterDev: "auto",
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
-        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
-        yield result();
-      },
+      script: calling(OPEN_PR, OPEN_PR),
     });
     fake.runs.get.mockResolvedValue(stored({ prUrl }));
     // The watch holds the PR of the run: a done run would queue a handoff run.
@@ -3555,12 +3404,7 @@ describe("dev runs", () => {
 
   it("end done when the agent hands back after a failed open_pr on a run with a PR", async () => {
     const { fake, runner, github, runUpdates, stored } = setup({
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
-        await call("hand_back", { gap: "No store chosen." });
-        yield result();
-      },
+      script: calling(OPEN_PR, ["hand_back", { gap: "No store chosen." }]),
     });
     fake.runs.get.mockResolvedValue(stored({ prUrl: "https://github.com/buzdyk/watchtower/pull/9" }));
     github.push.mockRejectedValueOnce(new Error("git push failed: rejected"));
@@ -3594,12 +3438,7 @@ describe("dev runs", () => {
 
   it("end done when a later open_pr pushes to the branch of the run's PR and gh fails", async () => {
     const { fake, runner, github, runUpdates, stored } = setup({
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
-        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
-        yield result();
-      },
+      script: calling(OPEN_PR, OPEN_PR),
     });
     fake.runs.get.mockResolvedValue(stored({ prUrl: "https://github.com/buzdyk/watchtower/pull/9" }));
     github.openDraftPr
@@ -3614,11 +3453,7 @@ describe("dev runs", () => {
 
   it("fail the run when open_pr opens a PR other than the PR of the run and the write to the watch fails", async () => {
     const { fake, runner, runUpdates, stored } = setup({
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
-        yield result();
-      },
+      script: calling(OPEN_PR),
     });
     fake.runs.get.mockResolvedValue(stored({ prUrl: "https://github.com/buzdyk/watchtower/pull/1" }));
     fake.watches.setPr.mockRejectedValueOnce(new Error("HTTP 503"));
@@ -3628,29 +3463,26 @@ describe("dev runs", () => {
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error, runner: RUNNER_ID, commits: null }]);
   });
 
-  it("fail a chat turn on a done run with a PR when its open_pr push fails", async () => {
-    const { fake, runner, github, runUpdates, stored } = setup({
-      queue: [],
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
-        yield result();
-      },
-    });
-    fake.runs.get.mockResolvedValue(
-      stored({
-        kind: "dev",
-        status: "done",
-        branch: "greg/wt-12",
-        worktree: "/wt",
-        prUrl: "https://github.com/buzdyk/watchtower/pull/9",
-      }),
-    );
-    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Rename the table." })]);
-    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+  // A chat turn on a stored dev run: the user writes the message m1, and turn() resumes the run with it.
+  function chatOn(over: Partial<Run>, opts: Parameters<typeof setup>[0] = {}, text = "Go on.") {
+    const s = setup({ queue: [], ...opts });
+    s.fake.runs.get.mockResolvedValue(s.stored({ kind: "dev", branch: "greg/wt-12", worktree: "/wt", ...over }));
+    s.fake.watches.messages.mockResolvedValue([message({ id: "m1", text })]);
+    s.fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    const turn = async () => {
+      await s.runner.poll();
+      await s.runner.idle();
+    };
+    return { ...s, turn };
+  }
+
+  it.each([
+    ["fail a chat turn on a done run with a PR when its open_pr push fails", { status: "done" as const, prUrl: "https://github.com/buzdyk/watchtower/pull/9" }],
+    ["fail the run on a chat turn whose open_pr fails", { status: "failed" as const }],
+  ])("%s", async (_name, over) => {
+    const { github, runUpdates, turn } = chatOn(over, { script: calling(OPEN_PR) }, "Open the PR.");
     github.push.mockRejectedValueOnce(new Error("git push failed: rejected"));
-    await runner.poll();
-    await runner.idle();
+    await turn();
     expect(github.push).toHaveBeenCalledTimes(1);
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "git push failed: rejected", runner: RUNNER_ID, commits: null }]);
   });
@@ -3666,10 +3498,7 @@ describe("dev runs", () => {
   it("end done after a resume when an earlier turn opened the PR", async () => {
     const { fake, runner, runUpdates, stored } = setup({
       queue: [],
-      script: async function* () {
-        yield init("sdk-1");
-        yield result();
-      },
+      script: calling(),
     });
     fake.runs.get.mockResolvedValue(
       stored({ kind: "dev", branch: "greg/wt-12", worktree: "/wt", prUrl: "https://github.com/buzdyk/watchtower/pull/9" }),
@@ -3682,10 +3511,7 @@ describe("dev runs", () => {
 
   it("fail the run with the read error when the run cannot be read at the end", async () => {
     const { fake, runner, runUpdates } = setup({
-      script: async function* () {
-        yield init("sdk-1");
-        yield result();
-      },
+      script: calling(),
     });
     fake.runs.get.mockRejectedValueOnce(new Error("HTTP 503"));
     await runner.claim();
@@ -3697,18 +3523,8 @@ describe("dev runs", () => {
   });
 
   it("end done on a chat turn that does not call open_pr, so a run that handed back stays done", async () => {
-    const { fake, runner, runUpdates, stored, calls } = setup({
-      queue: [],
-      script: async function* () {
-        yield init("sdk-1");
-        yield result();
-      },
-    });
-    fake.runs.get.mockResolvedValue(stored({ kind: "dev", status: "done", branch: "greg/wt-12", worktree: "/wt" }));
-    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why did you hand it back?" })]);
-    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
-    await runner.poll();
-    await runner.idle();
+    const { fake, runUpdates, calls, turn } = chatOn({ status: "done" }, { script: calling() }, "Why did you hand it back?");
+    await turn();
     // Only the read of the kind of the run in the poll, and the read of the run to resume. No read of its PR.
     expect(fake.runs.get).toHaveBeenCalledTimes(2);
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null }]);
@@ -3717,18 +3533,8 @@ describe("dev runs", () => {
 
   // The agent has no GitHub token (ADR 0012), so the runner fetches origin before each resume of a dev run.
   it("fetch origin in the worktree before the turn of a resumed dev run", async () => {
-    const { fake, runner, github, calls, stored } = setup({
-      queue: [],
-      script: async function* () {
-        yield init("sdk-1");
-        yield result();
-      },
-    });
-    fake.runs.get.mockResolvedValue(stored({ kind: "dev", status: "done", branch: "greg/wt-12", worktree: "/wt" }));
-    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Merge origin/main, then go on." })]);
-    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "w1", reason: "chat-reply", refId: "m1" })]);
-    await runner.poll();
-    await runner.idle();
+    const { fake, github, calls, turn } = chatOn({ status: "done" }, { script: calling() }, "Merge origin/main, then go on.");
+    await turn();
     expect(github.fetch.mock.calls).toEqual([[{ cwd: "/wt", signal: expect.any(AbortSignal) }]]);
     // The fetch ends before the turn starts: the ack of the wakeup is at the start of the turn.
     expect(github.fetch.mock.invocationCallOrder[0]).toBeLessThan(fake.wakeups.ack.mock.invocationCallOrder[0]!);
@@ -3737,20 +3543,9 @@ describe("dev runs", () => {
 
   it("start the turn of a resumed dev run when the fetch of origin fails, and log the error", async () => {
     const log = vi.fn();
-    const { fake, runner, github, calls, stored } = setup({
-      log,
-      queue: [],
-      script: async function* () {
-        yield init("sdk-1");
-        yield result();
-      },
-    });
+    const { github, calls, turn } = chatOn({ status: "done" }, { log, script: calling() });
     github.fetch.mockRejectedValueOnce(new Error("git fetch failed: fatal: unable to access"));
-    fake.runs.get.mockResolvedValue(stored({ kind: "dev", status: "done", branch: "greg/wt-12", worktree: "/wt" }));
-    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Go on." })]);
-    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
-    await runner.poll();
-    await runner.idle();
+    await turn();
     expect(calls).toHaveLength(1);
     expect(log).toHaveBeenCalledWith(
       "run run1: git fetch origin failed: git fetch failed: fatal: unable to access. The turn starts on the refs that it has.",
@@ -3758,24 +3553,14 @@ describe("dev runs", () => {
   });
 
   it("not fetch origin for a resumed dev run when the runner stops before the fetch", async () => {
-    const { fake, runner, github, stored } = setup({
-      queue: [],
-      script: async function* () {
-        yield init("sdk-1");
-        yield result();
-      },
-    });
-    fake.runs.get.mockResolvedValue(stored({ kind: "dev", status: "done", branch: "greg/wt-12", worktree: "/wt" }));
-    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Go on." })]);
-    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    const { fake, runner, github, stored, turn } = chatOn({ status: "done" }, { script: calling() });
     let stopping: Promise<void> | undefined;
     fake.runs.update.mockImplementation(async (_id: string, input: unknown) => {
       const patch = input as Partial<Run>;
       if (patch.status === "running" && !stopping) stopping = runner.stop();
       return stored({ kind: "dev", worktree: "/wt", ...patch });
     });
-    await runner.poll();
-    await runner.idle();
+    await turn();
     await stopping;
     expect(stopping).toBeDefined();
     expect(github.fetch).not.toHaveBeenCalled();
@@ -3785,65 +3570,33 @@ describe("dev runs", () => {
     ["a chat", { kind: "chat" as const, issue: null, worktree: null }],
     ["a scoping run", { kind: "scoping" as const, worktree: null }],
   ])("not fetch origin before the turn of %s", async (_name, over) => {
-    const { fake, runner, github, calls, stored } = setup({
-      queue: [],
-      script: async function* () {
-        yield init("sdk-1");
-        yield result();
-      },
-    });
-    fake.runs.get.mockResolvedValue(stored({ status: "done", ...over }));
+    const { fake, github, calls, turn } = chatOn({ status: "done", ...over }, { script: calling() });
     // A chat run reads the messages of its chat, another run the messages of its watch.
-    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Go on." })]);
     fake.chats.messages.mockResolvedValue([message({ id: "m1", text: "Go on." })]);
-    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
-    await runner.poll();
-    await runner.idle();
+    await turn();
     expect(calls).toHaveLength(1);
     expect(github.fetch).not.toHaveBeenCalled();
   });
 
   it("leave a failed run failed, with its earlier error, after a chat turn that opens no PR", async () => {
-    const { fake, runner, runUpdates, stored } = setup({
-      queue: [],
-      script: async function* () {
-        yield init("sdk-1");
-        yield result();
-      },
-    });
-    fake.runs.get.mockResolvedValue(
-      stored({ kind: "dev", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
-    );
-    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why did it fail?" })]);
-    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
-    await runner.poll();
-    await runner.idle();
+    const { runUpdates, turn } = chatOn(FAILED, { script: calling() }, "Why did it fail?");
+    await turn();
     expect(runUpdates()[0]).toEqual([
       "run1",
-      { status: "running", error: null, wakeupId: "w1", wakeupIds: ["w1"], runner: expect.any(String), chatBefore: { status: "failed", error: "The agent ended without a PR." } },
+      { status: "running", error: null, wakeupId: "w1", wakeupIds: ["w1"], runner: expect.any(String), chatBefore: FAILED },
     ]);
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR.", runner: RUNNER_ID, commits: null }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { ...FAILED, runner: RUNNER_ID, commits: null }]);
   });
 
   it("leave a failed run failed, with its earlier error, after a chat turn that fails, and tell the user in the messages and the log", async () => {
     const logs: string[] = [];
-    const { fake, runner, runUpdates, stored } = setup({
-      queue: [],
-      env: { LINEAR_TOKEN: "lin_api_secret" },
-      log: (line) => logs.push(line),
-      script: async function* () {
-        yield init("sdk-1");
-        throw new Error("overloaded lin_api_secret.");
-      },
-    });
-    fake.runs.get.mockResolvedValue(
-      stored({ kind: "dev", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
-    );
-    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why did it fail?" })]);
-    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
-    await runner.poll();
-    await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR.", runner: RUNNER_ID, commits: null }]);
+    const script: Script = async function* () {
+      yield init("sdk-1");
+      throw new Error("overloaded lin_api_secret.");
+    };
+    const { fake, runUpdates, turn } = chatOn(FAILED, { env: { LINEAR_TOKEN: "lin_api_secret" }, log: (line) => logs.push(line), script }, "Why did it fail?");
+    await turn();
+    expect(runUpdates().at(-1)).toEqual(["run1", { ...FAILED, runner: RUNNER_ID, commits: null }]);
     expect(fake.runs.addMessage).toHaveBeenCalledTimes(1);
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: Error: overloaded [redacted].", note: true }, { timeoutMs: POST_TIMEOUT_MS });
     expect(logs).toEqual(["turn of run run1: Error: overloaded [redacted]. The run stays failed with its earlier error."]);
@@ -3851,50 +3604,28 @@ describe("dev runs", () => {
 
   it("leave a failed run failed, with its earlier error, after the restart turn of its chat turn fails, and tell the user", async () => {
     const logs: string[] = [];
-    const { fake, runner, runUpdates, stored } = setup({
-      queue: [],
-      log: (line) => logs.push(line),
-      script: async function* () {
-        yield init("sdk-1");
-        throw new Error("overloaded");
-      },
-    });
-    fake.runs.get.mockResolvedValue(
-      stored({
-        kind: "dev",
-        status: "interrupted",
-        chatBefore: { status: "failed", error: "The agent ended without a PR." },
-        branch: "greg/wt-12",
-        worktree: "/wt",
-      }),
-    );
-    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "runner-restarted", refId: "run1" })]);
-    await runner.poll();
-    await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR.", runner: RUNNER_ID, commits: null }]);
+    const script: Script = async function* () {
+      yield init("sdk-1");
+      throw new Error("overloaded");
+    };
+    const { fake, runUpdates, turn } = chatOn({ status: "interrupted", chatBefore: FAILED }, { log: (line) => logs.push(line), script });
+    fake.wakeups.pending.mockReset().mockResolvedValueOnce([wakeup({ reason: "runner-restarted", refId: "run1" })]);
+    await turn();
+    expect(runUpdates().at(-1)).toEqual(["run1", { ...FAILED, runner: RUNNER_ID, commits: null }]);
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: Error: overloaded.", note: true }, { timeoutMs: POST_TIMEOUT_MS });
     expect(logs).toEqual(["turn of run run1: Error: overloaded. The run stays failed with its earlier error."]);
   });
 
   // The agent replied before the error, so the note does not say that it could not reply.
   it("leave a failed run failed after a chat turn that replies and then fails, and say that the turn failed", async () => {
-    const { fake, runner, runUpdates, stored } = setup({
-      queue: [],
-      env: { LINEAR_TOKEN: "lin_api_secret" },
-      script: async function* () {
-        yield init("sdk-1");
-        yield assistant([{ type: "text", text: "Because X." }]);
-        throw new Error("overloaded lin_api_secret.");
-      },
-    });
-    fake.runs.get.mockResolvedValue(
-      stored({ kind: "dev", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
-    );
-    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why did it fail?" })]);
-    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
-    await runner.poll();
-    await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR.", runner: RUNNER_ID, commits: null }]);
+    const script: Script = async function* () {
+      yield init("sdk-1");
+      yield assistant([{ type: "text", text: "Because X." }]);
+      throw new Error("overloaded lin_api_secret.");
+    };
+    const { fake, runUpdates, turn } = chatOn(FAILED, { env: { LINEAR_TOKEN: "lin_api_secret" }, script }, "Why did it fail?");
+    await turn();
+    expect(runUpdates().at(-1)).toEqual(["run1", { ...FAILED, runner: RUNNER_ID, commits: null }]);
     expect(fake.runs.addMessage.mock.calls).toEqual([
       ["run1", { text: "Because X.", subagent: null }, { timeoutMs: POST_TIMEOUT_MS }],
       ["run1", { text: "The turn of the agent failed: Error: overloaded [redacted].", note: true }, { timeoutMs: POST_TIMEOUT_MS }],
@@ -3902,35 +3633,16 @@ describe("dev runs", () => {
   });
 
   it("leave a failed run waiting after a chat turn that asks", async () => {
-    const { fake, runner, runUpdates, stored } = setup({
-      queue: [],
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("ask_question", {
-          question: "Push again?",
-          options: [
-            { key: "a", label: "Yes" },
-            { key: "b", label: "No" },
-          ],
-          recommendation: "a",
-        });
-        yield result();
-      },
-    });
-    fake.runs.get.mockResolvedValue(
-      stored({ kind: "dev", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
-    );
-    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why did it fail?" })]);
-    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
-    await runner.poll();
-    await runner.idle();
+    const options = [
+      { key: "a", label: "Yes" },
+      { key: "b", label: "No" },
+    ];
+    const { fake, runUpdates, turn } = chatOn(FAILED, { script: calling(["ask_question", { question: "Push again?", options, recommendation: "a" }]) }, "Why did it fail?");
+    await turn();
     expect(fake.questions.create).toHaveBeenCalledWith(expect.objectContaining({ runId: "run1" }));
     // The runner sets the run waiting after the turn of the question.
     expect(runUpdates()).toEqual([
-      [
-        "run1",
-        { status: "running", error: null, wakeupId: "w1", wakeupIds: ["w1"], runner: expect.any(String), chatBefore: { status: "failed", error: "The agent ended without a PR." } },
-      ],
+      ["run1", { status: "running", error: null, wakeupId: "w1", wakeupIds: ["w1"], runner: expect.any(String), chatBefore: FAILED }],
       ["run1", { cwd: "/wt" }],
       ["run1", { status: "waiting", runner: RUNNER_ID, commits: null }],
     ]);
@@ -3938,137 +3650,96 @@ describe("dev runs", () => {
   });
 
   it("end a failed run done after a chat turn that opens the PR", async () => {
-    const { fake, runner, runUpdates, stored } = setup({
-      queue: [],
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
-        yield result();
-      },
-    });
-    fake.runs.get.mockResolvedValue(
-      stored({ kind: "dev", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
-    );
-    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Open the PR." })]);
-    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
-    await runner.poll();
-    await runner.idle();
+    const { runUpdates, turn } = chatOn(FAILED, { script: calling(OPEN_PR) }, "Open the PR.");
+    await turn();
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null }]);
   });
 
-  it("end a failed run done after a chat turn that saves a document, and move the issue to In Review (ADR 0028)", async () => {
+  it("end a failed run done after a chat turn that saves a document, and the save gives no error", async () => {
     let res: unknown;
-    const { fake, runner, github, linear, runUpdates, stored } = setup({
-      queue: [],
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        res = await call("save_issue_document", { title: "WT-12 plan", content: "# Plan" });
-        yield result();
-      },
-    });
+    const script: Script = async function* ({ call }) {
+      yield init("sdk-1");
+      res = await call(...SAVE_PLAN);
+      yield result();
+    };
+    const { github, runUpdates, turn } = chatOn(FAILED, { script }, "Write the plan.");
     github.ahead.mockResolvedValue(0);
-    fake.runs.get.mockResolvedValue(
-      stored({ kind: "dev", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
-    );
-    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Write the plan." })]);
-    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
-    await runner.poll();
-    await runner.idle();
+    await turn();
     expect(res).toEqual(expect.not.objectContaining({ isError: true }));
-    expect(linear.saveDocument).toHaveBeenCalledTimes(1);
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null }]);
-    expect(linear.setStatus.mock.calls).toEqual([["WT-12", "In Review"]]);
+  });
+
+  // Each row: the run before the turn, the commits ahead of its base, the end state of the run, the moves of the issue.
+  type Chat = ReturnType<typeof chatOn>;
+  const PR7 = "https://github.com/o/r/pull/7";
+  const OVERLOADED = { status: "failed" as const, error: "The turn of the agent failed: overloaded." };
+  it.each<[string, Partial<Run>, number, Record<string, unknown>, string[][], ((s: Chat) => void)?, ((s: Chat) => void)?]>([
     // No PR, so no handoff run.
-    expect(fake.runs.create).not.toHaveBeenCalled();
+    ["end a failed run done after a chat turn that saves a document, and move the issue to In Review (ADR 0028)", FAILED, 0, { status: "done" }, [["WT-12", "In Review"]]],
+    [
+      "leave a failed run failed after a chat turn that saves a document when its branch has commits ahead of its base",
+      FAILED,
+      2,
+      FAILED,
+      [],
+      undefined,
+      // The user sees in the messages that the run stays failed, and why.
+      (s) => expect(s.fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: expect.stringContaining(NO_PR), note: true }, { timeoutMs: POST_TIMEOUT_MS }),
+    ],
+    [
+      "leave a failed run failed, with its earlier error, after a chat turn that saves a document when the run has a PR",
+      { status: "failed", error: "push failed", prUrl: PR7 },
+      3,
+      { status: "failed", error: "push failed" },
+      [],
+    ],
+    ["leave a done dev run done, with its issue status, after a chat turn that saves a document", { status: "done" }, 0, { status: "done" }, []],
+    [
+      "count the commits of a failed dev run with a document against the base of the run when origin has it",
+      { ...FAILED, base: "greg/wt-11" },
+      0,
+      { status: "done" },
+      [["WT-12", "In Review"]],
+      (s) => s.github.remoteBranches.mockResolvedValue(["main", "greg/wt-11"]),
+      (s) => expect(s.github.ahead).toHaveBeenCalledWith(expect.objectContaining({ base: "greg/wt-11" })),
+    ],
+    [
+      "leave a failed run failed, with its earlier error, after a chat turn whose save the api does not record",
+      OVERLOADED,
+      0,
+      OVERLOADED,
+      [],
+      (s) => s.fake.runs.putDocument.mockRejectedValueOnce(new ApiRequestError(503, null)),
+    ],
+  ])("%s", async (_name, over, ahead, end, moves, before, after) => {
+    const s = chatOn(over, { script: calling(SAVE_PLAN) }, "Write the plan.");
+    s.github.ahead.mockResolvedValue(ahead);
+    before?.(s);
+    await s.turn();
+    expect(s.linear.saveDocument).toHaveBeenCalledTimes(1);
+    expect(s.runUpdates().at(-1)).toEqual(["run1", { ...end, runner: RUNNER_ID, commits: null }]);
+    expect(s.linear.setStatus.mock.calls).toEqual(moves);
+    expect(s.fake.runs.create).not.toHaveBeenCalled();
+    after?.(s);
   });
 
-  it("leave a failed run failed after a chat turn that saves a document when its branch has commits ahead of its base", async () => {
-    const { fake, runner, github, linear, runUpdates, stored } = setup({
-      queue: [],
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("save_issue_document", { title: "WT-12 plan", content: "# Plan" });
-        yield result();
-      },
-    });
-    github.ahead.mockResolvedValue(2);
-    fake.runs.get.mockResolvedValue(
-      stored({ kind: "dev", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
-    );
-    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Write the plan." })]);
-    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
-    await runner.poll();
-    await runner.idle();
-    expect(linear.saveDocument).toHaveBeenCalledTimes(1);
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR.", runner: RUNNER_ID, commits: null }]);
-    expect(linear.setStatus).not.toHaveBeenCalled();
-    expect(fake.runs.create).not.toHaveBeenCalled();
-    // The user sees in the messages that the run stays failed, and why.
-    expect(fake.runs.addMessage).toHaveBeenCalledWith(
-      "run1",
-      { text: expect.stringContaining("The agent ended without a PR"), note: true },
-      { timeoutMs: POST_TIMEOUT_MS },
-    );
-  });
-
-  it("leave a failed run failed, with its earlier error, after a chat turn that saves a document when the run has a PR", async () => {
-    const { fake, runner, github, linear, runUpdates, stored } = setup({
-      queue: [],
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("save_issue_document", { title: "WT-12 plan", content: "# Plan" });
-        yield result();
-      },
-    });
-    github.ahead.mockResolvedValue(3);
-    fake.runs.get.mockResolvedValue(
-      stored({
-        kind: "dev",
-        status: "failed",
-        error: "push failed",
-        prUrl: "https://github.com/o/r/pull/7",
-        branch: "greg/wt-12",
-        worktree: "/wt",
-      }),
-    );
-    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Write the plan." })]);
-    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
-    await runner.poll();
-    await runner.idle();
-    expect(linear.saveDocument).toHaveBeenCalledTimes(1);
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "push failed", runner: RUNNER_ID, commits: null }]);
-    expect(linear.setStatus).not.toHaveBeenCalled();
-    expect(fake.runs.create).not.toHaveBeenCalled();
-  });
-
-  // Only the read after the save fails. A later read that succeeds must not end the run with a PR done.
-  it("leave a failed run failed after a chat turn that saves a document when the run has a PR and the read of the PR fails once", async () => {
-    let fake!: ReturnType<typeof setup>["fake"];
-    const s = setup({
-      queue: [],
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("save_issue_document", { title: "WT-12 plan", content: "# Plan" });
-        fake.runs.get.mockRejectedValueOnce(new Error("api down"));
-        yield result();
-      },
-    });
+  // Once: only the read after the save fails. A later read that succeeds must not end the run with a PR done.
+  it.each([
+    ["leave a failed run failed after a chat turn that saves a document when the run has a PR and the read of the PR fails once", { status: "failed" as const, error: "push failed", prUrl: PR7 }, true],
+    ["fail a failed run after a chat turn that saves a document when the runner cannot read the PR of the run", FAILED, false],
+  ])("%s", async (_name, over, once) => {
+    let fake!: Chat["fake"];
+    const script: Script = async function* ({ call }) {
+      yield init("sdk-1");
+      await call(...SAVE_PLAN);
+      if (once) fake.runs.get.mockRejectedValueOnce(new Error("api down"));
+      else fake.runs.get.mockRejectedValue(new Error("api down"));
+      yield result();
+    };
+    const s = chatOn(over, { script }, "Write the plan.");
     fake = s.fake;
     s.github.ahead.mockResolvedValue(0);
-    fake.runs.get.mockResolvedValue(
-      s.stored({
-        kind: "dev",
-        status: "failed",
-        error: "push failed",
-        prUrl: "https://github.com/o/r/pull/7",
-        branch: "greg/wt-12",
-        worktree: "/wt",
-      }),
-    );
-    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Write the plan." })]);
-    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
-    await s.runner.poll();
-    await s.runner.idle();
+    await s.turn();
     const error = "The agent ended, and the runner could not read the PR of the run: api down";
     expect(s.runUpdates().at(-1)).toEqual(["run1", { status: "failed", error, runner: RUNNER_ID, commits: null }]);
     expect(fake.runs.addMessage.mock.calls).toEqual([["run1", { text: `The agent could not reply: ${error}.`, note: true }, { timeoutMs: POST_TIMEOUT_MS }]]);
@@ -4077,216 +3748,49 @@ describe("dev runs", () => {
   });
 
   it("fail the run with the error of a chat turn that saves a document and then fails, and tell the user in the messages", async () => {
-    const { fake, runner, github, linear, runUpdates, stored } = setup({
-      queue: [],
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("save_issue_document", { title: "WT-12 plan", content: "# Plan" });
-        throw new Error("overloaded");
-      },
-    });
+    const script: Script = async function* ({ call }) {
+      yield init("sdk-1");
+      await call(...SAVE_PLAN);
+      throw new Error("overloaded");
+    };
+    const { fake, github, linear, runUpdates, turn } = chatOn(FAILED, { script }, "Write the plan.");
     github.ahead.mockResolvedValue(0);
-    fake.runs.get.mockResolvedValue(
-      stored({ kind: "dev", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
-    );
-    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Write the plan." })]);
-    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
-    await runner.poll();
-    await runner.idle();
+    await turn();
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "Error: overloaded", runner: RUNNER_ID, commits: null }]);
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: Error: overloaded.", note: true }, { timeoutMs: POST_TIMEOUT_MS });
     expect(linear.setStatus).not.toHaveBeenCalled();
   });
 
-  it("fail a failed run after a chat turn that saves a document when the runner cannot read the PR of the run", async () => {
-    let fake!: ReturnType<typeof setup>["fake"];
-    const s = setup({
-      queue: [],
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("save_issue_document", { title: "WT-12 plan", content: "# Plan" });
-        fake.runs.get.mockRejectedValue(new Error("api down"));
-        yield result();
-      },
-    });
-    fake = s.fake;
-    s.github.ahead.mockResolvedValue(0);
-    fake.runs.get.mockResolvedValue(
-      s.stored({ kind: "dev", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
-    );
-    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Write the plan." })]);
-    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
-    await s.runner.poll();
-    await s.runner.idle();
-    const error = "The agent ended, and the runner could not read the PR of the run: api down";
-    expect(s.runUpdates().at(-1)).toEqual(["run1", { status: "failed", error, runner: RUNNER_ID, commits: null }]);
-    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: `The agent could not reply: ${error}.`, note: true }, { timeoutMs: POST_TIMEOUT_MS });
-    expect(s.linear.setStatus).not.toHaveBeenCalled();
-  });
-
-  it("leave a done dev run done, with its issue status, after a chat turn that saves a document", async () => {
-    const { fake, runner, github, linear, runUpdates, stored } = setup({
-      queue: [],
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("save_issue_document", { title: "WT-12 plan", content: "# Plan v2", id: "doc1" });
-        yield result();
-      },
-    });
-    github.ahead.mockResolvedValue(0);
-    fake.runs.get.mockResolvedValue(stored({ kind: "dev", status: "done", branch: "greg/wt-12", worktree: "/wt" }));
-    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Update the plan." })]);
-    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
-    await runner.poll();
-    await runner.idle();
-    expect(linear.saveDocument).toHaveBeenCalledTimes(1);
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null }]);
-    expect(linear.setStatus).not.toHaveBeenCalled();
-  });
-
-  it("count the commits of a failed dev run with a document against the base of the run when origin has it", async () => {
-    const { fake, runner, github, runUpdates, stored } = setup({
-      queue: [],
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("save_issue_document", { title: "WT-12 plan", content: "# Plan" });
-        yield result();
-      },
-    });
-    github.ahead.mockResolvedValue(0);
-    github.remoteBranches.mockResolvedValue(["main", "greg/wt-11"]);
-    fake.runs.get.mockResolvedValue(
-      stored({
-        kind: "dev",
-        status: "failed",
-        error: "The agent ended without a PR.",
-        branch: "greg/wt-12",
-        base: "greg/wt-11",
-        worktree: "/wt",
-      }),
-    );
-    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Write the plan." })]);
-    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
-    await runner.poll();
-    await runner.idle();
-    expect(github.ahead).toHaveBeenCalledWith(expect.objectContaining({ base: "greg/wt-11" }));
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null }]);
-  });
-
   it("leave a failed run failed, with its earlier error, after a chat turn whose save Linear refuses", async () => {
     let res: unknown;
-    const { fake, runner, linear, runUpdates, stored } = setup({
-      queue: [],
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        res = await call("save_issue_document", { title: "T", content: "C", id: "doc9" });
-        yield result();
-      },
-    });
+    const script: Script = async function* ({ call }) {
+      yield init("sdk-1");
+      res = await call("save_issue_document", { title: "T", content: "C", id: "doc9" });
+      yield result();
+    };
+    const { linear, runUpdates, turn } = chatOn(OVERLOADED, { script }, "Update the plan.");
     linear.saveDocument.mockRejectedValueOnce(new Error("The document doc9 is not a document of WT-12."));
-    fake.runs.get.mockResolvedValue(
-      stored({ kind: "dev", status: "failed", error: "The turn of the agent failed: overloaded.", branch: "greg/wt-12", worktree: "/wt" }),
-    );
-    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Update the plan." })]);
-    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
-    await runner.poll();
-    await runner.idle();
+    await turn();
     expect(res).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("not a document of WT-12") }] });
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The turn of the agent failed: overloaded.", runner: RUNNER_ID, commits: null }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { ...OVERLOADED, runner: RUNNER_ID, commits: null }]);
     expect(linear.setStatus).not.toHaveBeenCalled();
   });
 
-  it("leave a failed run failed, with its earlier error, after a chat turn whose save the api does not record", async () => {
-    const { fake, runner, linear, runUpdates, stored } = setup({
-      queue: [],
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("save_issue_document", { title: "WT-12 plan", content: "# Plan" });
-        yield result();
-      },
-    });
-    fake.runs.putDocument.mockRejectedValueOnce(new ApiRequestError(503, null));
-    fake.runs.get.mockResolvedValue(
-      stored({ kind: "dev", status: "failed", error: "The turn of the agent failed: overloaded.", branch: "greg/wt-12", worktree: "/wt" }),
-    );
-    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Write the plan." })]);
-    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
-    await runner.poll();
-    await runner.idle();
-    expect(linear.saveDocument).toHaveBeenCalledTimes(1);
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The turn of the agent failed: overloaded.", runner: RUNNER_ID, commits: null }]);
-    expect(linear.setStatus).not.toHaveBeenCalled();
-  });
-
-  it("fail the run on a chat turn whose open_pr fails", async () => {
-    const { fake, runner, github, runUpdates, stored } = setup({
-      queue: [],
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
-        yield result();
-      },
-    });
-    github.push.mockRejectedValueOnce(new Error("git push failed: rejected"));
-    fake.runs.get.mockResolvedValue(stored({ kind: "dev", status: "failed", branch: "greg/wt-12", worktree: "/wt" }));
-    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Open the PR." })]);
-    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
-    await runner.poll();
-    await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "git push failed: rejected", runner: RUNNER_ID, commits: null }]);
-  });
-
-  it("fail a failed run on a chat turn whose open_pr fails, and tell the user in the messages", async () => {
+  it.each([
+    ["fail a failed run on a chat turn whose open_pr fails, and tell the user in the messages", [OPEN_PR]],
+    ["post the open_pr error once in the messages after a chat turn on a failed run that saves a document and whose open_pr fails", [SAVE_PLAN, OPEN_PR]],
+  ])("%s", async (_name, made) => {
     const logs: string[] = [];
-    const { fake, runner, github, runUpdates, stored } = setup({
-      queue: [],
-      log: (line) => logs.push(line),
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
-        yield result();
-      },
-    });
+    const { fake, github, linear, runUpdates, turn } = chatOn(FAILED, { log: (line) => logs.push(line), script: calling(...made) }, "Open the PR.");
     github.ahead.mockResolvedValue(0);
-    fake.runs.get.mockResolvedValue(
-      stored({ kind: "dev", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
-    );
-    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Open the PR." })]);
-    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
-    await runner.poll();
-    await runner.idle();
+    await turn();
     const error = "The branch has no commits ahead of origin/main. Commit the change, then call open_pr again.";
+    expect(linear.saveDocument).toHaveBeenCalledTimes(made.length - 1);
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error, runner: RUNNER_ID, commits: null }]);
     expect(fake.runs.addMessage.mock.calls).toEqual([
       ["run1", { text: `The agent could not reply: ${error.replace(/\.$/, "")}.`, note: true }, { timeoutMs: POST_TIMEOUT_MS }],
     ]);
     expect(logs).toEqual([`turn of run run1: ${error.replace(/\.$/, "")}. The run stays failed.`]);
-  });
-
-  it("post the open_pr error once in the messages after a chat turn on a failed run that saves a document and whose open_pr fails", async () => {
-    const { fake, runner, github, linear, runUpdates, stored } = setup({
-      queue: [],
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("save_issue_document", { title: "WT-12 plan", content: "# Plan" });
-        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
-        yield result();
-      },
-    });
-    github.ahead.mockResolvedValue(0);
-    fake.runs.get.mockResolvedValue(
-      stored({ kind: "dev", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
-    );
-    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Write the plan." })]);
-    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
-    await runner.poll();
-    await runner.idle();
-    const error = "The branch has no commits ahead of origin/main. Commit the change, then call open_pr again.";
-    expect(linear.saveDocument).toHaveBeenCalledTimes(1);
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error, runner: RUNNER_ID, commits: null }]);
-    expect(fake.runs.addMessage.mock.calls).toEqual([
-      ["run1", { text: `The agent could not reply: ${error.replace(/\.$/, "")}.`, note: true }, { timeoutMs: POST_TIMEOUT_MS }],
-    ]);
     expect(linear.setStatus).not.toHaveBeenCalled();
   });
 
@@ -4513,32 +4017,42 @@ describe("handoff runs that the runner queues", () => {
     expect(lines).toContain(`run run9: queued a handoff of ${prUrl} after run run2`);
   });
 
-  it("queue no handoff run after a merge run that ends done when the handoff run handed back and no dev run ended done after it (WT-193)", async () => {
+  // Each row: the merge run that ends done, the runs of the watch, the status of the issue, and whether a handoff run queues.
+  const handoffAfter = (over: Partial<Run>) => run({ id: "run2", kind: "handoff", status: "done", createdAt: later, updatedAt: later, ...over });
+  it.each<[string, string, Run[], string, boolean]>([
     // The issue left Scoping with no new dev run.
-    const { fake, runner, runUpdates } = setup({ queue: [mergeRun({ id: "run3" })], found: issue({ status: "In Review" }) });
-    afterDev(fake, [
-      run({ id: "run2", kind: "handoff", status: "done", handedBack: true, createdAt: later, updatedAt: later }),
-      mergeEnded({ id: "run3" }),
-    ]);
-    await runner.claim();
-    await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run3", { status: "done", runner: RUNNER_ID, commits: null }]);
-    expect(queued(fake)).toEqual([]);
-  });
-
-  it("queue the handoff run after a merge run that ends done when a dev run ended done after the hand back (WT-193)", async () => {
+    ["no handoff run when the handoff run handed back and no dev run ended done after it (WT-193)", "run3", [handoffAfter({ handedBack: true }), mergeEnded({ id: "run3" })], "In Review", false],
     // The queue after the second dev run got 409, as in WT-590.
-    const { fake, runner, runUpdates } = setup({ queue: [mergeRun({ id: "run4" })], found: issue({ status: "In Review" }) });
-    afterDev(fake, [
-      run({ id: "run2", kind: "handoff", status: "done", handedBack: true, createdAt: later, updatedAt: later }),
-      run({ id: "run3", kind: "dev", status: "done", prUrl, createdAt: later, updatedAt: later }),
-      mergeEnded({ id: "run4" }),
-    ]);
+    [
+      "the handoff run when a dev run ended done after the hand back (WT-193)",
+      "run4",
+      [handoffAfter({ handedBack: true }), run({ id: "run3", kind: "dev", status: "done", prUrl, createdAt: later, updatedAt: later }), mergeEnded({ id: "run4" })],
+      "In Review",
+      true,
+    ],
+    ["no handoff run when a handoff run ended done after the merge run", "run3", [mergeEnded({ id: "run3" }), handoffAfter({ id: "run4" })], "In Review", false],
+    // Merge run run3 ended done, then handoff run run4, then merge run run5. The queue after run5 failed. A chat turn
+    // then ends done on run3: run4 reviewed a head before run5, so no round covers the head.
+    [
+      "a handoff run when a turn ends done on a merge run after a later merge run ended done: a done handoff run before the later merge run does not count",
+      "run3",
+      [mergeEnded({ id: "run3" }), handoffAfter({ id: "run4" }), mergeEnded({ id: "run5" })],
+      "In Review",
+      true,
+    ],
+    // A later dev run on the same PR failed.
+    ["no handoff run when the dev run of the PR failed", "run3", [run({ id: "run2", kind: "dev", status: "failed", prUrl, createdAt: later, updatedAt: later }), mergeEnded({ id: "run3" })], "In Progress", false],
+    // A later dev run handed back with no open_pr, and the user then moved the issue out of Scoping.
+    ["no handoff run when the last dev run ended done with no PR", "run3", [run({ id: "run2", kind: "dev", status: "done", prUrl: null, createdAt: later, updatedAt: later }), mergeEnded({ id: "run3" })], "In Progress", false],
+    ["no handoff run when the issue is in Scoping", "run2", [mergeEnded()], "Scoping", false],
+  ])("queue %s, after a merge run that ends done", async (_name, id, runs, status, queues) => {
+    const { fake, runner, runUpdates } = setup({ queue: [mergeRun({ id })], found: issue({ status }) });
+    afterDev(fake, runs);
     fake.runs.create.mockResolvedValueOnce(run({ id: "run9", kind: "handoff", status: "queued" }));
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run4", { status: "done", runner: RUNNER_ID, commits: null }]);
-    expect(queued(fake)).toEqual([[{ watchId: "w1", kind: "handoff" }]]);
+    expect(runUpdates().at(-1)).toEqual([id, { status: "done", runner: RUNNER_ID, commits: null }]);
+    expect(queued(fake)).toEqual(queues ? [[{ watchId: "w1", kind: "handoff" }]] : []);
   });
 
   // The queue table of WT-715: a handoff run of the PR in each state, after a dev run and after a merge run. Each row
@@ -4564,18 +4078,6 @@ describe("handoff runs that the runner queues", () => {
       expect(runUpdates().at(-1)).toEqual([ran.id, { status: "done", runner: RUNNER_ID, commits: null }]);
       expect([ended, queued(fake)]).toEqual([ended, queues ? [[{ watchId: "w1", kind: "handoff" }]] : []]);
     }
-  });
-
-  it("queue no handoff run after a merge run that ends done when a handoff run ended done after the merge run", async () => {
-    const { fake, runner, runUpdates } = setup({ queue: [mergeRun({ id: "run3" })], found: issue({ status: "In Review" }) });
-    afterDev(fake, [
-      mergeEnded({ id: "run3" }),
-      run({ id: "run4", kind: "handoff", status: "done", createdAt: later, updatedAt: later }),
-    ]);
-    await runner.claim();
-    await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run3", { status: "done", runner: RUNNER_ID, commits: null }]);
-    expect(queued(fake)).toEqual([]);
   });
 
   // The newest round of the PR covers COVERS, and the merge run pushed MERGED (#510 B1).
@@ -4623,35 +4125,6 @@ describe("handoff runs that the runner queues", () => {
     expect(queued(fake)).toEqual([[{ watchId: "w1", kind: "handoff" }]]);
   });
 
-  it("queue a handoff run when a turn ends done on a merge run after a later merge run ended done: a done handoff run before the later merge run does not count", async () => {
-    // Merge run run3 ended done, then handoff run run4, then merge run run5. The queue after run5 failed. A chat turn
-    // then ends done on run3: run4 reviewed a head before run5, so no round covers the head.
-    const { fake, runner, runUpdates } = setup({ queue: [mergeRun({ id: "run3" })], found: issue({ status: "In Review" }) });
-    afterDev(fake, [
-      mergeEnded({ id: "run3" }),
-      run({ id: "run4", kind: "handoff", status: "done", createdAt: later, updatedAt: later }),
-      mergeEnded({ id: "run5" }),
-    ]);
-    fake.runs.create.mockResolvedValueOnce(run({ id: "run9", kind: "handoff", status: "queued" }));
-    await runner.claim();
-    await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run3", { status: "done", runner: RUNNER_ID, commits: null }]);
-    expect(queued(fake)).toEqual([[{ watchId: "w1", kind: "handoff" }]]);
-  });
-
-  it("queue no handoff run after a merge run that ends done when the dev run of the PR failed", async () => {
-    const { fake, runner, runUpdates } = setup({ queue: [mergeRun({ id: "run3" })], found: issue({ status: "In Progress" }) });
-    // A later dev run on the same PR failed.
-    afterDev(fake, [
-      run({ id: "run2", kind: "dev", status: "failed", prUrl, createdAt: later, updatedAt: later }),
-      mergeEnded({ id: "run3" }),
-    ]);
-    await runner.claim();
-    await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run3", { status: "done", runner: RUNNER_ID, commits: null }]);
-    expect(queued(fake)).toEqual([]);
-  });
-
   it("queue no handoff run after a merge run that ends done when the last dev run ended done with another PR", async () => {
     const { fake, runner, runUpdates } = setup({ queue: [mergeRun()], found: issue({ status: "In Review" }) });
     // The user linked the PR of the watch after the dev run, which opened pull/8.
@@ -4669,42 +4142,18 @@ describe("handoff runs that the runner queues", () => {
     expect(queued(fake)).toEqual([]);
   });
 
-  it("queue no handoff run after a merge run that ends done when the last dev run ended done with no PR", async () => {
-    const { fake, runner, runUpdates } = setup({ queue: [mergeRun({ id: "run3" })], found: issue({ status: "In Progress" }) });
-    // A later dev run handed back with no open_pr, and the user then moved the issue out of Scoping.
-    afterDev(fake, [
-      run({ id: "run2", kind: "dev", status: "done", prUrl: null, createdAt: later, updatedAt: later }),
-      mergeEnded({ id: "run3" }),
-    ]);
-    await runner.claim();
-    await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run3", { status: "done", runner: RUNNER_ID, commits: null }]);
-    expect(queued(fake)).toEqual([]);
-  });
-
-  it("queue no handoff run after a merge run that ends done when the issue is in Scoping", async () => {
-    const { fake, runner, runUpdates } = setup({ queue: [mergeRun()], found: issue({ status: "Scoping" }) });
+  it.each([
+    { state: "CLOSED", mergedAt: null, base: "main", closedAt: later },
+    { state: "MERGED", mergedAt: later, base: "main", closedAt: later },
+  ] as const)("queue no handoff run after a merge run that ends done when GitHub has the PR closed or merged: $state", async (state) => {
+    const { fake, runner, runUpdates, github } = setup({ queue: [mergeRun()], found: issue({ status: "In Review" }) });
     afterDev(fake, [mergeEnded()]);
+    github.prState.mockResolvedValue(state);
     await runner.claim();
     await runner.idle();
     expect(runUpdates().at(-1)).toEqual(["run2", { status: "done", runner: RUNNER_ID, commits: null }]);
+    expect(github.prState).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl });
     expect(queued(fake)).toEqual([]);
-  });
-
-  it("queue no handoff run after a merge run that ends done when GitHub has the PR closed or merged", async () => {
-    for (const state of [
-      { state: "CLOSED", mergedAt: null, base: "main", closedAt: later },
-      { state: "MERGED", mergedAt: later, base: "main", closedAt: later },
-    ] as const) {
-      const { fake, runner, runUpdates, github } = setup({ queue: [mergeRun()], found: issue({ status: "In Review" }) });
-      afterDev(fake, [mergeEnded()]);
-      github.prState.mockResolvedValue(state);
-      await runner.claim();
-      await runner.idle();
-      expect(runUpdates().at(-1)).toEqual(["run2", { status: "done", runner: RUNNER_ID, commits: null }]);
-      expect(github.prState).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl });
-      expect(queued(fake)).toEqual([]);
-    }
   });
 
   it("queue no handoff run after a merge run that ends done when GitHub does not give the state of the PR", async () => {
@@ -4719,22 +4168,20 @@ describe("handoff runs that the runner queues", () => {
     expect(lines).toContain(`queue a handoff after run run2: the state of ${prUrl}: gh pr failed: HTTP 502`);
   });
 
-  it("queue no handoff run after a merge run that ends done with handoffAfterDev manual, or after its PR merged", async () => {
-    for (const [handoffAfterDev, prMergedAt] of [["manual", null], ["auto", later]] as const) {
-      const { fake, runner, runUpdates } = setup({ queue: [mergeRun()], found: issue({ status: "In Review" }), handoffAfterDev });
-      fake.watches.get.mockResolvedValue(
-        watchWithRuns({
-          prUrl,
-          prOpenedAt: at,
-          prMergedAt,
-          runs: [run({ kind: "dev", status: "done", prUrl }), mergeEnded()],
-        }),
-      );
-      await runner.claim();
-      await runner.idle();
-      expect(runUpdates().at(-1)).toEqual(["run2", { status: "done", runner: RUNNER_ID, commits: null }]);
-      expect(queued(fake)).toEqual([]);
-    }
+  it.each([["manual", null], ["auto", later]] as const)("queue no handoff run after a merge run that ends done with handoffAfterDev manual, or after its PR merged: %s, PR merged at %s", async (handoffAfterDev, prMergedAt) => {
+    const { fake, runner, runUpdates } = setup({ queue: [mergeRun()], found: issue({ status: "In Review" }), handoffAfterDev });
+    fake.watches.get.mockResolvedValue(
+      watchWithRuns({
+        prUrl,
+        prOpenedAt: at,
+        prMergedAt,
+        runs: [run({ kind: "dev", status: "done", prUrl }), mergeEnded()],
+      }),
+    );
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run2", { status: "done", runner: RUNNER_ID, commits: null }]);
+    expect(queued(fake)).toEqual([]);
   });
 
   it("queue no handoff run after a merge run that fails", async () => {
@@ -4890,11 +4337,7 @@ describe("handoff runs that the runner queues", () => {
     const lines: string[] = [];
     // The turn saves a document, opens no PR and ends done. The PR of the watch can be of an earlier dev run.
     const { fake, runner, github } = setup({
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("save_issue_document", { title: "WT-12 plan", content: "# Plan" });
-        yield result();
-      },
+      script: calling(SAVE_PLAN),
       queue: [run({ kind: "dev" })],
       log: (l) => lines.push(l),
     });
@@ -4970,10 +4413,7 @@ describe("handoff runs that the runner queues", () => {
   it("queue no handoff run after a dev run that fails", async () => {
     const { fake, runner, runUpdates } = setup({
       queue: [run({ kind: "dev" })],
-      script: async function* () {
-        yield init("sdk-1");
-        yield result();
-      },
+      script: calling(),
     });
     afterDev(fake);
     fake.runs.get.mockResolvedValue(run({ prUrl: null }));
@@ -4989,14 +4429,7 @@ describe("handoff runs that the runner queues", () => {
       script: async function* ({ call }) {
         yield init("sdk-1");
         await call("open_pr", { title: "Store the runs", body: "Adds a table." });
-        await call("ask_question", {
-          question: "SQLite or Postgres?",
-          options: [
-            { key: "a", label: "SQLite" },
-            { key: "b", label: "Postgres" },
-          ],
-          recommendation: "a",
-        });
+        await call("ask_question", askInput("SQLite or Postgres?", "SQLite", "Postgres"));
         yield result();
       },
     });
@@ -5030,11 +4463,7 @@ describe("handoff runs that the runner queues", () => {
   it("queue no handoff run after a dev run that hands back with no PR", async () => {
     const { fake, runner, runUpdates } = setup({
       queue: [run({ kind: "dev" })],
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("hand_back", { gap: "No store chosen." });
-        yield result();
-      },
+      script: calling(["hand_back", { gap: "No store chosen." }]),
     });
     fake.watches.get.mockResolvedValue(watchWithRuns({ runs: [run({ kind: "dev", status: "done" })] }));
     await runner.claim();
@@ -5046,11 +4475,7 @@ describe("handoff runs that the runner queues", () => {
   it("queue no handoff run after a hand back on a watch that has a PR", async () => {
     const { fake, runner, runUpdates } = setup({
       queue: [run({ kind: "dev" })],
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("hand_back", { gap: "No store chosen." });
-        yield result();
-      },
+      script: calling(["hand_back", { gap: "No store chosen." }]),
     });
     fake.watches.get.mockResolvedValue(
       watchWithRuns({ prUrl, prOpenedAt: at, runs: [run({ kind: "dev", status: "done", prUrl: null })] }),
@@ -5064,12 +4489,7 @@ describe("handoff runs that the runner queues", () => {
   it("queue no handoff run after a dev run that opens a PR and then hands back", async () => {
     const { fake, runner, runUpdates } = setup({
       queue: [run({ kind: "dev" })],
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
-        await call("hand_back", { gap: "No store chosen." });
-        yield result();
-      },
+      script: calling(OPEN_PR, ["hand_back", { gap: "No store chosen." }]),
     });
     // The watch and the run hold the PR that open_pr opened.
     afterDev(fake);
@@ -5101,34 +4521,26 @@ describe("handoff runs that the runner queues", () => {
     expect(queued(fake)).toEqual([[{ watchId: "w1", kind: "handoff" }]]);
   });
 
-  it("queue no second handoff run when a chat turn ends the dev run done again, in each status of the handoff run but failed", async () => {
-    for (const status of ["queued", "running", "waiting", "interrupted", "done"] as const) {
-      const { fake, runner, runUpdates, stored } = setup({
-        queue: [],
-        script: async function* () {
-          yield init("sdk-1");
-          yield result();
-        },
-      });
-      afterDev(fake, [run({ id: "run2", kind: "handoff", status, createdAt: later, updatedAt: later })]);
-      fake.runs.get.mockResolvedValue(stored({ kind: "dev", status: "done", branch: "greg/wt-12", worktree: "/wt", prUrl }));
-      fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why SQLite?" })]);
-      fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
-      await runner.poll();
-      await runner.idle();
-      expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null }]);
-      expect(fake.runs.create).not.toHaveBeenCalled();
-    }
+  it.each(["queued", "running", "waiting", "interrupted", "done"] as const)("queue no second handoff run when a chat turn ends the dev run done again, in each status of the handoff run but failed: %s", async (status) => {
+    const { fake, runner, runUpdates, stored } = setup({
+      queue: [],
+      script: calling(),
+    });
+    afterDev(fake, [run({ id: "run2", kind: "handoff", status, createdAt: later, updatedAt: later })]);
+    fake.runs.get.mockResolvedValue(stored({ kind: "dev", status: "done", branch: "greg/wt-12", worktree: "/wt", prUrl }));
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why SQLite?" })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null }]);
+    expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
   it("queue no handoff run when a chat turn ends done a dev run that handed back with a PR", async () => {
     const { fake, runner, runUpdates, stored } = setup({
       queue: [],
       found: issue({ status: "Scoping" }),
-      script: async function* () {
-        yield init("sdk-1");
-        yield result();
-      },
+      script: calling(),
     });
     // An earlier turn opened the PR and then handed back: the issue is in Scoping. This turn calls no hand_back.
     afterDev(fake);
@@ -5144,10 +4556,7 @@ describe("handoff runs that the runner queues", () => {
   it("queue no handoff run when a chat turn ends the dev run done after its PR merged", async () => {
     const { fake, runner, runUpdates, stored } = setup({
       queue: [],
-      script: async function* () {
-        yield init("sdk-1");
-        yield result();
-      },
+      script: calling(),
     });
     // The watch has no handoff run, and stays open after the merge: the checks of Mark done failed.
     fake.watches.get.mockResolvedValue(
@@ -5211,83 +4620,45 @@ describe("handoff runs that the runner queues", () => {
     expect(queued(fake)).toEqual([]);
   });
 
-  it("queue no second handoff run when a handoff run that started before prOpenedAt was active after it", async () => {
-    const { fake, runner } = setup({ queue: [run({ kind: "dev" })] });
+  // Each row: when the PR got its time, when the handoff run started and ended, its status, and whether a handoff run queues.
+  it.each<[string, number, number, number, Run["status"], boolean]>([
     // The handoff run started at t0 - 60s. The PR got its time at t0 - 59s, for example from the web form.
     // The dev run then gets the same PR from open_pr.
-    const t0 = Date.parse(at);
-    const iso = (ms: number) => new Date(t0 + ms).toISOString();
-    fake.watches.get.mockResolvedValue(
-      watchWithRuns({
-        prUrl,
-        prOpenedAt: iso(-59_000),
-        runs: [
-          run({ kind: "dev", status: "done", prUrl }),
-          run({ id: "run0", kind: "handoff", status: "done", createdAt: iso(-60_000), updatedAt: iso(-30_000), statusAt: iso(-30_000) }),
-        ],
-      }),
-    );
-    await runner.claim();
-    await runner.idle();
-    expect(fake.runs.create).not.toHaveBeenCalled();
-  });
-
-  it("queue no second handoff run when the handoff run that gave the watch its PR started after the PR opened on GitHub", async () => {
-    const { fake, runner } = setup({ queue: [run({ kind: "dev" })] });
+    ["queue no second handoff run when a handoff run that started before prOpenedAt was active after it", -59_000, -60_000, -30_000, "done", false],
     // A user opened the PR at t0 - 1h. The handoff run started at t0 - 60s and gave the PR to the watch with
     // its GitHub open time. The dev run then gets the same PR from open_pr.
-    const t0 = Date.parse(at);
-    const iso = (ms: number) => new Date(t0 + ms).toISOString();
-    fake.watches.get.mockResolvedValue(
-      watchWithRuns({
-        prUrl,
-        prOpenedAt: iso(-3_600_000),
-        runs: [
-          run({ kind: "dev", status: "done", prUrl }),
-          run({ id: "run0", kind: "handoff", status: "done", createdAt: iso(-60_000), updatedAt: iso(-30_000), statusAt: iso(-30_000) }),
-        ],
-      }),
-    );
-    await runner.claim();
-    await runner.idle();
-    expect(fake.runs.create).not.toHaveBeenCalled();
-  });
-
-  it("queue a handoff run when a handoff run failed after the PR opened on GitHub and before the watch took the PR", async () => {
-    const { fake, runner } = setup({ queue: [run({ kind: "dev" })] });
+    ["queue no second handoff run when the handoff run that gave the watch its PR started after the PR opened on GitHub", -3_600_000, -60_000, -30_000, "done", false],
     // A user opened the PR at t0 - 1h and closed it. A handoff run failed at t0 - 30min. The user opened the PR
     // again, and a merge run gave the PR to the watch with its GitHub open time. The dev run then ends done.
+    ["queue a handoff run when a handoff run failed after the PR opened on GitHub and before the watch took the PR", -3_600_000, -1_900_000, -1_800_000, "failed", true],
+  ])("%s", async (_name, opened, started, ended, status, queues) => {
+    const { fake, runner } = setup({ queue: [run({ kind: "dev" })] });
     const t0 = Date.parse(at);
     const iso = (ms: number) => new Date(t0 + ms).toISOString();
     fake.watches.get.mockResolvedValue(
       watchWithRuns({
         prUrl,
-        prOpenedAt: iso(-3_600_000),
-        runs: [
-          run({ kind: "dev", status: "done", prUrl }),
-          run({ id: "run0", kind: "handoff", status: "failed", createdAt: iso(-1_900_000), updatedAt: iso(-1_800_000), statusAt: iso(-1_800_000) }),
-        ],
+        prOpenedAt: iso(opened),
+        runs: [run({ kind: "dev", status: "done", prUrl }), run({ id: "run0", kind: "handoff", status, createdAt: iso(started), updatedAt: iso(ended), statusAt: iso(ended) })],
       }),
     );
     await runner.claim();
     await runner.idle();
-    expect(queued(fake)).toEqual([[{ watchId: "w1", kind: "handoff" }]]);
+    expect(queued(fake)).toEqual(queues ? [[{ watchId: "w1", kind: "handoff" }]] : []);
   });
 
-  it("log one line when the API refuses the handoff run, and leave the dev run done", async () => {
-    for (const refusal of ["the watch is done", "the watch already has a queued, running, waiting or interrupted run"]) {
-      const lines: string[] = [];
-      const { fake, runner, runUpdates } = setup({ queue: [run({ kind: "dev" })], log: (l) => lines.push(l) });
-      afterDev(fake);
-      fake.runs.create.mockRejectedValueOnce(new ApiRequestError(409, { error: refusal }));
-      await runner.claim();
-      await runner.idle();
-      expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null }]);
-      expect(queued(fake)).toHaveLength(1);
-      const handoffLines = lines.filter((l) => l.includes("handoff"));
-      expect(handoffLines).toHaveLength(1);
-      expect(handoffLines[0]).toContain(refusal);
-    }
+  it.each(["the watch is done", "the watch already has a queued, running, waiting or interrupted run"])("log one line when the API refuses the handoff run, and leave the dev run done: %s", async (refusal) => {
+    const lines: string[] = [];
+    const { fake, runner, runUpdates } = setup({ queue: [run({ kind: "dev" })], log: (l) => lines.push(l) });
+    afterDev(fake);
+    fake.runs.create.mockRejectedValueOnce(new ApiRequestError(409, { error: refusal }));
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID, commits: null }]);
+    expect(queued(fake)).toHaveLength(1);
+    const handoffLines = lines.filter((l) => l.includes("handoff"));
+    expect(handoffLines).toHaveLength(1);
+    expect(handoffLines[0]).toContain(refusal);
   });
 });
 
@@ -5549,14 +4920,6 @@ describe("handoff runs", () => {
     expect(runUpdates()).toEqual([["run1", { status: "failed", error: "git fetch failed: fatal: unable to access", runner: RUNNER_ID }]]);
   });
 
-  it("give a watch with no PR the open PR of the branch, and work on it", async () => {
-    const { fake, runner, calls } = setup({ queue: [handoffRun()], found: inReview });
-    await runner.claim();
-    await runner.idle();
-    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl, openedAt: PR_OPENED_AT, expectedPrUrl: null });
-    expect(calls[0]!.prompt).toBe(SAFE_PROMPT);
-  });
-
   it("send to setPr the time that the PR opened on GitHub, not the time of the run, for a watch with no PR", async () => {
     const { fake, runner, github } = setup({ queue: [handoffRun()], found: inReview });
     const createdAt = "2026-10-01T07:15:00.000Z";
@@ -5589,35 +4952,11 @@ describe("handoff runs", () => {
     expect(calls[0]!.prompt).toBe(SAFE_PROMPT);
   });
 
-  it("fail when the open PR of the branch is not the PR of the watch, and start no agent", async () => {
-    const { fake, runner, calls, github, runUpdates } = setup({ queue: [handoffRun()], found: inReview });
-    withPr(fake);
-    github.findOpenPr.mockResolvedValueOnce({ url: "https://github.com/buzdyk/watchtower/pull/11", base: "main", createdAt: PR_OPENED_AT });
-    await runner.claim();
-    await runner.idle();
-    expect(calls).toHaveLength(0);
-    expect(fake.watches.setPr).not.toHaveBeenCalled();
-    expect(runUpdates()).toEqual([
-      [
-        "run1",
-        {
-          status: "failed",
-          error: `The open PR of greg/wt-12-store-the-runs changed from ${prUrl} to https://github.com/buzdyk/watchtower/pull/11.`,
-          runner: RUNNER_ID,
-        },
-      ],
-    ]);
-  });
-
   it("work on the PR of the watch when the repo moved, on the URL that gh gives, and keep the URL of the watch", async () => {
     const { fake, runner, calls, github, runUpdates } = setup({
       queue: [handoffRun()],
       found: inReview,
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("update_pr", { body: "## What\nNew body" });
-        yield result();
-      },
+      script: calling(["update_pr", { body: "## What\nNew body" }]),
     });
     fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl: "https://github.com/old/watchtower/pull/9" }));
     github.findOpenPr.mockResolvedValueOnce({ url: prUrl, base: "main", createdAt: PR_OPENED_AT });
@@ -5664,11 +5003,7 @@ describe("handoff runs", () => {
     const { fake, runner, runUpdates } = setup({
       queue: [handoffRun()],
       found: inReview,
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("record_handoff_outcome", outcome);
-        yield result();
-      },
+      script: calling(["record_handoff_outcome", outcome]),
     });
     withPr(fake);
     await runner.claim();
@@ -5698,17 +5033,6 @@ describe("handoff runs", () => {
     expect(t.fake.reviews.close).toHaveBeenCalledWith("r1", { coversSha: sha, authorRunId: "run1" });
   });
 
-  it("fail when the branch has no open PR, and start no agent", async () => {
-    const { runner, calls, github, runUpdates } = setup({ queue: [handoffRun()], found: inReview });
-    github.findOpenPr.mockResolvedValueOnce(null);
-    await runner.claim();
-    await runner.idle();
-    expect(calls).toHaveLength(0);
-    expect(runUpdates()).toEqual([
-      ["run1", { status: "failed", error: "greg/wt-12-store-the-runs has no open PR.", runner: RUNNER_ID }],
-    ]);
-  });
-
   it("fail with the error of gh, masked, when gh cannot read the PR at the start", async () => {
     const { runner, calls, github, runUpdates } = setup({
       queue: [handoffRun()],
@@ -5720,14 +5044,6 @@ describe("handoff runs", () => {
     await runner.idle();
     expect(calls).toHaveLength(0);
     expect(runUpdates()).toEqual([["run1", { status: "failed", error: "gh pr view failed: bad token [redacted]", runner: RUNNER_ID }]]);
-  });
-
-  it("fail in a watch without an issue", async () => {
-    const { runner, calls, runUpdates } = setup({ queue: [handoffRun({ issue: null, prompt: "Hand it off" })] });
-    await runner.claim();
-    await runner.idle();
-    expect(calls).toHaveLength(0);
-    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "The handoff run has no issue.", runner: RUNNER_ID }]]);
   });
 
   it("run the steps and get the skills and the lines of the stored shape (ADR 0031)", async () => {
@@ -5947,14 +5263,7 @@ describe("handoff runs", () => {
   it("wait after a question of the main agent, and resume with the PR tools on the answer", async () => {
     const asks: Script = async function* ({ call }) {
       yield init("sdk-1");
-      await call("ask_question", {
-        question: "Fix SB1 here?",
-        options: [
-          { key: "a", label: "Fix here" },
-          { key: "b", label: "File" },
-        ],
-        recommendation: "a",
-      });
+      await call("ask_question", askInput("Fix SB1 here?", "Fix here", "File"));
       yield result();
     };
     const first = setup({ script: asks, queue: [handoffRun()], found: inReview });
@@ -6380,50 +5689,12 @@ describe("answer runs", () => {
     expect(other.runUpdates()[0]![1]).toMatchObject({ status: "failed", error: expect.stringContaining("diverged") });
   });
 
-  it("give a watch with no PR the open PR of the branch, and work on it", async () => {
-    const { fake, runner, calls } = setup({ queue: [answerRun()], found: inReview });
-    await runner.claim();
-    await runner.idle();
-    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl, openedAt: PR_OPENED_AT, expectedPrUrl: null });
-    expect(calls[0]!.prompt).toBe("/wt:answer-pr 9");
-  });
-
   it("put the message of the user after /answer-pr", async () => {
     const { fake, runner, calls } = setup({ queue: [answerRun({ prompt: "Skip the nits." })], found: inReview });
     withPr(fake);
     await runner.claim();
     await runner.idle();
     expect(calls[0]!.prompt).toMatch(/^\/wt:answer-pr 9\n[\s\S]*Skip the nits\.$/);
-  });
-
-  it("fail when the branch has no open PR, and start no agent", async () => {
-    const { runner, calls, github, runUpdates } = setup({ queue: [answerRun()], found: inReview });
-    github.findOpenPr.mockResolvedValueOnce(null);
-    await runner.claim();
-    await runner.idle();
-    expect(calls).toHaveLength(0);
-    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "greg/wt-12-store-the-runs has no open PR.", runner: RUNNER_ID }]]);
-  });
-
-  it("fail when the open PR of the branch is not the PR of the watch, and start no agent", async () => {
-    const { fake, runner, calls, github, runUpdates } = setup({ queue: [answerRun()], found: inReview });
-    withPr(fake);
-    github.findOpenPr.mockResolvedValueOnce({ url: "https://github.com/buzdyk/watchtower/pull/11", base: "main", createdAt: PR_OPENED_AT });
-    await runner.claim();
-    await runner.idle();
-    expect(calls).toHaveLength(0);
-    expect(fake.watches.setPr).not.toHaveBeenCalled();
-    expect(github.fastForward).not.toHaveBeenCalled();
-    expect(runUpdates()).toEqual([
-      [
-        "run1",
-        {
-          status: "failed",
-          error: `The open PR of greg/wt-12-store-the-runs changed from ${prUrl} to https://github.com/buzdyk/watchtower/pull/11.`,
-          runner: RUNNER_ID,
-        },
-      ],
-    ]);
   });
 
   it("fail a resume of an answer run whose branch has another open PR, and start no agent", async () => {
@@ -6439,14 +5710,6 @@ describe("answer runs", () => {
       "run1",
       { status: "failed", error: expect.stringContaining(`changed from ${prUrl} to https://github.com/buzdyk/watchtower/pull/11`), closeQuestions: expect.stringMatching(/ to https:\/\/github\.com\/buzdyk\/watchtower\/pull\/11\. No run reads this answer\.$/), runner: RUNNER_ID, commits: null },
     ]);
-  });
-
-  it("fail in a watch without an issue", async () => {
-    const { runner, calls, runUpdates } = setup({ queue: [answerRun({ issue: null, prompt: "Answer it" })] });
-    await runner.claim();
-    await runner.idle();
-    expect(calls).toHaveLength(0);
-    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "The answer run has no issue.", runner: RUNNER_ID }]]);
   });
 
   it("give the session GH_TOKEN, as a handoff run", async () => {
@@ -6559,12 +5822,7 @@ describe("answer runs", () => {
     const { fake, runner, runUpdates } = setup({
       queue: [answerRun()],
       found: inReview,
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("save_replies", { headSha, replies: [reply] });
-        await call("save_replies", { headSha, replies: [reply] });
-        yield result();
-      },
+      script: calling(["save_replies", { headSha, replies: [reply] }], ["save_replies", { headSha, replies: [reply] }]),
     });
     withPr(fake);
     fake.runs.saveReplyRound.mockRejectedValueOnce(new Error("the watch is done"));
@@ -6589,11 +5847,7 @@ describe("answer runs", () => {
   it("end a failed answer run done after a chat turn whose save_replies call saves the round", async () => {
     const { fake, runner, runUpdates, stored } = setup({
       queue: [],
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("save_replies", { headSha, replies: [reply] });
-        yield result();
-      },
+      script: calling(["save_replies", { headSha, replies: [reply] }]),
     });
     fake.runs.get.mockResolvedValue(
       stored({ kind: "answer", status: "failed", error: "The last save_replies call failed: busy", branch: "greg/wt-12", worktree: "/wt" }),
@@ -6610,11 +5864,7 @@ describe("answer runs", () => {
   it("leave a failed answer run failed, with the new error and a chat note, after a chat turn whose save_replies call fails", async () => {
     const { fake, runner, runUpdates, stored } = setup({
       queue: [],
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("save_replies", { headSha, replies: [reply] });
-        yield result();
-      },
+      script: calling(["save_replies", { headSha, replies: [reply] }]),
     });
     fake.runs.get.mockResolvedValue(
       stored({ kind: "answer", status: "failed", error: "The last save_replies call failed: busy", branch: "greg/wt-12", worktree: "/wt" }),
@@ -6633,10 +5883,7 @@ describe("answer runs", () => {
   it("leave a failed answer run failed, with its earlier error, after a chat turn with no save_replies call", async () => {
     const { fake, runner, runUpdates, stored } = setup({
       queue: [],
-      script: async function* () {
-        yield init("sdk-1");
-        yield result();
-      },
+      script: calling(),
     });
     const error = "The last save_replies call failed: busy";
     fake.runs.get.mockResolvedValue(stored({ kind: "answer", status: "failed", error, branch: "greg/wt-12", worktree: "/wt" }));
@@ -6721,11 +5968,7 @@ describe("merge runs", () => {
     const { runner, github } = setup({
       queue: [mergeRun()],
       found: inReview,
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("push_branch", {});
-        yield result();
-      },
+      script: calling(["push_branch", {}]),
     });
     await runner.claim();
     await runner.idle();
@@ -6796,49 +6039,6 @@ describe("merge runs", () => {
     expect(linearWrite).not.toContain("save_issue_document");
   });
 
-  it("give a watch with no PR the open PR of the branch, and merge into it", async () => {
-    const { fake, runner, calls } = setup({ queue: [mergeRun()], found: inReview });
-    await runner.claim();
-    await runner.idle();
-    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl, openedAt: PR_OPENED_AT, expectedPrUrl: null });
-    expect(calls[0]!.prompt).toContain("Merge origin/main into the branch of PR #9.");
-  });
-
-  it("fail when the open PR of the branch is not the PR of the watch, and make no worktree, fetch nothing and start no agent", async () => {
-    const { fake, runner, calls, github, worktrees, runUpdates } = setup({ queue: [mergeRun()], found: inReview });
-    fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
-    github.findOpenPr.mockResolvedValueOnce({ url: "https://github.com/buzdyk/watchtower/pull/11", base: "main", createdAt: PR_OPENED_AT });
-    await runner.claim();
-    await runner.idle();
-    expect(calls).toHaveLength(0);
-    // The PR check comes before make worktree and its fetch in the root (WT-970).
-    expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
-    expect(github.fetch).not.toHaveBeenCalled();
-    expect(fake.watches.setPr).not.toHaveBeenCalled();
-    expect(runUpdates()).toEqual([
-      [
-        "run1",
-        {
-          status: "failed",
-          error: `The open PR of greg/wt-12-store-the-runs changed from ${prUrl} to https://github.com/buzdyk/watchtower/pull/11.`,
-          runner: RUNNER_ID,
-        },
-      ],
-    ]);
-  });
-
-  it("fail when the branch has no open PR, and make no worktree, fetch nothing and start no agent", async () => {
-    const { runner, calls, github, worktrees, runUpdates } = setup({ queue: [mergeRun()], found: inReview });
-    github.findOpenPr.mockResolvedValueOnce(null);
-    await runner.claim();
-    await runner.idle();
-    expect(calls).toHaveLength(0);
-    // The PR check comes before make worktree and its fetch in the root (WT-970).
-    expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
-    expect(github.fetch).not.toHaveBeenCalled();
-    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "greg/wt-12-store-the-runs has no open PR.", runner: RUNNER_ID }]]);
-  });
-
   it("fail a merge run on a PR whose base is not main, before the worktree, the fetch and the agent", async () => {
     const { fake, runner, calls, github, worktrees, runUpdates } = setup({ queue: [mergeRun()], found: inReview });
     fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
@@ -6889,14 +6089,6 @@ describe("merge runs", () => {
     await runner.idle();
     expect(calls).toHaveLength(0);
     expect(runUpdates()).toEqual([["run1", { status: "failed", error: "git fetch failed: fatal: unable to access", runner: RUNNER_ID }]]);
-  });
-
-  it("fail in a watch without an issue", async () => {
-    const { runner, calls, runUpdates } = setup({ queue: [mergeRun({ issue: null, prompt: "Merge main" })] });
-    await runner.claim();
-    await runner.idle();
-    expect(calls).toHaveLength(0);
-    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "The merge run has no issue.", runner: RUNNER_ID }]]);
   });
 
   it("fail a resume of a merge run whose PR merged, name the state, and start no agent", async () => {
@@ -7076,16 +6268,14 @@ describe("merge runs that the runner queues", () => {
     expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
-  it("queue no merge run while the watch has an active run, and queue it on a later check after the run ends", async () => {
-    for (const status of ["queued", "running", "waiting", "interrupted"] as const) {
-      const { fake, runner, later } = behind([watchRow({ latestRun: run({ kind: "handoff", status, branch }) })]);
-      await runner.queueMerges();
-      expect(fake.runs.create).not.toHaveBeenCalled();
-      fake.inProgress.list.mockResolvedValue([watchRow({ latestRun: run({ kind: "handoff", status: "done", branch }) })]);
-      later();
-      await runner.queueMerges();
-      expect(fake.runs.create).toHaveBeenCalledTimes(1);
-    }
+  it.each(["queued", "running", "waiting", "interrupted"] as const)("queue no merge run while the watch has an active run, and queue it on a later check after the run ends: %s", async (status) => {
+    const { fake, runner, later } = behind([watchRow({ latestRun: run({ kind: "handoff", status, branch }) })]);
+    await runner.queueMerges();
+    expect(fake.runs.create).not.toHaveBeenCalled();
+    fake.inProgress.list.mockResolvedValue([watchRow({ latestRun: run({ kind: "handoff", status: "done", branch }) })]);
+    later();
+    await runner.queueMerges();
+    expect(fake.runs.create).toHaveBeenCalledTimes(1);
   });
 
   it("queue no second merge run on a commit that a merge run of the watch has, also a failed one", async () => {
@@ -7116,25 +6306,21 @@ describe("merge runs that the runner queues", () => {
     createdAt: run().createdAt,
   });
 
-  it("a watch with a draft reply round gets no merge run, nor with a failed or sending round", async () => {
-    for (const status of ["draft", "failed", "sending"] as const) {
-      const { fake, runner } = behind([watchRow({ latestRun: run({ kind: "answer", status: "done", branch }) })]);
-      await runsOf(fake, [run({ id: "run2", kind: "answer", status: "done" })]);
-      fake.watches.replyRounds.mockResolvedValue([round(status), round("sent")]);
-      await runner.queueMerges();
-      expect(fake.watches.replyRounds).toHaveBeenCalledWith("w1");
-      expect(fake.runs.create).not.toHaveBeenCalled();
-    }
+  it.each(["draft", "failed", "sending"] as const)("a watch with a draft reply round gets no merge run, nor with a failed or sending round: %s", async (status) => {
+    const { fake, runner } = behind([watchRow({ latestRun: run({ kind: "answer", status: "done", branch }) })]);
+    await runsOf(fake, [run({ id: "run2", kind: "answer", status: "done" })]);
+    fake.watches.replyRounds.mockResolvedValue([round(status), round("sent")]);
+    await runner.queueMerges();
+    expect(fake.watches.replyRounds).toHaveBeenCalledWith("w1");
+    expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
-  it("a watch whose newest reply round is sent or superseded gets a merge run", async () => {
-    for (const status of ["sent", "superseded"] as const) {
-      const { fake, runner } = behind([watchRow({ latestRun: run({ kind: "answer", status: "done", branch }) })]);
-      await runsOf(fake, [run({ id: "run2", kind: "answer", status: "done" })]);
-      fake.watches.replyRounds.mockResolvedValue([round(status), round("draft")]);
-      await runner.queueMerges();
-      expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "merge", baseSha: MAIN_SHA });
-    }
+  it.each(["sent", "superseded"] as const)("a watch whose newest reply round is sent or superseded gets a merge run: %s", async (status) => {
+    const { fake, runner } = behind([watchRow({ latestRun: run({ kind: "answer", status: "done", branch }) })]);
+    await runsOf(fake, [run({ id: "run2", kind: "answer", status: "done" })]);
+    fake.watches.replyRounds.mockResolvedValue([round(status), round("draft")]);
+    await runner.queueMerges();
+    expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "merge", baseSha: MAIN_SHA });
   });
 
   it("queues a merge run when the newest round failed with every reply posted", async () => {
@@ -7321,19 +6507,15 @@ describe("merge runs that the runner queues", () => {
     expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
-  it("queue a merge run when the repo moved and the open PR of the branch is the PR of the watch", async () => {
+  it.each([
+    ["the repo moved and the open PR of the branch is the PR of the watch", "https://github.com/buzdyk/watchtower/pull/9"],
+    ["the open PR of the branch has the repo of the watch in another case", "https://github.com/Buzdyk/Watchtower/pull/9"],
+  ])("queue a merge run when %s", async (_name, open) => {
     const { fake, runner, github } = behind([watchRow({ prUrl: "https://github.com/old/watchtower/pull/9" })]);
+    github.findOpenPr.mockResolvedValue({ url: open, base: "main", createdAt: PR_OPENED_AT });
     github.repoInfo.mockResolvedValue({ fullName: "buzdyk/watchtower", gitHubName: "buzdyk/watchtower", defaultBranch: "main" });
     await runner.queueMerges();
     expect(github.repoInfo).toHaveBeenCalledWith({ cwd: "/repo", repo: "old/watchtower" });
-    expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "merge", baseSha: MAIN_SHA });
-  });
-
-  it("queue a merge run when the open PR of the branch has the repo of the watch in another case", async () => {
-    const { fake, runner, github } = behind([watchRow({ prUrl: "https://github.com/old/watchtower/pull/9" })]);
-    github.findOpenPr.mockResolvedValue({ url: "https://github.com/Buzdyk/Watchtower/pull/9", base: "main", createdAt: PR_OPENED_AT });
-    github.repoInfo.mockResolvedValue({ fullName: "buzdyk/watchtower", gitHubName: "buzdyk/watchtower", defaultBranch: "main" });
-    await runner.queueMerges();
     expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "merge", baseSha: MAIN_SHA });
   });
 
@@ -10135,14 +9317,7 @@ describe("scoping runs", () => {
       found: issue({ status: "Scoping" }),
       script: async function* ({ call }) {
         yield init("sdk-1");
-        await call("ask_question", {
-          question: "Which store?",
-          options: [
-            { key: "a", label: "SQLite" },
-            { key: "b", label: "Postgres" },
-          ],
-          recommendation: "a",
-        });
+        await call("ask_question", askInput("Which store?", "SQLite", "Postgres"));
         yield result();
       },
     });
@@ -10165,11 +9340,7 @@ describe("scoping runs", () => {
     const { fake, runner, calls, stored } = setup({
       queue: [run({ kind: "scoping" })],
       found: issue({ status: "Scoping" }),
-      script: async function* ({ call }) {
-        yield init("sdk-1");
-        await call("save_draft", { ref: "WT-12", action: "update", title: "Store the runs", markdown: spec });
-        yield result();
-      },
+      script: calling(["save_draft", { ref: "WT-12", action: "update", title: "Store the runs", markdown: spec }]),
     });
     await runner.claim();
     await runner.idle();
@@ -10921,22 +10092,29 @@ describe("serve on the changes of the store", () => {
 
   const conflict = () => new ApiRequestError(409, { error: "the watch already has a queued, running, waiting or interrupted run" });
 
-  it("tries a blocked wakeup again only after a change of the runs, with no call on the polls before it", async () => {
+  // Each row: the event of the stream that ends the block. A new connection can miss changes. With no connection,
+  // the stream gives no change of the runs, and it can stay down, so the polls try the wakeup again, as with no stream.
+  it.each<[string, StreamEvent]>([
+    ["only after a change of the runs, with no call on the polls before it", { kind: "change", topic: "runs" }],
+    ["after a new connection of the stream, which can miss changes", { kind: "ready" }],
+    ["when the connection of the stream is lost, before a new connection", { kind: "lost" }],
+  ])("tries a blocked wakeup again %s", async (_name, event) => {
     const { fake, stream, calls, start, end } = blockedServing();
     fake.runs.update.mockRejectedValueOnce(conflict());
     const done = start();
     await stream.open;
     stream.send({ kind: "ready" });
     await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledTimes(1));
+    // The polls before the event skip the wakeup.
     const polls = fake.wakeups.pending.mock.calls.length;
     await vi.waitFor(() => expect(fake.wakeups.pending.mock.calls.length).toBeGreaterThan(polls + 4));
     expect(fake.runs.update).toHaveBeenCalledTimes(1);
+    expect(calls).toEqual([]);
     // The read of the kind of the run in the first poll, and the read of the resume. The poll keeps the kind.
     expect(fake.runs.get).toHaveBeenCalledTimes(2);
     expect(fake.watches.get).toHaveBeenCalledTimes(1);
 
-    // The other run ended.
-    stream.send({ kind: "change", topic: "runs" });
+    stream.send(event);
     await vi.waitFor(() => expect(calls).toEqual(["turn"]));
     expect(fake.runs.update).toHaveBeenNthCalledWith(2, "run1", { status: "running", error: null, wakeupId: "w1", wakeupIds: ["w1"], runner: expect.any(String) });
     await end(done);
@@ -10975,44 +10153,6 @@ describe("serve on the changes of the store", () => {
       await vi.waitFor(() => expect(fake.wakeups.pending.mock.calls.length).toBeGreaterThan(polls + 2));
     }
     expect(fake.runs.update).toHaveBeenCalledTimes(1);
-    await end(done);
-  });
-
-  it("tries a blocked wakeup again after a new connection of the stream, which can miss changes", async () => {
-    const { fake, stream, calls, start, end } = blockedServing();
-    fake.runs.update.mockRejectedValueOnce(conflict());
-    const done = start();
-    await stream.open;
-    stream.send({ kind: "ready" });
-    await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalled());
-    // The polls before the new connection skip the wakeup, so only the ready ends the block.
-    const polls = fake.wakeups.pending.mock.calls.length;
-    await vi.waitFor(() => expect(fake.wakeups.pending.mock.calls.length).toBeGreaterThan(polls + 4));
-    expect(fake.runs.update).toHaveBeenCalledTimes(1);
-    expect(calls).toEqual([]);
-
-    stream.send({ kind: "ready" });
-    await vi.waitFor(() => expect(calls).toEqual(["turn"]));
-    expect(fake.runs.update).toHaveBeenNthCalledWith(2, "run1", { status: "running", error: null, wakeupId: "w1", wakeupIds: ["w1"], runner: expect.any(String) });
-    await end(done);
-  });
-
-  // With no connection, the stream gives no change of the runs. The stream can also stay down, so the polls try
-  // the wakeup again, as with no stream.
-  it("tries a blocked wakeup again when the connection of the stream is lost, before a new connection", async () => {
-    const { fake, stream, calls, start, end } = blockedServing();
-    fake.runs.update.mockRejectedValueOnce(conflict());
-    const done = start();
-    await stream.open;
-    stream.send({ kind: "ready" });
-    await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalled());
-    const polls = fake.wakeups.pending.mock.calls.length;
-    await vi.waitFor(() => expect(fake.wakeups.pending.mock.calls.length).toBeGreaterThan(polls + 4));
-    expect(fake.runs.update).toHaveBeenCalledTimes(1);
-
-    stream.send({ kind: "lost" });
-    await vi.waitFor(() => expect(calls).toEqual(["turn"]));
-    expect(fake.runs.update).toHaveBeenNthCalledWith(2, "run1", { status: "running", error: null, wakeupId: "w1", wakeupIds: ["w1"], runner: expect.any(String) });
     await end(done);
   });
 
@@ -11120,11 +10260,7 @@ describe("check runs", () => {
   const checkRun = (over: Partial<Run> = {}) => run({ id: "cr1", watchId: "wc1", issue: null, kind: "check", prompt: "", ...over });
   const env = { GH_TOKEN: "gh-secret-123", LINEAR_TOKEN: "lin-secret", WATCHTOWER_TOKEN: "wt-secret", PATH: "/bin" };
   const PR = "https://github.com/buzdyk/watchtower/pull/7";
-  const passAll: Script = async function* ({ call }) {
-    yield init("sdk-1");
-    await call("record_check_result", { checkId: "c1", result: "passed", body: "GET /asks gave 200." });
-    yield result();
-  };
+  const passAll = calling(["record_check_result", { checkId: "c1", result: "passed", body: "GET /asks gave 200." }]);
   // The check run has one check of watch w1 with PR 7, and release rel1 with MAIN_SHA.
   const withChecks = (fake: ReturnType<typeof setup>["fake"]) => {
     fake.watches.checks.mockResolvedValue([checkOf({ id: "c1", watchId: "w1", status: "running", releaseId: "rel1", checkRunId: "cr1" })]);
@@ -11293,12 +10429,7 @@ describe("check runs", () => {
     // Done when (WT-926): with release_check_writes on and no test PR, the check run opens the PR, the issue and the
     // watch, then writes to that PR.
     it("opens the PR of the branch, the Linear issue and the watch when the branch has no open PR, then writes to that PR", async () => {
-      const script: Script = async function* ({ call }) {
-        yield init("sdk-1");
-        await call("test_post", { pr: 130, body: "A comment." });
-        await call("test_start_run", { pr: 130, kind: "handoff" });
-        yield result();
-      };
+      const script = calling(["test_post", { pr: 130, body: "A comment." }], ["test_start_run", { pr: 130, kind: "handoff" }]);
       const lines: string[] = [];
       const { fake, runner, calls, github, linear } = setup({ queue: [checkRun()], env, script, repos, releaseCheckWrites: true, log: (l) => lines.push(l) });
       withChecks(fake);
@@ -11578,11 +10709,7 @@ describe("check runs", () => {
     });
 
     it("gives the test tools of a check run the target of a read of a pass, not the target at the start of the runner", async () => {
-      const script: Script = async function* ({ call }) {
-        yield init("sdk-1");
-        await call("test_start_run", { pr: 123, kind: "handoff" });
-        yield result();
-      };
+      const script = calling(["test_start_run", { pr: 123, kind: "handoff" }]);
       const renamed = fixedRepos("acme/old");
       const { fake, runner, github } = setup({ queue: [checkRun()], env, script, repos: renamed, releaseCheckWrites: true });
       withChecks(fake);
@@ -11596,13 +10723,7 @@ describe("check runs", () => {
     });
 
     it("posts a review thread with the github of the runner, starts an answer run, and ends done while that run goes on", async () => {
-      const script: Script = async function* ({ call }) {
-        yield init("sdk-1");
-        await call("test_post", { pr: 123, body: "Rename this.", path: "src/a.ts", line: 3 });
-        await call("test_start_run", { pr: 123, kind: "answer" });
-        await call("record_check_result", { checkId: "c1", result: "passed", body: "The answer run started." });
-        yield result();
-      };
+      const script = calling(["test_post", { pr: 123, body: "Rename this.", path: "src/a.ts", line: 3 }], ["test_start_run", { pr: 123, kind: "answer" }], ["record_check_result", { checkId: "c1", result: "passed", body: "The answer run started." }]);
       const { fake, runner, github, runUpdates } = setup({ queue: [checkRun()], env, script, repos, releaseCheckWrites: true });
       withChecks(fake);
       withTestPr(github, TEST_URL);
@@ -11635,11 +10756,7 @@ describe("check runs", () => {
     });
 
     it("masks a secret in the body of a test_post", async () => {
-      const script: Script = async function* ({ call }) {
-        yield init("sdk-1");
-        await call("test_post", { pr: 123, body: "token gh-secret-123" });
-        yield result();
-      };
+      const script = calling(["test_post", { pr: 123, body: "token gh-secret-123" }]);
       const { fake, runner, github } = setup({ queue: [checkRun()], env, script, repos, releaseCheckWrites: true });
       withChecks(fake);
       withTestPr(github, TEST_URL);

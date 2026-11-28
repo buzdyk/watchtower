@@ -1224,6 +1224,20 @@ export function init(sdkSessionId: string, mcpServers: { name: string; status: s
   return { type: "system", subtype: "init", session_id: sdkSessionId, mcp_servers: mcpServers } as SDKMessage;
 }
 
+// The input of an ask_question call with the options a and b, and the recommendation a.
+export function askInput(question: string, a: string, b: string) {
+  return { question, options: [{ key: "a", label: a }, { key: "b", label: b }], recommendation: "a" };
+}
+
+// A script of one turn: the given tool calls in order, then the result.
+export function calling(...made: [name: string, args: Record<string, unknown>][]): Script {
+  return async function* ({ call }) {
+    yield init("sdk-1");
+    for (const [name, args] of made) await call(name, args);
+    yield result();
+  };
+}
+
 // A message of the main agent, or of the subagent that the Agent call `parent` started.
 export function assistant(content: unknown[], parent: string | null = null): SDKMessage {
   return { type: "assistant", message: { content }, parent_tool_use_id: parent, session_id: "sdk-1" } as SDKMessage;
