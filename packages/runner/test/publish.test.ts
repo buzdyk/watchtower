@@ -1133,7 +1133,7 @@ describe("sync after a publish", () => {
     expect(linear.listIssues).toHaveBeenCalledTimes(2);
     expect(fake.runs.create).not.toHaveBeenCalled();
     expect(logs.filter((l) => l.startsWith("queue "))).toEqual([
-      "queue no dev run after the publish of WT-12: the sync failed. Start the dev runs by hand.",
+      "queue no dev run after the publish of WT-12: the sync failed or the check of the Linear team skipped it. Start the dev runs by hand.",
     ]);
     await end();
   });
@@ -1520,7 +1520,20 @@ describe("dev runs after a publish", () => {
     expect(fake.runs.create).not.toHaveBeenCalled();
     expect(fake.watches.create).not.toHaveBeenCalled();
     expect(logs.filter((l) => l.startsWith("queue "))).toEqual([
-      "queue no dev run after the publish of WT-12: the sync failed. Start the dev runs by hand.",
+      "queue no dev run after the publish of WT-12: the sync failed or the check of the Linear team skipped it. Start the dev runs by hand.",
+    ]);
+  });
+
+  it("queues no dev run when the check of the Linear team skips the sync after the publish, with one log line (WT-1073)", async () => {
+    const { fake, linear, state, logs, publish } = auto(single());
+    linear.readTeam.mockResolvedValue(false);
+    await publish();
+    expect(state.draft.completedAt).not.toBeNull();
+    expect(linear.listIssues).not.toHaveBeenCalled();
+    expect(fake.runs.create).not.toHaveBeenCalled();
+    expect(fake.watches.create).not.toHaveBeenCalled();
+    expect(logs.filter((l) => l.startsWith("queue "))).toEqual([
+      "queue no dev run after the publish of WT-12: the sync failed or the check of the Linear team skipped it. Start the dev runs by hand.",
     ]);
   });
 

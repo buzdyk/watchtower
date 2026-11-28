@@ -2234,6 +2234,16 @@ export const TargetRepo = z.object({
     .default(null),
 });
 
+// The check of the Linear team of the runner with LINEAR_TOKEN. key: the Linear team key that the runner checks, today
+// the team of the runner. problem: null when the token reads the team. team: Linear has no team with the key, or the
+// token cannot read it (Linear gives the same answer for both). token: Linear refuses the token, or the workspace is
+// over a limit of its plan. checkedAt: the time of the last answer of Linear when the runner sent the report.
+export const LinearCheck = z.object({
+  key: Team,
+  problem: z.enum(["token", "team"]).nullable(),
+  checkedAt: Timestamp,
+});
+
 export const ReportRunner = z.object({
   // Null when the runner claims runs.
   claimStop: ClaimStop.nullable(),
@@ -2264,6 +2274,9 @@ export const ReportRunner = z.object({
   // The state of the target repo: the mode of its Makefile and the last make worktree that broke the contract. Null
   // from a runner that does not send it.
   targetRepo: TargetRepo.nullable().default(null),
+  // The check of the Linear team with LINEAR_TOKEN. Null from a runner that does not send it, and before the first
+  // answer of Linear.
+  linear: LinearCheck.nullable().default(null),
 });
 
 // The API sets reportedAt with its own clock. The stored report does not keep the runner.
@@ -3703,6 +3716,7 @@ export type RunnerSlots = z.infer<typeof RunnerSlots>;
 export type RunnerCode = z.infer<typeof RunnerCode>;
 export type TargetRepo = z.infer<typeof TargetRepo>;
 export type UnmatchedPaths = NonNullable<TargetRepo["unmatchedPaths"]>;
+export type LinearCheck = z.infer<typeof LinearCheck>;
 export type RunnerReport = z.infer<typeof RunnerReport>;
 export type RunnerState = z.infer<typeof RunnerState>;
 export type RunnerTeam = z.infer<typeof RunnerTeam>;

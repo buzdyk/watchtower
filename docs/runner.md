@@ -13,6 +13,19 @@ WATCHTOWER_TEAM=WT pnpm dev:runner serve  # claim the runs of the team WT, and r
 pnpm dev:runner run WT-12 --prompt "..."  # start a watch with a scoping run; the key is optional
 ```
 
+### The check of the Linear team
+
+At its start and before each sync, the runner asks Linear with `LINEAR_TOKEN` for the Linear team of the runner. The first sync runs on the first tick that holds the lease, so the first check runs then. Linear gives the same answer for a team that does not exist and for a team that a team-scoped key cannot read: no team, or "Entity not found". The runner logs a change of the result in one line:
+
+| Answer of Linear | `linear.problem` of the report | The log line | The sync |
+| -- | -- | -- | -- |
+| The token reads the team. | null | `linear: LINEAR_TOKEN reads the Linear team NS.` | It runs. |
+| No team with the key, or "Entity not found". | `team` | `linear: LINEAR_TOKEN sees no Linear team NS: the team does not exist, or the token cannot read it. The runner syncs no issues.` | It does not run. |
+| Linear refuses the token (also a 403), or the workspace is over a limit of its plan. | `token` | `linear: Linear refuses LINEAR_TOKEN for the team NS: <masked error>. The runner syncs no issues.` | It does not run. |
+| No answer, a timeout, a 5xx, a rate limit, or another lasting error, such as an input error other than "Entity not found". | No change. Null before the first answer. | `linear: the check of the Linear team NS failed: <error>. It runs again before the next sync.`, once until an answer. | It runs. |
+
+A sync that the check skips gives false to a forced sync, as a failed sync does. The start goes on in each case: the runner takes the lease, claims, and runs chats and ops. The runner report has the result in `linear` (see [The limit of the turns](#the-limit-of-the-turns)).
+
 ## The team of the runner
 
 A runner works only for one Linear team, `WATCHTOWER_TEAM`, in one repo, `WATCHTOWER_REPO` ([ADR 0033](adrs/0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md)). `make runner` and `make up` give the runner `WT` when the shell and the command line have no `WATCHTOWER_TEAM`. The runner itself has no default: `cli serve` with no `WATCHTOWER_TEAM` and no team token, or with a value that is not a team key of the `Team` schema of the contract, exits 1 with the reason and takes no lease. Only `packages/runner/src/team.ts` reads the variable. When it is not set, the team of a team token is the team (see [below](#the-team-and-the-repo-with-a-team-token)).
@@ -105,6 +118,8 @@ The claim reports the turns of the runner at its start and at its end, when they
 The report also has `openPrs`: the count of the open PRs of the team and the limit of `max_open_prs`. It is null when the team has no limit, or when the runner has no count yet. The process page shows the count of each team, and the card of a queued dev run that waits at the limit shows why. Both show the count only while a runner holds the lease and the last refresh of `GET /runners` did not fail.
 
 The report also has `targetRepo`: the mode of the Makefile of `WATCHTOWER_REPO`, the error of a Makefile that does not read, the last `make worktree` that failed on a ready worktree of its `BRANCH`, and the entries of `merge_hold_paths` and `full_review_paths` that match no file of the base ref (`unmatchedPaths`, null when the git call fails). Each report reads the Makefile again and checks the paths again, and a change of `targetRepo` sends a report. An older runner sends none: the api stores and gives null. See [target-repo.md](target-repo.md#the-runner-report).
+
+The report also has `linear`: the last check of the Linear team with `LINEAR_TOKEN` ([The check of the Linear team](#the-check-of-the-linear-team)). `key` is the team key that the runner checks, `problem` is null, `team` or `token`, and `checkedAt` is the time of the answer of Linear in the last report that the runner sent. A later answer with the same result does not change it. A change of `key` or `problem` sends a report. A new answer with the same result sends none. It is null before the first answer of Linear. An older runner sends none: the api stores and gives null.
 
 ### The source of the limit
 
@@ -354,7 +369,7 @@ The token of the runner needs write access to Contents for the GitHub release. A
 
 ## Dev runs after scoping
 
-With `dev_after_scoping: auto`, a publish that ends a scoping run done queues a dev run for each published issue ([ADR 0020](adrs/0020-the-publish-queues-the-dev-runs.md)). A published issue is an issue of a doc of the draft that is not a cancel. The runner first waits for a sync, because the API starts a dev run only on an issue that its copy has in Todo or In Progress. When the sync fails or the runner stops during the sync, the runner queues no dev run and logs one line: start the dev runs by hand. A crash of the runner after the ack of the publish also loses the queue, with no log line. The runner then reads the status of each issue from Linear, and queues a dev run only for an issue in Todo.
+With `dev_after_scoping: auto`, a publish that ends a scoping run done queues a dev run for each published issue ([ADR 0020](adrs/0020-the-publish-queues-the-dev-runs.md)). A published issue is an issue of a doc of the draft that is not a cancel. The runner first waits for a sync, because the API starts a dev run only on an issue that its copy has in Todo or In Progress. When the sync fails, the check of the Linear team skips the sync or the runner stops during the sync, the runner queues no dev run and logs one line: start the dev runs by hand. A crash of the runner after the ack of the publish also loses the queue, with no log line. The runner then reads the status of each issue from Linear, and queues a dev run only for an issue in Todo.
 
 - A single issue gets the dev run in the watch of the scoping run.
 - An epic with published children gets a dev run for each child, in the order of blocked-by in the draft and in Linear: a blocker comes first. The root gets none. A child with an open watch gets the dev run in that watch. Else the runner starts a new watch on the child.
