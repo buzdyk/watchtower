@@ -1016,6 +1016,31 @@ describe("a put back of a turn that closed a cut exchange", () => {
     }
   });
 
+  it("a put back at the interrupt limit closes the reopened cut exchange as failed, and the run has no HEAD", async () => {
+    const { client, db } = await setup();
+    const run = await claimed(client);
+    await client.runs.update(run.id, { head: HEAD });
+    const question = await client.questions.create(questionInput(run.id));
+    await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER });
+    await client.questions.answer(question.id, { optionKey: "b" });
+    const answer = (await pendingOf(db, run.id)).find((w) => w.reason === "question-answered")!;
+    // Three restarts after the answer: the interrupt of the turn that delivers it is at the limit.
+    for (let i = 0; i < 4; i++) {
+      const restart = (await pendingOf(db, run.id)).find((w) => w.reason === "runner-restarted")!;
+      const last = i === 3;
+      await client.runs.update(run.id, { status: "running", error: null, wakeupId: restart.id, wakeupIds: last ? [restart.id, answer.id] : [restart.id], runner: RUNNER });
+      if (last) break;
+      await client.wakeups.ack(restart.id);
+      await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER });
+    }
+    expect((await openOf(db, run.id)).map((e) => e.input)).toEqual(["answer"]);
+    const failed = await client.runs.interrupt(run.id, "Restarted.", { runner: RUNNER, putBack: true });
+    expect(failed.status).toBe("failed");
+    expect(failed.exchangeHead).toBeNull();
+    expect(await openOf(db, run.id)).toEqual([]);
+    expect(await client.runs.exchanges(run.id)).toMatchObject([{ seq: 1, input: "start", end: "failed", endedAt: failed.statusAt }]);
+  });
+
   it("an exchange that gets its first HEAD after its open keeps it, and a reopen gives it back", async () => {
     const { client, db } = await setup();
     // The claim opens the start exchange with no HEAD: the runner sends it with a later write.
