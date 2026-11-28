@@ -11203,7 +11203,7 @@ describe("check runs", () => {
       await runner.claim();
       await runner.idle();
       expect(fake.watches.create).not.toHaveBeenCalled();
-      expect(fake.watches.setPr).toHaveBeenCalledWith("wt", { prUrl: TEST_URL, testPr: true });
+      expect(fake.watches.setPr).toHaveBeenCalledWith("wt", { prUrl: TEST_URL, testPr: true, expectedPrUrl: TEST_URL });
     });
 
     // Done when (WT-926): with release_check_writes on and no test PR, the check run opens the PR, the issue and the

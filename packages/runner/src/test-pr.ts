@@ -190,10 +190,11 @@ export function createTestPr({
       const watched = watches.find((w) => w.doneAt === null && w.issue !== null && isTestPrUrl(w.prUrl, number, repo));
       if (!watched) await startWatch(await testIssue(number), pr);
       // A watch that held the test PR before the flag testPr (ADR 0027) gets it now: the api writes it also with the
-      // same URL.
+      // same URL. The api writes only while the stored URL is still the URL that the runner read (expectedPrUrl), so a
+      // PR that another call set after the read stays.
       else if (!watched.testPr) {
         const { id, prUrl } = watched;
-        await step("the write of the flag testPr of the test watch", () => client.watches.setPr(id, { prUrl: prUrl!, testPr: true }));
+        await step("the write of the flag testPr of the test watch", () => client.watches.setPr(id, { prUrl: prUrl!, testPr: true, expectedPrUrl: prUrl }));
       }
       return { pr: number, repo };
     } catch (err) {
