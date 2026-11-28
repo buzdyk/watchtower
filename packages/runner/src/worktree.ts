@@ -73,13 +73,15 @@ const execFileAsync: ExecFn = promisify(execFile);
 // make worktree through spawnStreams. Its timeout and an abort of its signal kill the command and each child process of
 // it: SIGTERM, then SIGKILL after WORKTREE_KILL_GRACE_MS. make stays in the session of the runner, so the SIGKILL of
 // that session at a stop of the runner reaches it. A result that is not 0 throws, with stdout and stderr, as execFile
-// does. The error of a timeout has timedOut: true. An abort throws the reason of the signal, after make exits.
+// does. The error of a timeout has timedOut: true. An abort throws the reason of the signal, after make exits. A make
+// that does not start has no pid: its error has the errno of the spawn as a string code, as execFile gives it.
 const spawnMake: ExecFn = async (file, args, options) => {
   const result = await spawnStreams(file, args, { ...options, whole: true, killGrace: WORKTREE_KILL_GRACE_MS, inSession: true });
   if (options.signal?.aborted) throw options.signal.reason;
   if (result.exitCode === 0) return { stdout: result.stdout, stderr: result.stderr };
-  const { stdout, stderr, exitCode, timedOut } = result;
-  throw Object.assign(new Error(`Command failed: ${[file, ...args].join(" ")} exited with ${exitCode}`), { stdout, stderr, timedOut, exitCode });
+  const { stdout, stderr, exitCode, timedOut, pid } = result;
+  const code = pid === undefined ? { code: / (E[A-Z]+)\s*$/.exec(stderr)?.[1] ?? "ESPAWN" } : {};
+  throw Object.assign(new Error(`Command failed: ${[file, ...args].join(" ")} exited with ${exitCode}`), { stdout, stderr, timedOut, exitCode, ...code });
 };
 
 // scripts/worktree ends with WORKTREE=<path>: the worktree to use.
@@ -135,6 +137,12 @@ export function inWorktrees(root: string, path: string): boolean {
 export function worktreeOf(root: string, path: string): string | undefined {
   const full = resolve(path);
   return inWorktrees(root, full) ? basename(full) : undefined;
+}
+
+// True when make did not start: spawnMake gives the errno of the spawn as a string code. A make that starts and exits
+// 127 has a number.
+function notStarted(err: unknown): boolean {
+  return typeof (err as { code?: unknown }).code === "string";
 }
 
 // The exit code of a failed command: exitCode of spawnMake, or code of execFile.
@@ -274,7 +282,8 @@ export function createWorktrees({
       if (signal?.aborted) throw signal.reason;
       if ((err as { timedOut?: boolean }).timedOut) throw new Error(timeoutError(name));
       const stderr = (err as { stderr?: string }).stderr?.trim();
-      if (ready) {
+      // A make that does not start is a fault of the runner host, not of the target repo: the error of make.
+      if (ready && !notStarted(err)) {
         const error = masked(stderr || String(err), env);
         if (runId) worktreeFailure = { at: new Date(now()).toISOString(), runId, name, branch, path: ready, error: clip(error) };
         throw new Error(

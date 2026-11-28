@@ -861,7 +861,7 @@ export function createClaim({
 
   // Tells the API the state of the claim, the pause at a usage limit and the turns of the slots, with the repo, the
   // contract version, the host and the code version of the runner, when the API does not have it yet. Each claim
-  // sends the turns at its start and at its end, when they or the repo changed.
+  // sends the report at its start and at its end, when the turns, the repo or the state of the target repo changed.
   // A failed report logs, and the next claim tries again. A 409 log gives the pid of the holder and the end of its
   // lease. A runner that lost the lease sends no report. The state of the claim still changes.
   async function reportClaim(stopped: () => boolean): Promise<void> {
