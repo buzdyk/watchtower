@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createLinear, inProject, LinearDeletedIdError, LinearLastingError, LinearWorkspaceError } from "../src/linear.ts";
+import { createLinear, ofTeam, LinearDeletedIdError, LinearLastingError, LinearWorkspaceError } from "../src/linear.ts";
 import { fakeLinear } from "./fakes.ts";
 
 const node = {
@@ -221,11 +221,11 @@ describe("the Linear project", () => {
     expect(requests[1]!.variables.input).toMatchObject({ teamId: "team-wt", projectId: P });
   });
 
-  it("inProject puts each new issue of the team in the resolved project, and no other issue", async () => {
+  it("ofTeam puts each new issue of the team in the resolved project, and no other issue", async () => {
     const linear = fakeLinear();
     const ref = { value: "5f0c1a2b3c4d" as string | null };
     linear.resolveProject.mockResolvedValue(P);
-    const port = inProject(linear, "WT", () => ref.value);
+    const port = ofTeam(linear, "WT", () => ({ linearTeam: null, linearProject: ref.value }));
     const input = { id: "i1", team: "WT", title: "T", description: "D", status: "Backlog" };
     await port.createIssue(input);
     expect(linear.resolveProject).toHaveBeenCalledWith("WT", "5f0c1a2b3c4d");
@@ -241,6 +241,31 @@ describe("the Linear project", () => {
     linear.resolveProject.mockRejectedValueOnce(new Error("Linear has no project nope in team WT."));
     await expect(port.createIssue({ ...input, id: "i4" })).rejects.toThrow("Linear has no project nope in team WT.");
     expect(linear.createIssue).toHaveBeenCalledTimes(3);
+  });
+
+  // Watch Tower team NS with Linear team DEV: an input of NS (an extraction, the test issue) or of DEV (a child of an epic
+  // that Linear gives) goes to DEV, in the project of DEV. linear_team is read at each call.
+  it("ofTeam sends each new issue of the team to the Linear team of the settings, with its project", async () => {
+    const linear = fakeLinear();
+    const scope = { linearTeam: "DEV" as string | null, linearProject: "slug-p" as string | null };
+    linear.resolveProject.mockResolvedValue(P);
+    const port = ofTeam(linear, "NS", () => scope);
+    const input = { id: "i1", team: "NS", title: "T", description: "D", status: "Backlog" };
+    await port.createIssue(input);
+    expect(linear.resolveProject).toHaveBeenLastCalledWith("DEV", "slug-p");
+    expect(linear.createIssue).toHaveBeenLastCalledWith({ ...input, team: "DEV", project: P });
+    await port.createIssue({ ...input, id: "i2", team: "DEV", parent: "DEV-1" });
+    expect(linear.createIssue).toHaveBeenLastCalledWith({ ...input, id: "i2", team: "DEV", parent: "DEV-1", project: P });
+    // An issue of another team goes as it is.
+    await port.createIssue({ ...input, id: "i3", team: "WT" });
+    expect(linear.createIssue).toHaveBeenLastCalledWith({ ...input, id: "i3", team: "WT" });
+    scope.linearProject = null;
+    await port.createIssue({ ...input, id: "i4" });
+    expect(linear.createIssue).toHaveBeenLastCalledWith({ ...input, id: "i4", team: "DEV" });
+    scope.linearTeam = "OPS";
+    await port.createIssue({ ...input, id: "i5" });
+    expect(linear.createIssue).toHaveBeenLastCalledWith({ ...input, id: "i5", team: "OPS" });
+    expect(linear.resolveProject).toHaveBeenCalledTimes(2);
   });
 });
 

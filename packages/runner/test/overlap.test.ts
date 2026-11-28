@@ -4,6 +4,7 @@ import { fixedSettings } from "../src/config.ts";
 import { createOrder } from "../src/order.ts";
 import { overlapping, overlaps, parsePaths } from "../src/paths.ts";
 import { createRunner } from "../src/runner.ts";
+import { teamClient } from "../src/team.ts";
 import {
   fakeClient,
   fakeGitHub,
@@ -142,7 +143,7 @@ function setup(initial: Partial<State> = {}) {
     log: (line) => lines.push(line),
   });
   const order = (closed?: (watchId: string, prUrl: string) => boolean) =>
-    createOrder({ client, linear, github, root: "/repo", ...(closed ? { closed } : {}) });
+    createOrder({ client, team: "WT", linear, github, root: "/repo", ...(closed ? { closed } : {}) });
   const claimOnce = async () => {
     await runner.claim();
     await runner.idle();
@@ -328,11 +329,29 @@ describe("the overlap hold of a queued dev run (ADR 0042)", () => {
     expect((await check(queuedOf("WT-14"))).heldByPaths).toEqual([{ issue: "WT-8", paths: ["docs/a.md"] }]);
   });
 
+  // Watch Tower team NS with Linear team DEV (WT-1077): the open work of the run is of the team of the watch, not of the
+  // prefix of its key, and a blocker of the Linear team DEV is a base.
+  it("reads the open work of the team of the runner for a run of an issue of its Linear team, and stacks it on a blocker of that Linear team", async () => {
+    const t = setup({
+      open: [watchOf("DEV-993", { team: "NS" }), watchOf("DEV-994", { team: "WT" })],
+      remote: ["main", branchOf("DEV-993"), branchOf("DEV-994"), branchOf("DEV-7")],
+      diffs: { [branchOf("DEV-993")]: ["docs/a.md"], [branchOf("DEV-994")]: ["docs/b.md"] },
+      issues: { "DEV-12": { description: spec("docs/"), blockers: [blocker("DEV-7"), blocker("OPS-3")] } },
+      runsOf: { "DEV-7": [run({ issue: "DEV-7", kind: "dev", status: "done", branch: branchOf("DEV-7") })] },
+    });
+    const order = createOrder({ client: teamClient(t.client, "NS"), team: "NS", linear: t.linear, github: t.github, root: "/repo" });
+    expect(await order.check()(queuedOf("DEV-12"))).toEqual({
+      base: branchOf("DEV-7"),
+      heldBy: [],
+      heldByPaths: [{ issue: "DEV-993", paths: ["docs/"] }],
+    });
+  });
+
   it("logs one line when git cannot read the diff of open work for a reason other than a missing ref, and reads the Paths: line", async () => {
     const t = setup({ ...openPr(), issues: { "WT-12": { description: spec("docs/") }, "WT-993": { description: spec("docs/b.md") } } });
     t.github.branchFiles.mockRejectedValue(new Error("fatal: unable to read tree 1234abcd"));
     const lines: string[] = [];
-    const order = createOrder({ client: t.client, linear: t.linear, github: t.github, root: "/repo", log: (l) => lines.push(l) });
+    const order = createOrder({ client: t.client, team: "WT", linear: t.linear, github: t.github, root: "/repo", log: (l) => lines.push(l) });
     expect((await order.check()(queuedOf("WT-12"))).heldByPaths).toEqual([{ issue: "WT-993", paths: ["docs/"] }]);
     await order.check()(queuedOf("WT-12"));
     expect(lines).toEqual([
@@ -341,7 +360,7 @@ describe("the overlap hold of a queued dev run (ADR 0042)", () => {
     // A missing ref logs no line.
     const quiet: string[] = [];
     t.github.branchFiles.mockRejectedValue(new Error(`fatal: bad revision 'origin/${branchOf("WT-993")}'`));
-    const missing = createOrder({ client: t.client, linear: t.linear, github: t.github, root: "/repo", log: (l) => quiet.push(l) });
+    const missing = createOrder({ client: t.client, team: "WT", linear: t.linear, github: t.github, root: "/repo", log: (l) => quiet.push(l) });
     expect((await missing.check()(queuedOf("WT-12"))).heldByPaths).toEqual([{ issue: "WT-993", paths: ["docs/"] }]);
     expect(quiet).toEqual([]);
   });
@@ -357,7 +376,7 @@ describe("the overlap hold of a queued dev run (ADR 0042)", () => {
       `open work WT-8: git cannot read the diff of ${branchOf("WT-8")} against ${base}, so its files are the Paths: line of the issue: fatal: unable to read tree 1234abcd`;
     const polls = async (t: ReturnType<typeof setup>) => {
       const lines: string[] = [];
-      const order = createOrder({ client: t.client, linear: t.linear, github: t.github, root: "/repo", log: (l) => lines.push(l) });
+      const order = createOrder({ client: t.client, team: "WT", linear: t.linear, github: t.github, root: "/repo", log: (l) => lines.push(l) });
       for (let i = 0; i < 3; i++) expect((await order.check()(queuedOf("WT-12"))).heldByPaths).toEqual([{ issue: "WT-8", paths: ["docs/"] }]);
       return lines;
     };

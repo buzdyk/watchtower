@@ -1125,7 +1125,7 @@ export function fakeClient() {
       readChanges: vi.fn(async (_root: string, _input: { runId: string }) => draft()),
     },
     sightings: {
-      pendingHints: vi.fn(async (): Promise<PendingHint[]> => []),
+      pendingHints: vi.fn(async (_options?: { team?: string }): Promise<PendingHint[]> => []),
       addHint: vi.fn(async (sightingId: string, input: CreateSightingHint): Promise<SightingHint> => ({
         sightingId,
         forUpdatedAt: input.forUpdatedAt,

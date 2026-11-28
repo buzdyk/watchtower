@@ -7,6 +7,7 @@ import { createSync } from "./sync.ts";
 export function createSyncJob({
   client,
   team,
+  linearTeam,
   project,
   linear,
   syncMs,
@@ -18,6 +19,8 @@ export function createSyncJob({
   client: Client;
   // The team of the runner: the sync of its issues.
   team: Team;
+  // linear_team of the settings of the team, at each sync. Without it, the Linear team whose key is the team key.
+  linearTeam?: () => Team | null;
   // linear_project of the settings of the team, at each sync. Without it, the whole team.
   project?: () => string | null;
   linear: LinearPort;
@@ -32,7 +35,7 @@ export function createSyncJob({
 }) {
   // True after stop(). A sync does not start then.
   let stopped = false;
-  const issueSync = createSync({ client, linear, team, ...(project ? { project } : {}) });
+  const issueSync = createSync({ client, linear, team, ...(linearTeam ? { linearTeam } : {}), ...(project ? { project } : {}) });
   // The sync of the Linear issues. stop() aborts it, so that the sync does not wait for Linear. A run gives false
   // when the sync failed or the runner stopped, else true. It logs its own error.
   const sync = periodic({

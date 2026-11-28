@@ -110,7 +110,7 @@ function setup({
     settings: fixedSettings({ maxRuns }),
     ...(disk ? { disk } : {}),
   });
-  const order = createOrder({ client, linear, github, root: "/repo" });
+  const order = createOrder({ client, team: "WT", linear, github, root: "/repo" });
   return { fake, client, github, linear, worktrees, runner, order, calls: q.calls, state };
 }
 

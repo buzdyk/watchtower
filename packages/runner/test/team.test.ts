@@ -10,11 +10,11 @@ describe("teamFromEnv", () => {
   });
 
   it.each([[{}], [{ WATCHTOWER_TEAM: "" }]])("throws with no WATCHTOWER_TEAM (%o): the runner has no default team", (env) => {
-    expect(() => teamFromEnv(env)).toThrow("WATCHTOWER_TEAM is not set, and WATCHTOWER_TOKEN is not a team token. Set WATCHTOWER_TEAM to the key of the Linear team of the runner, for example WT.");
+    expect(() => teamFromEnv(env)).toThrow("WATCHTOWER_TEAM is not set, and WATCHTOWER_TOKEN is not a team token. Set WATCHTOWER_TEAM to the key of the Watch Tower team of the runner, for example WT.");
   });
 
   it.each(["wt", "W-T", "WT ", "WT-1", "12"])("throws on %j, which is not a team key of the contract", (value) => {
-    expect(() => teamFromEnv({ WATCHTOWER_TEAM: value })).toThrow(`WATCHTOWER_TEAM must be the key of a Linear team, such as WT, not ${JSON.stringify(value)}.`);
+    expect(() => teamFromEnv({ WATCHTOWER_TEAM: value })).toThrow(`WATCHTOWER_TEAM must be the key of a Watch Tower team, such as WT, not ${JSON.stringify(value)}.`);
   });
 });
 
@@ -127,14 +127,16 @@ describe("teamClient", () => {
     expect(fake.issues.syncStatus).toHaveBeenCalledWith(NS);
   });
 
-  it("gives the pending hints of the team only: the extractions by the route, the sightings by the key of the issue", async () => {
+  // The route gives the sightings of the team of the sighting, so a sighting of NS with a key of its Linear team DEV comes.
+  it("gives the pending hints of the team only: the extractions and the sightings by the route, not by the key of the issue", async () => {
     const { fake, client } = fakeClient();
     const sighting = (issue: string) => ({ sightingId: `s-${issue}`, issue, title: "T", description: "", updatedAt: "2026-10-28T10:00:00.000Z" });
-    fake.sightings.pendingHints.mockResolvedValue([sighting("NS-4"), sighting("WT-4"), sighting("NSX-1")]);
+    fake.sightings.pendingHints.mockResolvedValue([sighting("DEV-4")]);
     const api = teamClient(client, "NS");
     await api.extractions.pendingHints("extraction@v1");
     expect(fake.extractions.pendingHints).toHaveBeenCalledWith("extraction@v1", "NS");
-    expect((await api.sightings.pendingHints()).map((p) => p.issue)).toEqual(["NS-4"]);
+    expect((await api.sightings.pendingHints()).map((p) => p.issue)).toEqual(["DEV-4"]);
+    expect(fake.sightings.pendingHints).toHaveBeenCalledWith(NS);
   });
 
   it("puts the team of the runner over a team in the arguments", async () => {

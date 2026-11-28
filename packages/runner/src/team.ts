@@ -1,7 +1,8 @@
 import { type Client, Team } from "@watchtower/contract";
 import { TOKEN_ENV, tokenPayload } from "./token.ts";
 
-// The Linear team of the runner and of the supervisor (ADR 0033). Only this module reads it.
+// The Watch Tower team of the runner and of the supervisor (ADR 0033). Only this module reads it. The Linear team of the
+// team is linear_team of its settings.
 export const TEAM_ENV = "WATCHTOWER_TEAM";
 
 // The team of WATCHTOWER_TEAM, else the team of the team token of WATCHTOWER_TOKEN. Throws when neither
@@ -11,7 +12,7 @@ export function teamFromEnv(env: NodeJS.ProcessEnv): Team {
   const team = teamIfSet(env);
   if (team === undefined) {
     throw new Error(
-      `${TEAM_ENV} is not set, and ${TOKEN_ENV} is not a team token. Set ${TEAM_ENV} to the key of the Linear team of the runner, for example WT.`,
+      `${TEAM_ENV} is not set, and ${TOKEN_ENV} is not a team token. Set ${TEAM_ENV} to the key of the Watch Tower team of the runner, for example WT.`,
     );
   }
   return team;
@@ -24,7 +25,7 @@ export function teamIfSet(env: NodeJS.ProcessEnv): Team | undefined {
   const token = tokenPayload(env);
   if (!value) return token?.team;
   const team = Team.safeParse(value);
-  if (!team.success) throw new Error(`${TEAM_ENV} must be the key of a Linear team, such as WT, not ${JSON.stringify(value)}.`);
+  if (!team.success) throw new Error(`${TEAM_ENV} must be the key of a Watch Tower team, such as WT, not ${JSON.stringify(value)}.`);
   if (token && token.team !== team.data) {
     throw new Error(`${TEAM_ENV} is ${team.data}, but ${TOKEN_ENV} is a team token of team ${token.team}.`);
   }
@@ -45,6 +46,8 @@ type TeamCalls = {
   wakeups: "pending";
   issues: "cursor" | "setBlockers" | "synced" | "syncStatus";
   extractions: "pendingHints";
+  // The team of the sighting, not the prefix of its key (WT-1076).
+  sightings: "pendingHints";
   chats: "pendingTitles";
 };
 
@@ -112,6 +115,9 @@ export function teamClient(client: Client, team: Team): TeamClient {
     extractions: {
       pendingHints: (question) => client.extractions.pendingHints(question, team),
     },
+    sightings: {
+      pendingHints: (options = {}) => client.sightings.pendingHints({ ...options, team }),
+    },
     chats: {
       pendingTitles: (params = {}) => client.chats.pendingTitles({ ...params, team }),
     },
@@ -119,13 +125,7 @@ export function teamClient(client: Client, team: Team): TeamClient {
   const groups = Object.fromEntries(
     Object.entries(calls).map(([group, own]) => [group, withCalls(client[group as keyof TeamCalls], own)]),
   );
-  return withCalls(client, {
-    ...groups,
-    // The route has no team: the runner keeps the sightings of the issues of its team.
-    sightings: withCalls(client.sightings, {
-      pendingHints: async () => (await client.sightings.pendingHints()).filter((p) => p.issue.startsWith(`${team}-`)),
-    }),
-  }) as unknown as TeamClient;
+  return withCalls(client, groups) as unknown as TeamClient;
 }
 
 // The object with the calls of calls in place of its own. The other members are read from the object at each

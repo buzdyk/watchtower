@@ -22,7 +22,7 @@ import { teamHandoffShape } from "./handoff-shape.ts";
 import { createHints } from "./hints.ts";
 import { createTitles } from "./title.ts";
 import type { JevPort } from "./jev.ts";
-import { inProject, type LinearPort } from "./linear.ts";
+import { type LinearPort, ofTeam } from "./linear.ts";
 import { createLinearMcp } from "./linear-mcp.ts";
 import { createNotes } from "./notes.ts";
 import { createPoll } from "./poll.ts";
@@ -210,8 +210,9 @@ export function createRunner({
 }: RunnerDeps) {
   // Each call of the runner to a route of one team sends the team of the runner.
   const client = teamClient(apiClient, team);
-  // Each new issue of the team goes in the Linear project of the settings of the team, when it has one.
-  const linear = inProject(linearPort, team, () => settings.current().linearProject);
+  // Each new issue of the team goes to the Linear team of the settings of the team, and in its Linear project when it
+  // has one.
+  const linear = ofTeam(linearPort, team, () => settings.current());
   // True when the runs get record_check and the runner runs the checks and the publish (ADR 0033).
   const checks = isChecksTeam(team);
   const search = webSearch ?? createWebSearch({ query, client, env, log, jev });
@@ -242,7 +243,7 @@ export function createRunner({
   });
   // The base or the hold of each dev run, from its blockers and the open work with the same paths.
   // The open work of the overlap hold reads the closed PRs of the merged check (prFlow below), as the open PRs do.
-  const order = createOrder({ client, linear, github, root: worktrees.root, prBase, closed: (watchId, prUrl) => prFlow.closedPr(watchId, prUrl), log });
+  const order = createOrder({ client, team, linear, github, root: worktrees.root, prBase, closed: (watchId, prUrl) => prFlow.closedPr(watchId, prUrl), log });
   // The count of the "runs" changes and the ready events of the stream of serve. A block keeps the count at
   // the start of its resume. streamed: serve reads the stream, so the count follows the changes of the runs.
   // A lost event of the stream sets streamed to false until the next ready.
@@ -270,7 +271,18 @@ export function createRunner({
   // The summary titles of the chats of the team, on the period of the hints.
   const titles = createTitles({ client, query, env, log });
   // The sync of the Linear issues with its resync, the Jev hints and the chat titles.
-  const syncing = createSyncJob({ client, team, project: () => settings.current().linearProject, linear, syncMs, hints, hintMs, titles, log });
+  const syncing = createSyncJob({
+    client,
+    team,
+    linearTeam: () => settings.current().linearTeam,
+    project: () => settings.current().linearProject,
+    linear,
+    syncMs,
+    hints,
+    hintMs,
+    titles,
+    log,
+  });
   // The fetches and pushes of the runner and the updates and checks of the checkout, one at a time.
   const fetchQueue = createFetchQueue(github);
   const { inFetchQueue, fetchOrigin, queuedGithub } = fetchQueue;

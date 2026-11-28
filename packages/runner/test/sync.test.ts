@@ -92,11 +92,17 @@ function fakeStore(stored: Issue[] = []) {
   const list = vi.fn(async ({ keys, team }: { keys?: string[]; team?: string } = {}) =>
     [...rows.values()].filter((i) => (!keys?.length || keys.includes(i.key)) && (!team || i.team === team)),
   );
-  // The cursor of the issues of the team, as the API gives it. The project is in it only after a sync of a project, and
-  // the mark only from a call of rescoping until the next synced.
+  // The cursor of the issues of the team, as the API gives it. The project is in it only after a sync of a project, the
+  // Linear team only after a sync that sent one, and the mark only from a call of rescoping until the next synced.
   const cursor = vi.fn(
-    async ({ team }: { team?: string } = {}): Promise<Omit<IssueCursor, "project" | "rescoping" | "linearTeam"> & { project?: string; rescoping?: true }> => {
-    const scope = { ...(project ? { project } : {}), ...(marked ? { rescoping: true as const } : {}) };
+    async ({ team }: { team?: string } = {}): Promise<
+      Omit<IssueCursor, "project" | "rescoping" | "linearTeam"> & { project?: string; rescoping?: true; linearTeam?: string }
+    > => {
+    const scope = {
+      ...(project ? { project } : {}),
+      ...(marked ? { rescoping: true as const } : {}),
+      ...(linearTeam ? { linearTeam } : {}),
+    };
     const ofTeam = [...rows.values()].filter((i) => !team || i.team === team);
     const times = ofTeam.map((i) => Date.parse(i.updatedAt));
     const noSpans = ofTeam
@@ -110,12 +116,18 @@ function fakeStore(stored: Issue[] = []) {
     return { at: new Date(top).toISOString(), keys: keys.sort(), noSpans, ...scope };
   },
   );
-  const remove = vi.fn(async (keys: string[]) => keys.filter((k) => (spans.delete(k), rows.delete(k))));
-  // The project of the last call, as the API stores it: none in the options is the whole team.
+  // A row of another team stays, as in the API (WT-1076).
+  const remove = vi.fn(async (keys: string[], options?: { team?: string }) =>
+    keys.filter((k) => (options?.team && rows.get(k)?.team !== options.team ? false : (spans.delete(k), rows.delete(k)))),
+  );
+  // The project and the Linear team of the last call, as the API stores them: none in the options is the whole team, and
+  // the Linear team of the team key.
   let project: string | null = null;
+  let linearTeam: string | null = null;
   let marked = false;
-  const synced = vi.fn(async (options?: { team?: string; project?: string | null }) => {
+  const synced = vi.fn(async (options?: { team?: string; project?: string | null; linearTeam?: string | null }) => {
     project = options?.project ?? null;
+    linearTeam = options?.linearTeam ?? null;
     marked = false;
     return { lastSyncAt: "2026-10-24T00:00:00.000Z" };
   });
@@ -936,6 +948,144 @@ describe("the Linear project of the team", () => {
   });
 });
 
+// linear_team of the settings: the Watch Tower team NS reads the Linear team DEV. Each Linear request reads DEV, and each
+// store write and the cursor are of NS (WT-1077).
+describe("the Linear team of the settings", () => {
+  const P = "8b3f6a7e-1c2d-4e5f-9a0b-1c2d3e4f5a6b";
+  const at = (day: string) => `2026-10-${day}T00:00:00.000Z`;
+  const dev = (n: number) => linearIssue({ key: `DEV-${n}`, team: "DEV", updatedAt: at(`0${n}`) });
+  const blocking: IssueBlocking = { issue: "DEV-1", blocker: { key: "OPS-1", status: "Todo", closedAt: null } };
+  // DEV-1 to DEV-3 in Linear. settings: linear_team and linear_project, read at each sync.
+  function setup(settings: { linearTeam: string | null; project?: string | null }, stored: Issue[] = []) {
+    const fake = fakeLinearIssues([1, 2, 3].map(dev), [blocking]);
+    const store = fakeStore(stored);
+    const make = () =>
+      createSync({
+        team: "NS",
+        client: store.client,
+        linear: fake.linear,
+        linearTeam: () => settings.linearTeam,
+        project: () => settings.project ?? null,
+      });
+    return { ...fake, store, make, sync: make().sync };
+  }
+
+  it("with no linear_team, reads the Linear team of the team key, and records no Linear team", async () => {
+    const { linear, store, sync } = setup({ linearTeam: null });
+    await sync();
+    expect(linear.listIssues).toHaveBeenCalledExactlyOnceWith({ teams: ["NS"], updatedSince: null, after: null, signal: undefined });
+    expect(linear.listBlockings).toHaveBeenCalledExactlyOnceWith({ teams: ["NS"], after: null, signal: undefined });
+    expect(store.synced).toHaveBeenCalledExactlyOnceWith({ team: "NS" });
+    expect(store.rows.size).toBe(0);
+  });
+
+  it("reads the issues, the spans and the relations of DEV, and stores each issue, the blockers and the sync in NS", async () => {
+    const { linear, store, sync } = setup({ linearTeam: "DEV" });
+    await sync();
+    expect(linear.listIssues).toHaveBeenCalledWith({ teams: ["DEV"], updatedSince: null, after: null, signal: undefined });
+    for (const [input] of linear.listIssues.mock.calls) expect(input.teams).toEqual(["DEV"]);
+    for (const [input] of linear.listStatusSpans.mock.calls) expect(input.team).toBe("DEV");
+    expect(linear.listStatusSpans).toHaveBeenCalled();
+    expect(linear.listBlockings).toHaveBeenCalledExactlyOnceWith({ teams: ["DEV"], after: null, signal: undefined });
+    expect(store.cursor).toHaveBeenCalledWith({ team: "NS" });
+    expect(store.upsert.mock.calls.flatMap(([issues]) => issues.map((i) => [i.key, i.team]))).toEqual([
+      ["DEV-1", "NS"],
+      ["DEV-2", "NS"],
+      ["DEV-3", "NS"],
+    ]);
+    expect(store.setBlockers).toHaveBeenCalledExactlyOnceWith([blocking], { team: "NS" });
+    expect(store.synced).toHaveBeenCalledExactlyOnceWith({ team: "NS", linearTeam: "DEV" });
+    // The next sync with the same Linear team is incremental.
+    await sync();
+    expect(linear.listIssues).toHaveBeenLastCalledWith(expect.objectContaining({ teams: ["DEV"], updatedSince: at("03") }));
+    expect(store.remove).not.toHaveBeenCalled();
+  });
+
+  it("reads the issues page and the moved page of DEV, and removes the gone keys in NS: a key of another team stays", async () => {
+    const other = { ...dev(9), team: "OPS", syncedAt: at("09"), blockers: [] };
+    const { linear, store, sync } = setup({ linearTeam: "DEV" }, [other]);
+    await sync();
+    linear.listIssues
+      .mockResolvedValueOnce({ issues: [{ ...dev(3), title: "New", updatedAt: at("05") }], gone: [], next: "moved:" })
+      .mockResolvedValueOnce({ issues: [], gone: ["DEV-2", "DEV-9"], next: null });
+    await sync();
+    const [issuesPage, movedPage] = linear.listIssues.mock.calls.slice(-2).map(([input]) => input);
+    expect(issuesPage).toMatchObject({ teams: ["DEV"], updatedSince: at("03"), after: null });
+    expect(movedPage).toMatchObject({ teams: ["DEV"], after: "moved:" });
+    expect(store.remove).toHaveBeenCalledExactlyOnceWith(["DEV-2", "DEV-9"], { team: "NS" });
+    expect([...store.rows.keys()].sort()).toEqual(["DEV-1", "DEV-3", "DEV-9"]);
+    expect(store.rows.get("DEV-9")?.team).toBe("OPS");
+    expect(store.rows.get("DEV-3")).toMatchObject({ team: "NS", title: "New" });
+  });
+
+  it("resolves the project in DEV, and filters the issues and the relations on DEV and the project", async () => {
+    const { state, linear, store, sync } = setup({ linearTeam: "DEV", project: `slug-${P}` });
+    state.projects.set("DEV-1", P).set("DEV-2", P);
+    await sync();
+    expect(linear.resolveProject).toHaveBeenCalledExactlyOnceWith("DEV", `slug-${P}`);
+    for (const [input] of linear.listIssues.mock.calls) expect(input).toMatchObject({ teams: ["DEV"], project: P });
+    expect(linear.listBlockings).toHaveBeenCalledExactlyOnceWith({ teams: ["DEV"], after: null, project: P, signal: undefined });
+    expect([...store.rows.keys()].sort()).toEqual(["DEV-1", "DEV-2"]);
+    expect(store.setBlockers).toHaveBeenCalledExactlyOnceWith([blocking], { team: "NS" });
+    expect(store.synced).toHaveBeenCalledExactlyOnceWith({ team: "NS", linearTeam: "DEV", project: P });
+  });
+
+  // Linear moves DEV-1 and DEV-2 to OPS, and the user sets linear_team to OPS. The new keys carry the old ones, so the
+  // API ends their open watches (ADR 0033).
+  it("on a change of linear_team, reads all of the new Linear team, removes the keys of NS that the read does not give, and records the new Linear team", async () => {
+    const settings = { linearTeam: "DEV" as string | null };
+    const { state, linear, store, sync } = setup(settings);
+    await sync();
+    state.issues = [
+      linearIssue({ key: "OPS-1", team: "OPS", previousKeys: ["DEV-1"], updatedAt: at("01") }),
+      linearIssue({ key: "OPS-2", team: "OPS", previousKeys: ["DEV-2"], updatedAt: at("07") }),
+      dev(3),
+    ];
+    vi.clearAllMocks();
+    settings.linearTeam = "OPS";
+    await sync();
+    expect(linear.listIssues.mock.calls.map(([input]) => [input.teams, input.updatedSince])).toEqual([[["OPS"], null]]);
+    expect(store.rescoping).toHaveBeenCalledExactlyOnceWith({ team: "NS" });
+    expect(store.remove).toHaveBeenCalledExactlyOnceWith(["DEV-1", "DEV-2", "DEV-3"], { team: "NS" });
+    expect(store.upsert).toHaveBeenCalledExactlyOnceWith(
+      [expect.objectContaining({ key: "OPS-1", team: "NS", previousKeys: ["DEV-1"] }), expect.objectContaining({ key: "OPS-2", team: "NS", previousKeys: ["DEV-2"] })],
+      {},
+    );
+    expect([...store.rows.keys()].sort()).toEqual(["OPS-1", "OPS-2"]);
+    expect(store.synced).toHaveBeenCalledExactlyOnceWith({ team: "NS", linearTeam: "OPS" });
+    // The next sync is incremental again.
+    await sync();
+    expect(linear.listIssues).toHaveBeenLastCalledWith(expect.objectContaining({ teams: ["OPS"], updatedSince: at("07") }));
+  });
+
+  it("reads all of the new scope after a stop of the runner during the change, also back to the Linear team of the team key", async () => {
+    const settings = { linearTeam: "DEV" as string | null };
+    const { linear, store, make, sync } = setup(settings);
+    await sync();
+    vi.clearAllMocks();
+    settings.linearTeam = null;
+    await make().sync();
+    expect(linear.listIssues).toHaveBeenCalledExactlyOnceWith({ teams: ["NS"], updatedSince: null, after: null, signal: undefined });
+    expect(store.remove).toHaveBeenCalledExactlyOnceWith(["DEV-1", "DEV-2", "DEV-3"], { team: "NS" });
+    expect(store.rows.size).toBe(0);
+    expect(store.synced).toHaveBeenCalledExactlyOnceWith({ team: "NS" });
+  });
+
+  it("a failed full read of the new Linear team keeps the old one in the cursor, so the next sync reads it all again", async () => {
+    const settings = { linearTeam: "DEV" as string | null };
+    const { linear, store, sync } = setup(settings);
+    await sync();
+    settings.linearTeam = "OPS";
+    linear.listBlockings.mockRejectedValueOnce(new Error("Linear is down"));
+    await expect(sync()).rejects.toThrow("Linear is down");
+    expect((await store.cursor({ team: "NS" })).linearTeam).toBe("DEV");
+    vi.clearAllMocks();
+    await sync();
+    expect(linear.listIssues).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ teams: ["OPS"], updatedSince: null }));
+    expect(store.synced).toHaveBeenCalledExactlyOnceWith({ team: "NS", linearTeam: "OPS" });
+  });
+});
+
 describe("toIssue", () => {
   const node = {
     identifier: "WT-5",
@@ -1028,14 +1178,14 @@ describe("toIssue", () => {
 });
 
 describe("serve", () => {
-  function setup(syncMs = 0, settings = fixedSettings()) {
+  function setup(syncMs = 0, settings = fixedSettings(), team = "WT") {
     const { fake, client } = fakeClient();
     const linear = fakeLinear();
     const logs: string[] = [];
     const runner = createRunner({
       settings,
       processes: fakeProcesses(),
-      team: "WT",
+      team,
       bundleFs: memoryBundleFs(),
       lease: TEST_LEASE,
       client,
@@ -1067,6 +1217,16 @@ describe("serve", () => {
     expect(linear.resolveProject).toHaveBeenCalledWith("WT", "5f0c1a2b3c4d");
     expect(linear.listIssues).toHaveBeenCalledWith(expect.objectContaining({ teams: ["WT"], project: "project-p" }));
     expect(fake.issues.synced).toHaveBeenCalledWith({ team: "WT", project: "project-p" });
+  });
+
+  // The sync reads linear_team of the settings of the team at each sync (WT-1077).
+  it("syncs the issues of the Linear team of the settings into the team of the runner", async () => {
+    const { fake, linear, runner } = setup(0, fixedSettings({ linearTeam: "DEV" }), "NS");
+    linear.listIssues.mockResolvedValue({ issues: [linearIssue({ key: "DEV-1", team: "DEV" })], gone: [], next: null });
+    await serveUntil(runner, () => fake.issues.synced.mock.calls.length > 0);
+    expect(linear.listIssues).toHaveBeenCalledWith(expect.objectContaining({ teams: ["DEV"] }));
+    expect(fake.issues.upsert).toHaveBeenCalledWith([linearIssue({ key: "DEV-1", team: "NS" })], { fetchStartedAt: expect.any(String) });
+    expect(fake.issues.synced).toHaveBeenCalledWith({ team: "NS", linearTeam: "DEV" });
   });
 
   it("syncs the issues on a tick", async () => {

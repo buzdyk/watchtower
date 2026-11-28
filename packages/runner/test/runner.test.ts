@@ -2014,6 +2014,28 @@ describe("wakeups", () => {
     expect(fake.wakeups.ack).toHaveBeenCalledWith("wk1");
   });
 
+  // Watch Tower team NS with Linear team DEV (WT-1077): the runner of NS files the extraction of NS to DEV, in the project
+  // of DEV.
+  it("files an extraction of the team to the Linear team of the settings, with its project", async () => {
+    const { fake, runner, linear } = setup(
+      async function* () {
+        yield result();
+      },
+      60_000,
+      {},
+      { team: "NS", settings: fixedSettings({ linearTeam: "DEV", linearProject: "slug-p" }) },
+    );
+    linear.resolveProject.mockResolvedValue("project-p");
+    linear.createIssue.mockResolvedValueOnce("DEV-40");
+    fake.extractions.get.mockResolvedValueOnce(extraction({ team: "NS" }));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "wk1", reason: "file-extraction", refId: "e1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(linear.resolveProject).toHaveBeenCalledWith("DEV", "slug-p");
+    expect(linear.createIssue).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "e1", team: "DEV", project: "project-p" }));
+    expect(fake.extractions.link).toHaveBeenCalledWith("e1", { issue: "DEV-40" });
+  });
+
   it.each([
     ["scope", "Scoping"],
     ["dev", "Todo"],
