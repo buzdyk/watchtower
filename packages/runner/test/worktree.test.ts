@@ -527,7 +527,7 @@ describe("ensureWorktree and the targets of the repo", () => {
 
 // The state of the target repo in the runner report, and a make worktree that breaks the contract (WT-1059).
 describe("targetRepo", () => {
-  const stack = { mode: "stack", missing: [], error: null, worktreeFailure: null };
+  const stack = { mode: "stack", missing: [], error: null, worktreeFailure: null, unmatchedPaths: null };
 
   // The porcelain of git worktree list: the main checkout, and the worktree at path on branch.
   const porcelain = (repo: string, path: string, branch: string) =>

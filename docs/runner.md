@@ -103,7 +103,7 @@ The claim reports the turns of the runner at its start and at its end, when they
 
 The report also has `openPrs`: the count of the open PRs of the team and the limit of `max_open_prs`. It is null when the team has no limit, or when the runner has no count yet. The process page shows the count of each team, and the card of a queued dev run that waits at the limit shows why. Both show the count only while a runner holds the lease and the last refresh of `GET /runners` did not fail.
 
-The report also has `targetRepo`: the mode of the Makefile of `WATCHTOWER_REPO`, the error of a Makefile that does not read, and the last `make worktree` that failed on a ready worktree of its `BRANCH`. Each report reads the Makefile again, and a change of `targetRepo` sends a report. An older runner sends none: the api stores and gives null. See [target-repo.md](target-repo.md#the-runner-report).
+The report also has `targetRepo`: the mode of the Makefile of `WATCHTOWER_REPO`, the error of a Makefile that does not read, the last `make worktree` that failed on a ready worktree of its `BRANCH`, and the entries of `merge_hold_paths` and `full_review_paths` that match no file of the base ref (`unmatchedPaths`, null when the git call fails). Each report reads the Makefile again and checks the paths again, and a change of `targetRepo` sends a report. An older runner sends none: the api stores and gives null. See [target-repo.md](target-repo.md#the-runner-report).
 
 ### The source of the limit
 

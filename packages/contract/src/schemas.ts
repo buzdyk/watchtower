@@ -2207,6 +2207,19 @@ export const TargetRepo = z.object({
   worktreeFailure: z
     .object({ at: Timestamp, runId: Id, name: z.string(), branch: z.string(), path: z.string(), error: z.string().max(2000) })
     .nullable(),
+  // The entries of merge_hold_paths and full_review_paths of the current settings that match no file of the base ref of
+  // the runner (WATCHTOWER_BASE_REF, else origin/main), by globRegex as the merge check matches them. Null when the git
+  // call fails, and from an older runner.
+  unmatchedPaths: z
+    .object({
+      // The id of the settings version of the check, null for the defaults of a team with no version.
+      settingsVersionId: Id.nullable(),
+      // The entries that match no file, in the order of the list.
+      mergeHoldPaths: z.array(z.string()),
+      fullReviewPaths: z.array(z.string()),
+    })
+    .nullable()
+    .default(null),
 });
 
 export const ReportRunner = z.object({
@@ -3676,6 +3689,7 @@ export type ReportRunner = z.input<typeof ReportRunner>;
 export type RunnerSlots = z.infer<typeof RunnerSlots>;
 export type RunnerCode = z.infer<typeof RunnerCode>;
 export type TargetRepo = z.infer<typeof TargetRepo>;
+export type UnmatchedPaths = NonNullable<TargetRepo["unmatchedPaths"]>;
 export type RunnerReport = z.infer<typeof RunnerReport>;
 export type RunnerState = z.infer<typeof RunnerState>;
 export type RunnerTeam = z.infer<typeof RunnerTeam>;

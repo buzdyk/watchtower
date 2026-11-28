@@ -470,7 +470,7 @@ export function fakeWorktrees(path = "/repo/.worktrees/wt-12") {
     present: vi.fn(async (_path: string) => true),
     // A repo in stack mode, with make install.
     targets: vi.fn(async (): Promise<MakeTargets> => ({ ...STACK_TARGETS })),
-    targetRepo: vi.fn(async (): Promise<TargetRepo> => ({ mode: "stack", missing: [], error: null, worktreeFailure: null })),
+    targetRepo: vi.fn(async (): Promise<TargetRepo> => ({ mode: "stack", missing: [], error: null, worktreeFailure: null, unmatchedPaths: null })),
   };
 }
 
