@@ -182,9 +182,15 @@ describe("watches", () => {
     await client.watches.done(first.watch.id);
     const second = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
 
+    // A run from before watches has no kind.
+    await db.update(runs).set({ kind: null }).where(eq(runs.id, dev.id));
+
     const got = await client.watches.get(first.watch.id);
     expect(got).toMatchObject({ id: first.watch.id, issue: "WT-1", createdAt: first.watch.createdAt });
-    expect(got.runs.map((r) => r.id)).toEqual([first.run.id, dev.id]);
+    expect(got.runs.map((r) => [r.id, r.kind])).toEqual([
+      [first.run.id, "scoping"],
+      [dev.id, null],
+    ]);
 
     expect((await client.watches.list({ issue: "WT-1" })).map((w) => w.id)).toEqual([
       second.watch.id,

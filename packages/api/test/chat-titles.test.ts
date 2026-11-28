@@ -202,6 +202,10 @@ describe("GET /runner/chat-titles/pending", () => {
     await titledChat(client, "Titled, no request");
     const olderFirst = await chatWithReply(client, "Older");
     const newerFirst = await chatWithReply(client, "Newer");
+    // A closed chat also gets its first title.
+    const closedFirst = await chatWithReply(client, "Closed");
+    await client.runs.update(closedFirst.run.id, { status: "done" });
+    await client.chats.close(closedFirst.chat.id);
     // No reply of the main agent: only a subagent wrote, or no agent wrote.
     const subagentOnly = await client.chats.start({ prompt: "Subagent" });
     await client.runs.addMessage(subagentOnly.run.id, { text: "Found it", subagent: { id: "t1", label: "Search" } });
@@ -215,7 +219,13 @@ describe("GET /runner/chat-titles/pending", () => {
     await new Promise((r) => setTimeout(r, 5));
     await client.chats.refreshTitle(newerRequest.chat.id);
     const pending = await client.chats.pendingTitles({ team: "WT" });
-    expect(pending.map((p) => p.chatId)).toEqual([olderRequest.chat.id, newerRequest.chat.id, newerFirst.chat.id, olderFirst.chat.id]);
+    expect(pending.map((p) => p.chatId)).toEqual([
+      olderRequest.chat.id,
+      newerRequest.chat.id,
+      closedFirst.chat.id,
+      newerFirst.chat.id,
+      olderFirst.chat.id,
+    ]);
     expect(pending[0]!.requestedAt).not.toBeNull();
     expect(pending[2]!.requestedAt).toBeNull();
     expect((await client.chats.pendingTitles({ team: "NS" })).map((p) => p.prompt)).toEqual(["Other team request", "Other team"]);
