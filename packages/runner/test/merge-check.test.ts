@@ -63,7 +63,7 @@ function setup(
     linear: fakeLinear(),
     github,
     worktrees: fakeWorktrees(),
-    settings: settings ?? fixedSettings({ mergeMain: "never", autoMerge }),
+    settings: settings ?? fixedSettings("WT", { mergeMain: "never", autoMerge }),
     ...(repos ? { repos } : {}),
     now: () => now,
     log: (line) => lines.push(line),

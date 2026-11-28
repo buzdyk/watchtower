@@ -1,7 +1,7 @@
 import {
   ApiRequestError,
   type ChangeTopic,
-  DEFAULT_TEAM_SETTINGS,
+  defaultTeamSettings,
   MODEL_KINDS,
   ModelKind,
   NO_SETTINGS_VERSION_ERROR,
@@ -9,6 +9,7 @@ import {
   type RunModel,
   type RunModels,
   type SettingsVersion,
+  type Team,
   type TeamSettings,
 } from "@watchtower/contract";
 
@@ -51,11 +52,11 @@ export type RunnerSettings = {
   onChange: (listener: (next: TeamSettings, prev: TeamSettings) => void) => void;
 };
 
-// Settings that do not change: the defaults with the given values over them. A key with undefined keeps the default.
-// For a runner with no api read, and for the tests.
-export function fixedSettings(over: { [K in keyof TeamSettings]?: TeamSettings[K] | undefined } = {}): RunnerSettings {
+// Settings that do not change: the defaults of the team with the given values over them. A key with undefined keeps the
+// default. For a runner with no api read, and for the tests.
+export function fixedSettings(team: Team, over: { [K in keyof TeamSettings]?: TeamSettings[K] | undefined } = {}): RunnerSettings {
   const given = Object.fromEntries(Object.entries(over).filter(([, value]) => value !== undefined));
-  const settings: TeamSettings = { ...DEFAULT_TEAM_SETTINGS, ...given };
+  const settings: TeamSettings = { ...defaultTeamSettings(team), ...given };
   return { current: () => settings, versionId: () => null, refresh: async () => {}, onChange: () => {} };
 }
 
@@ -68,19 +69,22 @@ export function maxRunsFlag(flag: string | undefined): number | undefined {
   return maxRuns;
 }
 
-// The settings of the team of the runner, from the api. read: GET /teams/:team/settings of the team. maxRuns: the
-// --max-runs flag of serve, over max_runs of the store.
+// The settings of the team of the runner, from the api. read: GET /teams/:team/settings of the team. A team with no
+// settings version gets defaultTeamSettings(team). maxRuns: the --max-runs flag of serve, over max_runs of the store.
 export function createTeamSettings({
+  team,
   read,
   maxRuns,
   log,
 }: {
+  team: Team;
   read: () => Promise<SettingsVersion>;
   maxRuns?: number;
   log: (message: string) => void;
 }): RunnerSettings & { start: () => Promise<string[]> } {
-  let settings: TeamSettings = withFlag(DEFAULT_TEAM_SETTINGS);
-  // The number and the id of the version of settings, or null for DEFAULT_TEAM_SETTINGS.
+  const defaults = defaultTeamSettings(team);
+  let settings: TeamSettings = withFlag(defaults);
+  // The number and the id of the version of settings, or null for the defaults of the team.
   let version: number | null = null;
   let versionId: string | null = null;
   const listeners: ((next: TeamSettings, prev: TeamSettings) => void)[] = [];
@@ -126,7 +130,7 @@ export function createTeamSettings({
     const prev = settings;
     version = next?.number ?? null;
     versionId = next?.id ?? null;
-    settings = withFlag(next?.settings ?? DEFAULT_TEAM_SETTINGS);
+    settings = withFlag(next?.settings ?? defaults);
     const changed = KEYS.filter((key) => show(key, prev) !== show(key, settings));
     for (const key of changed) log(`settings: ${line(key)}`);
     if (changed.length > 0) for (const listener of listeners) listener(settings, prev);
@@ -139,7 +143,7 @@ export function createTeamSettings({
       const first = await fetchVersion();
       version = first?.number ?? null;
       versionId = first?.id ?? null;
-      settings = withFlag(first?.settings ?? DEFAULT_TEAM_SETTINGS);
+      settings = withFlag(first?.settings ?? defaults);
       return KEYS.map(line);
     },
     current: () => settings,

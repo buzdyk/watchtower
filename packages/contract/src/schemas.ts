@@ -1307,7 +1307,7 @@ export const Run = z.object({
   bundleVersion: z.object({ bundle: BundleName, number: z.number().int().min(1) }).nullable(),
   // The version of the runner settings of the team that the turn of the run loaded (ADR 0036): it gives the model and
   // the effort of the turn. The claim sets it null. The runner sets it as it sets bundleVersionId. Null: the turn
-  // loaded no settings version, so it used DEFAULT_TEAM_SETTINGS, or no turn recorded one.
+  // loaded no settings version, so it used the defaults of its team, or no turn recorded one.
   settingsVersionId: Id.nullable(),
   // The team and the number of settingsVersionId, for the run card. Null when settingsVersionId is null.
   settingsVersion: z.object({ team: Team, number: z.number().int().min(1) }).nullable(),

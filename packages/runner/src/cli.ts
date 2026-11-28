@@ -128,6 +128,7 @@ async function serve(): Promise<void> {
   // The runner settings of the team, from the store (ADR 0036). A team with no settings version gets the defaults.
   // Another failed read stops the start, as no lease does. The runner reads them again on each change.
   const settings = createTeamSettings({
+    team,
     read: () => client.teams.settings(team),
     maxRuns,
     log: (message) => console.error(message),

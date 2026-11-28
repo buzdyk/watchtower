@@ -99,8 +99,9 @@ export const TeamSettings = z.strictObject({
   runModels: RunModels,
 });
 
-// The settings of a team with no settings version. The hold paths are the default hold paths of ADR 0036, and the full
-// review paths the default full review paths of ADR 0031: paths of the watchtower repo.
+// The settings of WT with no settings version. The hold paths are the default hold paths of ADR 0036, and the full
+// review paths the default full review paths of ADR 0031: paths of the watchtower repo. defaultTeamSettings gives the
+// defaults of another team.
 export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
   mergeMain: "conflicts",
   handoffAfterDev: "auto",
@@ -164,6 +165,25 @@ export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
   runModels: {},
 };
 
+// The hold paths of a team other than WT with no settings version: a change to CI or to the devcontainer needs a person
+// in each repo.
+export const OTHER_TEAM_HOLD_PATHS: readonly string[] = Object.freeze([".github/**", ".devcontainer/**"]);
+
+// The settings of a team with no settings version (ADR 0036, Team). WT gets DEFAULT_TEAM_SETTINGS. Another team gets
+// OTHER_TEAM_HOLD_PATHS as hold paths and no full review path: the full review paths are specific to a repo, so the
+// user picks them. The other keys are the same for each team.
+export function defaultTeamSettings(team: Team): TeamSettings {
+  const d = DEFAULT_TEAM_SETTINGS;
+  const wt = team === "WT";
+  return {
+    ...d,
+    mergeHoldPaths: wt ? [...d.mergeHoldPaths] : [...OTHER_TEAM_HOLD_PATHS],
+    fullReviewPaths: wt ? [...d.fullReviewPaths] : [],
+    testPaths: [...d.testPaths],
+    runModels: { ...d.runModels },
+  };
+}
+
 // The hold paths that a WT save with autoMerge "rules" must keep: the default merge_hold_paths (ADR 0036).
 export const REQUIRED_HOLD_PATHS: readonly string[] = Object.freeze([...DEFAULT_TEAM_SETTINGS.mergeHoldPaths]);
 
@@ -191,7 +211,9 @@ export function missingHoldPaths(globs: readonly string[]): string[] {
 export const NO_SETTINGS_VERSION_ERROR = "settings of the team not found";
 
 // The settings of a stored version (ADR 0036, Read). A version does not change, so a version from before a new key
-// has no value for it: the read gives the value of DEFAULT_TEAM_SETTINGS. The read drops a key that the schema does not
+// has no value for it: the read gives the value of DEFAULT_TEAM_SETTINGS. storedTeamSettings and SettingsVersion fill
+// in the defaults of the team of the version first, so this default applies only to the keys that they do not fill
+// in. The read drops a key that the schema does not
 // name. A write uses the strict TeamSettings. StoredTeamSettings is a preprocess with no shape: read one key through
 // the shape of this object.
 export const StoredTeamSettingsObject = z.object({
@@ -220,15 +242,42 @@ export const StoredTeamSettings = z.preprocess((stored) => {
   return { ...stored, releaseCheckWrites: typeof (stored as { releaseTestPr?: unknown }).releaseTestPr === "number" };
 }, StoredTeamSettingsObject);
 
-// number: 1 for the first version of the settings of the team, then 2, 3...
-export const SettingsVersion = z.object({
-  id: Id,
-  team: Team,
-  number: z.number().int().min(1),
-  note: z.string(),
-  createdAt: Timestamp,
-  settings: StoredTeamSettings,
-});
+// The keys whose default depends on the team (defaultTeamSettings).
+const TEAM_DEFAULT_KEYS = ["mergeHoldPaths", "fullReviewPaths"] as const;
+
+// The stored settings with the defaults of the team for each team default key with no value. A key with a value keeps
+// it. A value that is not an object stays as it is, so the parse fails on it.
+function withTeamDefaults(team: unknown, stored: unknown): unknown {
+  const t = Team.safeParse(team);
+  if (!t.success || typeof stored !== "object" || stored === null || Array.isArray(stored)) return stored;
+  const defaults = defaultTeamSettings(t.data);
+  const missing = TEAM_DEFAULT_KEYS.filter((key) => (stored as Record<string, unknown>)[key] === undefined);
+  return { ...stored, ...Object.fromEntries(missing.map((key) => [key, defaults[key]])) };
+}
+
+// The settings of a stored version of the team (ADR 0036, Read): a missing key gets the value of
+// defaultTeamSettings(team). So WT v1, which has no fullReviewPaths, reads the WT list, and a version with a value keeps
+// it.
+export function storedTeamSettings(team: Team, stored: unknown): TeamSettings {
+  return StoredTeamSettings.parse(withTeamDefaults(team, stored));
+}
+
+// number: 1 for the first version of the settings of the team, then 2, 3... The read of settings fills in the defaults
+// of the team of the version (storedTeamSettings).
+export const SettingsVersion = z.preprocess(
+  (stored) =>
+    typeof stored === "object" && stored !== null && !Array.isArray(stored) && "settings" in stored
+      ? { ...stored, settings: withTeamDefaults((stored as { team?: unknown }).team, (stored as { settings: unknown }).settings) }
+      : stored,
+  z.object({
+    id: Id,
+    team: Team,
+    number: z.number().int().min(1),
+    note: z.string(),
+    createdAt: Timestamp,
+    settings: StoredTeamSettings,
+  }),
+);
 
 // base: the number of the current version, null for the first version. A write with another base gets 409, so a
 // write does not overwrite a version that the writer did not read.

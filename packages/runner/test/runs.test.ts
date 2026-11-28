@@ -152,7 +152,7 @@ function setup({
     checkoutMs,
     maxMergeRuns,
     // The settings of the team: the given values over the defaults, or a holder that a test gives.
-    settings: settings ?? fixedSettings({ maxRuns, mergeMain, handoffAfterDev, releaseCheckWrites }),
+    settings: settings ?? fixedSettings("WT", { maxRuns, mergeMain, handoffAfterDev, releaseCheckWrites }),
     prBase,
     now,
     heartbeatMs,
