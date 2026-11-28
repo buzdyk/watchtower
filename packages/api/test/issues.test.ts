@@ -963,6 +963,55 @@ describe("the row team of an issue", () => {
     expect((await client.sightings.list({ team: "NS" })).map((s) => s.id)).toEqual([decided]);
   });
 
+  it("ends the open watch of another team on a key with no row when a team syncs the first row of the key", async () => {
+    const { client, db } = await shared();
+    // The watch starts from the WT page on DEV-7 before any sync: the team of the request.
+    const run = (await client.watches.create({ issue: "DEV-7" }, { team: "WT" })).run;
+    await db.insert(sightings).values({ id: randomUUID(), issue: "DEV-7", team: "WT", status: "watched", watchId: run.watchId, message: null, createdAt: at, decidedAt: at });
+
+    await client.issues.upsert([dev(7, "NS")], { fetchStartedAt: "2026-09-01T00:00:00.000Z" });
+    expect(await ended(db, run.watchId!)).toEqual({ doneBy: "watchtower", doneReason: "left-team" });
+    // The watched sighting goes, and NS sees the issue as a new issue.
+    expect(await db.select({ team: sightings.team, status: sightings.status }).from(sightings)).toEqual([{ team: "NS", status: "open" }]);
+  });
+
+  it("gives the same sightings, of the new team, for both orders of the remove and the PUT of a move", async () => {
+    const rowsAfter = async (removeFirst: boolean) => {
+      const { client, db } = await shared();
+      await client.issues.upsert([dev(1, "NS")]);
+      await db.insert(sightings).values({ id: randomUUID(), issue: "DEV-1", team: "NS", status: "dismissed", watchId: null, message: null, createdAt: at, decidedAt: at });
+      if (removeFirst) await client.issues.remove(["DEV-1"], { team: "NS" });
+      await client.issues.upsert([dev(1, "WT")]);
+      if (!removeFirst) await client.issues.remove(["DEV-1"], { team: "NS" });
+      return db.select({ issue: sightings.issue, team: sightings.team, status: sightings.status }).from(sightings);
+    };
+    const expected = [{ issue: "DEV-1", team: "WT", status: "dismissed" }];
+    expect(await rowsAfter(true)).toEqual(expected);
+    expect(await rowsAfter(false)).toEqual(expected);
+  });
+
+  it("a takeover deletes the open sighting of the old team", async () => {
+    const { client, db } = await shared();
+    const sync = { fetchStartedAt: "2026-09-01T00:00:00.000Z" };
+    await client.issues.upsert([dev(1, "WT")], sync);
+    const [old] = await db.select({ id: sightings.id, team: sightings.team, status: sightings.status }).from(sightings);
+    expect(old).toMatchObject({ team: "WT", status: "open" });
+
+    await client.issues.upsert([dev(1, "NS")], sync);
+    // The new team sees the issue as a new issue: a new open sighting, not the old one with another team.
+    const open = await db.select({ id: sightings.id, team: sightings.team }).from(sightings);
+    expect(open).toEqual([{ id: expect.not.stringMatching(old!.id), team: "NS" }]);
+  });
+
+  it("a remove of a key with no row keeps the watched sighting of another team", async () => {
+    const { client, db } = await shared();
+    const run = (await client.watches.create({ issue: "DEV-5" }, { team: "WT" })).run;
+    await db.insert(sightings).values({ id: randomUUID(), issue: "DEV-5", team: "WT", status: "watched", watchId: run.watchId, message: null, createdAt: at, decidedAt: at });
+
+    expect(await client.issues.remove(["DEV-5"], { team: "NS" })).toEqual([]);
+    expect(await db.select({ status: sightings.status }).from(sightings)).toEqual([{ status: "watched" }]);
+  });
+
   it("removes only the rows of the team, skips a row of another team, and ends only the open watch of the team on a key with no row", async () => {
     const { client, db } = await shared();
     await client.issues.upsert([dev(1, "NS"), dev(2, "WT")]);

@@ -45,12 +45,13 @@ describe("a route of one team with no team", () => {
 });
 
 describe("the team of a watch", () => {
-  it("is the prefix of the key of the issue of the watch", async () => {
+  it("is the team of the request for an issue with no row", async () => {
     const { client } = await setup();
     await report(client, "NS");
-    expect((await client.watches.create({ issue: "NS-4" }, { team: "NS" })).watch).toMatchObject({ issue: "NS-4", team: "NS" });
-    expect((await client.watches.create({ issue: "WT-4", team: "WT" }, { team: "WT" })).watch).toMatchObject({ issue: "WT-4", team: "WT" });
-    expect((await client.watches.list({ issue: "NS-4" }))[0]).toMatchObject({ team: "NS" });
+    // The team of the request is not the prefix of the key, so the prefix does not set the team.
+    expect((await client.watches.create({ issue: "WT-4" }, { team: "NS" })).watch).toMatchObject({ issue: "WT-4", team: "NS" });
+    expect((await client.watches.create({ issue: "NS-4", team: "WT" })).watch).toMatchObject({ issue: "NS-4", team: "WT" });
+    expect((await client.watches.list({ issue: "WT-4" }))[0]).toMatchObject({ team: "NS" });
   });
 
   it("gives 400 for a watch on an issue of a team with no runner report, and starts it after a report", async () => {

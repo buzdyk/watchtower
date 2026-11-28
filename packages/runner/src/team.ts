@@ -12,7 +12,7 @@ export function teamFromEnv(env: NodeJS.ProcessEnv): Team {
   const team = teamIfSet(env);
   if (team === undefined) {
     throw new Error(
-      `${TEAM_ENV} is not set, and ${TOKEN_ENV} is not a team token. Set ${TEAM_ENV} to the key of the Watch Tower team of the runner, for example WT.`,
+      `${TEAM_ENV} is not set, and ${TOKEN_ENV} is not a team token. Set ${TEAM_ENV} to the team key of the runner, for example WT.`,
     );
   }
   return team;
@@ -25,7 +25,7 @@ export function teamIfSet(env: NodeJS.ProcessEnv): Team | undefined {
   const token = tokenPayload(env);
   if (!value) return token?.team;
   const team = Team.safeParse(value);
-  if (!team.success) throw new Error(`${TEAM_ENV} must be the key of a Watch Tower team, such as WT, not ${JSON.stringify(value)}.`);
+  if (!team.success) throw new Error(`${TEAM_ENV} must be a team key, such as WT, not ${JSON.stringify(value)}.`);
   if (token && token.team !== team.data) {
     throw new Error(`${TEAM_ENV} is ${team.data}, but ${TOKEN_ENV} is a team token of team ${token.team}.`);
   }

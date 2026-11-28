@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNotNull, isNull, max, notInArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, max, ne, notInArray, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import {
   Issue,
@@ -109,8 +109,10 @@ export function issueRoutes(db: Api) {
     // sightings and the items of the issue lists point to the new key. The open watch of a previous key ends
     // (endWatchesOf), and its watched sighting goes. The watches, runs and questions keep the previous key.
     // The team of a key is the team of its row (WT-1076). A key whose row is of another team moves to the team of the
-    // input (a takeover): two teams can share a Linear team, each with its own Linear project. The open watch of the
-    // key ends, and its open and watched sightings go, as for a moved key. Its decided sighting moves to the new team.
+    // input (a takeover): two teams can share a Linear team, each with its own Linear project. An open watch of the
+    // key of another team is a takeover too, also when the key has no row. On a takeover, the open watch of the key
+    // ends, and its open and watched sightings go, as for a moved key. Each PUT of a key gives the sightings of the
+    // key the team of the input, so its decided sighting moves to the new team.
     // A team token writes only the issues of its team: 403 for an issue whose team is of another team, before any
     // write. The key prefix is not checked. A previous key can be of another team: the issue moved in.
     // statusSpans replace the stored spans of the issue, also when the row does not change, and set spansReadAt. No
@@ -168,12 +170,26 @@ export function issueRoutes(db: Api) {
             }
           }
           const held = await first(tx.select({ team: issues.team }).from(issues).where(eq(issues.key, issue.key)).limit(1));
-          if (held && held.team !== issue.team) {
+          // An open watch of another team is a takeover too, with or without a row: the watch started on a key with
+          // no row, from the page of another team (the team of the request).
+          const otherWatch = await first(
+            tx
+              .select({ id: watches.id })
+              .from(watches)
+              .where(and(eq(watches.issue, issue.key), isNull(watches.doneAt), ne(watches.team, issue.team)))
+              .limit(1),
+          );
+          if ((held && held.team !== issue.team) || otherWatch) {
             await deleteWatchedSightingsOf(tx, [issue.key]);
             await tx.delete(sightings).where(and(eq(sightings.issue, issue.key), eq(sightings.status, "open")));
             await endWatchesOf(tx, [issue.key]);
-            await tx.update(sightings).set({ team: issue.team }).where(eq(sightings.issue, issue.key));
           }
+          // The sightings of the key take the team of the row, also with no takeover: the remove of the old team
+          // before this PUT leaves no row of the old team, and its decided sighting stays.
+          await tx
+            .update(sightings)
+            .set({ team: issue.team })
+            .where(and(eq(sightings.issue, issue.key), ne(sightings.team, issue.team)));
           const row = {
             ...issue,
             previousKeys,
@@ -306,8 +322,8 @@ export function issueRoutes(db: Api) {
     // PUT (deleteWatchedSightingsOf). A key with no row ends only the open watch of the team. The open sightings and
     // the "blocks" relations of the deleted keys go, the sightings with their hints. The other decided sightings, the
     // watches, runs and questions stay. The children keep the parent: on a move, the PUT of the new key, before or
-    // after this call, changes it to the new key. The runner of the new team sends that PUT, so the two orders give
-    // the same rows. Returns the keys of the rows it deleted. A team token gets 403 for another team.
+    // after this call, changes it to the new key. The PUT also gives the decided sightings of the key the new team.
+    // The runner of the new team sends that PUT, so the two orders give the same rows. Returns the keys of the rows it deleted. A team token gets 403 for another team.
     .post("/remove", async (c) => {
       const team = teamOf(c);
       const keys = await readBody(c, RemoveIssues);
