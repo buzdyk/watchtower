@@ -12,7 +12,7 @@ const stopped = {
   usageLimit: null,
 };
 
-// A report with no repo, no contract, no slots, no host, no code and no target repo, as an older runner sends.
+// A report with no repo, no contract, no slots, no host, no code, no target repo and no check of the Linear team, as an older runner sends.
 const none = { repo: null, contract: null, slots: null, host: null, code: null, openPrs: null, targetRepo: null, linear: null };
 
 const paused = {

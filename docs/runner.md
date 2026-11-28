@@ -118,7 +118,7 @@ The report also has `openPrs`: the count of the open PRs of the team and the lim
 
 The report also has `targetRepo`: the mode of the Makefile of `WATCHTOWER_REPO`, the error of a Makefile that does not read, and the last `make worktree` that failed on a ready worktree of its `BRANCH`. Each report reads the Makefile again, and a change of `targetRepo` sends a report. An older runner sends none: the api stores and gives null. See [target-repo.md](target-repo.md#the-runner-report).
 
-The report also has `linear`: the last check of the Linear team with `LINEAR_TOKEN` ([The check of the Linear team](#the-check-of-the-linear-team)). `key` is the team key that the runner checks, `problem` is null, `team` or `token`, and `checkedAt` is the time of the last answer of Linear. A change of `key` or `problem` sends a report. A new answer with the same result sends none. It is null before the first answer of Linear. An older runner sends none: the api stores and gives null.
+The report also has `linear`: the last check of the Linear team with `LINEAR_TOKEN` ([The check of the Linear team](#the-check-of-the-linear-team)). `key` is the team key that the runner checks, `problem` is null, `team` or `token`, and `checkedAt` is the time of the answer of Linear in the last report that the runner sent. A later answer with the same result does not change it. A change of `key` or `problem` sends a report. A new answer with the same result sends none. It is null before the first answer of Linear. An older runner sends none: the api stores and gives null.
 
 ### The source of the limit
 
