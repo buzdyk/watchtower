@@ -15,7 +15,7 @@ export STUB_DIR="$1" STUB_INNER="$inner"
 outer='trap "" INT; sh -c "$STUB_INNER" cli.ts serve inner; :'
 (cd "${STUB_CWD:-.}" && exec python3 -c 'import os, sys; os.setpgid(0, 0); os.execvp("sh", ["sh", "-c", sys.argv[1], "cli.ts", "serve"])' "$outer") &
 child=$!
-[ "${2:-}" = ignore-term ] || trap 'kill -TERM -- "-$child" 2>/dev/null' TERM
+[ "${2:-}" = ignore-term ] || trap 'kill -TERM "-$child" 2>/dev/null' TERM
 env | grep -E '^(WORKTREE|WORKTREE_RUNNER|MAKE[A-Z_]*|MFLAGS|DATA|ENV_FILE|PRIMARY_ENV_FILE|RUNNER|SUPERVISOR|RUNNER_CWD|DOCKER|COMPOSE|STOP_TIMEOUT|FOO)=' | sed 's/^/stub env /'
 echo "stub team ${WATCHTOWER_TEAM:-}"
 # This line comes after the trap: it marks the stub as ready.
