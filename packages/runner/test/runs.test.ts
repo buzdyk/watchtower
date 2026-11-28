@@ -11147,9 +11147,9 @@ describe("check runs", () => {
     // The GitHub of a target repo whose test branch has the open PR at url, or none.
     const withTestPr = (github: ReturnType<typeof setup>["github"], url: string | null) =>
       github.findOpenPr.mockImplementation(async ({ branch }) => (branch === BRANCH ? (url ? opened(url) : null) : opened("https://github.com/buzdyk/watchtower/pull/9")));
-    // The store: the open watch wt of the issue WT-300, with the PR at url.
-    const watched = (fake: ReturnType<typeof setup>["fake"], url: string) =>
-      fake.watches.list.mockResolvedValue([watchWithRuns({ id: "wt", issue: "WT-300", prUrl: url })]);
+    // The store: the open watch wt of the issue WT-300, with the PR at url and the flag testPr.
+    const watched = (fake: ReturnType<typeof setup>["fake"], url: string, testPr = true) =>
+      fake.watches.list.mockResolvedValue([watchWithRuns({ id: "wt", issue: "WT-300", prUrl: url, testPr })]);
 
     it("gives the check run only the tools of WT-631, no test lines and no GitHub read of the branch, when release_check_writes is off", async () => {
       const { fake, runner, calls, github } = setup({ queue: [checkRun()], env, script: passAll, repos, releaseCheckWrites: false });
@@ -11192,6 +11192,19 @@ describe("check runs", () => {
       expect(github.openDraftPr).not.toHaveBeenCalled();
       expect(fake.watches.create).not.toHaveBeenCalled();
       expect(fake.watches.setPr).not.toHaveBeenCalled();
+    });
+
+    // A watch that held the test PR before the flag testPr, for example on a run of a person's branch: the migration
+    // did not mark it, so the check run marks it.
+    it("gives the flag testPr to the open watch of the test PR that has no flag, and starts no watch", async () => {
+      const { fake, runner, github } = setup({ queue: [checkRun()], env, script: passAll, repos, releaseCheckWrites: true });
+      withChecks(fake);
+      withTestPr(github, TEST_URL);
+      watched(fake, TEST_URL, false);
+      await runner.claim();
+      await runner.idle();
+      expect(fake.watches.create).not.toHaveBeenCalled();
+      expect(fake.watches.setPr).toHaveBeenCalledWith("wt", { prUrl: TEST_URL, testPr: true });
     });
 
     // Done when (WT-926): with release_check_writes on and no test PR, the check run opens the PR, the issue and the

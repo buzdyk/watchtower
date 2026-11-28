@@ -187,8 +187,14 @@ export function createTestPr({
       const pr = await openPr();
       const number = prOf(pr.url).pr;
       const watches = await step("the read of the watches", () => client.watches.list());
-      const watched = watches.some((w) => w.doneAt === null && w.issue !== null && isTestPrUrl(w.prUrl, number, repo));
+      const watched = watches.find((w) => w.doneAt === null && w.issue !== null && isTestPrUrl(w.prUrl, number, repo));
       if (!watched) await startWatch(await testIssue(number), pr);
+      // A watch that held the test PR before the flag testPr (ADR 0027) gets it now: the api writes it also with the
+      // same URL.
+      else if (!watched.testPr) {
+        const { id, prUrl } = watched;
+        await step("the write of the flag testPr of the test watch", () => client.watches.setPr(id, { prUrl: prUrl!, testPr: true }));
+      }
       return { pr: number, repo };
     } catch (err) {
       const error = err instanceof StepError ? err.message : `the setup of the test PR failed: ${String(err)}`;
