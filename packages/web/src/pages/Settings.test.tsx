@@ -847,6 +847,19 @@ describe("the globs that match no file of the target repo (WT-1072)", () => {
     }
   });
 
+  it("a later report brings the warning into the same status under the list", async () => {
+    let runner = runnerState("WT", { report: report(target(null)) });
+    const client = wt({ runners: async () => [runner] });
+    const v = view(client, "/wt/settings");
+    await loaded(client);
+    const hold = await warning(v, "Merge hold paths");
+    expect(hold).toBeEmptyDOMElement();
+    runner = runnerState("WT", { report: report(target({ settingsVersionId: "sv2", mergeHoldPaths: ["infra/**"], fullReviewPaths: [] })) });
+    await act(async () => changes.change("runner_report"));
+    await waitFor(() => expect(hold).toHaveTextContent("In version 2, these globs match no file of the target repo: infra/**."));
+    expect(hold).toBeInTheDocument();
+  });
+
   it("a check of another version than the current version of the form: no warning", async () => {
     const unmatched = { settingsVersionId: "sv1", mergeHoldPaths: ["infra/**"], fullReviewPaths: ["gate.ts"] };
     const client = withRunner(runnerState("WT", { report: report(target(unmatched)) }));
