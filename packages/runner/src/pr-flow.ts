@@ -332,7 +332,7 @@ export function createPrFlow({
     let mergedAt = w.prMergedAt;
     if (!mergedAt) {
       const pr = await github.prState({ cwd: root, url: prUrl });
-      await reportPrState(w.id, prUrl, pr.state === "CLOSED" ? "closed" : "open", name);
+      await reportPrState(w.id, prUrl, pr, name);
       if (pr.state === "CLOSED") {
         closedPrs.set(w.id, prUrl);
         return null;
@@ -371,13 +371,16 @@ export function createPrFlow({
   }
 
   // Reports the state of the PR of the watch to its PR log when it is not the state that the runner last reported:
-  // closed for a PR closed with no merge, open for a PR that is open or merged. at is the time of the check. A failed
-  // report logs and gives false, and the next check reports again.
-  async function reportPrState(watchId: string, prUrl: string, state: PrStateKind, name: string): Promise<boolean> {
+  // closed for a PR closed with no merge, open for a PR that is open or merged. at is the close time of GitHub for a
+  // close (closeTime), and the time of the check for an open. A failed report logs and gives false, and the next check
+  // reports again.
+  async function reportPrState(watchId: string, prUrl: string, pr: PrState & { closedAt: string | null }, name: string): Promise<boolean> {
+    const state: PrStateKind = pr.state === "CLOSED" ? "closed" : "open";
     const last = reportedPrs.get(watchId);
     if (last?.prUrl === prUrl && last.state === state) return true;
     try {
-      await client.watches.prState(watchId, { prUrl, state, at: new Date(now()).toISOString() });
+      const at = state === "closed" ? closeTime(pr) : new Date(now()).toISOString();
+      await client.watches.prState(watchId, { prUrl, state, at });
       reportedPrs.set(watchId, { prUrl, state });
       return true;
     } catch (err) {
@@ -426,13 +429,20 @@ export function createPrFlow({
     if (!doneAt || prMergedAt) return null;
     const pr = await github.prState({ cwd: root, url: prUrl });
     // The close goes to the PR log before the drop: a failed report keeps the checks, so the next check reports again.
-    if (pr.state === "CLOSED") return (await reportPrState(watchId, prUrl, "closed", name)) ? drop(watchId, prUrl, "closed", name) : null;
+    if (pr.state === "CLOSED") return (await reportPrState(watchId, prUrl, pr, name)) ? drop(watchId, prUrl, "closed", name) : null;
     if (pr.state !== "MERGED") return null;
     const landed = await landedAt(prUrl, pr, pass);
     if (!landed.landed) return landed.line && `merged check ${name}: ${prUrl} merged into ${pr.base}, but its release checks wait: ${landed.line}`;
     await client.watches.merged(watchId, { prUrl, mergedAt: landed.mergedAt });
     log(`merged check ${name}: ${prUrl} of the done watch merged, so a release after the merge starts its release checks`);
     return null;
+  }
+
+  // The close time of a closed PR, as GitHub gives it. The PR log keeps the first close, so each write of a close takes
+  // this time, not the time of the check. The GitHub port gives a close time for each closed PR.
+  function closeTime(pr: { closedAt: string | null }): string {
+    if (!pr.closedAt) throw new Error("GitHub gave no close time");
+    return pr.closedAt;
   }
 
   // The time that the code of a merged PR landed on the base of its repo (baseOf): the merge time of the PR, or for a
@@ -463,9 +473,7 @@ export function createPrFlow({
       try {
         const pr = await github.prState({ cwd: root, url: prUrl });
         if (pr.state === "CLOSED") {
-          // The GitHub port gives a close time for each closed PR.
-          if (!pr.closedAt) throw new Error("GitHub gave no close time");
-          await client.watches.prState(watchId, { prUrl, state: "closed", at: pr.closedAt });
+          await client.watches.prState(watchId, { prUrl, state: "closed", at: closeTime(pr) });
           closed++;
         } else if (pr.state === "MERGED") {
           const landed = await landedAt(prUrl, pr, pass);

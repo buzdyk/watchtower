@@ -27,6 +27,7 @@ function prFlowOf({
       })),
       merged: vi.fn(async (id: string) => ({ watch: { id, mergeDoneAt: null }, blocked: null })),
       unsettledPrs: vi.fn(async (_input: { team: string }): Promise<Array<{ watchId: string; prUrl: string }>> => []),
+      dropChecks: vi.fn(async (_id: string, _input: { prUrl: string; reason: string }): Promise<unknown[]> => []),
     },
     releases: { unpublished: vi.fn(async () => [release({ status: "done", number: 7, sha: "a".repeat(40) })]), publish: vi.fn() },
   };
@@ -168,6 +169,9 @@ describe("createPrFlow", () => {
     const url = "https://github.com/buzdyk/watchtower/pull/9";
     const watch = { id: "w1", issue: "WT-12", team: "WT", prUrl: url, prMergedAt: null, mergeDoneAt: null };
 
+    // The close time of GitHub, before the time of each check.
+    const closedAt = "2026-10-28T08:30:00.000Z";
+
     function withWatch() {
       // The merged check runs at most once each mergeMs.
       const clock = { now: Date.parse("2026-10-28T09:00:00.000Z") };
@@ -175,19 +179,40 @@ describe("createPrFlow", () => {
       t.client.inProgress.list.mockImplementation(async () => [watch] as never);
       const check = async (state: "OPEN" | "CLOSED" | "MERGED") => {
         clock.now += 60_000;
-        t.github.prState.mockResolvedValueOnce({ state, mergedAt: state === "MERGED" ? "2026-10-28T08:00:00.000Z" : null, base: "main" } as never);
+        const mergedAt = state === "MERGED" ? "2026-10-28T08:00:00.000Z" : null;
+        t.github.prState.mockResolvedValueOnce({ state, mergedAt, base: "main", closedAt: state === "CLOSED" ? closedAt : mergedAt } as never);
         await t.flow.checkMergedPrs();
       };
       const at = () => new Date(clock.now).toISOString();
       return { ...t, check, at };
     }
 
-    it("reports closed with the time of the check when it sees the PR closed, once", async () => {
-      const { client, check, at } = withWatch();
+    it("reports closed with the close time of GitHub, not the time of the check, when it sees the PR closed, once", async () => {
+      const { client, check } = withWatch();
       await check("CLOSED");
-      expect(client.watches.prState).toHaveBeenCalledExactlyOnceWith("w1", { prUrl: url, state: "closed", at: at() });
+      expect(client.watches.prState).toHaveBeenCalledExactlyOnceWith("w1", { prUrl: url, state: "closed", at: closedAt });
       await check("CLOSED");
       expect(client.watches.prState).toHaveBeenCalledOnce();
+    });
+
+    it("reports closed with the close time of GitHub for a done watch with waiting checks, then drops its checks", async () => {
+      const { client, check } = withWatch();
+      client.inProgress.list.mockImplementation(async () => [] as never);
+      client.checks.waiting.mockImplementation(async () => [{ watchId: "w2", prUrl: url, doneAt: "2026-10-28T07:00:00.000Z", prMergedAt: null }] as never);
+      await check("CLOSED");
+      expect(client.watches.prState).toHaveBeenCalledExactlyOnceWith("w2", { prUrl: url, state: "closed", at: closedAt });
+      expect(client.watches.dropChecks).toHaveBeenCalledExactlyOnceWith("w2", { prUrl: url, reason: "closed" });
+    });
+
+    it("logs a closed PR with no close time of GitHub, reports nothing, and keeps the waiting checks", async () => {
+      const { client, github, flow, logs } = withWatch();
+      client.inProgress.list.mockImplementation(async () => [] as never);
+      client.checks.waiting.mockImplementation(async () => [{ watchId: "w2", prUrl: url, doneAt: "2026-10-28T07:00:00.000Z", prMergedAt: null }] as never);
+      github.prState.mockResolvedValueOnce({ state: "CLOSED", mergedAt: null, base: "main", closedAt: null });
+      await flow.checkMergedPrs();
+      expect(client.watches.prState).not.toHaveBeenCalled();
+      expect(client.watches.dropChecks).not.toHaveBeenCalled();
+      expect(logs).toEqual([`merged check watch w2: report of ${url} closed: Error: GitHub gave no close time`]);
     });
 
     it("reports open with the time of the check when it sees a closed PR open again, once", async () => {
