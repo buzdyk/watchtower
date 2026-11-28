@@ -1941,6 +1941,17 @@ export const TokenSelf = z.object({ team: Team.nullable() });
 // also has a repo: the runner ignores it.
 export const TeamTokenPayload = z.object({ v: z.literal(1), team: Team, repo: TeamTokenRepo.optional() });
 
+// --- Teams -------------------------------------------------------------------
+
+// The answer of DELETE /teams/:team: the team, and the count of each kind of row that the delete revoked or removed.
+export const TeamDeleted = z.object({
+  team: Team,
+  revokedTokens: z.number().int().nonnegative(),
+  issues: z.number().int().nonnegative(),
+  sightings: z.number().int().nonnegative(),
+  settingsVersions: z.number().int().nonnegative(),
+});
+
 export const IssuePr = z.object({ url: z.string().url(), title: z.string() });
 
 // An issue that blocks another one: the "blocks" relation of Linear. The blocker can be in a team that
@@ -3867,5 +3878,6 @@ export type SetTeamBundle = z.input<typeof SetTeamBundle>;
 export type TeamTokenCreate = z.input<typeof TeamTokenCreate>;
 export type TeamToken = z.infer<typeof TeamToken>;
 export type TeamTokenCreated = z.infer<typeof TeamTokenCreated>;
+export type TeamDeleted = z.infer<typeof TeamDeleted>;
 export type TokenSelf = z.infer<typeof TokenSelf>;
 export type TeamTokenPayload = z.infer<typeof TeamTokenPayload>;

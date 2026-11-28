@@ -1335,8 +1335,8 @@ export const teamBundles = pgTable(
 );
 
 // The runner settings of each team (ADR 0036). Each write makes a new version, and a version does not change: the
-// api has no update and no delete of a version. number: 1 for the first version of the team, then the highest
-// number + 1.
+// api has no update and no delete of one version. The delete of a team removes all its versions. number: 1 for the
+// first version of the team, then the highest number + 1.
 export const teamSettingsVersions = pgTable(
   "team_settings_versions",
   {
