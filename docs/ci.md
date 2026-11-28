@@ -28,9 +28,10 @@ one of the two parts failed.
 
 The output of a shell test prints as one block when the test ends, with its name, its exit code
 and its time. At the end, a summary gives the time of the shell part and lists each failed test.
-Each test runs in its own process group. INT or TERM to `scripts/test-shell` sends TERM to the
-process group of each running test. Then the script prints the block of each running test, with
-its output so far. `test/test-shell.sh` checks the script and the test script of `package.json`.
+Each test runs in its own process group. HUP, INT, QUIT or TERM to `scripts/test-shell` sends
+TERM to the process group of each running test. Then the script prints the block of each running
+test, with its output so far. `test/test-shell.sh` checks the script and the test script of
+`package.json`.
 
 The CI job sets no `VITEST_MAX_WORKERS` and no `SHELL_TEST_JOBS`: it keeps 2 workers and a cap
 of 4.
