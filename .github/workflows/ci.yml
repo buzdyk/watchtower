@@ -80,7 +80,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r typecheck
       # pnpm test runs the tests of each package, then the shell tests in test/. With VITEST_REPORT_DIR set, vitest
-      # also writes a JSON report of each package (vitest.shared.ts).
+      # also writes a time report of each package (vitest.shared.ts).
       - run: pnpm test
         env:
           VITEST_REPORT_DIR: ${{ runner.temp }}/vitest

@@ -1,8 +1,10 @@
 #!/usr/bin/env node
-// scripts/test-report: the wall time of each package and its slowest test files, from the vitest JSON reports.
+// scripts/test-report: the wall time of each package and its slowest test files, from the time reports of vitest.
 //
 // Usage: scripts/test-report <dir> [N]. <dir> holds one report for each package, <package dir>.json: vitest writes
-// it when VITEST_REPORT_DIR is set (vitest.shared.ts). N: the number of files for each package, default 10.
+// it when VITEST_REPORT_DIR is set (TimeReporter in vitest.shared.ts). N: the number of files for each package,
+// default 10. The wall time of a package is from the start of vitest to the end of the run. The time of a file
+// includes its environment setup, its setupFiles, its import and collection, and its tests and hooks.
 // Prints Markdown: the CI job appends it to the job summary (docs/ci.md). The report only shows the cost of the
 // tests: a slow file does not fail it. A report that does not parse gets a line of its own, and the exit code is 1.
 import { readdirSync, readFileSync } from "node:fs";
@@ -36,17 +38,15 @@ for (const name of names) {
   let report;
   try {
     report = JSON.parse(readFileSync(join(dir, name), "utf8"));
-    if (!Array.isArray(report.testResults)) throw new Error("no testResults");
+    if (!Array.isArray(report.files)) throw new Error("no files");
   } catch (err) {
     failed = true;
     rows.push(`| ${pkg} | the report does not parse: ${err.message} | |`);
     continue;
   }
-  const files = report.testResults.map((r) => ({ name: r.name, ms: r.endTime - r.startTime, end: r.endTime }));
-  // The wall time: from the start of the run to the end of its last file.
-  const end = Math.max(report.startTime, ...files.map((f) => f.end));
-  rows.push(`| ${pkg} | ${seconds(end - report.startTime)} | ${files.length} |`);
-  const slow = files.sort((a, b) => b.ms - a.ms).slice(0, top);
+  const files = report.files;
+  rows.push(`| ${pkg} | ${seconds(report.endTime - report.startTime)} | ${files.length} |`);
+  const slow = [...files].sort((a, b) => b.ms - a.ms).slice(0, top);
   sections.push(
     "",
     `### ${pkg}: the ${slow.length} slowest test files`,
