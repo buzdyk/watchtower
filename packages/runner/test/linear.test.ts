@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createLinear, LinearDeletedIdError, LinearLastingError, LinearWorkspaceError } from "../src/linear.ts";
+import { createLinear, inProject, LinearDeletedIdError, LinearLastingError, LinearWorkspaceError } from "../src/linear.ts";
+import { fakeLinear } from "./fakes.ts";
 
 const node = {
   identifier: "WT-5",
@@ -103,6 +104,143 @@ describe("listBlockings", () => {
     await expect(createLinear("lin_api_test").listBlockings({ teams: ["WT"], after: null })).rejects.toThrow(
       "Linear sent a next page of the relations with no cursor.",
     );
+  });
+});
+
+// The sync of the Linear project of the team.
+describe("the Linear project", () => {
+  const P = "8b3f6a7e-1c2d-4e5f-9a0b-1c2d3e4f5a6b";
+  const since = "2026-10-01T00:00:00.000Z";
+
+  it("asks for the issues of the teams in the project, and gives the deleted issues of the project as gone", async () => {
+    const requests = stubFetch(page([node, { ...node, identifier: "WT-7", previousIdentifiers: ["WT-3"], trashed: true }]));
+    const res = await createLinear("lin_api_test").listIssues({ teams: ["WT"], updatedSince: since, after: null, project: P });
+    expect(requests[0]!.body.variables).toEqual({
+      filter: { team: { key: { in: ["WT"] } }, project: { id: { eq: P } }, updatedAt: { gte: since } },
+      after: null,
+    });
+    expect(res).toEqual({ issues: [expect.objectContaining({ key: "WT-5" })], gone: ["WT-7", "WT-3"], next: "moved:" });
+  });
+
+  it("asks for all the issues of the teams in the project with no cursor", async () => {
+    const requests = stubFetch(page([node]));
+    const res = await createLinear("lin_api_test").listIssues({ teams: ["WT"], updatedSince: null, after: null, project: P });
+    expect(requests[0]!.body.variables).toEqual({ filter: { team: { key: { in: ["WT"] } }, project: { id: { eq: P } } }, after: null });
+    expect(res.next).toBeNull();
+  });
+
+  it("gives as gone the key and the previous keys of an issue of the teams out of the project, and the previous keys of an issue of another team", async () => {
+    const requests = stubFetch(
+      page(
+        [
+          { identifier: "WT-6", previousIdentifiers: ["WT-2"] },
+          { identifier: "NS-4", previousIdentifiers: ["WT-8", "XY-1"] },
+          { identifier: "NS-5", previousIdentifiers: [] },
+        ],
+        { hasNextPage: true, endCursor: "m2" },
+      ),
+    );
+    const res = await createLinear("lin_api_test").listIssues({ teams: ["WT"], updatedSince: since, after: "moved:", project: P });
+    const [{ body }] = requests as [(typeof requests)[0]];
+    expect(body.variables).toEqual({
+      filter: { or: [{ team: { key: { nin: ["WT"] } } }, { project: { null: true } }, { project: { id: { neq: P } } }], updatedAt: { gte: since } },
+      after: null,
+    });
+    expect(body.query).toContain("includeArchived: true");
+    expect(body.query).toMatch(/nodes \{ identifier previousIdentifiers \}/);
+    expect(res).toEqual({ issues: [], gone: ["WT-6", "WT-2", "WT-8"], next: "moved:m2" });
+  });
+
+  it("keeps only the relations that block an issue of the teams in the project", async () => {
+    const blocker = { identifier: "OPS-7", completedAt: null, canceledAt: null, trashed: null, state: { name: "Todo" } };
+    const requests = stubFetch({
+      data: {
+        issueRelations: {
+          nodes: [
+            { type: "blocks", issue: blocker, relatedIssue: { identifier: "WT-5", trashed: null, team: { key: "WT" }, project: { id: P } } },
+            { type: "blocks", issue: blocker, relatedIssue: { identifier: "WT-6", trashed: null, team: { key: "WT" }, project: { id: "other" } } },
+            { type: "blocks", issue: blocker, relatedIssue: { identifier: "WT-7", trashed: null, team: { key: "WT" }, project: null } },
+          ],
+          pageInfo: { hasNextPage: false, endCursor: null },
+        },
+      },
+    });
+    const res = await createLinear("lin_api_test").listBlockings({ teams: ["WT"], after: null, project: P });
+    expect(requests[0]!.body.query).toMatch(/relatedIssue \{ identifier trashed team \{ key \} project \{ id \} \}/);
+    expect(res.blockings.map((b) => b.issue)).toEqual(["WT-5"]);
+  });
+
+  it("asks for no project of the relations without a project", async () => {
+    const requests = stubFetch({ data: { issueRelations: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } });
+    await createLinear("lin_api_test").listBlockings({ teams: ["WT"], after: null });
+    expect(requests[0]!.body.query).not.toContain("project");
+  });
+
+  const projects = (nodes: unknown[]) => ({ data: { projects: { nodes } } });
+
+  it("resolves a project ID, a slug ID and the last part of the project URL to the ID of a project of the team", async () => {
+    const found = projects([{ id: P, teams: { nodes: [{ key: "NS" }, { key: "WT" }] } }]);
+    const requests = stubFetch(found);
+    expect(await createLinear("lin_api_test").resolveProject("WT", P.toUpperCase())).toBe(P);
+    expect(requests[0]!.body.variables).toEqual({ filter: { id: { eq: P.toUpperCase() } } });
+    expect(await createLinear("lin_api_test").resolveProject("WT", "5f0c1a2b3c4d")).toBe(P);
+    expect(requests[1]!.body.variables).toEqual({ filter: { slugId: { eq: "5f0c1a2b3c4d" } } });
+    expect(requests[1]!.body.query).toContain("teams");
+    expect(await createLinear("lin_api_test").resolveProject("WT", "nest-scout-5dbb4cfb2f03")).toBe(P);
+    expect(requests[2]!.body.variables).toEqual({ filter: { slugId: { eq: "5dbb4cfb2f03" } } });
+  });
+
+  it("resolves the project URL, with a page after the part of the project, to the ID of a project of the team", async () => {
+    const requests = stubFetch(projects([{ id: P, teams: { nodes: [{ key: "WT" }] } }]));
+    expect(await createLinear("lin_api_test").resolveProject("WT", "https://linear.app/ws/project/nest-scout-5dbb4cfb2f03/overview")).toBe(P);
+    expect(requests[0]!.body.variables).toEqual({ filter: { slugId: { eq: "5dbb4cfb2f03" } } });
+  });
+
+  it("throws when Linear gives no project, or a project that is not of the team", async () => {
+    stubFetch(projects([]));
+    await expect(createLinear("lin_api_test").resolveProject("WT", "nope")).rejects.toThrow("Linear has no project nope in team WT.");
+    stubFetch(projects([{ id: P, teams: { nodes: [{ key: "NS" }] } }]));
+    await expect(createLinear("lin_api_test").resolveProject("WT", P)).rejects.toThrow(`Linear has no project ${P} in team WT.`);
+  });
+
+  it("creates the issue in the project", async () => {
+    const bodies = [
+      { data: { issues: { nodes: [] }, teams: { nodes: [{ id: "team-wt", states: { nodes: [{ id: "state-backlog" }] } }] } } },
+      { data: { issueCreate: { success: true, issue: { identifier: "WT-200" } } } },
+    ];
+    const requests: { query: string; variables: Record<string, unknown> }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        requests.push(JSON.parse(init.body as string));
+        return new Response(JSON.stringify(bodies[requests.length - 1]), { headers: { "Content-Type": "application/json" } });
+      }),
+    );
+    const input = { id: "0b6c2d7e-9a1f-4c3b-8e5d-2f4a6b8c0d1e", team: "WT", title: "T", description: "D", status: "Backlog", project: P };
+    expect(await createLinear("lin_api_test").createIssue(input)).toBe("WT-200");
+    expect(requests[1]!.variables.input).toMatchObject({ teamId: "team-wt", projectId: P });
+  });
+
+  it("inProject puts each new issue of the team in the resolved project, and no other issue", async () => {
+    const linear = fakeLinear();
+    const ref = { value: "5f0c1a2b3c4d" as string | null };
+    linear.resolveProject.mockResolvedValue(P);
+    const port = inProject(linear, "WT", () => ref.value);
+    const input = { id: "i1", team: "WT", title: "T", description: "D", status: "Backlog" };
+    await port.createIssue(input);
+    expect(linear.resolveProject).toHaveBeenCalledWith("WT", "5f0c1a2b3c4d");
+    expect(linear.createIssue).toHaveBeenLastCalledWith({ ...input, project: P });
+    await port.createIssue({ ...input, id: "i2", team: "NS" });
+    expect(linear.createIssue).toHaveBeenLastCalledWith({ ...input, id: "i2", team: "NS" });
+    ref.value = null;
+    await port.createIssue({ ...input, id: "i3" });
+    expect(linear.createIssue).toHaveBeenLastCalledWith({ ...input, id: "i3" });
+    expect(linear.resolveProject).toHaveBeenCalledTimes(1);
+    // A ref that is not a project of the team fails the create, and creates nothing.
+    ref.value = "nope";
+    linear.resolveProject.mockRejectedValueOnce(new Error("Linear has no project nope in team WT."));
+    await expect(port.createIssue({ ...input, id: "i4" })).rejects.toThrow("Linear has no project nope in team WT.");
+    expect(linear.createIssue).toHaveBeenCalledTimes(3);
   });
 });
 
@@ -1367,5 +1505,88 @@ describe("comments", () => {
     await expect(createLinear("lin_api_test").comments("WT-5")).rejects.toThrow(
       "Linear sent a next page of the comments of WT-5 with no cursor.",
     );
+  });
+});
+
+describe("readTeam", () => {
+  function stubTeam(status: number, body: unknown) {
+    const requests: { query: string; variables: Record<string, unknown> }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        requests.push(JSON.parse(init.body as string));
+        return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+      }),
+    );
+    return requests;
+  }
+
+  it("gives true when Linear has the team with the key", async () => {
+    const requests = stubTeam(200, { data: { teams: { nodes: [{ id: "t1" }] } } });
+    expect(await createLinear("lin_api_test").readTeam("NS")).toBe(true);
+    expect(requests[0]?.variables).toEqual({ team: { key: { eq: "NS" } } });
+  });
+
+  // Linear gives the same answer for a team that does not exist and for a team that a team-scoped key cannot read.
+  it.each([
+    ["no team with the key", 200, { data: { teams: { nodes: [] } } }],
+    ["Entity not found", 400, { data: null, errors: [{ message: "Entity not found: Team", extensions: { type: "invalid input", code: "INPUT_ERROR" } }] }],
+    // The answer of real Linear. The SDK puts userPresentableMessage in the message of its GraphQL error.
+    [
+      "Entity not found with a userPresentableMessage",
+      400,
+      {
+        data: null,
+        errors: [
+          {
+            message: "Entity not found: Team",
+            path: ["teams"],
+            extensions: { type: "invalid input", code: "INPUT_ERROR", userPresentableMessage: "Could not find referenced Team." },
+          },
+        ],
+      },
+    ],
+  ])("gives false for %s", async (_name, status, body) => {
+    stubTeam(status, body);
+    expect(await createLinear("lin_api_test").readTeam("NS")).toBe(false);
+  });
+
+  it("throws LinearWorkspaceError for a refused token", async () => {
+    stubTeam(401, { errors: [{ message: "Authentication required, not authenticated", extensions: { type: "authentication error" } }] });
+    await expect(createLinear("lin_api_test").readTeam("NS")).rejects.toBeInstanceOf(LinearWorkspaceError);
+  });
+
+  // Linear refuses the token for the team: the check reports problem token (WT-1073).
+  it.each([
+    ["a 403", 403, {}],
+    ["a forbidden GraphQL error", 200, { errors: [{ message: "Forbidden", extensions: { type: "forbidden" } }] }],
+  ])("throws LinearWorkspaceError for %s", async (_name, status, body) => {
+    stubTeam(status, body);
+    const err = await createLinear("lin_api_test").readTeam("NS").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LinearWorkspaceError);
+    expect((err as Error).message).toMatch(/^Linear could not read the team NS: /);
+  });
+
+  // Only "Entity not found" gives false: another input error of Linear is lasting, and the check reports no answer.
+  it("throws LinearLastingError, not false, for an input error other than Entity not found", async () => {
+    stubTeam(400, {
+      data: null,
+      errors: [
+        {
+          message: "Argument Validation Error",
+          extensions: { type: "invalid input", code: "INPUT_ERROR", userPresentableMessage: "The key of the team is not valid." },
+        },
+      ],
+    });
+    const err = await createLinear("lin_api_test").readTeam("NS").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LinearLastingError);
+    expect(err).not.toBeInstanceOf(LinearWorkspaceError);
+  });
+
+  it("throws an error that is not lasting for a 5xx", async () => {
+    stubTeam(503, {});
+    const err = await createLinear("lin_api_test").readTeam("NS").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(LinearLastingError);
   });
 });

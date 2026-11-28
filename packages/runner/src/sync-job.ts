@@ -1,5 +1,5 @@
-import type { Client, Team } from "@watchtower/contract";
-import type { LinearPort } from "./linear.ts";
+import type { Client, LinearCheck, Team } from "@watchtower/contract";
+import { type LinearPort, LinearWorkspaceError } from "./linear.ts";
 import { periodic } from "./periodic.ts";
 import { createSync } from "./sync.ts";
 
@@ -7,16 +7,21 @@ import { createSync } from "./sync.ts";
 export function createSyncJob({
   client,
   team,
+  project,
   linear,
   syncMs,
   hints,
   hintMs,
   titles,
+  mask = (text) => text,
+  now = Date.now,
   log,
 }: {
   client: Client;
   // The team of the runner: the sync of its issues.
   team: Team;
+  // linear_project of the settings of the team, at each sync. Without it, the whole team.
+  project?: () => string | null;
   linear: LinearPort;
   syncMs: number;
   // Without it, sightings and extractions get no hint.
@@ -25,24 +30,65 @@ export function createSyncJob({
   hintMs: number;
   // Without it, the chats get no summary title.
   titles?: { title(signal: AbortSignal): Promise<void> };
+  // Masks the secrets in the error of a check of the Linear team.
+  mask?: (text: string) => string;
+  now?: () => number;
   log: (message: string) => void;
 }) {
   // True after stop(). A sync does not start then.
   let stopped = false;
-  const issueSync = createSync({ client, linear, team });
-  // The sync of the Linear issues. stop() aborts it, so that the sync does not wait for Linear. A run gives false
-  // when the sync failed or the runner stopped, else true. It logs its own error.
+  const issueSync = createSync({ client, linear, team, ...(project ? { project } : {}) });
+  // The last answer of Linear to the check of the team with LINEAR_TOKEN. Null before the first answer.
+  let check: LinearCheck | null = null;
+  // True after the line of a check with no answer, until the next answer: the line logs once.
+  let noAnswerLogged = false;
+
+  // Asks Linear for the team before a sync, and logs a change of the answer in one line. Gives true when the sync
+  // runs: the token reads the team, or Linear gave no answer (a timeout, a 5xx, a rate limit). An answer that the
+  // token cannot read the team, or a refused token, gives false: the sync does not read Linear then.
+  async function checkTeam(signal: AbortSignal): Promise<boolean> {
+    let problem: LinearCheck["problem"];
+    let error = "";
+    try {
+      problem = (await linear.readTeam(team, signal)) ? null : "team";
+    } catch (err) {
+      if (signal.aborted) return false;
+      const text = mask(err instanceof Error ? err.message : String(err)).replace(/\.+$/, "");
+      if (!(err instanceof LinearWorkspaceError)) {
+        if (!noAnswerLogged) log(`linear: the check of the Linear team ${team} failed: ${text}. It runs again before the next sync.`);
+        noAnswerLogged = true;
+        return true;
+      }
+      problem = "token";
+      error = text;
+    }
+    noAnswerLogged = false;
+    if (check === null || check.problem !== problem) {
+      if (problem === null) log(`linear: LINEAR_TOKEN reads the Linear team ${team}.`);
+      else if (problem === "team")
+        log(`linear: LINEAR_TOKEN sees no Linear team ${team}: the team does not exist, or the token cannot read it. The runner syncs no issues.`);
+      else log(`linear: Linear refuses LINEAR_TOKEN for the team ${team}: ${error}. The runner syncs no issues.`);
+    }
+    check = { key: team, problem, checkedAt: new Date(now()).toISOString() };
+    return problem === null;
+  }
+
+  // The sync of the Linear issues, after the check of the team. stop() aborts it, so that the sync does not wait for
+  // Linear. A run gives false when the check skipped the sync, the sync failed or the runner stopped, else true. It
+  // logs its own error.
   const sync = periodic({
     name: "sync",
     every: syncMs,
-    run: (signal) =>
-      issueSync.sync(signal).then(
+    run: async (signal) => {
+      if (!(await checkTeam(signal))) return false;
+      return issueSync.sync(signal).then(
         () => true,
         (err) => {
           if (!signal.aborted) log(`sync: ${err}`);
           return false;
         },
-      ),
+      );
+    },
     log,
   });
   // A forced sync came during a sync in flight: one more sync starts after it, and this promise ends after that sync.
@@ -72,6 +118,8 @@ export function createSyncJob({
 
   return {
     syncIssues,
+    // The last answer of Linear to the check of the team, for the runner report. Null before the first answer.
+    linear: (): LinearCheck | null => check,
     // Starts a round of hints when hintMs has passed since the last one.
     hint: () => hinting?.kick(),
     // Starts a round of titles when hintMs has passed since the last one.

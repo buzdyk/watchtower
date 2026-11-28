@@ -50,6 +50,19 @@ describe("settings.ts", () => {
     for (const bad of [0, -1, 1.5, "2"]) expect(write({ ...DEFAULT_TEAM_SETTINGS, maxOpenPrs: bad })).toBe(false);
   });
 
+  // linear_project: a version from before the key reads null, the whole Linear team. A write trims the ref.
+  it("reads a version with no linearProject key with null, and a write takes null or a ref that is not blank", () => {
+    const { linearProject: _p, ...old } = DEFAULT_TEAM_SETTINGS;
+    expect(DEFAULT_TEAM_SETTINGS.linearProject).toBeNull();
+    expect(StoredTeamSettings.parse(old).linearProject).toBeNull();
+    expect(StoredTeamSettings.parse({ ...old, linearProject: "5f0c1a2b3c4d" }).linearProject).toBe("5f0c1a2b3c4d");
+    const write = (settings: unknown) => WriteSettingsVersion.safeParse({ base: null, note: "", settings });
+    expect(write({ ...DEFAULT_TEAM_SETTINGS, linearProject: " 5f0c1a2b3c4d " }).data?.settings.linearProject).toBe("5f0c1a2b3c4d");
+    expect(write({ ...DEFAULT_TEAM_SETTINGS, linearProject: null }).success).toBe(true);
+    expect(write(old).success).toBe(false);
+    for (const bad of ["", " ", 1]) expect(write({ ...DEFAULT_TEAM_SETTINGS, linearProject: bad }).success).toBe(false);
+  });
+
   it("reads a version with no threshold key with 0.8, and a write needs each threshold from 0 to 1", () => {
     const { outputProofThreshold: _o, lightReviewThreshold: _l, ...old } = DEFAULT_TEAM_SETTINGS;
     expect(StoredTeamSettings.parse(old)).toMatchObject({ outputProofThreshold: 0.8, lightReviewThreshold: 0.8 });

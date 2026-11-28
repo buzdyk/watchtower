@@ -6,6 +6,7 @@ import {
   DEV_STATUSES,
   type HeldByPaths,
   isClosed,
+  type LinearCheck,
   type OpenPrs,
   prLimitReason,
   RELEASE_TEST_BRANCH,
@@ -109,6 +110,7 @@ export function createClaim({
   ensureWorktree,
   targets,
   targetRepo,
+  linearCheck,
   watchPr,
   mergeBaseError,
   handoffShape,
@@ -160,6 +162,9 @@ export function createClaim({
   // The state of the target repo for the runner report, read again at each report (docs/target-repo.md). Without it,
   // the report has none.
   targetRepo?: () => Promise<TargetRepo>;
+  // The last check of the Linear team with LINEAR_TOKEN for the runner report (sync-job.ts). Null before the first
+  // answer of Linear. Without it, the report has none.
+  linearCheck?: () => LinearCheck | null;
   watchPr: (watchId: string, cwd: string, branch: string, kind: RunKind) => Promise<OpenPr>;
   mergeBaseError: (open: { url: string; base: string }) => string | null;
   // Picks the shape of a handoff run (ADR 0031).
@@ -861,7 +866,8 @@ export function createClaim({
 
   // Tells the API the state of the claim, the pause at a usage limit and the turns of the slots, with the repo, the
   // contract version, the host and the code version of the runner, when the API does not have it yet. Each claim
-  // sends the report at its start and at its end, when the turns, the repo or the state of the target repo changed.
+  // sends the report at its start and at its end, when the turns, the repo, the state of the target repo or the check of
+  // the Linear team changed.
   // A failed report logs, and the next claim tries again. A 409 log gives the pid of the holder and the end of its
   // lease. A runner that lost the lease sends no report. The state of the claim still changes.
   async function reportClaim(stopped: () => boolean): Promise<void> {
@@ -887,7 +893,9 @@ export function createClaim({
         })
       : null;
     if (leaseGone() || stopped()) return;
-    const json = JSON.stringify([claimStopReport, usageLimit, turns, target, prs, targetState]);
+    // A new answer of the same check sends no report: only a change of the key or the problem does.
+    const linear = linearCheck?.() ?? null;
+    const json = JSON.stringify([claimStopReport, usageLimit, turns, target, prs, targetState, linear && [linear.key, linear.problem]]);
     if (json === reportedClaim) return;
     try {
       await client.runner.report({
@@ -901,6 +909,7 @@ export function createClaim({
         runner,
         openPrs: prs,
         targetRepo: targetState,
+        linear,
       });
       reportedClaim = json;
     } catch (err) {

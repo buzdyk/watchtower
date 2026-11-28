@@ -763,6 +763,7 @@ describe("the team of a route", () => {
       [(api) => api.issues.cursor({ team: "NS" }), "http://api/issues/cursor?team=NS"],
       [(api) => api.issues.synced({ team: "NS" }), "http://api/issues/sync?team=NS"],
       [(api) => api.issues.syncStatus({ team: "NS" }), "http://api/issues/sync?team=NS"],
+      [(api) => api.issues.rescoping({ team: "NS" }), "http://api/issues/rescope?team=NS"],
       [(api) => api.issues.setBlockers([], { team: "NS" }), "http://api/issues/blockers?team=NS"],
       // The team filter of the list calls (TeamFilter).
       [(api) => api.sightings.list({ team: "NS" }), "http://api/sightings?team=NS"],

@@ -640,7 +640,7 @@ describe("the runner lease", () => {
     expectTakeBeforeEachPoll(fake);
     expect(fake.runner.lease.mock.invocationCallOrder[0]!).toBeLessThan(fake.runs.claim.mock.invocationCallOrder[0]!);
     expect(lease.holder).toEqual({ ...A, expiresAt: expect.any(String) });
-    expect(a.logs).toEqual(["lease: this runner (pid 101) holds the runner lease."]);
+    expect(a.logs).toEqual(["lease: this runner (pid 101) holds the runner lease.", "linear: LINEAR_TOKEN reads the Linear team WT."]);
   });
 
   it("takes the lease before each work, also on the ticks that only renew", async () => {
@@ -692,7 +692,8 @@ describe("the runner lease", () => {
     stopB.abort();
     expect(await servingB).toBe("stopped");
     await b.runner.stop();
-    expect(b.logs.at(-1)).toBe("lease: this runner (pid 202) holds the runner lease.");
+    expect(b.logs.at(-2)).toBe("lease: this runner (pid 202) holds the runner lease.");
+    expect(b.logs.at(-1)).toBe("linear: LINEAR_TOKEN reads the Linear team WT.");
   });
 
   it("does not check the PRs of the open watches for a merge while another runner holds the lease", async () => {

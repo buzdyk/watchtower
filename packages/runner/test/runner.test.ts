@@ -7,6 +7,7 @@ import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it, vi } from "vitest";
 import { ApiRequestError, ApiTimeoutError, type Client, DRAIN_MS, drainedError, Run, RUN_IS_NOT_RUNNING, RUN_IS_RUNNING, RUN_TURN_OF_OTHER_RUNNER, UnreadableRunError, WAKEUP_NOT_PENDING } from "@watchtower/contract";
+import { fixedSettings } from "../src/config.ts";
 import { LinearLastingError, LinearWorkspaceError } from "../src/linear.ts";
 import { SETUP_RUNNER_STOP } from "../src/claim.ts";
 import { DRAINED_NOTE_LOST, DRAINED_PROMPT, drainedPrompt, drainRequest, RESTART_PROMPT, USAGE_LIMIT_PROMPT } from "../src/prompts.ts";
@@ -1992,6 +1993,25 @@ describe("wakeups", () => {
     expect(fake.extractions.link).toHaveBeenCalledWith("e1", { issue: "WT-200" });
     expect(fake.wakeups.ack).toHaveBeenCalledWith("wk1");
     expect(fake.extractions.link.mock.invocationCallOrder[0]).toBeLessThan(fake.wakeups.ack.mock.invocationCallOrder[0]!);
+  });
+
+  it("files an extraction of the team in the Linear project of the settings", async () => {
+    const { fake, runner, linear } = setup(
+      async function* () {
+        yield result();
+      },
+      60_000,
+      {},
+      { settings: fixedSettings("WT", { linearProject: "slug-p" }) },
+    );
+    linear.resolveProject.mockResolvedValue("project-p");
+    fake.extractions.get.mockResolvedValueOnce(extraction({ team: "WT" }));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "wk1", reason: "file-extraction", refId: "e1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(linear.resolveProject).toHaveBeenCalledWith("WT", "slug-p");
+    expect(linear.createIssue).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "e1", team: "WT", project: "project-p" }));
+    expect(fake.wakeups.ack).toHaveBeenCalledWith("wk1");
   });
 
   it.each([

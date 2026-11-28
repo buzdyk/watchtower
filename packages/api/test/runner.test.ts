@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type Client, DRAIN_MS, isRunnerState, LEASE_TTL_MS, type RunnerDrain, type RunnerLease, type RunnerState, type TargetRepo } from "@watchtower/contract";
+import { type Client, DRAIN_MS, isRunnerState, LEASE_TTL_MS, type LinearCheck, type RunnerDrain, type RunnerLease, type RunnerState, type TargetRepo } from "@watchtower/contract";
 import { runnerReport } from "../src/db/schema.ts";
 import { setup } from "./helpers.ts";
 
@@ -12,8 +12,8 @@ const stopped = {
   usageLimit: null,
 };
 
-// A report with no repo, no contract, no slots, no host, no code and no target repo, as an older runner sends.
-const none = { repo: null, contract: null, slots: null, host: null, code: null, openPrs: null, targetRepo: null };
+// A report with no repo, no contract, no slots, no host, no code, no target repo and no check of the Linear team, as an older runner sends.
+const none = { repo: null, contract: null, slots: null, host: null, code: null, openPrs: null, targetRepo: null, linear: null };
 
 const paused = {
   claimStop: null,
@@ -143,6 +143,25 @@ describe("runner", () => {
     const listed = body.find((state: RunnerState) => state.team === "WT");
     expect(listed.report.targetRepo).toHaveProperty("unmatchedPaths", null);
     expect(listed.report.targetRepo).toEqual({ ...stored, unmatchedPaths: null });
+  });
+
+  it("stores the check of the Linear team through PUT /runner and GET /runners, and gives null for a report with none (WT-1073)", async () => {
+    const { client, call } = await setup();
+    const checks: LinearCheck[] = [
+      { key: "NS", problem: null, checkedAt: "2026-11-28T09:00:00.000Z" },
+      { key: "NS", problem: "team", checkedAt: "2026-11-28T09:01:00.000Z" },
+      { key: "NS", problem: "token", checkedAt: "2026-11-28T09:02:00.000Z" },
+    ];
+    for (const linear of checks) {
+      expect((await client.runner.report({ claimStop: null, usageLimit: null, linear }, { team: "NS" })).report?.linear).toEqual(linear);
+      const [listed] = await client.runner.list();
+      expect(isRunnerState(listed!) && listed.report?.linear).toEqual(linear);
+    }
+    // A report with no linear, from an older runner, stores and gives null.
+    expect((await call("PUT", "/runner?team=NS", { claimStop: null, usageLimit: null })).status).toBe(200);
+    const [listed] = await client.runner.list();
+    expect(isRunnerState(listed!) && listed.report?.linear).toBeNull();
+    expect((await call("PUT", "/runner?team=NS", { claimStop: null, usageLimit: null, linear: { ...checks[0], problem: "other" } })).status).toBe(400);
   });
 
   it("stores the turns of the runner, and gives null slots for a report with none (WT-817)", async () => {
@@ -475,7 +494,7 @@ describe("the runner of each team", () => {
   it("stores the repo and the contract of the report, and null when the report has none", async () => {
     const { client } = await setup();
     const sent = await client.runner.report({ ...stopped, repo, contract }, { team: "NS" });
-    expect(sent).toEqual({ team: "NS", report: { ...stopped, repo, contract, slots: null, host: null, code: null, openPrs: null, targetRepo: null, reportedAt: expect.any(String) }, lease: null, drain: null, heartbeatAt: null });
+    expect(sent).toEqual({ team: "NS", report: { ...stopped, repo, contract, slots: null, host: null, code: null, openPrs: null, targetRepo: null, linear: null, reportedAt: expect.any(String) }, lease: null, drain: null, heartbeatAt: null });
     expect(await client.runner.get({ team: "NS" })).toEqual(sent);
     expect((await client.runner.report(stopped, { team: "NS" })).report).toEqual({ ...stopped, ...none, reportedAt: expect.any(String) });
   });

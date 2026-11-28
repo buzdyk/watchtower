@@ -22,7 +22,7 @@ import { teamHandoffShape } from "./handoff-shape.ts";
 import { createHints } from "./hints.ts";
 import { createTitles } from "./title.ts";
 import type { JevPort } from "./jev.ts";
-import type { LinearPort } from "./linear.ts";
+import { inProject, type LinearPort } from "./linear.ts";
 import { createLinearMcp } from "./linear-mcp.ts";
 import { createNotes } from "./notes.ts";
 import { createPoll } from "./poll.ts";
@@ -32,6 +32,7 @@ import { branchFilesOf, createOrder } from "./order.ts";
 import type { RunnerIdentity } from "./identity.ts";
 import type { RunnerRepos } from "./repos.ts";
 import { createRunWorktree } from "./run-worktree.ts";
+import { masked } from "./run-env.ts";
 import { createSamePrOfRepo } from "./same-pr.ts";
 import { createSyncJob } from "./sync-job.ts";
 import { createWebSearch, type WebSearch } from "./search.ts";
@@ -170,7 +171,7 @@ export function createRunner({
   client: apiClient,
   team,
   query,
-  linear,
+  linear: linearPort,
   github,
   worktrees,
   prBase = "main",
@@ -210,6 +211,8 @@ export function createRunner({
 }: RunnerDeps) {
   // Each call of the runner to a route of one team sends the team of the runner.
   const client = teamClient(apiClient, team);
+  // Each new issue of the team goes in the Linear project of the settings of the team, when it has one.
+  const linear = inProject(linearPort, team, () => settings.current().linearProject);
   // True when the runs get record_check and the runner runs the checks and the publish (ADR 0033).
   const checks = isChecksTeam(team);
   const search = webSearch ?? createWebSearch({ query, client, env, log, jev });
@@ -268,7 +271,19 @@ export function createRunner({
   // The summary titles of the chats of the team, on the period of the hints.
   const titles = createTitles({ client, query, env, log });
   // The sync of the Linear issues with its resync, the Jev hints and the chat titles.
-  const syncing = createSyncJob({ client, team, linear, syncMs, hints, hintMs, titles, log });
+  const syncing = createSyncJob({
+    client,
+    team,
+    project: () => settings.current().linearProject,
+    linear,
+    syncMs,
+    hints,
+    hintMs,
+    titles,
+    mask: (text) => masked(text, env),
+    now,
+    log,
+  });
   // The fetches and pushes of the runner and the updates and checks of the checkout, one at a time.
   const fetchQueue = createFetchQueue(github);
   const { inFetchQueue, fetchOrigin, queuedGithub } = fetchQueue;
@@ -394,6 +409,7 @@ export function createRunner({
     ensureWorktree,
     targets: worktrees.targets,
     targetRepo: worktrees.targetRepo,
+    linearCheck: syncing.linear,
     watchPr: agentTurn.watchPr,
     mergeBaseError: agentTurn.mergeBaseError,
     handoffShape: teamHandoffShape({ jev, settings: settings.current, log }),
