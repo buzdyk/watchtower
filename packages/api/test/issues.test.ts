@@ -975,6 +975,21 @@ describe("the row team of an issue", () => {
     expect(await db.select({ team: sightings.team, status: sightings.status }).from(sightings)).toEqual([{ team: "NS", status: "open" }]);
   });
 
+  it("gives the same sightings, of the new team, for both orders of the remove and the PUT of a move", async () => {
+    const rowsAfter = async (removeFirst: boolean) => {
+      const { client, db } = await shared();
+      await client.issues.upsert([dev(1, "NS")]);
+      await db.insert(sightings).values({ id: randomUUID(), issue: "DEV-1", team: "NS", status: "dismissed", watchId: null, message: null, createdAt: at, decidedAt: at });
+      if (removeFirst) await client.issues.remove(["DEV-1"], { team: "NS" });
+      await client.issues.upsert([dev(1, "WT")]);
+      if (!removeFirst) await client.issues.remove(["DEV-1"], { team: "NS" });
+      return db.select({ issue: sightings.issue, team: sightings.team, status: sightings.status }).from(sightings);
+    };
+    const expected = [{ issue: "DEV-1", team: "WT", status: "dismissed" }];
+    expect(await rowsAfter(true)).toEqual(expected);
+    expect(await rowsAfter(false)).toEqual(expected);
+  });
+
   it("removes only the rows of the team, skips a row of another team, and ends only the open watch of the team on a key with no row", async () => {
     const { client, db } = await shared();
     await client.issues.upsert([dev(1, "NS"), dev(2, "WT")]);
