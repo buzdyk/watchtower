@@ -203,6 +203,34 @@ describe("GET /watches/:id/digest", () => {
     expect(items).toEqual([{ kind: "run-end", at: t(10), run: { id: "r1", kind: "dev" }, head: AAA, status: "done", text: "The PR is open." }]);
   });
 
+  it("gives the run-end of an earlier run the head and the reply of its end write in the ms of the creation of the run before", async () => {
+    const { db, client } = await setup();
+    await addWatch(db, "w1");
+    await addRun(db, "w1", "r1", { kind: "dev", status: "done", createdAt: t(1), statusAt: t(15) });
+    // r2 has the same createdAt and a higher seq: the end write of r1 committed first.
+    await addRun(db, "w1", "r2", { kind: "scoping", status: "queued", createdAt: t(15) });
+    await addMessage(db, "w1", "The PR is open.", t(15), { runId: "r1", author: "agent" });
+    await addExchange(db, "w1", "r1", 1, t(15), [commit(AAA)]);
+    // A user message in that ms stays after the run before.
+    await addMessage(db, "w1", "Too late.", t(15));
+    const { items } = await client.watches.digest("w1", { before: "r2" });
+    expect(items).toEqual([{ kind: "run-end", at: t(15), run: { id: "r1", kind: "dev" }, head: AAA, status: "done", text: "The PR is open." }]);
+  });
+
+  it("gives no item for an answer of a question of an earlier run after the run before", async () => {
+    const { db, client } = await setup();
+    await addWatch(db, "w1");
+    await addRun(db, "w1", "r1", { kind: "dev", status: "failed", createdAt: t(1), statusAt: t(10) });
+    await addRun(db, "w1", "r2", { kind: "scoping", status: "queued", createdAt: t(15) });
+    await addQuestion(db, "In time?", { runId: "r1", status: "answered", key: "a", by: "user", at: t(15) });
+    await addQuestion(db, "Too late?", { runId: "r1", status: "answered", key: "b", by: "user", at: t(16) });
+    const { items } = await client.watches.digest("w1", { before: "r2" });
+    expect(items).toMatchObject([
+      { kind: "run-end", at: t(10) },
+      { kind: "answer", at: t(15), question: "In time?" },
+    ]);
+  });
+
   it("gives no run-end of an earlier run that is still queued", async () => {
     const { db, client } = await setup();
     await addWatch(db, "w1");

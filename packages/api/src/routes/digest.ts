@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNotNull, isNull, lt } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, lte, sql } from "drizzle-orm";
 import type { Digest, DigestItem, DigestRun, QuestionOption } from "@watchtower/contract";
 import type { Reader } from "../db/index.ts";
 import { exchanges, messages, questions, runs } from "../db/schema.ts";
@@ -36,10 +36,12 @@ export async function watchDigest(store: Reader, watchId: string, before: string
 
   // The newest commit of each exchange of the watch with commits that closed before the run before, in the order of the
   // end. The heads and the ends of the runs below read only these, as the replies read only the messages from before.
+  // A write of an earlier run at the cutoff ms is before: insertRun checks for an active run under the global write lock,
+  // so that write committed first. A user message at the cutoff ms stays after.
   const closed = await store
     .select({ runId: exchanges.runId, endedAt: exchanges.endedAt, facts: exchanges.facts })
     .from(exchanges)
-    .where(and(eq(exchanges.watchId, watchId), isNotNull(exchanges.endedAt), lt(exchanges.endedAt, cutoff)))
+    .where(and(eq(exchanges.watchId, watchId), isNotNull(exchanges.endedAt), lte(exchanges.endedAt, cutoff)))
     .orderBy(asc(exchanges.endedAt), asc(exchanges.seq));
   const heads = closed.flatMap(({ endedAt, facts }) => {
     const sha = facts?.commits?.at(-1)?.sha;
@@ -69,11 +71,11 @@ export async function watchDigest(store: Reader, watchId: string, before: string
   if (ids.length > 0) {
     const kindOf = new Map(earlier.map((run) => [run.id, ref(run)]));
     // An answer of the user or the overseer, and a record_decision of the agent. An open question, and one that Watch
-    // Tower closed, give no item.
+    // Tower closed, give no item. An answer after the run before gives no item.
     const answered = await store
       .select(fieldsOfQuestion)
       .from(questions)
-      .where(and(inArray(questions.runId, ids), eq(questions.status, "answered")))
+      .where(and(inArray(questions.runId, ids), eq(questions.status, "answered"), lte(sql`coalesce(${questions.answeredAt}, ${questions.createdAt})`, cutoff)))
       .orderBy(asc(questions.createdAt), asc(questions.seq));
     for (const q of answered) {
       const run = kindOf.get(q.runId)!;
@@ -98,7 +100,7 @@ export async function watchDigest(store: Reader, watchId: string, before: string
           eq(messages.author, "agent"),
           isNull(messages.subagentId),
           eq(messages.note, false),
-          lt(messages.createdAt, cutoff),
+          lte(messages.createdAt, cutoff),
         ),
       )
       .orderBy(desc(messages.createdAt), desc(messages.seq));
