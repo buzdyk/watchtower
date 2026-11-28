@@ -63,6 +63,7 @@ import type {
   Severity,
   SightingStatus,
   SuggestionItem,
+  TargetRepo,
   Team,
   TeamSettings,
   Triage,
@@ -1087,6 +1088,9 @@ export const runnerReport = pgTable("runner_report", {
   // when the runner has no count yet, or when the runner did not send them.
   openPrsCount: integer("open_prs_count"),
   openPrsLimit: integer("open_prs_limit"),
+  // The state of the target repo (ReportRunner.targetRepo), as one value: its worktreeFailure is a nested record. Null
+  // when the runner did not send it.
+  targetRepo: jsonb("target_repo").$type<TargetRepo>(),
   reportedAt: timestamptz("reported_at"),
   leaseRunner: text("lease_runner"),
   leasePid: integer("lease_pid"),

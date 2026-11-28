@@ -1,8 +1,9 @@
 import { execFile } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
-import { type MakeTargets, partialError, readMakeTargets, stackMode, TargetRepoError } from "./makefile.ts";
+import type { TargetRepo } from "@watchtower/contract";
+import { type MakeTargets, partialError, readMakeTargets, stackMode, TARGET_REPO_DOC, TargetRepoError } from "./makefile.ts";
 import { queued, type SetupStep } from "./abort.ts";
 import { spawnStreams } from "./ops.ts";
 import { masked, withoutSecrets } from "./run-env.ts";
@@ -32,7 +33,8 @@ export type WorktreePort = {
   // When a worktree under .worktrees/ of another name has the branch checked out, returns that
   // worktree. When the primary checkout or a worktree outside .worktrees/ has it, throws. base: the ref that a
   // new branch starts from, by default origin/<base> of the runner. An existing branch keeps its base.
-  // fetched: the caller fetched origin, so make gets WORKTREE_SKIP_FETCH=1 and does not fetch. signal: the stop of the
+  // fetched: the caller fetched origin, so make gets WORKTREE_SKIP_FETCH=1 and does not fetch. runId: the run of the
+  // worktree, for the worktree failure of targetRepo: a failure of a call with no runId is not recorded. signal: the stop of the
   // run. An abort skips a make that waits, and kills a make that runs: the call rejects after make exits. onStep: called
   // after the wait in the queue, when the read of the Makefile starts and when make starts.
   ensureWorktree: (input: {
@@ -40,6 +42,7 @@ export type WorktreePort = {
     branch: string;
     base?: string;
     fetched?: boolean;
+    runId?: string;
     signal?: AbortSignal;
     onStep?: (step: SetupStep) => void;
   }) => Promise<string>;
@@ -54,20 +57,31 @@ export type WorktreePort = {
   // The make targets of the Makefile of the repo, read again on each call (docs/target-repo.md). It throws a
   // TargetRepoError when the Makefile does not read.
   targets: () => Promise<MakeTargets>;
+  // The state of the target repo for the runner report: the mode of the Makefile, read again on each call, and the last
+  // make worktree of this process that exited non-zero on a ready worktree of BRANCH (docs/target-repo.md).
+  targetRepo: () => Promise<TargetRepo>;
 };
+
+// The most characters of an error in TargetRepo.
+export const TARGET_REPO_ERROR_CHARS = 2000;
+
+const clip = (text: string): string =>
+  text.length > TARGET_REPO_ERROR_CHARS ? `${text.slice(0, TARGET_REPO_ERROR_CHARS - 1)}…` : text;
 
 const execFileAsync: ExecFn = promisify(execFile);
 
 // make worktree through spawnStreams. Its timeout and an abort of its signal kill the command and each child process of
 // it: SIGTERM, then SIGKILL after WORKTREE_KILL_GRACE_MS. make stays in the session of the runner, so the SIGKILL of
 // that session at a stop of the runner reaches it. A result that is not 0 throws, with stdout and stderr, as execFile
-// does. The error of a timeout has timedOut: true. An abort throws the reason of the signal, after make exits.
+// does. The error of a timeout has timedOut: true. An abort throws the reason of the signal, after make exits. A make
+// that does not start has no pid: its error has the errno of the spawn as a string code, as execFile gives it.
 const spawnMake: ExecFn = async (file, args, options) => {
   const result = await spawnStreams(file, args, { ...options, whole: true, killGrace: WORKTREE_KILL_GRACE_MS, inSession: true });
   if (options.signal?.aborted) throw options.signal.reason;
   if (result.exitCode === 0) return { stdout: result.stdout, stderr: result.stderr };
-  const { stdout, stderr, exitCode, timedOut } = result;
-  throw Object.assign(new Error(`Command failed: ${[file, ...args].join(" ")} exited with ${exitCode}`), { stdout, stderr, timedOut });
+  const { stdout, stderr, exitCode, timedOut, pid } = result;
+  const code = pid === undefined ? { code: / (E[A-Z]+)\s*$/.exec(stderr)?.[1] ?? "ESPAWN" } : {};
+  throw Object.assign(new Error(`Command failed: ${[file, ...args].join(" ")} exited with ${exitCode}`), { stdout, stderr, timedOut, exitCode, ...code });
 };
 
 // scripts/worktree ends with WORKTREE=<path>: the worktree to use.
@@ -125,10 +139,24 @@ export function worktreeOf(root: string, path: string): string | undefined {
   return inWorktrees(root, full) ? basename(full) : undefined;
 }
 
+// True when make did not start: spawnMake gives the errno of the spawn as a string code. A make that starts and exits
+// 127 has a number.
+function notStarted(err: unknown): boolean {
+  return typeof (err as { code?: unknown }).code === "string";
+}
+
+// The exit code of a failed command: exitCode of spawnMake, or code of execFile.
+function exitCodeOf(err: unknown): number | string {
+  const { exitCode, code } = err as { exitCode?: number | null; code?: number | string };
+  return exitCode ?? code ?? "non-zero";
+}
+
 export function createWorktrees({
   repo,
   base,
   exec = spawnMake,
+  git = execFileAsync,
+  now = Date.now,
   exists = existsSync,
   log = console.error,
   targets = () => readMakeTargets(repo),
@@ -138,6 +166,9 @@ export function createWorktrees({
   repo: string;
   base: string;
   exec?: ExecFn;
+  // git worktree list --porcelain before make worktree: the check of a ready worktree of BRANCH.
+  git?: ExecFn;
+  now?: () => number;
   // The most time that make worktree gets: WORKTREE_TIMEOUT_MS.
   timeout?: number;
   exists?: (path: string) => boolean;
@@ -176,6 +207,30 @@ export function createWorktrees({
     return result;
   };
 
+  // The last make worktree that exited non-zero on a ready worktree of its BRANCH. A later make worktree on a ready
+  // worktree that exits 0 clears it. A new runner process starts with none.
+  let worktreeFailure: TargetRepo["worktreeFailure"] = null;
+
+  // The ready worktree of branch: git worktree list --porcelain lists it in .worktrees/ of the repo on
+  // refs/heads/<branch>, and it has its .git. Null when git lists none, and when git fails.
+  async function readyWorktree(branch: string, signal?: AbortSignal): Promise<string | null> {
+    let stdout: string;
+    try {
+      ({ stdout } = await git("git", ["worktree", "list", "--porcelain"], { cwd: repo, env: withoutSecrets(env), ...(signal ? { signal } : {}) }));
+    } catch {
+      return null;
+    }
+    const dir = realDir(join(repo, ".worktrees"));
+    for (const entry of stdout.split(/\n\s*\n/)) {
+      const lines = entry.split("\n").map((line) => line.trim());
+      const path = lines.find((line) => line.startsWith("worktree "))?.slice("worktree ".length);
+      if (!path || !lines.includes(`branch refs/heads/${branch}`)) continue;
+      const rel = relative(dir, realDir(path));
+      if (rel && !rel.startsWith("..") && !isAbsolute(rel) && exists(join(path, ".git"))) return path;
+    }
+    return null;
+  }
+
   const limit = timeout % 60_000 === 0 ? `${timeout / 60_000} min` : `${timeout / 1000} s`;
   const timeoutError = (name: string) =>
     `make worktree NAME=${name} did not end in ${limit} (WORKTREE_TIMEOUT_MS): the runner killed it, and the run fails.`;
@@ -196,6 +251,7 @@ export function createWorktrees({
     branch: string,
     from: string,
     fetched: boolean,
+    runId?: string,
     signal?: AbortSignal,
     onStep?: (step: SetupStep) => void,
   ): Promise<string> {
@@ -204,6 +260,9 @@ export function createWorktrees({
     const read = await targets();
     const mode = stackMode(read);
     if (mode.mode === "partial") throw new TargetRepoError(partialError(repo, read, mode.missing));
+    signal?.throwIfAborted();
+    // A make worktree on a ready worktree of BRANCH exits 0 (docs/target-repo.md). A failure there breaks the contract.
+    const ready = await readyWorktree(branch, signal);
     signal?.throwIfAborted();
     let stdout: string;
     let stderr: string;
@@ -223,8 +282,21 @@ export function createWorktrees({
       if (signal?.aborted) throw signal.reason;
       if ((err as { timedOut?: boolean }).timedOut) throw new Error(timeoutError(name));
       const stderr = (err as { stderr?: string }).stderr?.trim();
+      // A make that does not start is a fault of the runner host, not of the target repo: the error of make.
+      if (ready && !notStarted(err)) {
+        const error = masked(stderr || String(err), env);
+        if (runId) worktreeFailure = { at: new Date(now()).toISOString(), runId, name, branch, path: ready, error: clip(error) };
+        throw new Error(
+          masked(
+            `make worktree NAME=${name} exited ${exitCodeOf(err)} on the ready worktree ${ready} of ${branch}. ` +
+              `A target repo exits 0 there: see ${TARGET_REPO_DOC} of Watch Tower. ${error}`,
+            env,
+          ),
+        );
+      }
       throw new Error(masked(`make worktree NAME=${name} failed: ${stderr || String(err)}`, env));
     }
+    if (ready) worktreeFailure = null;
     // A WARN line, e.g. a branch that has diverged from origin, is not an error: the run starts.
     for (const line of stderr.split("\n")) {
       if (line.startsWith("WARN:")) log(masked(`make worktree NAME=${name}: ${line.trim()}`, env));
@@ -236,11 +308,11 @@ export function createWorktrees({
 
   return {
     root: repo,
-    ensureWorktree({ key, branch, base: from = base, fetched = false, signal, onStep }) {
+    ensureWorktree({ key, branch, base: from = base, fetched = false, runId, signal, onStep }) {
       const name = worktreeName(key);
       const path = join(repo, ".worktrees", name);
       // present(path) waits for the make: git makes the directory before the make copies the env and installs.
-      return byPath(path, () => runMake(name, path, branch, from, fetched, signal, onStep), signal);
+      return byPath(path, () => runMake(name, path, branch, from, fetched, runId, signal, onStep), signal);
     },
     serial,
     // A resume or a send does not wait for a make worktree of another worktree, for example for its pnpm install.
@@ -249,5 +321,15 @@ export function createWorktrees({
       return exists(path);
     },
     targets,
+    async targetRepo() {
+      let state: Omit<TargetRepo, "worktreeFailure">;
+      try {
+        const mode = stackMode(await targets());
+        state = { mode: mode.mode, missing: mode.mode === "partial" ? mode.missing : [], error: null };
+      } catch (err) {
+        state = { mode: "unreadable", missing: [], error: clip(masked(err instanceof Error ? err.message : String(err), env)) };
+      }
+      return { ...state, worktreeFailure };
+    },
   };
 }

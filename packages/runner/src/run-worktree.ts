@@ -44,7 +44,7 @@ export function createRunWorktree({
     if (!inWorktrees(worktrees.root, worktree)) {
       throw new Error(`The worktree ${worktree} of the run is gone, and it is not in ${dir}/: make worktree does not make it again.`);
     }
-    const made = await ensureWorktree({ key: r.issue, branch: r.branch, ...(r.base ? { base: `origin/${r.base}` } : {}), ...(signal ? { signal } : {}) });
+    const made = await ensureWorktree({ key: r.issue, branch: r.branch, runId: r.id, ...(r.base ? { base: `origin/${r.base}` } : {}), ...(signal ? { signal } : {}) });
     if (made !== worktree) await client.runs.update(r.id, { worktree: made });
     log(`run ${r.id}: ${worktree} was gone, make worktree made ${made}`);
     return { path: made, made: true };
@@ -62,6 +62,7 @@ export function createRunWorktree({
     key: string;
     branch: string;
     base?: string;
+    runId?: string;
     signal?: AbortSignal;
     onStep?: (step: SetupStep) => void;
   }): Promise<string> {

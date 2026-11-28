@@ -2165,6 +2165,22 @@ export const atPrLimit = (open: { count: number; limit: number } | null | undefi
 export const prLimitReason = ({ count, limit }: { count: number; limit: number }): string =>
   `${count} open ${count === 1 ? "PR" : "PRs"}, the limit is ${limit}`;
 
+// The state of the target repo of the runner (docs/target-repo.md). mode: the stack mode of its Makefile, or unreadable
+// when the Makefile does not read. missing: the missing targets of a partial set, else []. error: the masked error of
+// the read of an unreadable Makefile, else null.
+export const TARGET_REPO_MODES = ["stack", "no-stack", "partial", "unreadable"] as const;
+export const TargetRepo = z.object({
+  mode: z.enum(TARGET_REPO_MODES),
+  missing: z.array(z.enum(["worktree", "up", "down"])),
+  error: z.string().max(2000).nullable(),
+  // The last make worktree of this runner process that exited non-zero on a ready worktree of BRANCH: a target repo
+  // exits 0 there. error: the masked stderr of make. Null until such a failure, and after a later make worktree on a
+  // ready worktree exits 0.
+  worktreeFailure: z
+    .object({ at: Timestamp, runId: Id, name: z.string(), branch: z.string(), path: z.string(), error: z.string().max(2000) })
+    .nullable(),
+});
+
 export const ReportRunner = z.object({
   // Null when the runner claims runs.
   claimStop: ClaimStop.nullable(),
@@ -2192,6 +2208,9 @@ export const ReportRunner = z.object({
   // The open PRs of the team and the limit of max_open_prs. Null when the team has no limit, when the runner has no
   // count yet, or from a runner that does not send it.
   openPrs: OpenPrs.nullable().default(null),
+  // The state of the target repo: the mode of its Makefile and the last make worktree that broke the contract. Null
+  // from a runner that does not send it.
+  targetRepo: TargetRepo.nullable().default(null),
 });
 
 // The API sets reportedAt with its own clock. The stored report does not keep the runner.
@@ -3624,6 +3643,7 @@ export type UsageLimit = z.infer<typeof UsageLimit>;
 export type ReportRunner = z.input<typeof ReportRunner>;
 export type RunnerSlots = z.infer<typeof RunnerSlots>;
 export type RunnerCode = z.infer<typeof RunnerCode>;
+export type TargetRepo = z.infer<typeof TargetRepo>;
 export type RunnerReport = z.infer<typeof RunnerReport>;
 export type RunnerState = z.infer<typeof RunnerState>;
 export type RunnerTeam = z.infer<typeof RunnerTeam>;

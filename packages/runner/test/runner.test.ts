@@ -1213,7 +1213,7 @@ describe("wakeups", () => {
     await runner.idle();
     expect(worktrees.present).toHaveBeenCalledWith("/repo/.worktrees/wt-12");
     // make worktree gets the branch: scripts/worktree fast-forwards the local branch to origin/<branch>.
-    expect(worktrees.ensureWorktree).toHaveBeenCalledExactlyOnceWith({ key: "WT-12", branch, fetched: true, signal: expect.any(AbortSignal) });
+    expect(worktrees.ensureWorktree).toHaveBeenCalledExactlyOnceWith({ key: "WT-12", runId: expect.any(String), branch, fetched: true, signal: expect.any(AbortSignal) });
     // The same path: the run keeps its worktree.
     expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ worktree: expect.anything() }));
     expect(calls).toHaveLength(1);
@@ -1276,7 +1276,7 @@ describe("wakeups", () => {
     await runner.poll();
     await runner.idle();
     expect(worktrees.present).toHaveBeenCalledWith("/repo/.worktrees/wt-12");
-    expect(worktrees.ensureWorktree).toHaveBeenCalledExactlyOnceWith({ key: "WT-12", branch, fetched: true, signal: expect.any(AbortSignal) });
+    expect(worktrees.ensureWorktree).toHaveBeenCalledExactlyOnceWith({ key: "WT-12", runId: expect.any(String), branch, fetched: true, signal: expect.any(AbortSignal) });
     // make worktree runs after the run is running, so that the sweep does not remove the worktree again.
     const running = fake.runs.update.mock.calls.findIndex(([, set]) => (set as { status?: string }).status === "running");
     expect(fake.runs.update.mock.invocationCallOrder[running]).toBeLessThan(worktrees.ensureWorktree.mock.invocationCallOrder[0]!);

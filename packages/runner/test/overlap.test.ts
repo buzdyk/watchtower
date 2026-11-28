@@ -523,6 +523,7 @@ describe("the overlap hold of a queued dev run (ADR 0042)", () => {
         expect(t.holds()).toEqual(["run run-WT-12: waits for no open work with the same paths"]);
         expect(t.worktrees.ensureWorktree).toHaveBeenCalledWith({
           key: "WT-12",
+          runId: expect.any(String),
           branch: "greg/wt-12",
           fetched: true,
           signal: expect.any(AbortSignal),

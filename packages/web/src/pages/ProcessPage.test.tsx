@@ -54,7 +54,7 @@ const client = () =>
 // A report of a runner with the open PRs and the limit.
 const openPrsReport = (count: number, limit: number) => ({
   claimStop: null, usageLimit: null, repo: null, contract: null, slots: null, host: null, code: null,
-  openPrs: { count, limit }, reportedAt: new Date().toISOString(),
+  openPrs: { count, limit }, targetRepo: null, reportedAt: new Date().toISOString(),
 });
 // A lease that a runner holds.
 const held = { runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: new Date(Date.now() + 600_000).toISOString() };
