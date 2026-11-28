@@ -7,16 +7,33 @@ app stay in the watchtower devcontainer. The template of a project devcontainer 
 
 ## Make it
 
+The steps use the team `NS` as an example. The URLs of the web app have the team key in lowercase
+([web-urls.md](web-urls.md)).
+
 1. Start the watchtower devcontainer first: its api serves the runner package.
-2. In the Watch Tower checkout, run `scripts/project-devcontainer <project checkout>`. It copies the template into the
+2. Make a team token in the web app, on the Tokens tab of the settings (`/wt/settings/tokens`). Type the team key, for
+   example `NS`. The page shows the token only once: copy it for step 6. The token also makes the team. See
+   [team-tokens.md](team-tokens.md).
+3. Set the settings of the team at `/ns/settings` before the first start of the runner, when they apply
+   ([runner.md](runner.md#the-settings-of-the-team)):
+   - `linear_team`, when the issues of the team are in a Linear team with another key.
+   - `linear_project`, when the team watches only one Linear project.
+4. In the Watch Tower checkout, run `scripts/project-devcontainer <project checkout>`. It copies the template into the
    `.devcontainer/` of the project. A file that the project has already stays. The feature `watchtower-runner` is
    copied again each time, with the bin of the runner package. The script also adds `.devcontainer/.env` and
    `.devcontainer/.claude.json.seed` to the `.gitignore` of the project, when it does not have them: they hold
    tokens, and each start of the container writes the seed again.
-3. Copy `.devcontainer/.env.example` to `.devcontainer/.env`, and set its keys (below).
-4. When the `WATCHTOWER_API_PORT` of the `.env` of the watchtower devcontainer is not 8100, set its port in
+5. When the project has a `.devcontainer/` from an older template, the script keeps its old files. To get the current
+   template, remove `devcontainer.json`, `devcontainer-lock.json`, `.env.example`, `post-create.sh` and `repos.sh`
+   from it before step 4. Keep `.env`, and copy a change of the project to the new file again.
+6. Copy `.devcontainer/.env.example` to `.devcontainer/.env`, and set its keys (below).
+7. When the `WATCHTOWER_API_PORT` of the `.env` of the watchtower devcontainer is not 8100, set its port in
    `WATCHTOWER_API_URL` of `containerEnv` of the `devcontainer.json` of the project (below).
-5. Open the project in its devcontainer.
+8. Open the project in its devcontainer. `watchtower start` starts the runner, and the runner reports to the api.
+9. Give the team a bundle, on the Bundles tab of its settings (`/ns/settings/bundles`). The team can use the bundle
+   `wt`, or a new bundle. The web app lists a team only after the first report of its runner, so this page shows
+   "not found" before step 8. `make up` seeds a bundle only for `WT`. With no bundle, each run of the team fails before
+   the agent starts, with `No instruction bundle for team NS` ([runner.md](runner.md#the-instruction-bundle)).
 
 ## The parts of the template
 
