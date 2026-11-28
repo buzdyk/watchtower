@@ -688,7 +688,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
           if (input.status === undefined && run.status !== "running") throw conflict(RUN_IS_NOT_RUNNING);
           requireTurnRunner(run, input.runner);
         }
-        // The hand_back of a handoff run or a dev run (Run.handBack) has the same gate as handedBack, for each kind.
+        // Run.handBack has the gate of handedBack, for each kind of run.
         if (input.handBack !== undefined) {
           if (input.status === undefined && run.status !== "running") throw conflict(RUN_IS_NOT_RUNNING);
           requireTurnRunner(run, input.runner);
@@ -759,9 +759,9 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
           handBack,
           ...given
         } = input;
-        const other = handBack === undefined ? given : { ...given, handBack: { ...handBack, at: now() } };
-        const set = run.kind === "ops" ? { ...other, summary, opsFollowUp } : other;
         const at = now();
+        const other = handBack === undefined ? given : { ...given, handBack: { ...handBack, at } };
+        const set = run.kind === "ops" ? { ...other, summary, opsFollowUp } : other;
         // A chat turn that ends in the status of chatBefore does not change the status for the user: the end of the
         // turn sets statusAt back to the time before the turn. The change to running keeps that time in chatBefore. A
         // restart turn of an interrupted chat turn keeps the time of the chat turn.

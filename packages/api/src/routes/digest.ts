@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lt } from "drizzle-orm";
 import type { Digest, DigestItem, DigestRun, QuestionOption } from "@watchtower/contract";
 import type { Reader } from "../db/index.ts";
 import { exchanges, messages, questions, runs } from "../db/schema.ts";
@@ -36,7 +36,7 @@ export async function watchDigest(store: Reader, watchId: string, before: string
 
   // The newest commit of each closed exchange of the watch with commits, in the order of the end.
   const closed = await store
-    .select({ endedAt: exchanges.endedAt, facts: exchanges.facts })
+    .select({ runId: exchanges.runId, endedAt: exchanges.endedAt, facts: exchanges.facts })
     .from(exchanges)
     .where(and(eq(exchanges.watchId, watchId), isNotNull(exchanges.endedAt)))
     .orderBy(asc(exchanges.endedAt), asc(exchanges.seq));
@@ -44,6 +44,10 @@ export async function watchDigest(store: Reader, watchId: string, before: string
     const sha = facts?.commits?.at(-1)?.sha;
     return sha && endedAt ? [{ endedAt, sha }] : [];
   });
+  // The end of the newest closed exchange of each run. A chat turn of an ended run keeps the statusAt of the end, but
+  // its reply and its commits come at the end of its exchange.
+  const lastEnd = new Map<string, string>();
+  for (const { runId, endedAt } of closed) if (endedAt) lastEnd.set(runId, endedAt);
   const headAt = (time: string) => heads.findLast((h) => h.endedAt <= time)?.sha ?? null;
 
   // Each item gets its head after the sort.
@@ -54,10 +58,9 @@ export async function watchDigest(store: Reader, watchId: string, before: string
   const userMessages = await store
     .select({ text: messages.text, via: messages.via, createdAt: messages.createdAt })
     .from(messages)
-    .where(and(eq(messages.watchId, watchId), eq(messages.author, "user"), isNull(messages.withdrawnAt)))
+    .where(and(eq(messages.watchId, watchId), eq(messages.author, "user"), isNull(messages.withdrawnAt), lt(messages.createdAt, cutoff)))
     .orderBy(asc(messages.createdAt), asc(messages.seq));
   for (const m of userMessages) {
-    if (m.createdAt >= cutoff) continue;
     const run = earlier.findLast((r) => r.createdAt < m.createdAt);
     items.push({ kind: "message", at: m.createdAt, head, run: run ? ref(run) : null, text: m.text, writer: m.via === "overseer" ? "overseer" : "user" });
   }
@@ -83,18 +86,29 @@ export async function watchDigest(store: Reader, watchId: string, before: string
       }
     }
 
-    // The last message of the main agent of each run: no subagent and no note of the runner.
+    // The last message of the main agent of each run from before the run before: no subagent and no note of the runner.
     const replies = await store
       .select({ runId: messages.runId, text: messages.text })
       .from(messages)
-      .where(and(inArray(messages.runId, ids), eq(messages.author, "agent"), isNull(messages.subagentId), eq(messages.note, false)))
+      .where(
+        and(
+          eq(messages.watchId, watchId),
+          inArray(messages.runId, ids),
+          eq(messages.author, "agent"),
+          isNull(messages.subagentId),
+          eq(messages.note, false),
+          lt(messages.createdAt, cutoff),
+        ),
+      )
       .orderBy(desc(messages.createdAt), desc(messages.seq));
     const lastReply = new Map<string, string>();
     for (const r of replies) if (r.runId && !lastReply.has(r.runId)) lastReply.set(r.runId, r.text);
 
     for (const run of earlier) {
       if (run.status === "done" || run.status === "failed") {
-        items.push({ kind: "run-end", at: run.statusAt, head, run: ref(run), status: run.status, text: lastReply.get(run.id) ?? null });
+        const end = lastEnd.get(run.id);
+        const time = end && end > run.statusAt ? end : run.statusAt;
+        items.push({ kind: "run-end", at: time, head, run: ref(run), status: run.status, text: lastReply.get(run.id) ?? null });
       }
       if (run.handBack) {
         items.push({ kind: "hand-back", at: run.handBack.at, head, run: ref(run), reason: run.handBack.reason, gap: run.handBack.gap });

@@ -1,8 +1,18 @@
 import { randomUUID } from "node:crypto";
-import { describe, expect, it } from "vitest";
-import type { ExchangeCommit, ExchangeFacts, RunKind, RunStatus } from "@watchtower/contract";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { type ExchangeCommit, type ExchangeFacts, RUN_TURN_OF_OTHER_RUNNER, type RunKind, type RunStatus } from "@watchtower/contract";
 import { exchanges, messages, questions, runs, watches } from "../src/db/schema.ts";
 import { setup, syncTodo } from "./helpers.ts";
+
+// With tick, each now() of the api is 1 ms after the one before, so that two reads of the clock in one write differ.
+const clock = vi.hoisted(() => ({ tick: false, calls: 0 }));
+vi.mock("../src/http.ts", async (original) => {
+  const http = await original<typeof import("../src/http.ts")>();
+  return { ...http, now: () => (clock.tick ? new Date(Date.now() + ++clock.calls).toISOString() : http.now()) };
+});
+afterEach(() => {
+  clock.tick = false;
+});
 
 type Db = Awaited<ReturnType<typeof setup>>["db"];
 
@@ -13,6 +23,7 @@ const commit = (sha: string): ExchangeCommit => ({ sha, subject: "a change", fil
 const AAA = "a".repeat(40);
 const BBB = "b".repeat(40);
 const CCC = "c".repeat(40);
+const DDD = "d".repeat(40);
 const options = [
   { key: "a", label: "Alpha", description: null },
   { key: "b", label: "Beta", description: null },
@@ -67,7 +78,7 @@ async function addMessage(db: Db, watchId: string, text: string, at: string, { r
   });
 }
 
-// A closed exchange of the run. commits null: the runner did not send them.
+// An exchange of the run, open when endedAt is null. commits null: the runner did not send them.
 async function addExchange(db: Db, watchId: string, runId: string, n: number, endedAt: string | null, commits: ExchangeCommit[] | null) {
   await db.insert(exchanges).values({
     id: randomUUID(),
@@ -160,6 +171,32 @@ describe("GET /watches/:id/digest", () => {
     expect(await client.watches.digest("w1", { before: "r1" })).toEqual({ items: [] });
   });
 
+  it("gives the run-end of a done run that a chat turn ended later the time, the reply and the head of that turn", async () => {
+    const { db, client } = await setup();
+    await addWatch(db, "w1");
+    await addRun(db, "w1", "r1", { kind: "dev", status: "done", createdAt: t(1), statusAt: t(10) });
+    await addRun(db, "w1", "r2", { kind: "scoping", status: "queued", createdAt: t(20) });
+    await addMessage(db, "w1", "The PR is open.", t(9), { runId: "r1", author: "agent" });
+    await addExchange(db, "w1", "r1", 1, t(10), [commit(AAA)]);
+    // The chat turn keeps the statusAt of the end of the run.
+    await addMessage(db, "w1", "Rename the table.", t(12));
+    await addMessage(db, "w1", "Renamed.", t(13), { runId: "r1", author: "agent" });
+    await addExchange(db, "w1", "r1", 2, t(14), [commit(BBB)]);
+    const { items } = await client.watches.digest("w1", { before: "r2" });
+    expect(items).toEqual([
+      { kind: "message", at: t(12), run: { id: "r1", kind: "dev" }, head: AAA, text: "Rename the table.", writer: "user" },
+      { kind: "run-end", at: t(14), run: { id: "r1", kind: "dev" }, head: BBB, status: "done", text: "Renamed." },
+    ]);
+  });
+
+  it("gives no run-end of an earlier run that is still queued", async () => {
+    const { db, client } = await setup();
+    await addWatch(db, "w1");
+    await addRun(db, "w1", "r1", { kind: "dev", status: "queued", createdAt: t(1) });
+    await addRun(db, "w1", "r2", { kind: "scoping", status: "done", createdAt: t(5), statusAt: t(6) });
+    expect(await client.watches.digest("w1", { before: "r2" })).toEqual({ items: [] });
+  });
+
   it("gives 404 when the run before is not in the watch, and when the watch does not exist", async () => {
     const { db, client } = await setup();
     await addWatch(db, "w1");
@@ -188,13 +225,45 @@ describe("Run.handBack", () => {
     expect(items.filter((item) => item.kind === "hand-back")).toMatchObject([{ run: { id: run.id, kind: "dev" }, reason: null, gap: "No store chosen." }]);
   });
 
-  it("takes handBack alone on a running handoff run with handedBack, and refuses it on a run that is not running", async () => {
+  it("gives the hand-back and the run-end of the end write the time and the head of that write", async () => {
+    const { client } = await setup();
+    await syncTodo(client);
+    const { run } = await client.watches.create({ issue: "WT-1", kind: "dev" });
+    const runner = randomUUID();
+    await client.runs.claim({ runner, team: "WT" });
+    clock.tick = true;
+    await client.runs.update(run.id, { status: "done", commits: [commit(DDD)], handBack: { reason: null, gap: "No store chosen." }, runner });
+    const next = await client.watches.startRun(run.watchId!, { kind: "scoping" });
+    const { items } = await client.watches.digest(run.watchId!, { before: next.id });
+    const [back, end] = [items.find((item) => item.kind === "hand-back")!, items.find((item) => item.kind === "run-end")!];
+    expect([back.head, end.head]).toEqual([DDD, DDD]);
+    expect(back.at).toBe(end.at);
+  });
+
+  it("gives the run-end of the end write the head of the commits of that write", async () => {
+    const { client } = await setup();
+    await syncTodo(client);
+    const { run } = await client.watches.create({ issue: "WT-1", kind: "dev" });
+    const runner = randomUUID();
+    await client.runs.claim({ runner, team: "WT" });
+    await client.runs.update(run.id, { status: "done", commits: [commit(AAA), commit(DDD)], runner });
+    const next = await client.watches.startRun(run.watchId!, { kind: "scoping" });
+    const { items } = await client.watches.digest(run.watchId!, { before: next.id });
+    expect(items).toMatchObject([{ kind: "run-end", head: DDD, status: "done" }]);
+  });
+
+  it("takes handBack alone on a running handoff run, from the runner of the turn only, and refuses it on a run that is not running", async () => {
     const { client } = await setup();
     const { run } = await client.watches.create({ issue: "WT-1", kind: "handoff" });
     const runner = randomUUID();
     await client.runs.claim({ runner, team: "WT" });
-    const stored = await client.runs.update(run.id, { handedBack: true, handBack: { reason: "underscoped", gap: "Which store?" }, runner });
-    expect(stored).toMatchObject({ status: "running", handedBack: true, handBack: { reason: "underscoped", gap: "Which store?" } });
+    const stored = await client.runs.update(run.id, { handBack: { reason: "underscoped", gap: "Which store?" }, runner });
+    expect(stored).toMatchObject({ status: "running", handedBack: false, handBack: { reason: "underscoped", gap: "Which store?" } });
+    expect(await errorOf(client.runs.update(run.id, { handBack: { reason: "too-big", gap: "Other." }, runner: randomUUID() }))).toMatchObject({
+      status: 409,
+      body: { error: RUN_TURN_OF_OTHER_RUNNER },
+    });
+    expect((await client.runs.get(run.id)).handBack).toEqual({ reason: "underscoped", gap: "Which store?" });
     await client.runs.update(run.id, { status: "done", runner });
     expect(await errorOf(client.runs.update(run.id, { handBack: { reason: "too-big", gap: "Later." }, runner }))).toMatchObject({ status: 409 });
     expect((await client.runs.get(run.id)).handBack).toEqual({ reason: "underscoped", gap: "Which store?" });

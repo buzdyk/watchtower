@@ -1326,8 +1326,8 @@ export const Run = z.object({
   handoffOutcome: StoredHandoffOutcome.nullable(),
   // True after the handoff run handed its issue back to Scoping (ADR 0039). False for each other run.
   handedBack: z.boolean(),
-  // The reason and the gap of the hand_back of the run. Both hand_back tools write it. Null when the run did not hand
-  // back, and for a run from before the column.
+  // The reason and the gap of the hand_back of the run. Null when the run did not hand back, and for a run from before
+  // the column.
   handBack: HandBack.nullable(),
   // The sums of the usage rows of the run. Null: the run has no usage row.
   usage: UsageTotals.nullable(),
@@ -1723,8 +1723,7 @@ export const UpdateRun = z
     // Only on a handoff run, with runner (ADR 0039). hand_back sets it alone on the running run, and the end of the
     // turn sends it again with the status.
     handedBack: z.literal(true),
-    // The hand_back of the run (Run.handBack), with runner: the hand_back tool of a handoff run sends it with
-    // handedBack, and the end of the turn of a run that handed back sends it with the status. A second write replaces it.
+    // The hand_back of the run (Run.handBack), with runner. A second write replaces it.
     handBack: HandBack,
     // The pending wakeup that starts the turn. Only with the change to running. The API refuses a wakeup
     // that is not pending. A retry with the wakeup and the runner of the turn of the run gets the run as it is.
