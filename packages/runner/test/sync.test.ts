@@ -1028,7 +1028,7 @@ describe("toIssue", () => {
 });
 
 describe("serve", () => {
-  function setup(syncMs = 0, settings = fixedSettings()) {
+  function setup(syncMs = 0, settings = fixedSettings("WT")) {
     const { fake, client } = fakeClient();
     const linear = fakeLinear();
     const logs: string[] = [];
@@ -1061,7 +1061,7 @@ describe("serve", () => {
 
   // The sync reads linear_project of the settings of the team.
   it("syncs only the issues of the Linear project of the settings", async () => {
-    const { fake, linear, runner } = setup(0, fixedSettings({ linearProject: "5f0c1a2b3c4d" }));
+    const { fake, linear, runner } = setup(0, fixedSettings("WT", { linearProject: "5f0c1a2b3c4d" }));
     linear.resolveProject.mockResolvedValue("project-p");
     await serveUntil(runner, () => fake.issues.synced.mock.calls.length > 0);
     expect(linear.resolveProject).toHaveBeenCalledWith("WT", "5f0c1a2b3c4d");

@@ -4,7 +4,7 @@ import {
   ApiRequestError,
   ApiTimeoutError,
   AutoMerge,
-  DEFAULT_TEAM_SETTINGS,
+  defaultTeamSettings,
   DevAfterScoping,
   Effort,
   HandoffAfterDev,
@@ -257,10 +257,10 @@ function SettingsForm({
 }) {
   const client = useClient();
   const id = useId();
-  // The version that the form edits: null and the defaults for a team with no version.
+  // The version that the form edits: null and the defaults of the team for a team with no version.
   const [base, setBase] = useState<{ number: number | null; settings: TeamSettings }>({
     number: start?.number ?? null,
-    settings: start?.settings ?? DEFAULT_TEAM_SETTINGS,
+    settings: start?.settings ?? defaultTeamSettings(team),
   });
   const [fields, setFields] = useState(() => fieldsOf(base.settings));
   const [note, setNote] = useState("");

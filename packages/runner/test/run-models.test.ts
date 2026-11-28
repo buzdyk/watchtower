@@ -153,7 +153,7 @@ describe("run_models", () => {
   });
 
   it("a team with no settings version: no model, no effort, and the run records no settings version", async () => {
-    const { fake, runner, calls } = setup({ queue: [run({ kind: "dev" })], settings: fixedSettings() });
+    const { fake, runner, calls } = setup({ queue: [run({ kind: "dev" })], settings: fixedSettings("WT") });
     await runner.claim();
     await runner.idle();
     expect(modelOf(calls[0]!.options)).toEqual({ model: undefined, effort: undefined });

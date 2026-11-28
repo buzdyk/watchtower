@@ -200,7 +200,7 @@ export function createRunner({
   claimRetryMs = 60_000,
   mergeMs = 60_000,
   maxMergeRuns = 2,
-  settings = fixedSettings(),
+  settings = fixedSettings(team),
   publishCwd,
   now = Date.now,
   log = console.error,

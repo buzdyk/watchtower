@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiRequestError, ApiTimeoutError, DEFAULT_TEAM_SETTINGS, SettingsVersion, UnreadableBodyError } from "@watchtower/contract";
+import { ApiRequestError, ApiTimeoutError, DEFAULT_TEAM_SETTINGS, defaultTeamSettings, SettingsVersion, UnreadableBodyError } from "@watchtower/contract";
 import { runnerState, settingsVersion } from "../test/fixtures.ts";
 import { changes, fakeClient, setupUser, view, type View } from "../test/render.tsx";
 
@@ -239,6 +239,9 @@ describe("settings page", () => {
     expect(main(v).getByText("No version yet. The form shows the default settings.")).toBeInTheDocument();
     expect(f.getByRole("combobox", { name: "Auto merge" })).toHaveValue(DEFAULT_TEAM_SETTINGS.autoMerge);
     expect(f.getByRole("textbox", { name: "Max runs" })).toHaveValue(String(DEFAULT_TEAM_SETTINGS.maxRuns));
+    // The defaults of NS: the CI and devcontainer hold paths, and no full review path (WT-1070).
+    expect(f.getByRole("textbox", { name: "Merge hold paths" })).toHaveValue(".github/**\n.devcontainer/**");
+    expect(f.getByRole("textbox", { name: "Full review paths" })).toHaveValue("");
     expect(save(v)).toBeEnabled();
     // The save bar does not say "No change" while Save writes version 1.
     const bar = main(v).getByRole("form", { name: "Settings of team NS" }).querySelector<HTMLElement>(".settings-save")!;
@@ -249,7 +252,15 @@ describe("settings page", () => {
     expect(bar).toHaveTextContent("No version yet: Save writes version 1 with each key. 1 key changed: Auto merge");
     await user.selectOptions(f.getByRole("combobox", { name: "Auto merge" }), DEFAULT_TEAM_SETTINGS.autoMerge);
     await user.click(save(v));
-    expect(writeSettings).toHaveBeenCalledWith("NS", { base: null, note: "", settings: DEFAULT_TEAM_SETTINGS });
+    expect(writeSettings).toHaveBeenCalledWith("NS", { base: null, note: "", settings: defaultTeamSettings("NS") });
+  });
+
+  it("WT with no version (404): the form shows the WT defaults, with the WT hold paths and full review paths (WT-1070)", async () => {
+    const v = view(fakeClient({ runners: async () => [runnerState("WT")] }), "/settings/WT");
+    const f = within(await form(v));
+    expect(main(v).getByText("No version yet. The form shows the default settings.")).toBeInTheDocument();
+    expect(f.getByRole("textbox", { name: "Merge hold paths" })).toHaveValue(DEFAULT_TEAM_SETTINGS.mergeHoldPaths.join("\n"));
+    expect(f.getByRole("textbox", { name: "Full review paths" })).toHaveValue(DEFAULT_TEAM_SETTINGS.fullReviewPaths.join("\n"));
   });
 
   it("Save is disabled while the form has no change from the current version", async ({ signal }) => {

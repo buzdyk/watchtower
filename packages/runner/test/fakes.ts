@@ -1316,7 +1316,7 @@ export async function storeSettings(first: Partial<TeamSettings> = {}) {
     return next;
   });
   const lines: string[] = [];
-  const settings = createTeamSettings({ read, log: (line) => lines.push(line) });
+  const settings = createTeamSettings({ team: "WT", read, log: (line) => lines.push(line) });
   await settings.start();
   return {
     settings,
