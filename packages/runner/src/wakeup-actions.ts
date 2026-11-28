@@ -266,7 +266,7 @@ export function createWakeupActions({
   // Queues a dev run for each issue that the publish gave a spec and that Linear has in Todo (dev_after_scoping:
   // auto), in the order of publishedIssues with the Linear blockers of the children. The root goes in the watch of
   // the scoping run, a child in its open watch, else in a new watch. The queue waits for a sync of the moved issues,
-  // as the API gates a dev run on its issue store. A failed sync, a stop during the sync or a failed queue logs one
+  // as the API gates a dev run on its issue store. A failed sync, a sync that the check of the Linear team skipped, a stop during the sync or a failed queue logs one
   // line, and the publish stays done. The publish queues once: a click on a completed draft gets 409.
   async function queueDevRuns(wakeup: Wakeup, draft: ScopingDraft, synced: Promise<boolean>): Promise<void> {
     const root = wakeup.refId;
@@ -276,7 +276,7 @@ export function createWakeupActions({
     let statuses: Map<string, string>;
     try {
       if (!(await synced)) {
-        const why = stopped() ? "the runner stopped during the sync" : "the sync failed";
+        const why = stopped() ? "the runner stopped during the sync" : "the sync failed or the check of the Linear team skipped it";
         log(`queue no dev run after the publish of ${root}: ${why}. Start the dev runs by hand.`);
         return;
       }
