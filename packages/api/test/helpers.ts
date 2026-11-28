@@ -1,35 +1,25 @@
+import { readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 import { eq, type Logger } from "drizzle-orm";
-import { afterEach, beforeAll } from "vitest";
+import { afterEach, inject } from "vitest";
 import { createClient, type Client, type Run, type UpsertIssue } from "@watchtower/contract";
 import { createApp } from "../src/app.ts";
 import { ChangeFeed, CHANGES_CHANNEL, type Listen } from "../src/changes.ts";
-import { migrationsFolder, type Store } from "../src/db/index.ts";
+import type { Store } from "../src/db/index.ts";
 import { runs } from "../src/db/schema.ts";
-import { migrate } from "../src/db/migrate.ts";
 import { pgliteDb } from "./pglite.ts";
 
 export const TOKEN = "test-token";
 // The runner id of a test write from the runner of the turn. A run with no runner of its turn accepts each runner id.
 export const END_RUNNER = "00000000-0000-4000-8000-0000000000ff";
 
-// One migrated database for each test file. Each setup() gets a clone of it: a fresh database, faster than
-// a new one with the migrations.
-let template: Promise<PGlite> | undefined;
-function migrated(): Promise<PGlite> {
-  template ??= (async () => {
-    const client = new PGlite();
-    await migrate(pgliteDb(client), migrationsFolder, () => {});
-    return client;
-  })();
-  return template;
+// The dump of the migrated template, from the globalSetup (template.ts). One read for each test file. Each freshDb()
+// loads it: a fresh database with the migrations.
+let dump: Promise<Blob> | undefined;
+function templateDump(): Promise<Blob> {
+  dump ??= readFile(inject("templateDump")).then((bytes) => new Blob([bytes]));
+  return dump;
 }
-
-// The template build takes about 5 s on CI. It runs here, with its own timeout, and not in the first test of
-// the file.
-beforeAll(async () => {
-  await migrated();
-}, 60_000);
 
 const open: PGlite[] = [];
 const feeds: ChangeFeed[] = [];
@@ -42,7 +32,7 @@ afterEach(async () => {
 // A fresh store on PGlite, with the migrations applied. It closes after the test. The logger gets each query
 // that the store sends.
 export async function freshDb(logger?: Logger) {
-  const client = (await (await migrated()).clone()) as PGlite;
+  const client = await PGlite.create({ loadDataDir: await templateDump() });
   open.push(client);
   return pgliteDb(client, logger);
 }

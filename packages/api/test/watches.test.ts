@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { BRANCH_NAME_MESSAGE, TEST_WATCH_FIRST_RUN } from "@watchtower/contract";
 import { runs, watchFields, watches } from "../src/db/schema.ts";
 import { requireNoActiveRun } from "../src/routes/runs.ts";
+import { closedInStore, requireDevStatus } from "../src/routes/watches.ts";
 import {
   END_RUNNER,
   agentRun,
@@ -171,7 +172,7 @@ describe("watches", () => {
     ]);
   });
 
-  it("gets a watch with its runs, oldest first, and lists watches by issue, newest first", async () => {
+  it("gets a watch with its runs, oldest first, lists watches by issue, newest first, and returns 404 for an unknown watch", async () => {
     const { client, db } = await setup();
     const first = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     await client.runs.update(first.run.id, { status: "done" });
@@ -201,14 +202,7 @@ describe("watches", () => {
       other.watch.id,
       first.watch.id,
     ]);
-  });
-
-  it("returns 404 for an unknown watch", async () => {
-    const { client } = await setup();
-    expect(await errorOf(client.watches.get("missing"))).toMatchObject({
-      status: 404,
-      body: { error: "watch not found" },
-    });
+    expect(await errorOf(client.watches.get("missing"))).toMatchObject({ status: 404, body: { error: "watch not found" } });
   });
 
   // A run of the watch always has the issue of the watch, so this rule fires before the rule of the watch.
@@ -270,7 +264,7 @@ describe("mark a watch done", () => {
     expect((await client.watches.get(watch.id)).doneAt).toBeNull();
   });
 
-  it("sets doneAt when no run is queued, running, waiting or interrupted and no extraction is unfiled", async () => {
+  it("sets doneAt when no run is queued, running, waiting or interrupted and no extraction is unfiled, and returns 404 for an unknown watch", async () => {
     const { call, client, watch, run } = await withRun();
     const filed = await client.extractions.record({ runId: run.id, title: "Filed", team: "WT" });
     await client.extractions.file(filed.id);
@@ -294,6 +288,7 @@ describe("mark a watch done", () => {
     vi.setSystemTime(new Date("2026-10-21T13:00:00.000Z"));
     expect((await client.watches.done(watch.id)).doneAt).toBe("2026-10-21T12:00:00.000Z");
     expect((await client.watches.get(watch.id)).doneAt).toBe("2026-10-21T12:00:00.000Z");
+    expect(await errorOf(client.watches.done("missing"))).toMatchObject({ status: 404, body: { error: "watch not found" } });
   });
 
   it("returns 409 while a run of the watch is queued, running, waiting or interrupted", async () => {
@@ -542,25 +537,10 @@ describe("mark a watch done", () => {
     expect((await client.questions.list({ issue: "WT-1", status: "open" })).map((q) => q.id)).toEqual([question.id]);
   });
 
-  it("keeps an open watch as it is on reopen", async () => {
+  it("keeps an open watch as it is on reopen, and returns 404 for an unknown watch on reopen", async () => {
     const { client, watch } = await withRun();
     expect((await client.watches.reopen(watch.id)).doneAt).toBeNull();
-  });
-
-  it("returns 404 for an unknown watch on reopen", async () => {
-    const { client } = await setup();
-    expect(await errorOf(client.watches.reopen("missing"))).toMatchObject({
-      status: 404,
-      body: { error: "watch not found" },
-    });
-  });
-
-  it("returns 404 for an unknown watch", async () => {
-    const { client } = await setup();
-    expect(await errorOf(client.watches.done("missing"))).toMatchObject({
-      status: 404,
-      body: { error: "watch not found" },
-    });
+    expect(await errorOf(client.watches.reopen("missing"))).toMatchObject({ status: 404, body: { error: "watch not found" } });
   });
 });
 
@@ -826,7 +806,7 @@ describe("store the merge verdict of a watch", () => {
     expect((await client.inProgress.list()).find((w) => w.id === watch.id)?.mergeVerdict).toEqual(merge.mergeVerdict);
   });
 
-  it("refuses a body that is not a verdict", async () => {
+  it("refuses a body that is not a verdict, and returns 404 for an unknown watch", async () => {
     const { call, client } = await setup();
     const { watch } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     await client.watches.setPr(watch.id, { prUrl: pr });
@@ -841,10 +821,6 @@ describe("store the merge verdict of a watch", () => {
       expect((await call("PUT", `/watches/${watch.id}/merge-verdict`, body)).status).toBe(400);
     }
     expect((await client.watches.get(watch.id)).mergeVerdict).toBeNull();
-  });
-
-  it("returns 404 for an unknown watch", async () => {
-    const { client } = await setup();
     expect(await errorOf(client.watches.mergeVerdict("missing", { prUrl: pr, decision: "wait", reasons: ["x"], headSha }))).toMatchObject({
       status: 404,
       body: { error: "watch not found" },
@@ -1026,20 +1002,10 @@ describe("set the PR of a watch", () => {
     expect((await call("POST", "/watches/nope/pr", { prUrl: pr })).status).toBe(404);
   });
 
-  // The runner compares PRs by their /pull/<n> part, so any other URL makes each run fail.
-  it.each([
-    ["a branch URL", "https://github.com/buzdyk/watchtower/tree/wt-372"],
-    ["a repo URL", "https://github.com/buzdyk/watchtower"],
-    ["a PR URL with a path after the number", "https://github.com/buzdyk/watchtower/pull/9/files"],
-    ["a PR URL of another host", "https://gitlab.com/buzdyk/watchtower/pull/9"],
-    ["a PR URL over http", "http://github.com/buzdyk/watchtower/pull/9"],
-    ["a PR number with a leading zero", "https://github.com/buzdyk/watchtower/pull/09"],
-    ["PR number 0", "https://github.com/buzdyk/watchtower/pull/0"],
-    ["text before a PR URL", "see https://github.com/buzdyk/watchtower/pull/9"],
-    ["a PR URL with an extra path segment", "https://github.com/buzdyk/watchtower/tree/main/pull/9"],
-    ["a query in the repo of a PR URL", "https://github.com/buzdyk/watchtower?x=/pull/9"],
-    ["a fragment in the repo of a PR URL", "https://github.com/buzdyk/watchtower#/pull/9"],
-  ])("rejects %s with a 400 and keeps the PR", async (_, url) => {
+  // The runner compares PRs by their /pull/<n> part, so any other URL makes each run fail. The contract tests have
+  // each URL that GitHubPrUrl refuses.
+  it("rejects a URL that is not a GitHub PR URL with a 400 and keeps the PR", async () => {
+    const url = "https://github.com/buzdyk/watchtower/tree/wt-372";
     const { call, client } = await setup();
     const { watch } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
     await client.watches.setPr(watch.id, { prUrl: pr });
@@ -1163,16 +1129,12 @@ describe("set the PR of a watch with an expected PR URL", () => {
     expect(await client.watches.get(watch.id)).toMatchObject({ prUrl: other });
   });
 
-  it("rejects an expected URL that is not a GitHub PR URL with a 400, and writes nothing", async () => {
+  it("rejects an expected URL that is not a GitHub PR URL with a 400, and writes nothing, and returns 404 for an unknown watch", async () => {
     const { call, client, watch } = await merged();
     const res = await call("POST", `/watches/${watch.id}/pr`, { prUrl: renamed, expectedPrUrl: "https://github.com/buzdyk/watchtower" });
     expect(res.status).toBe(400);
     expect(JSON.stringify(res.body)).toContain("not a GitHub pull request URL");
     expect(await client.watches.get(watch.id)).toMatchObject(watch);
-  });
-
-  it("returns 404 for an unknown watch", async () => {
-    const { call } = await setup();
     expect((await call("POST", "/watches/nope/pr", { prUrl: renamed, expectedPrUrl: pr })).status).toBe(404);
   });
 });
@@ -1291,6 +1253,25 @@ describe("the status gate of a dev run", () => {
     body: { error: `issue ${issue} is ${status}: a dev run needs Todo or In Progress` },
   });
 
+  // Each status, through requireDevStatus. The routes below keep one refused and one allowed case each.
+  it("requireDevStatus takes Todo and In Progress, and refuses each other status and an issue that is not synced", async () => {
+    const { db, client } = await setup();
+    const statuses = [
+      ["Todo", null],
+      ["In Progress", null],
+      ["Scoping", "Scoping"],
+      ["Done", "Done"],
+      ["", "unknown"],
+      [null, "not synced"],
+    ] as const;
+    for (const [i, [status, shown]] of statuses.entries()) {
+      const issue = `WT-${i + 1}`;
+      if (status !== null) await client.issues.upsert([issueInput({ key: issue, status })]);
+      const result = await errorOf(requireDevStatus(db, issue));
+      expect.soft(result, String(status)).toEqual(shown === null ? undefined : expect.objectContaining(refused(issue, shown)));
+    }
+  });
+
   // A watch on WT-1 whose scoping run ended, with the issue in the status, or not synced for null.
   async function scopedWatch(status: string | null) {
     const ctx = await setup();
@@ -1306,20 +1287,16 @@ describe("the status gate of a dev run", () => {
         ? call("POST", "/runs", { watchId, kind })
         : call("POST", `/watches/${watchId}/runs`, { kind, prompt: "" });
 
-    for (const status of ["Todo", "In Progress"]) {
-      it(`${route} queues a dev run on an issue in ${status}`, async () => {
-        const { call, watch } = await scopedWatch(status);
-        expect(await start(call, watch.id)).toMatchObject({ status: 201, body: { kind: "dev", status: "queued" } });
-      });
-    }
+    it(`${route} queues a dev run on an issue in In Progress`, async () => {
+      const { call, watch } = await scopedWatch("In Progress");
+      expect(await start(call, watch.id)).toMatchObject({ status: 201, body: { kind: "dev", status: "queued" } });
+    });
 
-    for (const [status, shown] of [["Scoping", "Scoping"], [null, "not synced"]] as const) {
-      it(`${route} returns 409 for a dev run on an issue that is ${shown}, and writes no run`, async () => {
-        const { call, client, watch } = await scopedWatch(status);
-        expect(await start(call, watch.id)).toEqual(refused("WT-1", shown));
-        expect((await client.watches.get(watch.id)).runs.map((r) => r.kind)).toEqual(["scoping"]);
-      });
-    }
+    it(`${route} returns 409 for a dev run on an issue that is not synced, and writes no run`, async () => {
+      const { call, client, watch } = await scopedWatch(null);
+      expect(await start(call, watch.id)).toEqual(refused("WT-1", "not synced"));
+      expect((await client.watches.get(watch.id)).runs.map((r) => r.kind)).toEqual(["scoping"]);
+    });
   }
 
   it("POST /runs starts a scoping, handoff or merge run on an issue that is not synced", async () => {
@@ -1331,26 +1308,22 @@ describe("the status gate of a dev run", () => {
     }
   });
 
-  for (const status of ["Todo", "In Progress"]) {
-    it(`POST /watches starts a watch with a dev run on an issue in ${status}`, async () => {
-      const { call, client } = await setup();
-      await client.issues.upsert([issueInput({ status })]);
-      expect(await call("POST", "/watches?team=WT", { issue: "WT-1", kind: "dev" })).toMatchObject({
-        status: 201,
-        body: { watch: { issue: "WT-1" }, run: { kind: "dev", status: "queued" } },
-      });
+  it("POST /watches starts a watch with a dev run on an issue in Todo", async () => {
+    const { call, client } = await setup();
+    await client.issues.upsert([issueInput({ status: "Todo" })]);
+    expect(await call("POST", "/watches?team=WT", { issue: "WT-1", kind: "dev" })).toMatchObject({
+      status: 201,
+      body: { watch: { issue: "WT-1" }, run: { kind: "dev", status: "queued" } },
     });
-  }
+  });
 
-  for (const [status, shown] of [["Scoping", "Scoping"], [null, "not synced"]] as const) {
-    it(`POST /watches returns 409 for a dev run on an issue that is ${shown}, and writes no watch and no run`, async () => {
-      const { call, client } = await setup();
-      if (status !== null) await client.issues.upsert([issueInput({ status })]);
-      expect(await call("POST", "/watches?team=WT", { issue: "WT-1", kind: "dev" })).toEqual(refused("WT-1", shown));
-      expect(await client.watches.list()).toEqual([]);
-      expect(await client.runs.list()).toEqual([]);
-    });
-  }
+  it("POST /watches returns 409 for a dev run on an issue that is Scoping, and writes no watch and no run", async () => {
+    const { call, client } = await setup();
+    await client.issues.upsert([issueInput({ status: "Scoping" })]);
+    expect(await call("POST", "/watches?team=WT", { issue: "WT-1", kind: "dev" })).toEqual(refused("WT-1", "Scoping"));
+    expect(await client.watches.list()).toEqual([]);
+    expect(await client.runs.list()).toEqual([]);
+  });
 
   it("POST /watches starts a scoping, handoff or merge run on an issue that is not synced", async () => {
     const { client } = await setup();
@@ -1363,36 +1336,44 @@ describe("the status gate of a dev run", () => {
 
 describe("the closed gate of a scoping run", () => {
   const closed = { status: 409, body: { error: "issue WT-1 is closed" } };
-  // The closed issues: a status in CLOSED_STATUSES, or a close time.
-  const closings = [
-    ["Done", { status: "Done", closedAt: "2026-10-02T00:00:00.000Z" }],
-    ["Canceled", { status: "Canceled", closedAt: null }],
-    ["Duplicate", { status: "Duplicate", closedAt: null }],
-    ["a close time", { status: "Scoping", closedAt: "2026-10-02T00:00:00.000Z" }],
-  ] as const;
 
-  for (const [name, closing] of closings) {
-    it(`POST /watches returns 409 for a scoping run on an issue that is closed by ${name}, and writes no watch and no run`, async () => {
-      const { call, client } = await setup();
-      await client.issues.upsert([issueInput(closing)]);
-      expect(await call("POST", "/watches?team=WT", { issue: "WT-1", kind: "scoping" })).toEqual(closed);
-      // The default kind of a watch with an issue is scoping.
-      expect(await call("POST", "/watches?team=WT", { issue: "WT-1" })).toEqual(closed);
-      expect(await client.watches.list()).toEqual([]);
-      expect(await client.runs.list()).toEqual([]);
-    });
-  }
+  // Each reason, through closedInStore: a status in CLOSED_STATUSES, or a close time. The contract tests isClosed. The
+  // routes below keep one refused and one allowed case each.
+  it("closedInStore is true for an issue that is closed by each reason, and false for an open issue and one that is not synced", async () => {
+    const { db, client } = await setup();
+    const issues = [
+      ["Done", { status: "Done", closedAt: "2026-10-02T00:00:00.000Z" }, true],
+      ["Canceled", { status: "Canceled", closedAt: null }, true],
+      ["Duplicate", { status: "Duplicate", closedAt: null }, true],
+      ["a close time", { status: "Scoping", closedAt: "2026-10-02T00:00:00.000Z" }, true],
+      ["open", { status: "Scoping", closedAt: null }, false],
+      ["not synced", null, false],
+    ] as const;
+    for (const [i, [name, closing, result]] of issues.entries()) {
+      const issue = `WT-${i + 1}`;
+      if (closing !== null) await client.issues.upsert([issueInput({ key: issue, ...closing })]);
+      expect.soft(await closedInStore(db, issue), name).toBe(result);
+    }
+  });
 
-  for (const [status, shown] of [["Scoping", "open"], [null, "not synced"]] as const) {
-    it(`POST /watches starts a scoping run on an issue that is ${shown}`, async () => {
-      const { call, client } = await setup();
-      if (status !== null) await client.issues.upsert([issueInput({ status })]);
-      expect(await call("POST", "/watches?team=WT", { issue: "WT-1", kind: "scoping" })).toMatchObject({
-        status: 201,
-        body: { watch: { issue: "WT-1" }, run: { kind: "scoping", status: "queued" } },
-      });
+  it("POST /watches returns 409 for a scoping run on an issue that is closed, and writes no watch and no run", async () => {
+    const { call, client } = await setup();
+    await client.issues.upsert([issueInput({ status: "Canceled", closedAt: null })]);
+    expect(await call("POST", "/watches?team=WT", { issue: "WT-1", kind: "scoping" })).toEqual(closed);
+    // The default kind of a watch with an issue is scoping.
+    expect(await call("POST", "/watches?team=WT", { issue: "WT-1" })).toEqual(closed);
+    expect(await client.watches.list()).toEqual([]);
+    expect(await client.runs.list()).toEqual([]);
+  });
+
+  it("POST /watches starts a scoping run on an issue that is open", async () => {
+    const { call, client } = await setup();
+    await client.issues.upsert([issueInput({ status: "Scoping" })]);
+    expect(await call("POST", "/watches?team=WT", { issue: "WT-1", kind: "scoping" })).toMatchObject({
+      status: 201,
+      body: { watch: { issue: "WT-1" }, run: { kind: "scoping", status: "queued" } },
     });
-  }
+  });
 
   // A watch on WT-1 whose scoping run ended. The sync then writes the issue with the closing, or the issue is not
   // synced for null.
@@ -1413,20 +1394,16 @@ describe("the closed gate of a scoping run", () => {
         ? call("POST", "/runs", { watchId, kind: "scoping", prompt: "Again" })
         : call("POST", `/watches/${watchId}/runs`, { kind: "scoping", prompt: "Again" });
 
-    for (const [name, closing] of closings) {
-      it(`${route} returns 409 for a scoping run on an issue that is closed by ${name}, and writes no run`, async () => {
-        const { call, client, watch } = await scopedWatch(closing);
-        expect(await start(call, watch.id)).toEqual(closed);
-        expect((await client.watches.get(watch.id)).runs.map((r) => r.status)).toEqual(["done"]);
-      });
-    }
+    it(`${route} returns 409 for a scoping run on an issue that is closed by a close time, and writes no run`, async () => {
+      const { call, client, watch } = await scopedWatch({ status: "Scoping", closedAt: "2026-10-02T00:00:00.000Z" });
+      expect(await start(call, watch.id)).toEqual(closed);
+      expect((await client.watches.get(watch.id)).runs.map((r) => r.status)).toEqual(["done"]);
+    });
 
-    for (const [closing, shown] of [["open", "open"], [null, "not synced"]] as const) {
-      it(`${route} queues a scoping run on an issue that is ${shown}`, async () => {
-        const { call, watch } = await scopedWatch(closing);
-        expect(await start(call, watch.id)).toMatchObject({ status: 201, body: { kind: "scoping", status: "queued" } });
-      });
-    }
+    it(`${route} queues a scoping run on an issue that is not synced`, async () => {
+      const { call, watch } = await scopedWatch(null);
+      expect(await start(call, watch.id)).toMatchObject({ status: 201, body: { kind: "scoping", status: "queued" } });
+    });
   }
 
   // The check of a done watch comes before the closed check, on both routes.

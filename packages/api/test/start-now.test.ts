@@ -55,16 +55,12 @@ describe("POST /runs/:id/start-now", () => {
     expect((await client.runs.get(run.id)).forcedAt).toBeNull();
   });
 
-  it("returns 409 for an ops run, with no write", async () => {
+  it("returns 409 for an ops run, with no write, and 404 for a run that does not exist", async () => {
     const t = await setup();
     const id = await queuedOps(t);
     await expect409(t.client.runs.startNow(id), "an ops run cannot start now");
     expect((await t.client.runs.get(id)).forcedAt).toBeNull();
-  });
-
-  it("returns 404 for a run that does not exist", async () => {
-    const { call } = await setup();
-    expect((await call("POST", `/runs/${randomUUID()}/start-now`)).status).toBe(404);
+    expect((await t.call("POST", `/runs/${randomUUID()}/start-now`)).status).toBe(404);
   });
 
   it("keeps forcedAt while the run waits, and clears it when the run ends", async () => {

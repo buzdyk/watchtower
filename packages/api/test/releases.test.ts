@@ -33,7 +33,7 @@ afterEach(() => {
 });
 
 describe("releases", () => {
-  it("POST /ops with release makes the run and its running release", async () => {
+  it("POST /ops with release makes the run and its running release, and GET gives 404 for an unknown release", async () => {
     const { call, client } = await setup();
     const res = await call("POST", "/ops", { action: "release", team: "WT" });
     expect(res.status).toBe(201);
@@ -66,6 +66,7 @@ describe("releases", () => {
     expect(Release.parse(release)).toEqual(release);
     expect(list[0]).not.toHaveProperty("seq");
     expect(await client.releases.get(release.id)).toEqual(release);
+    expect(await call("GET", "/releases/nope")).toEqual({ status: 404, body: { error: "release not found" } });
   });
 
   it("GET /releases gives each release the summary of its run", async () => {
@@ -564,10 +565,5 @@ describe("releases", () => {
       expect((await call("PUT", `/releases/${done.id}/publish`, body)).status, JSON.stringify(body)).toBe(400);
     }
     expect(await client.releases.get(done.id)).toEqual(done);
-  });
-
-  it("gives 404 for an unknown release", async () => {
-    const { call } = await setup();
-    expect(await call("GET", "/releases/nope")).toEqual({ status: 404, body: { error: "release not found" } });
   });
 });
