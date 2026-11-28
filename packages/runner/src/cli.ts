@@ -9,8 +9,8 @@ import { readPackageDigest } from "./package-digest.ts";
 import { teamClient, teamFromEnv, teamIfSet } from "./team.ts";
 import { checkToken, ensureTokenClone } from "./token.ts";
 
-// serve and supervise load the runner, the supervisor, the agent SDK and Linear with import(), after their checks.
-// run, drain and wait-ops-idle do not need them, and each test of cli.test.ts starts the cli in a new process.
+// serve and supervise load the runner, the supervisor, the agent SDK and Linear with import(), after their checks:
+// the other commands start without them.
 
 const usage = `Usage:
   cli serve [--max-runs 5]
