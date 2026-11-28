@@ -34,7 +34,7 @@ function setup(rows: Release[], { publish = true, team = "WT" } = {}) {
     linear,
     github,
     worktrees: fakeWorktrees(),
-    settings: fixedSettings("WT", { mergeMain: "never" }),
+    settings: fixedSettings(team, { mergeMain: "never" }),
     ...(publish && { publishCwd: "/cli" }),
     now: () => now,
     log: (line) => lines.push(line),

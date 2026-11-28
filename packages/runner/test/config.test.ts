@@ -80,11 +80,15 @@ describe("the settings of the team", () => {
     expect(settings.current()).toEqual({ ...DEFAULT_TEAM_SETTINGS, mergeHoldPaths: [".github/**", ".devcontainer/**"], fullReviewPaths: [] });
   });
 
-  it("keeps the defaults of its team after a failed first read", async () => {
-    const { settings } = holder(fakeApi(notFound(), new Error("down")), undefined, "NS");
+  it("keeps the defaults of another team on a refresh that gets the 404 of no settings version again, with no change and no log line", async () => {
+    const { settings, lines } = holder(fakeApi(notFound()), undefined, "NS");
     await settings.start();
+    const changes: TeamSettings[] = [];
+    settings.onChange((next) => changes.push(next));
     await settings.refresh();
     expect(settings.current()).toEqual(defaultTeamSettings("NS"));
+    expect(changes).toEqual([]);
+    expect(lines).toEqual([]);
   });
 
   it("at the start, throws on another error of the read, so the runner does not start", async () => {

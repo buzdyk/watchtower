@@ -39,6 +39,7 @@ const watchRow = (over: Partial<InProgressWatch> = {}): InProgressWatch => ({
 const closedRound = (): Review => ({ ...review(), pr: 9, headSha: HEAD_SHA, coversSha: HEAD_SHA, findings: [] });
 
 // A runner with a clock that the test moves. mergeMain is never, so only the merge check asks GitHub about the PR.
+// settings null: the runner gets no settings, so it uses the defaults of its team.
 function setup(
   rows: InProgressWatch[],
   {
@@ -46,7 +47,7 @@ function setup(
     repos,
     team = "WT",
     settings,
-  }: { autoMerge?: AutoMerge; repos?: RunnerDeps["repos"]; team?: string; settings?: RunnerDeps["settings"] } = {},
+  }: { autoMerge?: AutoMerge; repos?: RunnerDeps["repos"]; team?: string; settings?: RunnerDeps["settings"] | null } = {},
 ) {
   let now = 0;
   const lines: string[] = [];
@@ -63,7 +64,7 @@ function setup(
     linear: fakeLinear(),
     github,
     worktrees: fakeWorktrees(),
-    settings: settings ?? fixedSettings("WT", { mergeMain: "never", autoMerge }),
+    settings: settings === null ? undefined : (settings ?? fixedSettings(team, { mergeMain: "never", autoMerge })),
     ...(repos ? { repos } : {}),
     now: () => now,
     log: (line) => lines.push(line),
@@ -89,6 +90,16 @@ describe("the merge check", () => {
     const other = setup([ns, watchRow()], { team: "NS" });
     await other.runner.checkMergeVerdicts();
     expect(other.fake.watches.mergeVerdict.mock.calls.map((c) => c[0])).toEqual(["w-ns"]);
+  });
+
+  // ADR 0036, Team: a runner with no settings holds the CI and devcontainer paths of another team, not the WT list.
+  it("with no settings, holds a PR of another team with the hold paths of that team", async () => {
+    const { fake, github, runner } = setup([watchRow({ issue: "NS-4", team: "NS" })], { team: "NS", settings: null });
+    const input = await github.prMergeInput({ cwd: "/repo", url: prUrl });
+    github.prMergeInput.mockResolvedValue({ ...input, files: [".github/workflows/ci.yml", "packages/runner/src/run-env.ts"] });
+    await runner.checkMergeVerdicts();
+    expect(fake.watches.mergeVerdict).toHaveBeenCalledWith("w1", { prUrl, decision: "hold", reasons: ["the PR touches hold paths: .github/workflows/ci.yml"], headSha: HEAD_SHA });
+    expect(github.mergePr).not.toHaveBeenCalled();
   });
 
   it("stores the merge verdict first, then merges at the head that it read", async () => {
