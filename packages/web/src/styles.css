@@ -786,10 +786,12 @@ a {
 
 /* The state of the target repo, under the head of its row. Its line is text with code, a time and a link in it, so it
    flows as text: as a flex row of .card-meta, each piece is an item, with a gap before a comma and a break at each
-   piece. The selector has the weight of two classes, so that it wins over .card-meta. */
+   piece. The selector has the weight of two classes, so that it wins over .card-meta. A branch has no space, so it
+   breaks anywhere and stays in the row on a phone. */
 .card-meta.runner-target {
   display: block;
   margin: var(--space-2) 0 0;
+  overflow-wrap: anywhere;
 }
 
 /* The error of a make worktree that broke the contract, closed at first. */
