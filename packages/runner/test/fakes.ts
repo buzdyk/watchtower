@@ -244,6 +244,7 @@ export function run(over: Partial<Run> = {}): Run {
     handoffShape: null,
     handoffOutcome: null,
     handedBack: false,
+    handBack: null,
     usage: null,
     forcedAt: null,
     exchangeHead: null,

@@ -37,6 +37,7 @@ import type {
   ExtractionAction,
   ExtractionDecider,
   ExtractionStatus,
+  HandBack,
   HandoffOutcome,
   HandoffShape,
   FileThen,
@@ -486,6 +487,9 @@ export const worktreeName = (worktree: AnyPgColumn) => sql`regexp_replace(${work
 // test compares them with this predicate.
 const isActive = (status: AnyPgColumn) => sql`${status} in (${sql.raw(activeRunStatuses.map((s) => `'${s}'`).join(", "))})`;
 
+// Run.handBack with the time of its write, for the hand-back item of the digest. Run does not show at.
+export type StoredHandBack = HandBack & { at: string };
+
 export const runs = pgTable(
   "runs",
   {
@@ -562,6 +566,8 @@ export const runs = pgTable(
     handoffOutcome: jsonb("handoff_outcome").$type<HandoffOutcome>(),
     // True after the handoff run handed back (Run.handedBack). Only a handoff run sets it.
     handedBack: boolean("handed_back").notNull().default(false),
+    // The hand_back of the run (Run.handBack), with the time of the write. Null when the run did not hand back.
+    handBack: jsonb("hand_back").$type<StoredHandBack>(),
     // When the user pressed Start now on the queued run (Run.forcedAt). The end of the run (done or failed) clears it.
     forcedAt: timestamptz("forced_at"),
     // The HEAD of the worktree at the start of the open exchange (Run.exchangeHead). The writes of exchanges.ts set

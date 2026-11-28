@@ -133,7 +133,7 @@ export function createTurns({
     } finally {
       stop();
     }
-    const { outcome, error, usageLimit, prUrl, handedBack, stoppedBeforeStart, stoppedByUser, drained, leaseLapsed, closeQuestions, putBack, activityPartial } = ended;
+    const { outcome, error, usageLimit, prUrl, handedBack, handBack, stoppedBeforeStart, stoppedByUser, drained, leaseLapsed, closeQuestions, putBack, activityPartial } = ended;
     // No status and no interrupt: the api failed the run at the stop, and each such write gets 409 RUN_IS_STOPPED.
     // afterStop kills the processes of the run before it reads the commits.
     if (stoppedByUser || userStop?.reason === STOPPED_BY_USER) return afterStop(r);
@@ -199,8 +199,9 @@ export function createTurns({
       return stored?.status === "failed" ? "failed" : outcome;
     }
     // The end carries this runner: 409 when another runner resumed the run. A handoff run that handed back says so, so
-    // the queue of a later handoff does not count it (ADR 0039).
-    const handBack = r.kind === "handoff" && handedBack ? { handedBack: true as const } : {};
+    // the queue of a later handoff does not count it (ADR 0039). A dev run and a handoff run that handed back send the
+    // reason and the gap of the hand_back (Run.handBack).
+    const handBackKeys = { ...(r.kind === "handoff" && handedBack ? { handedBack: true as const } : {}), ...(handBack ? { handBack } : {}) };
     // The commits of the exchange that the end closes: null when they are not known.
     const commits = await exchangeCommits(r);
     // A failed end with closeQuestions answers the open questions of the run in the same write. A refused turn whose
@@ -211,7 +212,7 @@ export function createTurns({
     const update =
       outcome === "failed"
         ? { status: outcome, error, runner: runner, ...(closeQuestions !== undefined ? { closeQuestions } : {}), ...exchangeEnd, commits }
-        : { status: outcome, runner: runner, ...handBack, ...exchangeEnd, commits };
+        : { status: outcome, runner: runner, ...handBackKeys, ...exchangeEnd, commits };
     let stoppedNow = false;
     // The client throws UnreadableRunError and UnreadableBodyError only on a 2xx: the api stored the end, and only its
     // reply is not readable, for example a run with a field value that a newer release of the api added.

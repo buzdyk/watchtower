@@ -251,15 +251,17 @@ export type RunRead = { run: RunRow; stack: StackRow | null; version: VersionRef
 // the two reads.
 // The shape goes through StoredHandoffShape: a shape from before the thresholds gets its threshold keys. A shape that
 // does not parse gives 500. The outcome goes through StoredHandoffOutcome: an outcome from before WT-921 gets rounds null.
+// Run.handBack has no at: only the digest of the watch reads it.
 // Run.chatBefore has only status and error: the two times of StoredChatBefore are for the change of status in the api.
 export function toRun(
-  { run: { turnWakeupId: _wakeup, turnRunner: _runner, stoppedBy: _by, stoppedVia: _via, handoffShape, handoffOutcome, chatBefore, ...rest }, stack, version, settings, usage }: RunRead,
+  { run: { turnWakeupId: _wakeup, turnRunner: _runner, stoppedBy: _by, stoppedVia: _via, handoffShape, handoffOutcome, handBack, chatBefore, ...rest }, stack, version, settings, usage }: RunRead,
   wait: CheckWait,
 ): Run {
   const row = {
     ...rest,
     handoffShape: handoffShape === null ? null : StoredHandoffShape.parse(handoffShape),
     handoffOutcome: handoffOutcome === null ? null : StoredHandoffOutcome.parse(handoffOutcome),
+    handBack: handBack === null ? null : { reason: handBack.reason, gap: handBack.gap },
     chatBefore: chatBefore === null ? null : { status: chatBefore.status, error: chatBefore.error },
   };
   const kind = row.kind === "ops" ? row : { ...row, summary: null, opsFollowUp: null };
@@ -686,6 +688,11 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
           if (input.status === undefined && run.status !== "running") throw conflict(RUN_IS_NOT_RUNNING);
           requireTurnRunner(run, input.runner);
         }
+        // The hand_back of a handoff run or a dev run (Run.handBack) has the same gate as handedBack, for each kind.
+        if (input.handBack !== undefined) {
+          if (input.status === undefined && run.status !== "running") throw conflict(RUN_IS_NOT_RUNNING);
+          requireTurnRunner(run, input.runner);
+        }
         const { wakeupId, runner = null } = input;
         // The change to running with a wakeup is the lock of the turn of that wakeup: a runner that read the
         // wakeup before another runner ended its turn gets 409. The global write lock (ADR 0014) keeps the
@@ -749,8 +756,10 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
           commits,
           putBack,
           activityPartial,
-          ...other
+          handBack,
+          ...given
         } = input;
+        const other = handBack === undefined ? given : { ...given, handBack: { ...handBack, at: now() } };
         const set = run.kind === "ops" ? { ...other, summary, opsFollowUp } : other;
         const at = now();
         // A chat turn that ends in the status of chatBefore does not change the status for the user: the end of the
