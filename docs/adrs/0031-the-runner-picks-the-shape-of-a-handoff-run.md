@@ -288,7 +288,8 @@ At each claim of a handoff run, the runner reads the current version of the bund
 handoff files, with a cache of the parsed files by the ID of the version. The pick and the first
 message use them, and the turn loads the same version. A new version applies to the next claim,
 with no restart of the runner. A run that has its shape keeps it, and its session keeps its first
-message. The turn lists the skills of the shape from the table of the version that it loads.
+message. A resume of a run with a shape loads the version that the run recorded. The turn lists
+the skills of the shape from the table of the version that it loads.
 
 The api refuses a version with handoff files (400), and the runner does not use the handoff files
 of such a version, when:
@@ -298,13 +299,16 @@ of such a version, when:
 - a rule names an unknown predicate or value;
 - a list of rules has no default last rule;
 - a review lists a skill that the version does not have;
-- for a case of a pick, the rules give a shape that `HandoffShape` refuses.
+- for a case of a pick, the rules give a shape that `HandoffShape` refuses;
+- for a case of a pick, a rule gives a reason whose predicates do not hold, for example `size`
+  without `small`, or `merge` without `merge`;
+- a block calls a skill (`/<name>`) that a review that can use the block does not list.
 
-The runner then uses the handoff files of the last version that passed the checks, and logs it.
-The runner package keeps the default handoff files (`packages/runner/src/handoff/`). A version
-with no handoff files, and a version that fails the checks before the first version that passes,
-gets the default files. `pnpm --filter @watchtower/api bundle:handoff` adds the default files to
-the current version of the `wt` bundle.
+The runner then uses the handoff files of the last version of the same bundle that passed the
+checks since the runner started; before that, the default files. It logs it. The runner package
+keeps the default handoff files (`packages/runner/src/handoff/`). A version with no handoff files
+gets the default files. `pnpm --filter @watchtower/api bundle:handoff` writes a new version of the
+`wt` bundle: the files of the current version and the default handoff files.
 
 The merge check stays in code: a PR merges only when a review round covers its head
 ([ADR 0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md)). A table or a block that
@@ -410,7 +414,8 @@ Rejected:
   full review path. A change of a threshold, of `skimMaxLines` or of `fullReviewPaths` goes to
   the settings of the team.
 - A change to the steps of `/handoff-pr` goes to the handoff blocks of the bundle too. A change of a
-  block or of a rule is a bundle version, and observability compares the runs by bundle version.
+  block or of a rule is a bundle version. The run records the version that it loaded
+  (`bundleVersionId`).
 - A step that needs a new runner tool, or a new predicate, needs a runner PR and a bundle version.
 - A handoff run does at most `maxHandoffRounds` review rounds after its first review, unless the
   user picks fix for a blocker at the cap. The shape records the cap, and the outcome record the

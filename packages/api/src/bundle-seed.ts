@@ -16,8 +16,8 @@ import {
 
 // The bundle:seed command (ADR 0034, Seed): writes the instruction files as the first version of the bundle of WT,
 // through the api with WATCHTOWER_TOKEN. The files are from the export file of make bundle-export when it exists,
-// else from the pinned commit of git history. With --handoff (bundle:handoff), it adds the default handoff files of the
-// runner to the current version instead (addHandoffFiles). This file is the only caller of createBundleWriter.
+// else from the pinned commit of git history. With --handoff (bundle:handoff), it writes a new version of the bundle of
+// WT instead: the files of the current version and the default handoff files of the runner (addHandoffFiles).
 
 export const SEED_BUNDLE = "wt";
 export const SEED_TEAM: Team = "WT";
