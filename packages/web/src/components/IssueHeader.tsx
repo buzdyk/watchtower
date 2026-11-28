@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { ApiRequestError } from "@watchtower/contract";
+import { ApiRequestError, type Issue } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { useLive } from "../useLive.ts";
 import { topicsOf } from "../topics.ts";
@@ -17,22 +17,19 @@ import { IssueLink } from "./IssueLink.tsx";
 // below them. With titleLine, the heading shows the title, or the key with no title, then an issue icon
 // link and a PR icon link when prUrl is set. prMerged adds a PR merged badge after the PR link. The type
 // accepts prUrl and prMerged only with titleLine. A copy button for the key is next to the heading, outside it, so the
-// name of the heading does not hold its label.
-type IssueHeaderProps = { issue: string; underTitle?: ReactNode; children?: ReactNode } & (
+// name of the heading does not hold its label. row: the load of the issue by the caller, with the topics of
+// useIssueRow. With row, the header does not load the issue.
+type IssueHeaderProps = { issue: string; underTitle?: ReactNode; children?: ReactNode; row?: IssueRow } & (
   | { titleLine: true; prUrl: string | null; prMerged?: boolean }
   | { titleLine?: false; prUrl?: never; prMerged?: never }
 );
 
-export function IssueHeader({
-  issue,
-  titleLine = false,
-  prUrl = null,
-  prMerged = false,
-  underTitle,
-  children,
-}: IssueHeaderProps) {
+// data: null when the store has no row for the key, undefined before the first answer.
+export type IssueRow = { data: Issue | null | undefined; error: Error | undefined };
+
+// The load of GET /issues/:key, with a 404 as null. The topics cover the blockers of the issue.
+export function useIssueRow(issue: string): IssueRow {
   const client = useClient();
-  // Null when the store has no row for the key.
   const { data, error } = useLive(
     () =>
       client.issues.get(issue).catch((err: unknown) => {
@@ -41,6 +38,27 @@ export function IssueHeader({
       }),
     topicsOf("issues"),
   );
+  return { data, error };
+}
+
+export function IssueHeader({ row, ...props }: IssueHeaderProps) {
+  return row ? <IssueHeaderView {...props} row={row} /> : <LoadedIssueHeader {...props} />;
+}
+
+function LoadedIssueHeader(props: Omit<IssueHeaderProps, "row">) {
+  const row = useIssueRow(props.issue);
+  return <IssueHeaderView {...props} row={row} />;
+}
+
+function IssueHeaderView({
+  issue,
+  titleLine = false,
+  prUrl = null,
+  prMerged = false,
+  underTitle,
+  children,
+  row: { data, error },
+}: Omit<IssueHeaderProps, "row"> & { row: IssueRow }) {
   return (
     <header className="watch-header">
       {titleLine ? (
@@ -49,7 +67,7 @@ export function IssueHeader({
             {data?.title || issue}
             {data === undefined && error && <FailedMark />}
           </h1>
-          <IssueIconLink issue={issue} />
+          <IssueIconLink issue={issue} team={data?.team} />
           <CopyButton text={issue} label="Copy issue ID" />
           {prUrl && <PrIconLink url={prUrl} />}
           {prUrl && prMerged && <PrMergedBadge />}
@@ -57,7 +75,7 @@ export function IssueHeader({
       ) : (
         <div className="title-line">
           <h1 id="page-title" tabIndex={-1}>
-            <IssueLink issue={issue} />
+            <IssueLink issue={issue} team={data?.team} />
             {data && <> {data.title}</>}
             {data === undefined && error && <FailedMark />}
           </h1>

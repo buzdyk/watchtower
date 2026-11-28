@@ -22,7 +22,7 @@ describe("asks page", () => {
     const list = await within(page(v)).findByRole("list", { name: "Asks" });
     const cards = within(list).getAllByRole("article");
     expect(cards.map((c) => within(c).getByRole("heading").textContent)).toEqual(["Newest", "Older"]);
-    expect(cards.map((c) => within(c).getByRole("link", { name: /^WT-\d/ }).getAttribute("href"))).toEqual(["/wt/watches/w2", "/wt/watches/w1"]);
+    expect(cards.map((c) => within(c).getByRole("link", { name: /^WT-\d/ }).getAttribute("href"))).toEqual(["/watches/w2", "/watches/w1"]);
     expect(within(page(v)).queryByRole("link", { name: "Open the watch" })).not.toBeInTheDocument();
     expect(client.asks.list).toHaveBeenCalledWith({ status: "open", team: "WT" });
   });
@@ -34,7 +34,7 @@ describe("asks page", () => {
     const links = within(card).getAllByRole("link");
     expect(links.map((l) => [l.textContent, l.getAttribute("href")])).toEqual([
       ["PR #12", url],
-      ["WT-1 Sync the issues", "/wt/watches/w1"],
+      ["WT-1 Sync the issues", "/watches/w1"],
     ]);
     expect(links[0]).toHaveAttribute("target", "_blank");
     expect(within(card).getByText(/^Asked by/)).toHaveTextContent(/^Asked by WT-1 Sync the issues · dev$/);
@@ -68,7 +68,7 @@ describe("asks page", () => {
     expect(within(chat).getByRole("link", { name: "Chat" })).toHaveAttribute("href", "/watches/w2");
     const noKind = within(page(v)).getByRole("article", { name: "No kind" });
     expect(within(noKind).getByText(/^Asked by/)).toHaveTextContent(/^Asked by WT-1$/);
-    expect(within(noKind).getByRole("link", { name: "WT-1" })).toHaveAttribute("href", "/wt/watches/w1");
+    expect(within(noKind).getByRole("link", { name: "WT-1" })).toHaveAttribute("href", "/watches/w1");
   });
 
   it.for([
@@ -168,7 +168,7 @@ describe("asks page", () => {
     it("links a Linear issue of the workspace to the issue page of Watch Tower", async () => {
       const box = await card("See [the issue](https://linear.app/vibegarage/issue/WT-12/store-the-runs).");
       const link = within(box).getByRole("link", { name: "the issue" });
-      expect(link).toHaveAttribute("href", "/wt/issues/WT-12");
+      expect(link).toHaveAttribute("href", "/issues/WT-12");
       expect(link).not.toHaveAttribute("target");
     });
 

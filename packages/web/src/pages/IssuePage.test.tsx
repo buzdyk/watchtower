@@ -1,8 +1,8 @@
 import { act, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, CANCELED_BY_USER } from "@watchtower/contract";
-import { issue, question, run, watch } from "../test/fixtures.ts";
-import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
+import { issue, question, run, runnerState, watch } from "../test/fixtures.ts";
+import { changes, fakeClient, reload, setupUser, view, viewAt, type View } from "../test/render.tsx";
 import { mockClipboard } from "../test/clipboard.ts";
 import { expectWatchIcon } from "../test/iconLinks.ts";
 
@@ -13,6 +13,8 @@ afterEach(() => {
 const panel = (v: View, name: RegExp | string) => v.getByRole("tabpanel", { name });
 // The header of the page, not the one of the layout.
 const header = (v: View) => v.getByRole("heading", { level: 1 }).closest("header") as HTMLElement;
+// The header after the route loads the row of the issue.
+const findHeader = async (v: View) => (await v.findByRole("heading", { level: 1 })).closest("header") as HTMLElement;
 // The Linear status line by its visible text. The hidden label splits the text into more than one element.
 const status = (v: View) => v.queryByText((_, el) => el?.tagName === "P" && /^Linear status /.test(el.textContent ?? ""));
 // The text of each badge in the element that a sighted user sees: the text without the hidden labels.
@@ -94,10 +96,11 @@ describe("issue page header", () => {
   });
 
   // PUT /issues/blockers changes only issue_blockers, and GET /issues/:key reads the blockers from it.
-  it("loads the blockers again on an issue_blockers change", async () => {
+  it("loads the issue once, and again on an issue_blockers change", async () => {
     const client = issueClient();
     const v = view(client, "/wt/issues/WT-86");
     await v.findByRole("heading", { level: 1, name: "WT-86 Issue page tabs" });
+    // The route loads the row once, for the team of the row and for the header.
     expect(client.issues.get).toHaveBeenCalledTimes(1);
     await act(async () => changes.change("issue_blockers"));
     expect(client.issues.get).toHaveBeenCalledTimes(2);
@@ -112,7 +115,7 @@ describe("issue page header", () => {
       }),
       "/wt/issues/WT-86",
     );
-    const link = await within(header(v)).findByRole("link", { name: /^Watch started / });
+    const link = await within(await findHeader(v)).findByRole("link", { name: /^Watch started / });
     expect(link.parentElement).toHaveTextContent(/^Watch started .+ Latest run canceled$/);
     expect(link.parentElement).not.toHaveTextContent(/failed/);
   });
@@ -133,7 +136,7 @@ describe("issue page header", () => {
       }),
       "/wt/issues/WT-86",
     );
-    const link = await within(header(v)).findByRole("link", { name: /^Watch started / });
+    const link = await within(await findHeader(v)).findByRole("link", { name: /^Watch started / });
     expect(link).toHaveAttribute("href", "/wt/watches/w2");
     expect(link.parentElement).toHaveTextContent(/^Watch started .+ Latest run running$/);
     expect(badges(link.parentElement!)).toEqual(["run running"]);
@@ -146,7 +149,7 @@ describe("issue page header", () => {
   // The Watches tab shows each watch in a row, but the action line of the header shows the open watch as text.
   it("shows the open watch in the action line as text in its paragraph, with no row and no block in the paragraph", async () => {
     const v = view(fakeClient({ watches: async () => [watch({ id: "w2", issue: "WT-86" })] }), "/wt/issues/WT-86");
-    const link = await within(header(v)).findByRole("link", { name: /^Watch started / });
+    const link = await within(await findHeader(v)).findByRole("link", { name: /^Watch started / });
     expect(link.parentElement).toHaveClass("card-meta");
     expect(header(v).querySelector(".issue-actions .row")).toBeNull();
     expect(header(v).querySelectorAll("p p, p div")).toHaveLength(0);
@@ -402,6 +405,120 @@ describe("issue page tabs", () => {
     expect(link).not.toHaveAttribute("aria-current");
     await user.click(link);
     expect(await v.findByRole("heading", { level: 1, name: "WT-86" })).toBeInTheDocument();
+  });
+});
+
+// Team NS syncs the issues of Linear team DEV: the page and its links are under the team of the rows, not the prefix of
+// the key.
+describe("an issue of another Linear team", () => {
+  const nsWatch = (over: Parameters<typeof watch>[0] = {}) => ({
+    ...watch({ id: "w2", issue: "DEV-86", team: "NS", ...over }),
+    messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], usage: null, runs: [],
+  });
+
+  it("shows the page under NS, with the links of its watches, its questions and its key under NS", async () => {
+    const client = fakeClient({
+      runners: async () => [runnerState("WT"), runnerState("NS")],
+      open: async () => [question({ issue: "DEV-86", team: "NS", runId: "r1", waits: true })],
+      runs: async () => [run({ id: "r1", watchId: "w2", issue: "DEV-86", status: "waiting" })],
+      watches: async () => [watch({ id: "w2", issue: "DEV-86", team: "NS" })],
+      issues: async () => [issue({ key: "DEV-86", team: "NS", title: "Sync DEV", status: "Todo", closedAt: null })],
+      getIssue: async () => issue({ key: "DEV-86", team: "NS", title: "Sync DEV", status: "Todo", closedAt: null }),
+    });
+    const { v, at } = viewAt(client, "/ns/issues/DEV-86");
+    const heading = await v.findByRole("heading", { level: 1, name: "DEV-86 Sync DEV" });
+    await waitFor(() => expect(within(heading).getByRole("link", { name: "DEV-86" })).toHaveAttribute("href", "/ns/issues/DEV-86"));
+    expect(within(heading).getByRole("link", { name: "DEV-86" })).toHaveAttribute("aria-current", "page");
+    await v.findByRole("tablist");
+    const hrefs = () => v.getAllByRole("link").map((a) => a.getAttribute("href") ?? "");
+    await waitFor(() => expect(hrefs()).toContain("/ns/watches/w2"));
+    expect(hrefs().filter((h) => /^\/dev(\/|$)/.test(h))).toEqual([]);
+    expect(at.current).toBe("/ns/issues/DEV-86");
+  });
+
+  // With no row in the titles, the header takes the team from the issue that it loads: the link has no team without it.
+  it("links the key of the header under the team of the issue that the header loads, with no row in the titles", async () => {
+    const client = fakeClient({
+      runners: async () => [runnerState("WT"), runnerState("NS")],
+      getIssue: async () => issue({ key: "DEV-86", team: "NS", title: "Sync DEV" }),
+    });
+    const { v, at } = viewAt(client, "/ns/issues/DEV-86");
+    const heading = await v.findByRole("heading", { level: 1, name: "DEV-86 Sync DEV" });
+    await waitFor(() => expect(client.issues.titles).toHaveBeenCalled());
+    expect(within(heading).getByRole("link", { name: "DEV-86" })).toHaveAttribute("href", "/ns/issues/DEV-86");
+    expect(at.current).toBe("/ns/issues/DEV-86");
+  });
+
+  it("links the issue icon of the watch header under the team of the issue that the header loads, with no row in the titles", async () => {
+    const client = fakeClient({
+      runners: async () => [runnerState("WT"), runnerState("NS")],
+      getWatch: async () => nsWatch(),
+      getIssue: async () => issue({ key: "DEV-86", team: "NS", title: "Sync DEV" }),
+    });
+    const v = view(client, "/ns/watches/w2");
+    await v.findByRole("heading", { level: 1, name: "Sync DEV" });
+    await waitFor(() => expect(client.issues.titles).toHaveBeenCalled());
+    expect(within(header(v)).getByRole("link", { name: "Issue DEV-86" })).toHaveAttribute("href", "/ns/issues/DEV-86");
+  });
+
+  it("opens the watch of a dev run under the team of the watch", async ({ signal }) => {
+    const user = setupUser(signal);
+    const client = fakeClient({
+      runners: async () => [runnerState("WT"), runnerState("NS")],
+      createWatch: async () => ({ watch: watch({ id: "w9", issue: "DEV-86", team: "NS" }), run: run({ id: "r9", watchId: "w9", issue: "DEV-86", kind: "dev" }) }),
+      getWatch: async () => nsWatch({ id: "w9" }),
+    });
+    const { v, at } = viewAt(client, "/ns/issues/DEV-86");
+    await v.findByText("No watches on this issue.");
+    const before = at.visited.length;
+    await user.click(v.getByRole("button", { name: "Start dev run" }));
+    await waitFor(() => expect(at.current).toBe("/ns/watches/w9"));
+    // A move to /dev/watches/w9 also ends at /ns/watches/w9, through the redirect of the watch page.
+    expect(at.visited[before]).toBe("/ns/watches/w9");
+    expect(at.visited.slice(before).filter((p) => p.startsWith("/dev/"))).toEqual([]);
+  });
+
+  it("opens the open watch of the issue under the team of the watch after a dev run starts in it", async ({ signal }) => {
+    const user = setupUser(signal);
+    const client = fakeClient({
+      runners: async () => [runnerState("WT"), runnerState("NS")],
+      watches: async () => [watch({ id: "w2", issue: "DEV-86", team: "NS" })],
+      createRun: async () => run({ id: "r9", watchId: "w2", issue: "DEV-86", kind: "dev" }),
+      getWatch: async () => nsWatch(),
+    });
+    const { v, at } = viewAt(client, "/ns/issues/DEV-86");
+    await v.findByRole("tablist");
+    const before = at.visited.length;
+    await user.click(v.getByRole("button", { name: "Start dev run" }));
+    await waitFor(() => expect(at.current).toBe("/ns/watches/w2"));
+    expect(client.runs.create).toHaveBeenCalledWith({ watchId: "w2", kind: "dev" });
+    expect(at.visited[before]).toBe("/ns/watches/w2");
+    expect(at.visited.slice(before).filter((p) => p.startsWith("/dev/"))).toEqual([]);
+  });
+});
+
+// The route decides the team of the page from the row of the issue, not from the titles: they are empty until their load
+// succeeds, and stay empty when it fails.
+describe("the team of the issue route", () => {
+  it("goes to the team of the row when the load of the titles fails", async () => {
+    const client = fakeClient({
+      runners: async () => [runnerState("WT"), runnerState("NS")],
+      getIssue: async () => issue({ key: "WT-5", team: "WT", title: "Moved" }),
+    });
+    client.issues.titles.mockRejectedValue(new Error("HTTP 500"));
+    const { v, at } = viewAt(client, "/ns/issues/WT-5");
+    await waitFor(() => expect(at.current).toBe("/wt/issues/WT-5"));
+    expect(await v.findByRole("heading", { level: 1, name: "WT-5 Moved" })).toBeInTheDocument();
+  });
+
+  it("keeps the page under the team of the path when the load of the issue fails", async () => {
+    const client = fakeClient({
+      runners: async () => [runnerState("WT"), runnerState("NS")],
+      getIssue: async () => Promise.reject(new ApiRequestError(500, { error: "boom" })),
+    });
+    const { v, at } = viewAt(client, "/ns/issues/WT-5");
+    expect(await v.findByRole("heading", { level: 1, name: /WT-5/ })).toBeInTheDocument();
+    expect(at.current).toBe("/ns/issues/WT-5");
   });
 });
 

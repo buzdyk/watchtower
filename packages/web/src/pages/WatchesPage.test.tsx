@@ -30,7 +30,7 @@ describe("watches in progress", () => {
     expect(client.watches.list).not.toHaveBeenCalled();
     expect(within(unsynced).getByRole("heading", { level: 2 })).toHaveTextContent("Not synced from Linear yet");
 
-    expect(within(withIssue).getByRole("link", { name: "WT-1" })).toHaveAttribute("href", "/wt/issues/WT-1");
+    expect(within(withIssue).getByRole("link", { name: "WT-1" })).toHaveAttribute("href", "/issues/WT-1");
     expect(withIssue).toHaveTextContent("Linear status In Progress");
     const link = within(withIssue).getByRole("link", { name: "WT-1: Sync the issues" });
     expect(link).toHaveAttribute("href", "/wt/watches/w1");
@@ -137,7 +137,7 @@ describe("watches in progress", () => {
     const v = view(fakeClient({ inProgress: async () => [inProgressWatch({ latestRun })] }), "/watches/dev");
     const card = await v.findByRole("article");
     expect(card).toHaveTextContent("Waiting for WT-7, WT-8");
-    expect(within(card).getByRole("link", { name: "WT-8" })).toHaveAttribute("href", "/wt/issues/WT-8");
+    expect(within(card).getByRole("link", { name: "WT-8" })).toHaveAttribute("href", "/issues/WT-8");
   });
 
   it("shows the open work that changes the paths of the queued dev run of a watch", async () => {
@@ -145,7 +145,7 @@ describe("watches in progress", () => {
     const v = view(fakeClient({ inProgress: async () => [inProgressWatch({ latestRun })] }), "/watches/dev");
     const card = await v.findByRole("article");
     expect(card).toHaveTextContent("Waiting for WT-993 to merge: same paths docs/team-tokens.md");
-    expect(within(card).getByRole("link", { name: "WT-993" })).toHaveAttribute("href", "/wt/issues/WT-993");
+    expect(within(card).getByRole("link", { name: "WT-993" })).toHaveAttribute("href", "/issues/WT-993");
   });
 
   it("shows no overlap wait for a queued dev run with no heldByPaths", async () => {
@@ -373,7 +373,7 @@ describe("done list", () => {
     expect(client.watches.list).not.toHaveBeenCalled();
 
     const [, doneWatch] = cards as HTMLElement[];
-    expect(within(doneWatch!).getByRole("link", { name: "WT-2" })).toHaveAttribute("href", "/wt/issues/WT-2");
+    expect(within(doneWatch!).getByRole("link", { name: "WT-2" })).toHaveAttribute("href", "/issues/WT-2");
     expect(within(doneWatch!).getByRole("link", { name: "WT-2: Not synced from Linear yet" })).toHaveAttribute("href", "/wt/watches/w2");
     expect(v.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
   });
@@ -563,7 +563,7 @@ describe("done list", () => {
       "/watches/done",
     );
     const withIssue = await v.findByRole("article", { name: "WT-2: Store the runs" });
-    expect(within(withIssue).getByRole("link", { name: "WT-2" })).toHaveAttribute("href", "/wt/issues/WT-2");
+    expect(within(withIssue).getByRole("link", { name: "WT-2" })).toHaveAttribute("href", "/issues/WT-2");
     expect(withIssue).toHaveTextContent("Linear status Done");
     expect(withIssue).toHaveTextContent("Marked done");
     expect(withIssue).toHaveTextContent("2 runs");
@@ -619,7 +619,7 @@ describe("done list", () => {
     expect(prs[0]).toHaveAttribute("target", "_blank");
 
     const key = within(card).getByRole("link", { name: "WT-50" });
-    expect(key).toHaveAttribute("href", "/wt/issues/WT-50");
+    expect(key).toHaveAttribute("href", "/issues/WT-50");
     await user.click(key);
     expect(await v.findByRole("heading", { level: 1, name: "WT-50" })).toBeInTheDocument();
   });

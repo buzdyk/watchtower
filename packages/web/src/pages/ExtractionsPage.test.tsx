@@ -65,7 +65,7 @@ describe("extractions page", () => {
     expect(client.extractions.list).toHaveBeenLastCalledWith({ status: ["filed", "dropped", "fixed"], limit: 50, cursor: undefined, team: "WT" });
     expect(cards.map((c) => within(c).getByRole("heading").textContent)).toEqual(["Filed", "Fixed", "Dropped"]);
     ["filed", "fixed", "dropped"].forEach((badge, at) => expect(within(cards[at]!).getByText(badge)).toBeInTheDocument());
-    expect(within(cards[0]!).getByRole("link", { name: "WT-40" })).toHaveAttribute("href", "/wt/issues/WT-40");
+    expect(within(cards[0]!).getByRole("link", { name: "WT-40" })).toHaveAttribute("href", "/issues/WT-40");
     expectWatchIcon(cards[0]!, "Open the watch of WT-40", "/watches/w9");
     // The started watch has a play button, so it does not look like the tower of the source watch.
     expect(within(cards[0]!).getByRole("link", { name: "Open the watch of WT-40" }).querySelector("svg")).toHaveClass("lucide-circle-play");

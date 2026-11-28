@@ -59,6 +59,7 @@ describe("sightings", () => {
     expect(open[0]).toEqual({
       id: expect.any(String),
       issue: expect.any(String),
+      team: expect.any(String),
       status: "open",
       message: null,
       watchId: null,
@@ -520,6 +521,62 @@ describe("sightings", () => {
     await client.issues.upsert([issueInput({ key: "OPS-1", previousKeys: ["WT-1"], movedIn: false, updatedAt: after() })]);
     expect(await client.sightings.list()).toEqual([]);
     expect((await client.issues.list()).map((i) => [i.key, i.team])).toEqual([["OPS-1", "WT"]]);
+  });
+
+  // A rescope (WT-1079): the sync reads all the issues of a new scope of the team, a change of linear_project or of
+  // linear_team, and sends rescope=true. The issues that exist when the team starts to see them are not sightings.
+  describe("a rescope", () => {
+    it("opens no sighting for a new issue that Linear created after the first sync, and one without the flag", async () => {
+      const { client } = await synced();
+      await client.issues.upsert([issueInput({ key: "WT-2", updatedAt: after(1) })], { rescope: true });
+      expect(await client.sightings.list()).toEqual([]);
+
+      await client.issues.upsert([issueInput({ key: "WT-3", updatedAt: after(2) })], { rescope: false });
+      expect((await client.sightings.list()).map((s) => s.issue)).toEqual(["WT-3"]);
+    });
+
+    it("opens no sighting for a move in with no stored row of a previous key", async () => {
+      const { client } = await synced();
+      await client.issues.upsert(
+        [issueInput({ key: "WT-2", previousKeys: ["OPS-2"], movedIn: true, updatedAt: after(1) })],
+        { rescope: true },
+      );
+      expect(await client.sightings.list()).toEqual([]);
+
+      await client.issues.upsert([issueInput({ key: "WT-3", previousKeys: ["OPS-3"], movedIn: true, updatedAt: after(2) })]);
+      expect((await client.sightings.list()).map((s) => s.issue)).toEqual(["WT-3"]);
+    });
+
+    it("keeps the flag of the stored row of a previous key, and its sighting moves", async () => {
+      const { client } = await synced();
+      await client.issues.upsert([issueInput({ key: "WT-2", updatedAt: after(1) })]);
+      expect((await client.sightings.list()).map((s) => s.issue)).toEqual(["WT-2"]);
+
+      await client.issues.upsert([issueInput({ key: "OPS-2", previousKeys: ["WT-2"], updatedAt: after(2) })], { rescope: true });
+      expect((await client.sightings.list()).map((s) => s.issue)).toEqual(["OPS-2"]);
+    });
+
+    it("gives a stored row a sighting when the rescope gives it another status after the first sync", async () => {
+      const { client } = await synced();
+      await client.issues.upsert([issueInput({ key: "WT-1", status: "Backlog", updatedAt: after(1) })], { rescope: true });
+
+      expect((await client.sightings.list()).map((s) => s.issue)).toEqual(["WT-1"]);
+    });
+
+    it("opens a sighting for the row when a later change gives it another status", async () => {
+      const { client } = await synced();
+      await client.issues.upsert([issueInput({ key: "WT-2", status: "In Progress", updatedAt: after(1) })], { rescope: true });
+      expect(await client.sightings.list()).toEqual([]);
+
+      await client.issues.upsert([issueInput({ key: "WT-2", status: "Todo", updatedAt: after(2) })]);
+      expect((await client.sightings.list({ status: "open" })).map((s) => s.issue)).toEqual(["WT-2"]);
+    });
+
+    it("returns 400 on a rescope that is not true or false", async () => {
+      const { call } = await synced();
+      const res = await call("PUT", "/issues?rescope=yes", [issueInput({ key: "WT-2", updatedAt: after(1) })]);
+      expect(res.status).toBe(400);
+    });
   });
 
   it("opens a sighting for the new key when the move ends a later watch and the sighting points to an earlier done watch", async () => {

@@ -7,7 +7,7 @@ import { Markdown } from "../components/Markdown.tsx";
 import { PageBody } from "../components/PageBody.tsx";
 import { useOpenAsks, withAskChange } from "../openAsks.tsx";
 import { Time } from "../components/Time.tsx";
-import { chatPath, ownerPath, teamOf } from "../owner.ts";
+import { chatPath, ownerPath } from "../owner.ts";
 import { teamPath, useTeam } from "../team.tsx";
 
 // The open asks of the team of the context, newest first: the actions that only the user can do. Done and Dismiss take
@@ -75,7 +75,7 @@ function AskedBy({ ask }: { ask: Ask }) {
     // One span, so the flex gap of card-meta does not split the line.
     <p className="card-meta">
       <span>
-        Asked by <Link to={ownerPath(ask, teamOf(ask.watchIssue)) ?? teamPath(team, "/watches")}>{watch}</Link>
+        Asked by <Link to={ownerPath(ask) ?? teamPath(team, "/watches")}>{watch}</Link>
         {ask.runKind && ` · ${ask.runKind}`}
       </span>
     </p>

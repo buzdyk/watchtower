@@ -55,7 +55,7 @@ describe("watch messages", () => {
     const q = await v.findByRole("article", { name: "Which store holds agent messages?" });
     expect(within(q).getByRole("link", { name: "WT-12" })).toHaveAttribute(
       "href",
-      "/wt/issues/WT-12",
+      "/issues/WT-12",
     );
     expect(within(q).getByText(/resume sessions after a restart/)).toBeInTheDocument();
     expect(within(q).getByRole("radio", { name: /SQLite file/ })).toHaveAccessibleDescription(
@@ -509,7 +509,7 @@ describe("watch messages", () => {
     expect(within(agent).getByText("WT-7").tagName).toBe("STRONG");
     expect(within(agent).getByRole("link", { name: "https://linear.app/vibegarage/issue/WT-7" })).toHaveAttribute(
       "href",
-      "/wt/issues/WT-7",
+      "/issues/WT-7",
     );
     const user = v.getByRole("article", { name: "Your message" });
     expect(user.querySelector("strong")).toBeNull();
@@ -1294,7 +1294,7 @@ describe("watch extractions", () => {
     expect(within(unfiled!).getByRole("button", { name: "File" })).toBeInTheDocument();
     expect(within(unfiled!).getByRole("button", { name: "Drop" })).toBeInTheDocument();
     expect(within(filed!).getByText("filed")).toBeInTheDocument();
-    expect(within(filed!).getByRole("link", { name: "WT-200" })).toHaveAttribute("href", "/wt/issues/WT-200");
+    expect(within(filed!).getByRole("link", { name: "WT-200" })).toHaveAttribute("href", "/issues/WT-200");
     expect(within(filed!).queryByRole("button")).not.toBeInTheDocument();
   });
 
@@ -1361,7 +1361,7 @@ describe("watch extractions", () => {
     await reload();
     expect(within(card).getByText("filed")).toHaveClass("badge-filed");
     expect(within(card).queryByText("filing")).not.toBeInTheDocument();
-    expect(within(card).getByRole("link", { name: "WT-200" })).toHaveAttribute("href", "/wt/issues/WT-200");
+    expect(within(card).getByRole("link", { name: "WT-200" })).toHaveAttribute("href", "/issues/WT-200");
   });
 
   it("shows an extraction that the runner files as filing, with no File or Drop", async ({ signal }) => {
@@ -1491,7 +1491,7 @@ describe("watch extractions", () => {
       ]);
       await user.click(await v.findByRole("tab", { name: /^Inbox/ }));
       const started = v.getByRole("article", { name: "Retry the Linear sync" });
-      expect(within(started).getByRole("link", { name: "WT-200" })).toHaveAttribute("href", "/wt/issues/WT-200");
+      expect(within(started).getByRole("link", { name: "WT-200" })).toHaveAttribute("href", "/issues/WT-200");
       expectWatchIcon(started, "Open the watch of WT-200", "/watches/w2");
       const filed = v.getByRole("article", { name: "Filed one" });
       expect(within(filed).getAllByRole("link").map((l) => l.textContent)).toEqual(["WT-201"]);
@@ -2848,7 +2848,7 @@ describe("watch header", () => {
     const v = view(client, "/wt/watches/w1");
     const list = await v.findByRole("list", { name: "Blocked by" });
     expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["NS-4 Done", "OPS-2 Canceled", "WT-11 open"]);
-    expect(within(list).getByRole("link", { name: "OPS-2" })).toHaveAttribute("href", "/ops/issues/OPS-2");
+    expect(within(list).getByRole("link", { name: "OPS-2" })).toHaveAttribute("href", "/issues/OPS-2");
   });
 
   it("shows a closed blocker with no status name as closed, and one with a status name by that name", async () => {
@@ -2868,7 +2868,7 @@ describe("watch header", () => {
     const v = view(client, "/wt/watches/w1");
     const list = await v.findByRole("list", { name: "Blocked by" });
     expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["AB2-3 open"]);
-    expect(within(list).getByRole("link", { name: "AB2-3" })).toHaveAttribute("href", "/ab2/issues/AB2-3");
+    expect(within(list).getByRole("link", { name: "AB2-3" })).toHaveAttribute("href", "/issues/AB2-3");
   });
 
   it("shows no blockers line when the issue has no blocker", async () => {
@@ -2889,7 +2889,7 @@ describe("watch header", () => {
     });
     const heading = await v.findByRole("heading", { level: 1, name: "WT-12" });
     expect(heading).toHaveTextContent(/^WT-12$/);
-    expect(v.getByRole("link", { name: "Issue WT-12" })).toHaveAttribute("href", "/wt/issues/WT-12");
+    expect(v.getByRole("link", { name: "Issue WT-12" })).toHaveAttribute("href", "/issues/WT-12");
     expect(status(v)).not.toBeInTheDocument();
     expect(v.queryByText("could not load")).not.toBeInTheDocument();
     expect(v.queryByRole("alert")).not.toBeInTheDocument();
@@ -5864,7 +5864,7 @@ describe("watch review", () => {
 
     const issueFiled = within(panel(v).getByRole("list", { name: "Thread of N1" })).getByRole("region", { name: "Filed" });
     expect(issueFiled).toHaveTextContent("Out of scope.");
-    expect(within(issueFiled).getByRole("link", { name: "WT-99" })).toHaveAttribute("href", "/wt/issues/WT-99");
+    expect(within(issueFiled).getByRole("link", { name: "WT-99" })).toHaveAttribute("href", "/issues/WT-99");
 
     const extractionFiled = within(panel(v).getByRole("list", { name: "Thread of N2" })).getByRole("region", { name: "Filed" });
     expect(extractionFiled).toHaveTextContent("Later.");

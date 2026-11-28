@@ -578,7 +578,7 @@ describe("ops page", () => {
     const prs = within(within(done).getByRole("list", { name: "PRs" })).getAllByRole("listitem");
     expect(prs.map((pr) => pr.textContent)).toEqual(["#281 Add the release WT-639", "#280 A PR with no watch No issue"]);
     expect(within(prs[0]!).getByRole("link", { name: "#281" })).toHaveAttribute("href", "https://github.com/o/r/pull/281");
-    expect(within(prs[0]!).getByRole("link", { name: "WT-639" })).toHaveAttribute("href", "/wt/issues/WT-639");
+    expect(within(prs[0]!).getByRole("link", { name: "WT-639" })).toHaveAttribute("href", "/issues/WT-639");
     expectWatchIcon(done, "Open the watch", "/runs/op1");
   });
 
@@ -1234,6 +1234,29 @@ describe("ops page", () => {
       expect(c.runs.list).toHaveBeenCalledWith({ status: "running", team: "WT" });
     });
 
+    // The runner claims only the runs of its team: each running run links under the team of the drain, not the prefix of
+    // its key. A run with no issue too.
+    it("links the running runs under the team of the drain", async () => {
+      const c = client(() => null, {
+        ops: async () => ops({ last: { runner: null, pull: null, up: null, release: null } }),
+        runners: async () => [runnerState("NS", { drain: drain() })],
+        runs: async () => [
+          run({ id: "r5", issue: "DEV-5", kind: "dev", status: "running" }),
+          run({ id: "r6", watchId: null, issue: null, kind: "chat", status: "running" }),
+        ],
+      });
+      const v = view(c, "/ns/ops?tab=commands");
+      // The route of the team waits for the runners before it shows the page.
+      await v.findByRole("region", { name: "Ops" });
+      const region = await line(v);
+      const list = await within(region).findByRole("list", { name: "The restart waits for these runs:" });
+      expect(within(list).getAllByRole("link").map((l) => [l.textContent, l.getAttribute("href")])).toEqual([
+        ["DEV-5", "/ns/runs/r5"],
+        ["No issue", "/ns/runs/r6"],
+      ]);
+      expect(c.runs.list).toHaveBeenCalledWith({ status: "running", team: "NS" });
+    });
+
     // The api gives 409 to a stop of a drain with no ops run: the line has no Stop then. Force stays.
     it("names a drain of make runner or make up in a console, with Force and no Stop", async () => {
       const v = view(client(() => drain({ opsRunId: null })), COMMANDS);
@@ -1550,11 +1573,11 @@ describe("ops page", () => {
       const [a, b, c] = await rows(v);
       expect(a).toHaveAccessibleName("wt-a");
       expect(within(a!).getByText("wt-a", { selector: "code" })).toBeInTheDocument();
-      expect(within(a!).getByRole("link", { name: "WT-2" })).toHaveAttribute("href", "/wt/watches/w2");
+      expect(within(a!).getByRole("link", { name: "WT-2" })).toHaveAttribute("href", "/watches/w2");
       expect(a).toHaveTextContent("handoff");
       expect(within(a!).getByText("running", { selector: ".badge" })).toBeInTheDocument();
       expect(a).toHaveTextContent("Open watch");
-      expect(within(b!).getByRole("link", { name: "WT-3" })).toHaveAttribute("href", "/wt/watches/w3");
+      expect(within(b!).getByRole("link", { name: "WT-3" })).toHaveAttribute("href", "/watches/w3");
       expect(b).toHaveTextContent("Done watch");
       expect(b).not.toHaveTextContent("still up");
       expect(c).toHaveAccessibleName("wt-c");
@@ -1564,10 +1587,11 @@ describe("ops page", () => {
       expect(within(panel(v)).queryByRole("button")).not.toBeInTheDocument();
     });
 
-    it("links the watch of a stack of another team to the watch page under the team of its issue", async () => {
-      const v = open(async () => stacks({ stacks: [stackRow({ run: stackRun({ watchId: "w4", issue: "NS-4" }) })] }));
+    // A run has no team: the path with no team loads the watch and goes on to its team, not to the prefix of the key.
+    it("links the watch of a stack to the watch page with no team", async () => {
+      const v = open(async () => stacks({ stacks: [stackRow({ run: stackRun({ watchId: "w4", issue: "DEV-4" }) })] }));
       const [row] = await rows(v);
-      expect(within(row!).getByRole("link", { name: "NS-4" })).toHaveAttribute("href", "/ns/watches/w4");
+      expect(within(row!).getByRole("link", { name: "DEV-4" })).toHaveAttribute("href", "/watches/w4");
     });
 
     it("links a run with no issue as No issue to its watch, and says from status for a run with no kind", async () => {

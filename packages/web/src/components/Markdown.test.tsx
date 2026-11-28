@@ -144,8 +144,8 @@ describe("Markdown", () => {
       "[the issue](https://linear.app/vibegarage/issue/WT-12/store-the-runs) and https://linear.app/vibegarage/issue/WT-7",
     );
     for (const [name, href] of [
-      ["the issue", "/wt/issues/WT-12"],
-      ["https://linear.app/vibegarage/issue/WT-7", "/wt/issues/WT-7"],
+      ["the issue", "/issues/WT-12"],
+      ["https://linear.app/vibegarage/issue/WT-7", "/issues/WT-7"],
     ]) {
       const link = screen.getByRole("link", { name });
       expect(link).toHaveAttribute("href", href);
@@ -153,9 +153,9 @@ describe("Markdown", () => {
     }
   });
 
-  it("links a Linear issue of another team to the issue page under the team of the issue", () => {
+  it("links a Linear issue with no row in the titles to the issue page with no team: its route loads the issue", () => {
     show("https://linear.app/vibegarage/issue/NS-7/sync-the-ns-issues");
-    expect(screen.getByRole("link", { name: "https://linear.app/vibegarage/issue/NS-7/sync-the-ns-issues" })).toHaveAttribute("href", "/ns/issues/NS-7");
+    expect(screen.getByRole("link", { name: "https://linear.app/vibegarage/issue/NS-7/sync-the-ns-issues" })).toHaveAttribute("href", "/issues/NS-7");
   });
 
   it("keeps a Linear URL with a key that is not an issue key as a link to Linear", () => {

@@ -42,6 +42,10 @@ import {
 // Each fixture goes through the contract schema, so a test cannot stub a payload the API
 // would never send.
 
+// The default team of a row whose test gives a key and no team: the prefix of the key. A test of a team that syncs the
+// issues of another Linear team (NS with DEV-n keys) gives the team.
+const prefixOf = (key: string | null | undefined, fallback: string) => (key ? key.slice(0, key.lastIndexOf("-")) : fallback);
+
 export function question(overrides: Partial<Question> = {}): Question {
   return Question.parse({
     id: "q1",
@@ -49,7 +53,7 @@ export function question(overrides: Partial<Question> = {}): Question {
     watchId: "w1",
     chatId: null,
     issue: "WT-12",
-    team: "WT",
+    team: prefixOf(overrides.issue, "WT"),
     question: "Which store holds agent messages?",
     options: [
       { key: "sqlite", label: "SQLite file", description: "One file next to the API." },
@@ -263,6 +267,7 @@ export function sighting(overrides: Partial<Sighting> = {}): Sighting {
   return Sighting.parse({
     id: "si1",
     issue: "WT-30",
+    team: prefixOf(overrides.issue, "WT"),
     status: "open",
     message: null,
     watchId: null,
@@ -304,7 +309,7 @@ export function sightingHint(overrides: Partial<SightingHint> = {}): SightingHin
 export function issue(overrides: Partial<Issue> = {}): Issue {
   return Issue.parse({
     key: "WT-40",
-    team: "WT",
+    team: prefixOf(overrides.key, "WT"),
     title: "Show the done issues",
     status: "Done",
     parent: null,

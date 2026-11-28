@@ -15,7 +15,6 @@ import { Markdown } from "../components/Markdown.tsx";
 import { RepoOf } from "../components/RunnerRow.tsx";
 import { Time } from "../components/Time.tsx";
 import { floorPercent } from "../percent.ts";
-import { teamOfIssue } from "../runners.tsx";
 
 // A request to move the focus to a row, or to the page title.
 export type Focus = { target: string };
@@ -121,14 +120,15 @@ export function SightingCard({ sighting, open, focus, onDecided, onKeep, onDraft
       {/* The title names the issue, so the key is an icon link at the end of the line. With no title, the key stays
           as text. */}
       <p className="card-meta">
-        {!sighting.issueTitle && <IssueLink issue={sighting.issue} />}
+        {!sighting.issueTitle && <IssueLink issue={sighting.issue} team={sighting.team} />}
         {sighting.issueStatus && <span>{sighting.issueStatus}</span>}
-        {/* The runner of the team of the issue syncs it and claims the runs of its watch (ADR 0033). */}
-        <span>Team {teamOfIssue(sighting.issue)}</span>
-        <RepoOf team={teamOfIssue(sighting.issue)} />
+        {/* The runner of the team of the sighting syncs the issue and claims the runs of its watch (ADR 0033). The team
+            is of the row, not the prefix of the key: team NS can sync DEV-n issues. */}
+        <span>Team {sighting.team}</span>
+        <RepoOf team={sighting.team} />
         <Time at={sighting.createdAt} />
         <BlockedBadge issue={sighting.issue} blockers={sighting.issueBlockers} />
-        {sighting.issueTitle && <IssueIconLink issue={sighting.issue} size={14} />}
+        {sighting.issueTitle && <IssueIconLink issue={sighting.issue} size={14} team={sighting.team} />}
       </p>
       {/* With no record of the issue in the store, the row shows only the key. */}
       {sighting.issueTitle && <h2 className="card-title">{sighting.issueTitle}</h2>}

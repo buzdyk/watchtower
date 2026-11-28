@@ -1,5 +1,5 @@
 import { Heart, HeartCrack, HeartPulse, Play, Square, X } from "lucide-react";
-import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import {
   atPrLimit,
@@ -23,8 +23,8 @@ import { formatDate, formatDuration, formatRelative } from "../time.ts";
 import { Time } from "../components/Time.tsx";
 import { useNow } from "../useLive.ts";
 import { healthy } from "../stuck.ts";
-import { teamOfIssue, useOpenPrs } from "../runners.tsx";
-import { useTeam } from "../team.tsx";
+import { useOpenPrs } from "../runners.tsx";
+import { TeamContext, useTeam } from "../team.tsx";
 import { watchPath } from "../owner.ts";
 
 // The runner reports the stack of a worktree each 30 s (WT-158). After three missed reports, the web app does not
@@ -545,12 +545,14 @@ export function WaitsForPrs({ run }: { run: Run }) {
   return <p className="run-held">{prLimitText(open)}</p>;
 }
 
-// The open PRs of the team of a queued dev run that waits at the limit, or null when the run does not wait for it.
+// The open PRs of the team of a queued dev run that waits at the limit, or null when the run does not wait for it. A run
+// has no team: the page of a run is under the team of its watch, so the team is the team of the page. Out of a team
+// route, the run does not wait.
 function usePrLimitWait(run: Run | undefined): OpenPrs | null {
   const teams = useOpenPrs();
+  const team = useContext(TeamContext);
   if (!run || run.status !== "queued" || run.kind !== "dev" || run.forcedAt || run.heldBy.length > 0 || run.heldByPaths.length > 0 || !run.issue)
     return null;
-  const team = teamOfIssue(run.issue);
   const open = teams.find((t) => t.team === team)?.open;
   return open && atPrLimit(open) ? open : null;
 }

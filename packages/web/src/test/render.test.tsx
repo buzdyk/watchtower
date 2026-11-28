@@ -1,6 +1,7 @@
 import { render } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { setupUser } from "./render.tsx";
+import { ask } from "./fixtures.ts";
+import { fakeClient, setupUser } from "./render.tsx";
 
 const box = () => {
   const { container } = render(<input aria-label="Box" />);
@@ -71,5 +72,24 @@ describe("setupUser", () => {
   it("does not accept a null delay", () => {
     // @ts-expect-error A null delay is not a number.
     expect(() => setupUser(new AbortController().signal, { delay: null })).not.toThrow();
+  });
+});
+
+// The api takes the team of a row from the issue row or the owner, not from the prefix of the key. A row whose team the
+// fake cannot tell goes to each team.
+describe("fakeClient team filter", () => {
+  it("gives a done issue row to each team, also a team that is not the prefix of its key", async () => {
+    const row = {
+      kind: "issue" as const,
+      issue: { key: "DEV-5", title: "Sync DEV", status: "Done", prs: [], closedAt: "2026-10-20T12:00:00.000Z", updatedAt: "2026-10-20T12:00:00.000Z" },
+    };
+    const client = fakeClient({ done: async () => [row] });
+    expect(await client.done.list({ team: "NS" })).toEqual([row]);
+  });
+
+  it("gives an ask whose owner the fake cannot find to each team, also a team that is not the prefix of its key", async () => {
+    const orphan = ask({ id: "a5", watchId: "w404", watchIssue: "DEV-5" });
+    const client = fakeClient({ allAsks: async () => [orphan] });
+    expect(await client.asks.list({ team: "NS" })).toEqual([orphan]);
   });
 });

@@ -1,8 +1,8 @@
 import { Link, NavLink } from "react-router";
-import type { Question } from "@watchtower/contract";
-import { useIssueTitle } from "../issueTitles.tsx";
-import { ownerPath, teamOf } from "../owner.ts";
-import { issuePath, teamPath, useTeam } from "../team.tsx";
+import type { Question, Team } from "@watchtower/contract";
+import { useIssuePath, useIssueTitle } from "../issueTitles.tsx";
+import { ownerPath } from "../owner.ts";
+import { teamPath, useTeam } from "../team.tsx";
 
 export function issueUrl(issue: string): string {
   return `https://linear.app/vibegarage/issue/${issue}`;
@@ -11,20 +11,26 @@ export function issueUrl(issue: string): string {
 // A watch can have no issue. It then shows "No issue", with no link.
 // With withTitle, the title of the synced issue shows next to the key. A card that shows the title
 // itself leaves it off. A card with a title of its own gives it as cardTitle: the issue title then
-// shows only when it is not the same text.
+// shows only when it is not the same text. team: the team of the row of the issue, when the card has the row.
 export function IssueLink({
   issue,
   withTitle = false,
   cardTitle,
+  team,
 }: {
   issue: string | null;
   withTitle?: boolean;
   cardTitle?: string;
+  team?: Team;
 }) {
   if (!issue) return <span className="issue">No issue</span>;
+  return <KeyLink issue={issue} withTitle={withTitle} cardTitle={cardTitle} team={team} />;
+}
+
+function KeyLink({ issue, withTitle, cardTitle, team }: { issue: string; withTitle: boolean; cardTitle?: string; team?: Team }) {
   return (
     <>
-      <NavLink className="issue" to={issuePath(issue)}>
+      <NavLink className="issue" to={useIssuePath(issue, team)}>
         {issue}
       </NavLink>
       {withTitle && <IssueTitle issue={issue} cardTitle={cardTitle} />}
@@ -45,7 +51,7 @@ export function QuestionLink({ question, withTitle = false }: { question: Questi
   const team = useTeam();
   if (question.issue) return <IssueLink issue={question.issue} withTitle={withTitle} />;
   return (
-    <Link className="issue" to={ownerPath(question, teamOf(question.issue)) ?? teamPath(team, "/watches")}>
+    <Link className="issue" to={ownerPath(question, question.team) ?? teamPath(team, "/watches")}>
       {question.chatId ? "Chat" : "Watch"}
     </Link>
   );

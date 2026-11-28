@@ -45,10 +45,11 @@ const extractions = [
   extraction({ id: "e2", team: "NS", title: "NS extraction" }),
   extraction({ id: "e3", team: "NS", title: "NS second extraction" }),
 ];
+// The team of an ask is the team of its watch (the watches of the store), not the prefix of the key of the watch.
 const asks = [
-  ask({ id: "k1", watchIssue: "WT-1", title: "WT ask" }),
-  ask({ id: "k2", watchIssue: "NS-1", title: "NS ask" }),
-  ask({ id: "k3", watchIssue: "NS-2", title: "NS second ask" }),
+  ask({ id: "k1", watchId: "w1", watchIssue: "WT-1", title: "WT ask" }),
+  ask({ id: "k2", watchId: "w2", watchIssue: "NS-1", title: "NS ask" }),
+  ask({ id: "k3", watchId: "w3", watchIssue: "NS-2", title: "NS second ask" }),
 ];
 const watches = [
   inProgressWatch({ id: "w1", team: "WT", issue: "WT-1", issueTitle: "WT watch", latestRun: run({ kind: "scoping" }) }),
@@ -82,6 +83,7 @@ const STORE: Parameters<typeof fakeClient>[0] = {
   open: async () => questions,
   allExtractions: async () => extractions,
   allAsks: async () => asks,
+  watches: async () => watches,
   inProgress: async () => watches,
   chats: async (params) => (params?.closed ? [] : chats),
   done: async () => done,

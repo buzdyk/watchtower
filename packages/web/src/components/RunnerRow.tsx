@@ -1,4 +1,4 @@
-import type { Run, RunnerReport } from "@watchtower/contract";
+import type { Run, RunnerReport, Team } from "@watchtower/contract";
 import { useId } from "react";
 import { Link } from "react-router";
 import { useClient } from "../client.tsx";
@@ -13,7 +13,7 @@ import { DiskLine } from "./DiskLine.tsx";
 import { LinearLine } from "./LinearLine.tsx";
 import { TargetRepoLine } from "./TargetRepoLine.tsx";
 import { Time } from "./Time.tsx";
-import { ownerPath, teamOf } from "../owner.ts";
+import { ownerPath } from "../owner.ts";
 import { teamPath, useTeam } from "../team.tsx";
 
 // The Commands tab of the Ops page of the team, which has Restart the runner.
@@ -60,8 +60,9 @@ function CodeOf({ code }: { code: RunnerReport["code"] }) {
   return <span>code unknown</span>;
 }
 
-// The page of the watch or the chat of a run.
-const pageOf = (run: Run) => ownerPath(run, teamOf(run.issue))!;
+// The page of the watch or the chat of a run, under the team of the runner row: the runner claims only the runs of its
+// team.
+const pageOf = (run: Run, team: Team) => ownerPath(run, team)!;
 
 // The text of the link to the page of a run: Chat for a run of a chat, else the issue of the watch, else Watch. A
 // check run of a watch can have no issue. The kind follows the link, but not the kind chat: the link says Chat.
@@ -73,7 +74,7 @@ const nameOf = (run: Run) => (run.chatId !== null ? `Chat ${run.chatId}` : undef
 // The running runs of the team, each with a link to the page of its watch or chat. An ops run is not a run of the
 // runner: the supervisor runs it (ADR 0017). Nothing before the first load. After a failed refresh, the list of the
 // last load is old, so the line does not show it.
-function RunningRuns({ team }: { team: string }) {
+function RunningRuns({ team }: { team: Team }) {
   const client = useClient();
   const runs = useLive(() => client.runs.list({ team, status: "running" }), topicsOf("runs"));
   const running = runs.data?.filter((run) => run.kind !== "ops");
@@ -94,7 +95,7 @@ function RunningRuns({ team }: { team: string }) {
     <ul className="card-meta runner-runs" aria-label={`Running runs of ${team}`}>
       {running.map((run) => (
         <li key={run.id}>
-          <Link to={pageOf(run)} aria-label={nameOf(run)}>
+          <Link to={pageOf(run, team)} aria-label={nameOf(run)}>
             {labelOf(run)}
           </Link>
           {run.kind === "chat" ? null : ` ${run.kind ?? "run"}`}
