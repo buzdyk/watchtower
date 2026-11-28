@@ -2002,7 +2002,7 @@ describe("wakeups", () => {
       },
       60_000,
       {},
-      { settings: fixedSettings({ linearProject: "slug-p" }) },
+      { settings: fixedSettings("WT", { linearProject: "slug-p" }) },
     );
     linear.resolveProject.mockResolvedValue("project-p");
     fake.extractions.get.mockResolvedValueOnce(extraction({ team: "WT" }));
