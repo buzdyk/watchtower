@@ -193,8 +193,8 @@ run_script() {
 check "pnpm test: VITEST_MAX_WORKERS not set gives 2 workers" 'run_script 0 0 | grep -qxF workers=2'
 check "pnpm test: VITEST_MAX_WORKERS empty gives 2 workers" 'run_script 0 0 "" | grep -qxF workers=2'
 check "pnpm test: VITEST_MAX_WORKERS=6 gives 6 workers" 'run_script 0 0 6 | grep -qxF workers=6'
-check "pnpm test: pnpm runs the test script of each package, 2 packages at a time" \
-  'run_script 0 0 | grep -qxF "args=-r --workspace-concurrency=2 test"'
+check "pnpm test: pnpm runs the test script of each package but the specs, 2 packages at a time" \
+  'run_script 0 0 | grep -qxF "args=-r --filter !@watchtower/specs --workspace-concurrency=2 test"'
 check "pnpm test: the shell tests start after vitest ends" 'PNPM_SLEEP=0.2 run_script 0 0 | grep -qxF "shell ran after pnpm"'
 check "pnpm test: both parts pass: exit 0" 'out=$(run_script 0 0); grep -qxF rc=0 <<<"$out" && grep -qxF "shell ran" <<<"$out"'
 check "pnpm test: vitest fails: the shell tests run, exit 1" \
