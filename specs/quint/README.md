@@ -3,8 +3,9 @@
 Models of the Watch Tower process in [Quint](https://quint-lang.org) (WT-34). The simulator and the
 witness tests find stuck states, lost answers and double turns in the model.
 
-The root `pnpm test` and `pnpm typecheck` do not run the specs, and CI does not run them (WT-1123). A person runs them
-by hand. `check.sh` in a run of the runner (`WATCHTOWER_RUN` set) checks no spec with no `ONLY`, and at most 200 samples.
+The root `pnpm test` and `pnpm typecheck` do not run the specs, and CI does not run them (WT-1123). A person
+runs them by hand. `check.sh` in a run of the runner (`WATCHTOWER_RUN` set) checks no spec with no `ONLY`, and
+at most 200 samples.
 
 ## Run
 
@@ -14,10 +15,10 @@ pnpm --filter @watchtower/specs test       # typecheck, witness tests, and the s
 pnpm --filter @watchtower/specs verify     # the model checker (Apalache) on each spec: needs Java
 ```
 
-`SAMPLES` (default 2000) and `STEPS` (default
-30) set the number and the length of the random traces of `test`. A line of `SPECS` can name its own length
-(`<file>:<main>:<step>:<steps>`), and in `test` that length replaces `STEPS`. `verify` checks each spec to the
-depth `STEPS` and ignores the length of the line (`check-steps.test.sh`, which `test` also runs, checks it).
+`SAMPLES` (default 2000) and `STEPS` (default 30) set the number and the length of the random traces of `test`.
+A line of `SPECS` can name its own length (`<file>:<main>:<step>:<steps>`), and in `test` that length replaces
+`STEPS`. `verify` checks each spec to the depth `STEPS` and ignores the length of the line
+(`check-steps.test.sh`, which `test` also runs, checks it).
 For a deep run:
 
 ```sh
@@ -25,8 +26,7 @@ SAMPLES=50000 STEPS=60 pnpm --filter @watchtower/specs test
 ```
 
 The package is in the pnpm workspace, so `pnpm install` gets Quint with the lockfile. The root checks skip the
-package. The first `quint run` downloads the Rust evaluator to `~/.quint`, so it needs
-network access once.
+package. The first `quint run` downloads the Rust evaluator to `~/.quint`, so it needs network access once.
 
 `verify` needs Java 21 or later: quint 0.33.1 pins Apalache 0.62.4, which needs Java 21. The devcontainer has
 Java 17. Install Java 21, then run `verify`. The first `quint verify` downloads Apalache. `verify` skips `process_map.qnt`: the flattener of quint 0.33.1 cannot
@@ -79,9 +79,8 @@ pnpm --filter @watchtower/specs export   # writes packages/web/src/processMap.js
 ```
 
 Only `pnpm --filter @watchtower/specs test`, which a person runs by hand, checks the JSON: it fails when the
-JSON is not the export of the spec, and when a move
-or a note names a witness that `process_map.qnt` does not have. Each witness runs the move in its segment, so a
-move that a segment drops breaks the check.
+JSON is not the export of the spec, and when a move or a note names a witness that `process_map.qnt` does not
+have. Each witness runs the move in its segment, so a move that a segment drops breaks the check.
 
 A note is a step of a segment that does not change the state, for example `queueHandoff` on `PrOpen`. The
 machine lists it on its state, and the page shows it next to the state, not as an arrow. Its witness runs the

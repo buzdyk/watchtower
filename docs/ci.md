@@ -14,9 +14,9 @@ not run them. A person runs them by hand (`specs/quint/README.md`).
 
 `pnpm test` has two parts, one after the other:
 
-1. Vitest: 2 packages at a time, all packages but `@watchtower/specs`, each with at most `VITEST_MAX_WORKERS` vitest workers. With
-   `VITEST_MAX_WORKERS` unset or empty, the cap is 2. A local run on a free host can set more,
-   for example `make test VITEST_MAX_WORKERS=6`.
+1. Vitest: 2 packages at a time, all packages but `@watchtower/specs`, each with at most
+   `VITEST_MAX_WORKERS` vitest workers. With `VITEST_MAX_WORKERS` unset or empty, the cap is 2. A local
+   run on a free host can set more, for example `make test VITEST_MAX_WORKERS=6`.
 2. The shell tests: `scripts/test-shell` runs them in parallel, at most `SHELL_TEST_JOBS` at a
    time. With `SHELL_TEST_JOBS` unset or empty, the cap is 4. A positive integer sets the cap.
    Another value stops the script with exit code 2 before a test starts.
