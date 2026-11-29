@@ -1,48 +1,89 @@
+import { readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 import { eq, type Logger } from "drizzle-orm";
-import { afterEach, beforeAll } from "vitest";
+import { afterAll, afterEach, inject } from "vitest";
 import { createClient, type Client, type Run, type UpsertIssue } from "@watchtower/contract";
 import { createApp } from "../src/app.ts";
 import { ChangeFeed, CHANGES_CHANNEL, type Listen } from "../src/changes.ts";
-import { migrationsFolder, type Store } from "../src/db/index.ts";
+import type { Store } from "../src/db/index.ts";
 import { runs } from "../src/db/schema.ts";
-import { migrate } from "../src/db/migrate.ts";
 import { pgliteDb } from "./pglite.ts";
 
 export const TOKEN = "test-token";
 // The runner id of a test write from the runner of the turn. A run with no runner of its turn accepts each runner id.
 export const END_RUNNER = "00000000-0000-4000-8000-0000000000ff";
 
-// One migrated database for each test file. Each setup() gets a clone of it: a fresh database, faster than
-// a new one with the migrations.
-let template: Promise<PGlite> | undefined;
-function migrated(): Promise<PGlite> {
-  template ??= (async () => {
-    const client = new PGlite();
-    await migrate(pgliteDb(client), migrationsFolder, () => {});
-    return client;
-  })();
-  return template;
+// The dump of the migrated template, from the globalSetup (template.ts). One read for each test file. Each freshDb()
+// loads it: a fresh database with the migrations.
+let dump: Promise<Blob> | undefined;
+function templateDump(): Promise<Blob> {
+  dump ??= readFile(inject("templateDump")).then((bytes) => new Blob([bytes]));
+  return dump;
 }
 
-// The template build takes about 5 s on CI. It runs here, with its own timeout, and not in the first test of
-// the file.
-beforeAll(async () => {
-  await migrated();
-}, 60_000);
+// The shared store of the file: the first freshDb() of each test gets it, empty except the seed. The seed is the rows
+// and the sequence values of the public tables after the migrations, read one time from the fresh store. Thus a new
+// seed row in a migration needs no change here. migrations.applied is not in public and stays.
+type Shared = { client: PGlite; truncate: string; seed: { table: string; rows: string }[]; sequences: { name: string; value: string }[] };
+let shared: Promise<Shared> | undefined;
+// True when the current test took the shared store.
+let taken = false;
+
+function sharedStore(): Promise<Shared> {
+  shared ??= (async () => {
+    const client = await PGlite.create({ loadDataDir: await templateDump() });
+    const { rows: tables } = await client.query<{ name: string }>(
+      "SELECT format('%I.%I', schemaname, tablename) AS name FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename",
+    );
+    const seed: Shared["seed"] = [];
+    for (const { name } of tables) {
+      const { rows } = await client.query<{ rows: string | null }>(`SELECT json_agg(t)::text AS rows FROM ${name} t`);
+      if (rows[0]!.rows !== null) seed.push({ table: name, rows: rows[0]!.rows });
+    }
+    const { rows: sequences } = await client.query<{ name: string; value: string }>(
+      "SELECT format('%I.%I', schemaname, sequencename) AS name, last_value::text AS value FROM pg_sequences WHERE schemaname = 'public' AND last_value IS NOT NULL",
+    );
+    return { client, truncate: `TRUNCATE ${tables.map((t) => t.name).join(", ")} RESTART IDENTITY CASCADE`, seed, sequences };
+  })();
+  return shared;
+}
+
+// Empties the shared store to the seed, and clears the session settings of the test (SET timezone, SET DateStyle).
+async function reset({ client, truncate, seed, sequences }: Shared) {
+  await client.exec(truncate);
+  for (const { table, rows } of seed) {
+    await client.query(`INSERT INTO ${table} OVERRIDING SYSTEM VALUE SELECT * FROM json_populate_recordset(NULL::${table}, $1)`, [rows]);
+  }
+  for (const { name, value } of sequences) await client.query("SELECT setval($1, $2::bigint)", [name, value]);
+  await client.exec("RESET ALL");
+}
 
 const open: PGlite[] = [];
 const feeds: ChangeFeed[] = [];
-// The feeds first: each unlistens on its client.
+// The feeds first: each unlistens on its client. Then the reset of the shared store, then the fresh stores close.
 afterEach(async () => {
   await Promise.all(feeds.splice(0).map((feed) => feed.close()));
+  if (taken) {
+    taken = false;
+    await reset(await sharedStore());
+  }
   await Promise.all(open.splice(0).map((client) => client.close()));
 });
 
-// A fresh store on PGlite, with the migrations applied. It closes after the test. The logger gets each query
-// that the store sends.
-export async function freshDb(logger?: Logger) {
-  const client = (await (await migrated()).clone()) as PGlite;
+afterAll(async () => {
+  if (shared) await (await shared).client.close();
+});
+
+// A store on PGlite, with the migrations applied. The first call of a test gets the shared store of the file; a later
+// call of the same test, or a call with isolated, gets a fresh store that closes after the test. A test that changes the
+// schema or the planner statistics (a trigger, ANALYZE) takes isolated: a TRUNCATE does not undo them. The logger gets
+// each query that the store sends.
+export async function freshDb(logger?: Logger, { isolated = false }: { isolated?: boolean } = {}) {
+  if (!isolated && !taken) {
+    taken = true;
+    return pgliteDb((await sharedStore()).client, logger);
+  }
+  const client = await PGlite.create({ loadDataDir: await templateDump() });
   open.push(client);
   return pgliteDb(client, logger);
 }
@@ -85,6 +126,7 @@ export async function setup({
   extractionAuto,
   // A directory that does not exist: the tests do not read the packages of the checkout.
   runnerPackageDir = "/nonexistent/runner-package",
+  isolated,
 }: {
   token?: string;
   activityRetentionDays?: number;
@@ -92,8 +134,10 @@ export async function setup({
   logger?: Logger;
   extractionAuto?: boolean;
   runnerPackageDir?: string;
+  // A fresh store, not the shared store of the file: see freshDb.
+  isolated?: boolean;
 } = {}) {
-  const db = await freshDb(logger);
+  const db = await freshDb(logger, { isolated });
   const listener = pgliteListen(db.$client);
   const changes = new ChangeFeed(listener.listen, { retryMs: 10, log: () => {} });
   feeds.push(changes);

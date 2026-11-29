@@ -1,8 +1,11 @@
 # Quint specs
 
 Models of the Watch Tower process in [Quint](https://quint-lang.org) (WT-34). The simulator and the
-witness tests find stuck states, lost answers and double turns in the model. The model follows the
-code: when the code changes, the spec changes in the same PR.
+witness tests find stuck states, lost answers and double turns in the model.
+
+The root `pnpm test` and `pnpm typecheck` do not run the specs, and CI does not run them (WT-1123). A person
+runs them by hand. `check.sh` in a run of the runner (`WATCHTOWER_RUN` set) checks no spec with no `ONLY`, and
+at most 200 samples.
 
 ## Run
 
@@ -12,19 +15,18 @@ pnpm --filter @watchtower/specs test       # typecheck, witness tests, and the s
 pnpm --filter @watchtower/specs verify     # the model checker (Apalache) on each spec: needs Java
 ```
 
-`pnpm test` and `pnpm typecheck` at the root also run them. `SAMPLES` (default 2000) and `STEPS` (default
-30) set the number and the length of the random traces of `test`. A line of `SPECS` can name its own length
-(`<file>:<main>:<step>:<steps>`), and in `test` that length replaces `STEPS`. `verify` checks each spec to the
-depth `STEPS` and ignores the length of the line (`check-steps.test.sh`, which `test` also runs, checks it).
+`SAMPLES` (default 2000) and `STEPS` (default 30) set the number and the length of the random traces of `test`.
+A line of `SPECS` can name its own length (`<file>:<main>:<step>:<steps>`), and in `test` that length replaces
+`STEPS`. `verify` checks each spec to the depth `STEPS` and ignores the length of the line
+(`check-steps.test.sh`, which `test` also runs, checks it).
 For a deep run:
 
 ```sh
 SAMPLES=50000 STEPS=60 pnpm --filter @watchtower/specs test
 ```
 
-The package is in the pnpm workspace, so `pnpm install` gets Quint with the lockfile, and the root
-checks run the specs. The first `quint run` downloads the Rust evaluator to `~/.quint`, so it needs
-network access once.
+The package is in the pnpm workspace, so `pnpm install` gets Quint with the lockfile. The root checks skip the
+package. The first `quint run` downloads the Rust evaluator to `~/.quint`, so it needs network access once.
 
 `verify` needs Java 21 or later: quint 0.33.1 pins Apalache 0.62.4, which needs Java 21. The devcontainer has
 Java 17. Install Java 21, then run `verify`. The first `quint verify` downloads Apalache. `verify` skips `process_map.qnt`: the flattener of quint 0.33.1 cannot
@@ -34,13 +36,13 @@ flatten its imports with an alias, and its main modules only wrap the machines o
 sudo apt-get update && sudo apt-get install -y openjdk-21-jre-headless
 ```
 
-### One change
+### A selection of the specs
 
 `ONLY` checks a selection of the specs: a list of files of `SPECS`, with a comma between them. The check adds
 each file that imports a selected file, directly or through another file, from the `import` lines of the files.
 So `ONLY=pr.qnt` also checks `extractions.qnt` and `process_map.qnt`, and `ONLY=base.qnt` checks all. A name that
 is not a file of `SPECS` fails with the names. The process map export runs only when `process_map.qnt` is in the
-selection. While the work goes on, 200 samples are enough:
+selection. For a short check of a selection:
 
 ```sh
 ONLY=pr.qnt SAMPLES=200 bash specs/quint/check.sh test
@@ -49,10 +51,7 @@ ONLY=pr.qnt SAMPLES=200 bash specs/quint/check.sh test
 `process.qnt` imports only `base.qnt`: it writes the actions of the segments again, and does not import them. When
 a change to a segment changes an action that `process.qnt` composes, add `process.qnt` to `ONLY`.
 
-The rule: a run of the runner uses only the targeted check. It does not run the full
-`pnpm --filter @watchtower/specs test`, and it does not run `pnpm test` at the root, which includes the specs. CI
-runs the full check, and a person can run it by hand: it takes about 10 minutes. Start a check once and wait for its
-exit: do not poll its log in a loop.
+The full check takes about 10 minutes.
 
 ## Specs
 
@@ -79,9 +78,9 @@ JSON of the page:
 pnpm --filter @watchtower/specs export   # writes packages/web/src/processMap.json
 ```
 
-`pnpm --filter @watchtower/specs test` fails when the JSON is not the export of the spec, and when a move
-or a note names a witness that `process_map.qnt` does not have. Each witness runs the move in its segment, so a
-move that a segment drops breaks the check.
+Only `pnpm --filter @watchtower/specs test`, which a person runs by hand, checks the JSON: it fails when the
+JSON is not the export of the spec, and when a move or a note names a witness that `process_map.qnt` does not
+have. Each witness runs the move in its segment, so a move that a segment drops breaks the check.
 
 A note is a step of a segment that does not change the state, for example `queueHandoff` on `PrOpen`. The
 machine lists it on its state, and the page shows it next to the state, not as an arrow. Its witness runs the
@@ -121,8 +120,8 @@ line to the module of its machine.
   `import ask_resume as S1 from "./ask_resume"`, and writes `S1::w'`. It reuses the actions and the
   rules of that segment.
 - A gap that the model finds in the code is a test that `expect`s the broken rule, for example
-  `expect(not(answerGivenOnce))`, and the rule stays out of `inv`. The fix of the code changes the
-  model, and the test then fails.
+  `expect(not(answerGivenOnce))`, and the rule stays out of `inv`. A PR that fixes the code does not
+  have to change the model. When a person brings the model up to date with the fix, the test fails.
 - A spec that raises an open question gets a comment on the Linear issue of the question. The spec
   does not settle it alone.
 

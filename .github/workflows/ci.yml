@@ -81,6 +81,17 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm -r typecheck
-      # pnpm test runs the tests of each package, then the shell tests in test/.
+      # The root typecheck and pnpm test skip the Quint specs (@watchtower/specs): a person runs them by hand
+      # (specs/quint/README.md).
+      - run: pnpm typecheck
+      # pnpm test runs the tests of each package, then the shell tests (scripts/test-shell), also when a package
+      # fails. No VITEST_MAX_WORKERS and no SHELL_TEST_JOBS: 2 vitest workers and at most 4 shell tests at a time
+      # (docs/ci.md). With VITEST_REPORT_DIR set, vitest also writes a time report of each package (vitest.shared.ts).
       - run: pnpm test
+        env:
+          VITEST_REPORT_DIR: ${{ runner.temp }}/vitest
+      # The test report in the job summary (docs/ci.md). No time budget: load on the runner makes a budget flaky.
+      - name: Test report
+        if: always()
+        continue-on-error: true
+        run: scripts/test-report "$RUNNER_TEMP/vitest" 10 >> "$GITHUB_STEP_SUMMARY"

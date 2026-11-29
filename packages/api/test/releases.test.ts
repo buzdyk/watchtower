@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Client, INTERRUPT_LIMIT, type PutRelease, Release, releaseIs, Run } from "@watchtower/contract";
+import { eq } from "drizzle-orm";
+import { releases } from "../src/db/schema.ts";
 import { setup } from "./helpers.ts";
 
 const SHA1 = "1".repeat(40);
@@ -31,7 +33,7 @@ afterEach(() => {
 });
 
 describe("releases", () => {
-  it("POST /ops with release makes the run and its running release", async () => {
+  it("POST /ops with release makes the run and its running release, and GET gives 404 for an unknown release", async () => {
     const { call, client } = await setup();
     const res = await call("POST", "/ops", { action: "release", team: "WT" });
     expect(res.status).toBe(201);
@@ -64,6 +66,7 @@ describe("releases", () => {
     expect(Release.parse(release)).toEqual(release);
     expect(list[0]).not.toHaveProperty("seq");
     expect(await client.releases.get(release.id)).toEqual(release);
+    expect(await call("GET", "/releases/nope")).toEqual({ status: 404, body: { error: "release not found" } });
   });
 
   it("GET /releases gives each release the summary of its run", async () => {
@@ -388,7 +391,7 @@ describe("releases", () => {
   });
 
   it("GET /releases?unpublished=1 gives only the done releases with no publishedAt, oldest first", async () => {
-    const { call, client } = await setup();
+    const { call, client, db } = await setup();
     const first = await startRelease(client);
     const one = await endRelease(client, first.run.id, "done", SHA1);
     const second = await startRelease(client);
@@ -397,12 +400,17 @@ describe("releases", () => {
     const two = await endRelease(client, third.run.id, "done", SHA2);
     const fourth = await startRelease(client);
     const three = await endRelease(client, fourth.run.id, "done", SHA3);
+    // A release from before the publish step: published, with no tag.
+    const fifth = await startRelease(client);
+    const four = await endRelease(client, fifth.run.id, "done", "4".repeat(40));
+    await db.update(releases).set({ publishedAt: new Date().toISOString() }).where(eq(releases.id, four.id));
     await startRelease(client);
     await client.releases.publish(two.id, { tag: "release-2", githubUrl: TAG_URL(2), commentedIssues: [], done: true, error: null });
+    expect(await client.releases.get(four.id)).toMatchObject({ tag: null, publishedAt: expect.any(String) });
     expect((await client.releases.unpublished()).map((r) => r.id)).toEqual([one.id, three.id]);
     expect((await call("GET", "/releases?unpublished=1")).body).toEqual(await client.releases.unpublished());
     // Without the filter: each release.
-    expect(await client.releases.list()).toHaveLength(5);
+    expect(await client.releases.list()).toHaveLength(6);
   });
 
   it("PUT /releases/:id/publish sets the fields, and done sets publishedAt and clears publishError", async () => {
@@ -557,10 +565,5 @@ describe("releases", () => {
       expect((await call("PUT", `/releases/${done.id}/publish`, body)).status, JSON.stringify(body)).toBe(400);
     }
     expect(await client.releases.get(done.id)).toEqual(done);
-  });
-
-  it("gives 404 for an unknown release", async () => {
-    const { call } = await setup();
-    expect(await call("GET", "/releases/nope")).toEqual({ status: 404, body: { error: "release not found" } });
   });
 });

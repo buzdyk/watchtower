@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# scripts/test-shell: runs the shell tests of the repo in parallel, at most SHELL_TEST_JOBS at a time (default 4).
+#
+# Usage: scripts/test-shell [command...]. Each command is one test, run by bash -c from the repo root. With no
+# command, the script runs the list below. Each test runs with its own env (WATCHTOWER_RUN=1 for test/make.sh).
+# The cap keeps the load of the host low: test/make.sh and test/worktree.sh flake under load, and CI has 2 vCPU.
+# The output of a test goes to a buffer, and prints as one block when the test ends, with its name, its exit
+# code and its time. At the end, a summary lists each failed test. Exit 1 when a test failed, else 0. A bad
+# SHELL_TEST_JOBS exits 2 and runs no test. Each test runs in its own process group, with INT and QUIT at their
+# default. HUP, INT, QUIT or TERM sends TERM to the process group of each running test, waits for the tests, prints
+# the block of each running test with its output so far, and exits 129, 130, 131 or 143. The script needs bash 5.1
+# or later (wait -p): an older bash exits 2. See docs/ci.md.
+set -u
+if ((BASH_VERSINFO[0] < 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] < 1))); then
+  echo "scripts/test-shell: needs bash 5.1 or later (wait -p), not $BASH_VERSION" >&2
+  exit 2
+fi
+cd "$(dirname "$0")/.."
+
+# The longest tests first, so that the cap does not put a long test last.
+tests=(
+  "bash test/worktree.sh"
+  "WATCHTOWER_RUN=1 bash test/make.sh"
+  "bash packages/runner/test/prune.sh"
+  "bash packages/runner/test/watchtower.sh"
+  "bash test/runner-package.sh"
+  "bash test/post-start.sh"
+  "bash test/devcontainer.sh"
+  "bash test/mode-repro.sh"
+  "bash test/handoff-stats.sh"
+  "bash test/interventions.sh"
+  "bash test/oversee.sh"
+  "bash test/ci.sh"
+  "bash test/test-report.sh"
+  "bash test/ci-runner.sh"
+  "bash test/prose-lint.sh"
+  "bash test/skills.sh"
+  "bash test/vitest-cap.sh"
+  "bash test/test-shell.sh"
+)
+[ $# -gt 0 ] && tests=("$@")
+
+jobs=${SHELL_TEST_JOBS:-4}
+if ! [[ $jobs =~ ^[1-9][0-9]*$ ]]; then
+  echo "scripts/test-shell: SHELL_TEST_JOBS must be a positive integer, not \"$jobs\"" >&2
+  exit 2
+fi
+
+tmp=$(mktemp -d)
+declare -A name=() start=() out=()
+failed=()
+
+# block PID STATUS prints the block of the test PID: its name, STATUS and its time, then its output.
+block() {
+  local secs
+  secs=$(awk -v a="${start[$1]}" -v b="$EPOCHREALTIME" 'BEGIN { printf "%.1f", b - a }')
+  echo "=== ${name[$1]} ($2, ${secs}s)"
+  cat "${out[$1]}"
+  echo
+}
+
+# stop REASON CODE sends TERM to the process group of each running test, waits for the tests, prints the block of
+# each, and exits CODE. jobs -p also has a test that started before the script recorded its name.
+stop() {
+  local pid
+  for pid in $(jobs -p); do kill -TERM -- "-$pid" 2>/dev/null; done
+  for pid in $(jobs -p); do wait "$pid" 2>/dev/null; done
+  for pid in "${!name[@]}"; do block "$pid" "stopped by $1"; done
+  rm -rf "$tmp"
+  echo "scripts/test-shell: stopped by $1" >&2
+  exit "$2"
+}
+# The tests have their own process groups: a HUP of a closed terminal or a QUIT of Ctrl-\ reaches only this script.
+trap 'stop HUP 129' HUP
+trap 'stop INT 130' INT
+trap 'stop QUIT 131' QUIT
+trap 'stop TERM 143' TERM
+trap 'rm -rf "$tmp"' EXIT
+
+# finish PID RC prints the block of the test PID and removes it from the running tests.
+finish() {
+  block "$1" "exit $2"
+  [ "$2" = 0 ] || failed+=("${name[$1]} (exit $2)")
+  unset 'name[$1]' 'start[$1]' 'out[$1]'
+}
+
+# reap waits for one running test to end.
+reap() {
+  local pid rc
+  wait -n -p pid; rc=$?
+  if [ -n "${pid:-}" ]; then
+    finish "$pid" "$rc"
+  elif [ "$rc" -le 128 ]; then
+    # Each job exits with the code of its test, also when a signal stops the test, so bash keeps the job until wait
+    # gives its pid. Without a pid and without a signal, wait failed: a new try fails again.
+    echo "scripts/test-shell: wait -n -p gave no pid (exit $rc)" >&2
+    stop "an error of wait" 2
+  fi
+  # Else a trapped signal interrupted wait: the trap exits the script.
+}
+
+begin=$EPOCHREALTIME
+n=0
+for t in "${tests[@]}"; do
+  while [ "${#name[@]}" -ge "$jobs" ]; do reap; done
+  n=$((n + 1))
+  # Job control gives the test its own process group, and keeps INT and QUIT at their default in it. Without job
+  # control, bash starts a background command with INT and QUIT ignored, and the test cannot trap them. The job is
+  # a subshell that exits with the code of the test. When a signal stops a job, bash can report the job and remove it
+  # before wait -n gives its pid, for example while the job ends during the awk of block. The trap of TERM makes the
+  # subshell wait until the test ends. The stderr of the subshell appends to the output of the test: its report of
+  # the signal of the test, or an error of a fork or of the open of the output, goes into the block of the test,
+  # after the output. The test gets TERM at its default.
+  set -m
+  ( trap : TERM; bash -c "$t" >"$tmp/$n.out" 2>&1; exit $? ) 2>>"$tmp/$n.out" </dev/null &
+  set +m
+  name[$!]=$t
+  out[$!]=$tmp/$n.out
+  start[$!]=$EPOCHREALTIME
+done
+while [ "${#name[@]}" -gt 0 ]; do reap; done
+
+secs=$(awk -v a="$begin" -v b="$EPOCHREALTIME" 'BEGIN { printf "%.1f", b - a }')
+echo "=== shell tests: ${#tests[@]} run, ${#failed[@]} failed, ${secs}s, at most $jobs at a time"
+for f in "${failed[@]}"; do echo "FAIL $f"; done
+[ "${#failed[@]}" = 0 ]

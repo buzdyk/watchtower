@@ -57,6 +57,8 @@ A migration can log lines, for example the rows that it drops: it creates `__mig
 
 The api tests run on PGlite, a Postgres 18 in the test process, with no container. Each test gets a fresh database. PGlite has one connection, so the concurrency tests use a real Postgres: they run when `TEST_DATABASE_URL` is set, and CI sets it. Without it, they skip. When `CI` is set and `TEST_DATABASE_URL` is not, the test file fails.
 
+A migration that changes data gets a backfill test in its PR: the test migrates up to the migration before, adds rows, applies the rest, and checks the data. When the test also reads a route, give that route test a row of the same shape, for example a chat with no summary title. After the migration merges, a later PR removes the backfill test. The hash pin protects a merged migration: its SQL does not change, so its backfill test cannot fail again. See [Fix a merged migration](#fix-a-merged-migration).
+
 ## Fix a merged migration
 
 Do not change a migration after it merges. A store that applied it does not apply the changed file. `packages/api/test/migration-hashes/` pins the sha256 of each migration, and a test fails when a file changes. To fix a merged migration, add a new migration.

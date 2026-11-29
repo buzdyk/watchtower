@@ -112,21 +112,14 @@ describe("questions", () => {
     expect((await client.runs.update(run.id, { status: "running", error: null })).status).toBe("running");
   });
 
-  it("returns 404 when the run does not exist", async () => {
-    const { call } = await setup();
-    expect(await call("POST", "/questions", questionInput("missing"))).toEqual({
-      status: 404,
-      body: { error: "run not found" },
-    });
-  });
-
-  it("rejects a question with a null run and stores nothing", async () => {
+  it("rejects a question with a null run and stores nothing, and returns 404 when the run does not exist", async () => {
     const { call, run } = await withRun();
     const { status, body } = await call("POST", "/questions", { ...questionInput(run.id), runId: null });
     expect(status).toBe(400);
     expect(body.issues).toEqual([{ path: "runId", message: expect.any(String) }]);
     expect((await call("GET", "/questions")).body).toEqual([]);
     expect((await call("GET", `/runs/${run.id}`)).body.status).toBe("running");
+    expect(await call("POST", "/questions", questionInput("missing"))).toEqual({ status: 404, body: { error: "run not found" } });
   });
 
   it("rejects a question without the run field", async () => {
@@ -267,7 +260,7 @@ describe("questions", () => {
     ]);
   });
 
-  it("validates the answer", async () => {
+  it("validates the answer, and returns 404 for an unknown question", async () => {
     const { call, run } = await withRun();
     const question = (await call("POST", "/questions", questionInput(run.id))).body;
     expect((await call("POST", `/questions/${question.id}/answer`, { text: " " })).status).toBe(400);
@@ -275,10 +268,6 @@ describe("questions", () => {
     expect(unknownOption.status).toBe(400);
     expect(unknownOption.body.issues[0].path).toBe("optionKey");
     expect((await call("GET", `/questions/${question.id}`)).body.status).toBe("open");
-  });
-
-  it("returns 404 for an unknown question", async () => {
-    const { call } = await setup();
     expect((await call("GET", "/questions/missing")).status).toBe(404);
     expect((await call("POST", "/questions/missing/answer", { optionKey: "a" })).status).toBe(404);
   });
@@ -345,17 +334,13 @@ describe("recorded decisions", () => {
     expect(await client.questions.list()).toEqual([]);
   });
 
-  it("records a decision of an ended run and leaves the run as it is", async () => {
+  it("records a decision of an ended run and leaves the run as it is, and returns 404 when the run does not exist", async () => {
     const { client, run } = await withRun();
     await client.runs.update(run.id, { status: "done" });
     await client.runs.create({ watchId: run.watchId!, kind: "scoping" });
     const recorded = await client.questions.record(decision(run.id));
     expect(recorded).toMatchObject({ runId: run.id, status: "answered" });
     expect((await client.runs.get(run.id)).status).toBe("done");
-  });
-
-  it("returns 404 when the run does not exist", async () => {
-    const { client } = await setup();
     const err = await client.questions.record(decision("missing")).catch((e) => e);
     expect(err).toMatchObject({ status: 404, message: "run not found" });
   });
@@ -427,7 +412,7 @@ describe("ADR link", () => {
     expect(await snapshot(call, decision.id, run.id)).toEqual(before);
   });
 
-  it("rejects an ADR number, a path and a javascript: URL, and keeps the old link", async () => {
+  it("rejects an ADR number, a path and a javascript: URL, and keeps the old link, and returns 404 for an unknown question", async () => {
     const { call, run } = await withRun();
     const question = (await call("POST", "/questions", questionInput(run.id))).body;
     await call("PATCH", `/questions/${question.id}`, { adr: adrFile });
@@ -440,14 +425,7 @@ describe("ADR link", () => {
     }
     expect((await call("GET", `/questions/${question.id}`)).body.adr).toBe(adrFile);
     expect(await snapshot(call, question.id, run.id)).toEqual(before);
-  });
-
-  it("returns 404 for an unknown question", async () => {
-    const { call } = await setup();
-    expect(await call("PATCH", "/questions/missing", { adr: adrFile })).toEqual({
-      status: 404,
-      body: { error: "question not found" },
-    });
+    expect(await call("PATCH", "/questions/missing", { adr: adrFile })).toEqual({ status: 404, body: { error: "question not found" } });
   });
 });
 

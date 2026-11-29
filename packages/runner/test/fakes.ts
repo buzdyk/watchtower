@@ -67,7 +67,8 @@ import type {
   TargetRepo,
 } from "@watchtower/contract";
 import { ApiRequestError, type Exchange, type ExchangeCommit, DRAIN_MS, CreateActivity, CreateUsage, type UsageTotals, DEFAULT_TEAM_SETTINGS, type SettingsVersion, type TeamSettings, CreateReplyRound, FinishReplyRound, PostedReply, PutPublish, PutRelease, PutRunDocument as PutRunDocumentBody, type Release, type ReleaseListItem, SetWatchPr, type SetWatchPrState, type WatchPr, createClient, extractionHintAnswer, hintAnswer, type RunStatus, type UnreadableRunError } from "@watchtower/contract";
-import { expect, vi } from "vitest";
+import { expect, onTestFinished, vi } from "vitest";
+import { POST_WAITS_MS, postWaits } from "../src/post.ts";
 import { createTeamSettings } from "../src/config.ts";
 import type {
   CreateIssueInput,
@@ -1224,6 +1225,20 @@ export function init(sdkSessionId: string, mcpServers: { name: string; status: s
   return { type: "system", subtype: "init", session_id: sdkSessionId, mcp_servers: mcpServers } as SDKMessage;
 }
 
+// The input of an ask_question call with the options a and b, and the recommendation a.
+export function askInput(question: string, a: string, b: string) {
+  return { question, options: [{ key: "a", label: a }, { key: "b", label: b }], recommendation: "a" };
+}
+
+// A script of one turn: the given tool calls in order, then the result.
+export function calling(...made: [name: string, args: Record<string, unknown>][]): Script {
+  return async function* ({ call }) {
+    yield init("sdk-1");
+    for (const [name, args] of made) await call(name, args);
+    yield result();
+  };
+}
+
 // A message of the main agent, or of the subagent that the Agent call `parent` started.
 export function assistant(content: unknown[], parent: string | null = null): SDKMessage {
   return { type: "assistant", message: { content }, parent_tool_use_id: parent, session_id: "sdk-1" } as SDKMessage;
@@ -1254,6 +1269,14 @@ export function modelUsage(over: Partial<ModelUsage> = {}): ModelUsage {
     costBasis: "list",
     ...over,
   };
+}
+
+// The waits of retryPost in this test: 1 ms for each wait of POST_WAITS_MS, not 1 s and 2 s on real timers.
+export function shortPostWaits() {
+  postWaits.ms = POST_WAITS_MS.map(() => 1);
+  onTestFinished(() => {
+    postWaits.ms = POST_WAITS_MS;
+  });
 }
 
 export function deferred() {

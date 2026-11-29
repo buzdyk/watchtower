@@ -7,16 +7,18 @@ app stay in the watchtower devcontainer. The template of a project devcontainer 
 
 ## Make it
 
-1. Start the watchtower devcontainer first: its api serves the runner package.
-2. In the Watch Tower checkout, run `scripts/project-devcontainer <project checkout>`. It copies the template into the
-   `.devcontainer/` of the project. A file that the project has already stays. The feature `watchtower-runner` is
-   copied again each time, with the bin of the runner package. The script also adds `.devcontainer/.env` and
-   `.devcontainer/.claude.json.seed` to the `.gitignore` of the project, when it does not have them: they hold
-   tokens, and each start of the container writes the seed again.
-3. Copy `.devcontainer/.env.example` to `.devcontainer/.env`, and set its keys (below).
-4. When the `WATCHTOWER_API_PORT` of the `.env` of the watchtower devcontainer is not 8100, set its port in
-   `WATCHTOWER_API_URL` of `containerEnv` of the `devcontainer.json` of the project (below).
-5. Open the project in its devcontainer.
+1. Start the watchtower devcontainer: its api serves the runner package.
+2. Make a team token at `/wt/settings/tokens` ([team-tokens.md](team-tokens.md)). The token also makes the team.
+3. Optional: set `linear_team` or `linear_project` at `/<team>/settings` ([runner.md](runner.md#the-settings-of-the-team)).
+4. Run `scripts/project-devcontainer <project checkout>`. It copies the template into `.devcontainer/` of the project,
+   and keeps a file that is there already. It always copies the feature `watchtower-runner` again. It adds
+   `.devcontainer/.env` and `.devcontainer/.claude.json.seed` to the `.gitignore` of the project. To update an old
+   template, first remove all files of `.devcontainer/` except `.env`.
+5. Copy `.devcontainer/.env.example` to `.devcontainer/.env`, and set its keys (below).
+6. When the api port is not 8100, set it in `WATCHTOWER_API_URL` of `containerEnv` (below).
+7. Open the project in its devcontainer.
+8. Give the team a bundle at `/<team>/settings/bundles`. `make up` seeds one only for `WT`, and a run with no bundle
+   fails. The page shows only after the first report of the runner of the team.
 
 ## The parts of the template
 

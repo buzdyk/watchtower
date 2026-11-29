@@ -19,8 +19,16 @@ A run of the runner runs only the tests of what it changed, plus the type check.
 
 - The tests of `packages/<name>`: `pnpm --filter @watchtower/<name> test`.
 - The type check: `pnpm typecheck`.
-- A shell test of the root `pnpm test` list: `bash <test>`, with the environment that the list
-  gives it. For the `Makefile`: `WATCHTOWER_RUN=1 bash test/make.sh`.
+- A shell test of the list in `scripts/test-shell`: `bash <test>`, with the environment that the
+  list gives it. For the `Makefile`: `WATCHTOWER_RUN=1 bash test/make.sh`.
+
+## Test cost
+
+Add a case as a row of an existing table, at the cheapest level that can fail on it: a schema or
+a pure function gets a unit test, not an HTTP or render test. No real waits: inject the delay or
+use fake timers. A spawn, a real git repo or a fresh store needs a reason. The rules are in
+review lens §3.9a (`docs/agents/review-lens.md`). The CI job shows the wall time of each package
+and its 10 slowest test files in the job summary (`docs/ci.md`).
 
 ## Work tracking
 

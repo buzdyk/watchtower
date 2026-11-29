@@ -23,7 +23,9 @@ import { z } from "zod";
 import { describe, expect, it, vi } from "vitest";
 import { RESOLVE_NEXT, RESOLVE_STOP, OP_RESOLVE, createOpsTools, executeNote, GO_ON, PROJECT_RESTART_LINE, PROJECT_RESTART_SAME_LINE, NOT_IN_LOOP, NOT_INSTALLED, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP, SUPERVISOR_RESTART, type OpsToolset } from "../src/ops-tools.ts";
 import { OPS_TOOL_NAMES } from "../src/mcp-servers.ts";
+import { waitOpsIdle } from "../src/ops-idle.ts";
 import { createOps, type OpsPort } from "../src/ops.ts";
+import { PACKAGE_DIGEST_FILE, readPackageDigest } from "../src/package-digest.ts";
 import type { ResolveSession } from "../src/resolver.ts";
 import { noAnswer, POST_TIMEOUT_MS, POST_WAITS_MS, retryPost } from "../src/post.ts";
 import { OPS_RESTART_PROMPT, opsPrompt } from "../src/prompts.ts";
@@ -32,14 +34,12 @@ import {
   createSupervisor,
   NO_FINISH,
   NOT_WT_ACTION,
-  PACKAGE_DIGEST_FILE,
   patientClient,
   PACKAGE_RETRY_MS,
   packageInstalls,
   packageWaits,
   PROJECT_SUPERVISOR_CONTRACT,
   PROJECT_SUPERVISOR_CONTRACT_BY_HAND,
-  readPackageDigest,
   runnerNotStarted,
   RUNNER_NOT_RESTARTED,
   runnerRestarts,
@@ -57,7 +57,6 @@ import {
   stopOnSignals,
   superviseFromEnv,
   superviseThenExit,
-  waitOpsIdle,
 } from "../src/supervisor.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
 import { assistant, deferred, fakeClient, init, modelUsage, question, release, releaseItem, result, run, serveRuns, settled, wakeup } from "./fakes.ts";
@@ -2130,23 +2129,40 @@ describe("the restart of the supervisor after a run that changed it", () => {
       yield result();
     };
 
-  it("restarts after a done pull that changed the supervisor, and claims no other run first", async () => {
-    const s = await setup([pullTurn("done", "Pulled.")], { exec: { files: ["packages/runner/src/supervisor.ts"] } });
+  // Each row: the pull, its files, the end of the run, and whether the supervisor restarts. A supervisor that restarts
+  // claims no other run first. Out of the loop, an exit with SUPERVISOR_RESTART_EXIT starts no new supervisor.
+  it.each<[string, Turn, Parameters<typeof setup>[1], Record<string, unknown>, boolean]>([
+    [
+      "restarts after a done pull that changed the supervisor, and claims no other run first",
+      pullTurn("done", "Pulled."),
+      { exec: { files: ["packages/runner/src/supervisor.ts"] } },
+      { status: "done", summary: expect.stringContaining("The supervisor starts again on the new code after this run.") },
+      true,
+    ],
+    ["restarts after a failed pull that changed the supervisor, when its make install succeeded", pullTurn("failed", "The agent stopped."), { exec: { files: ["packages/contract/src/client.ts"] } }, { status: "failed" }, true],
+    [
+      "does not restart out of the loop, says to run make supervisor, and claims the next run",
+      pullTurn("done", "Pulled."),
+      { exec: { files: ["packages/runner/src/supervisor.ts"] }, inLoop: false },
+      { status: "done", summary: expect.stringContaining(`The pull changed the supervisor. ${NOT_IN_LOOP}`) },
+      false,
+    ],
+    [
+      "does not restart after a run whose steps changed no file that the supervisor loads",
+      pullTurn("done", "Pulled."),
+      { exec: { files: ["packages/api/src/app.ts", "packages/runner/test/runs.test.ts"] } },
+      { status: "done", opsFollowUp: "runner" },
+      false,
+    ],
+  ])("%s", async (_name, turn, over, end, restarts) => {
+    const s = await setup([turn], over);
     s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "pull" }));
     await tickAndWait(s.supervisor);
-    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "done", summary: expect.stringContaining("The supervisor starts again on the new code after this run.") }));
-    expect(s.supervisor.restarting()).toBe(true);
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining(end));
+    expect(s.supervisor.restarting()).toBe(restarts);
     await tickAndWait(s.supervisor);
-    expect(s.fake.runs.claim).toHaveBeenCalledTimes(1);
-    expect(s.fake.wakeups.pending).toHaveBeenCalledTimes(1);
-  });
-
-  it("restarts after a failed pull that changed the supervisor, when its make install succeeded", async () => {
-    const s = await setup([pullTurn("failed", "The agent stopped.")], { exec: { files: ["packages/contract/src/client.ts"] } });
-    s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "pull" }));
-    await tickAndWait(s.supervisor);
-    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed" }));
-    expect(s.supervisor.restarting()).toBe(true);
+    expect(s.fake.runs.claim).toHaveBeenCalledTimes(restarts ? 1 : 2);
+    if (restarts) expect(s.fake.wakeups.pending).toHaveBeenCalledTimes(1);
   });
 
   // A new start on the new code with the old node_modules can fail to import: the loop then ends with no supervisor.
@@ -2173,17 +2189,6 @@ describe("the restart of the supervisor after a run that changed it", () => {
       expect.objectContaining({ status: "done", summary: expect.stringContaining(`An earlier pull or release changed the supervisor, and the make install of this run succeeded. ${SUPERVISOR_RESTART}`) }),
     );
     expect(s.supervisor.restarting()).toBe(true);
-  });
-
-  // Out of the loop, an exit with SUPERVISOR_RESTART_EXIT starts no new supervisor.
-  it("does not restart out of the loop, says to run make supervisor, and claims the next run", async () => {
-    const s = await setup([pullTurn("done", "Pulled.")], { exec: { files: ["packages/runner/src/supervisor.ts"] }, inLoop: false });
-    s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "pull" }));
-    await tickAndWait(s.supervisor);
-    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "done", summary: expect.stringContaining(`The pull changed the supervisor. ${NOT_IN_LOOP}`) }));
-    expect(s.supervisor.restarting()).toBe(false);
-    await tickAndWait(s.supervisor);
-    expect(s.fake.runs.claim).toHaveBeenCalledTimes(2);
   });
 
   // The steps change the supervisor after the query threw: the end of the run waits for them (WT-800).
@@ -2239,16 +2244,6 @@ describe("the restart of the supervisor after a run that changed it", () => {
     const { summary } = s.fake.runs.update.mock.calls.at(-1)![1] as { summary: string };
     expect(summary).toMatch(new RegExp(`^Failed at op_finish: the ops agent ended the turn with no op_finish\\. Next: start a new release\\.\n\nerror_max_turns\\. ${NO_FINISH}`));
     expect(s.supervisor.restarting()).toBe(true);
-  });
-
-  it("does not restart after a run whose steps changed no file that the supervisor loads", async () => {
-    const s = await setup([pullTurn("done", "Pulled.")], { exec: { files: ["packages/api/src/app.ts", "packages/runner/test/runs.test.ts"] } });
-    s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "pull" }));
-    await tickAndWait(s.supervisor);
-    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "done", opsFollowUp: "runner" }));
-    expect(s.supervisor.restarting()).toBe(false);
-    await tickAndWait(s.supervisor);
-    expect(s.fake.runs.claim).toHaveBeenCalledTimes(2);
   });
 
   it("does not restart after a run with no op_execute", async () => {
@@ -3522,11 +3517,11 @@ describe("the install of the package of the api in a project", () => {
   });
 
   // scripts/runner-package writes DIGEST at the root of the package, and the package has this module at
-  // packages/runner/src/supervisor.ts.
+  // packages/runner/src/package-digest.ts.
   it("reads by default the DIGEST at the root of the package of this module", () => {
     const root = fileURLToPath(new URL("../../..", import.meta.url));
     expect(PACKAGE_DIGEST_FILE).toBe(join(root, "DIGEST"));
-    expect(existsSync(join(dirname(PACKAGE_DIGEST_FILE), "packages", "runner", "src", "supervisor.ts"))).toBe(true);
+    expect(existsSync(join(dirname(PACKAGE_DIGEST_FILE), "packages", "runner", "src", "package-digest.ts"))).toBe(true);
     expect(readFileSync(join(root, "scripts", "runner-package"), "utf8")).toContain('>"$stage/DIGEST"');
   });
 });

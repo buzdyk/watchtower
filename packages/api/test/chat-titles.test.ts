@@ -111,7 +111,7 @@ describe("POST /chats/:id/title/refresh", () => {
     expect((await titleColumns(db, chat.id)).titleRequestedAt).toBeNull();
   });
 
-  it("202 on a closed chat, as on an open one", async () => {
+  it("202 on a closed chat, as on an open one, and 404 for an unknown chat", async () => {
     const { call, client } = await setup();
     const { chat, run } = await titledChat(client);
     await client.runs.update(run.id, { status: "done" });
@@ -119,10 +119,6 @@ describe("POST /chats/:id/title/refresh", () => {
     const res = await call("POST", `/chats/${chat.id}/title/refresh`);
     expect(res.status).toBe(202);
     expect(res.body).toMatchObject({ titleRefreshing: true, closedAt: expect.any(String) });
-  });
-
-  it("404 for an unknown chat", async () => {
-    const { call } = await setup();
     expect(await call("POST", "/chats/missing/title/refresh")).toEqual({ status: 404, body: { error: "chat not found" } });
   });
 });
@@ -175,7 +171,7 @@ describe("POST /chats/:id/title", () => {
     expect((await titleColumns(db, fresh.chat.id)).summaryTitle).toBeNull();
   });
 
-  it("400 for a title that is blank, longer than 120 characters or more than one line, and for no model", async () => {
+  it("400 for a title that is blank, longer than 120 characters or more than one line, and for no model, and 404 for an unknown chat", async () => {
     const { call, client } = await setup();
     const { chat } = await chatWithReply(client);
     for (const over of [{ title: "  " }, { title: "x".repeat(121) }, { title: "Two\nlines" }, { title: "Two\rlines" }, { model: "" }]) {
@@ -183,10 +179,6 @@ describe("POST /chats/:id/title", () => {
       expect(res.status).toBe(400);
     }
     expect((await call("POST", `/chats/${chat.id}/title`, { title: "x".repeat(120), model: "m", requestedAt: null })).status).toBe(200);
-  });
-
-  it("404 for an unknown chat", async () => {
-    const { call } = await setup();
     expect((await call("POST", "/chats/missing/title", { title: "T", model: "m", requestedAt: null })).status).toBe(404);
   });
 });
@@ -202,6 +194,10 @@ describe("GET /runner/chat-titles/pending", () => {
     await titledChat(client, "Titled, no request");
     const olderFirst = await chatWithReply(client, "Older");
     const newerFirst = await chatWithReply(client, "Newer");
+    // A closed chat also gets its first title.
+    const closedFirst = await chatWithReply(client, "Closed");
+    await client.runs.update(closedFirst.run.id, { status: "done" });
+    await client.chats.close(closedFirst.chat.id);
     // No reply of the main agent: only a subagent wrote, or no agent wrote.
     const subagentOnly = await client.chats.start({ prompt: "Subagent" });
     await client.runs.addMessage(subagentOnly.run.id, { text: "Found it", subagent: { id: "t1", label: "Search" } });
@@ -215,7 +211,13 @@ describe("GET /runner/chat-titles/pending", () => {
     await new Promise((r) => setTimeout(r, 5));
     await client.chats.refreshTitle(newerRequest.chat.id);
     const pending = await client.chats.pendingTitles({ team: "WT" });
-    expect(pending.map((p) => p.chatId)).toEqual([olderRequest.chat.id, newerRequest.chat.id, newerFirst.chat.id, olderFirst.chat.id]);
+    expect(pending.map((p) => p.chatId)).toEqual([
+      olderRequest.chat.id,
+      newerRequest.chat.id,
+      closedFirst.chat.id,
+      newerFirst.chat.id,
+      olderFirst.chat.id,
+    ]);
     expect(pending[0]!.requestedAt).not.toBeNull();
     expect(pending[2]!.requestedAt).toBeNull();
     expect((await client.chats.pendingTitles({ team: "NS" })).map((p) => p.prompt)).toEqual(["Other team request", "Other team"]);

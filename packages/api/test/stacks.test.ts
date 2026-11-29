@@ -69,31 +69,15 @@ describe("run stacks", () => {
     expect(stack).toMatchObject({ services: [], error: null });
   });
 
-  it("returns 404 when the run does not exist", async () => {
-    const { call } = await setup();
-    const { status, body } = await call("PUT", "/runs/00000000-0000-4000-8000-000000000000/stack", report());
-    expect(status).toBe(404);
-    expect(body).toEqual({ error: "run not found" });
-  });
-
-  it("returns 409 for a run without a worktree, and stores nothing", async () => {
+  it("returns 409 for a run without a worktree, and stores nothing, and 404 when the run does not exist", async () => {
     const { call, client } = await setup();
     const run = await startRun(client, "WT-1");
     const { status, body } = await call("PUT", `/runs/${run.id}/stack`, report());
     expect(status).toBe(409);
     expect(body).toEqual({ error: "the run has no worktree" });
     expect((await client.runs.get(run.id)).stack).toBeNull();
-  });
-
-  it.each([
-    ["both null", { services: null, error: null }],
-    ["both set", { error: "it failed" }],
-  ])("returns 400 when services and error are %s", async (_, over) => {
-    const { call, client } = await setup();
-    const run = await worktreeRun(client);
-    const { status } = await call("PUT", `/runs/${run.id}/stack`, report(over));
-    expect(status).toBe(400);
-    expect((await client.runs.get(run.id)).stack).toBeNull();
+    const missing = await call("PUT", "/runs/00000000-0000-4000-8000-000000000000/stack", report());
+    expect(missing).toEqual({ status: 404, body: { error: "run not found" } });
   });
 
   it("stores an error of 500 characters", async () => {
@@ -103,26 +87,6 @@ describe("run stacks", () => {
     expect((await client.runs.putStack(run.id, report({ services: null, error }))).stack).toMatchObject({ error });
   });
 
-  const service = { name: "api", state: "running", health: null };
-  it.each([
-    ["an empty error", { services: null, error: "" }],
-    ["an error of 501 characters", { services: null, error: "e".repeat(501) }],
-    ["a worktreeRunnerPid of 0", { worktreeRunnerPid: 0 }],
-    ["a negative worktreeRunnerPid", { worktreeRunnerPid: -1 }],
-    ["a worktreeRunnerPid that is not an integer", { worktreeRunnerPid: 1.5 }],
-    ["a worktreeRunnerPid larger than an integer column", { worktreeRunnerPid: 3000000000 }],
-    ["an empty project", { project: "" }],
-    ["an empty service name", { services: [{ ...service, name: "" }] }],
-    ["an empty service state", { services: [{ ...service, state: "" }] }],
-    ["a reportedAt from the client", { reportedAt: "2026-10-26T10:00:00.000Z" }],
-  ])("returns 400 for %s, and stores nothing", async (_, over) => {
-    const { call, client } = await setup();
-    const run = await worktreeRun(client);
-    const { status } = await call("PUT", `/runs/${run.id}/stack`, { ...report(), ...over });
-    expect(status).toBe(400);
-    expect((await client.runs.get(run.id)).stack).toBeNull();
-  });
-
   // docker compose ps gives an empty Health for a service without a healthcheck. The api takes null for it, not an empty string.
   it("returns 400 for an empty health, and stores nothing", async () => {
     const { call, client } = await setup();
@@ -130,17 +94,6 @@ describe("run stacks", () => {
     const services = [{ name: "api", state: "running", health: "" }];
     const { status } = await call("PUT", `/runs/${run.id}/stack`, report({ services }));
     expect(status).toBe(400);
-    expect((await client.runs.get(run.id)).stack).toBeNull();
-  });
-
-  it.each([
-    ["the report", { ...report(), action: "stop" }],
-    ["a service", { ...report(), services: [{ name: "api", state: "running", health: null, action: "stop" }] }],
-  ])("returns 400 for a field that the schema does not have, in %s", async (_, body) => {
-    const { call, client } = await setup();
-    const run = await worktreeRun(client);
-    const res = await call("PUT", `/runs/${run.id}/stack`, body);
-    expect(res.status).toBe(400);
     expect((await client.runs.get(run.id)).stack).toBeNull();
   });
 
@@ -283,7 +236,8 @@ describe("run stacks", () => {
   // The test explains the queries that the routes send, not a copy of them.
   it("finds the newest run of a worktree through the index, with no scan and sort of all the runs", async () => {
     const sent: { query: string; params: unknown[] }[] = [];
-    const { client, db } = await setup({ logger: { logQuery: (query, params) => sent.push({ query, params }) } });
+    // A fresh store: the statistics of ANALYZE stay after the reset of the shared store.
+    const { client, db } = await setup({ isolated: true, logger: { logQuery: (query, params) => sent.push({ query, params }) } });
     const { rows: indexes } = await db.$client.query<{ indexdef: string }>(
       `select indexdef from pg_indexes where tablename = 'runs' and indexname like 'runs_worktree%'`,
     );

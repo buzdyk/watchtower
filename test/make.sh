@@ -132,6 +132,11 @@ check "a restart lists no ops run: the runner does not run it" '[[ $out != *"r-5
 check "a restart stops the old session, child too" '[ "$(session_count "$first")" -eq 0 ]'
 check "a restart starts one new runner" 'alive "$second" && [ "$second" != "$first" ]'
 check "one runner from this pid file" '[ "$(stubs)" -eq 1 ]'
+# The stub gives SIGTERM to the process group of its script, and the inner process writes its pid to clean-stop.
+rm -f "$tmp/clean-stop"
+out=$(m runner); second=$(cat "$tmp/runner.pid")
+check "a restart stops the session of the runner with SIGTERM to the inner process, no SIGKILL" \
+  '[ -s "$tmp/clean-stop" ] && [[ $out != *SIGKILL* ]]' 'echo "clean-stop: $(cat "$tmp/clean-stop" 2>/dev/null), out: $out"'
 
 # A start that writes its pid file late: a setsid that waits 1.5 s before it runs setsid. The start of the runner, of
 # the supervisor and of the handover waits for the pid file up to its timeout, and says so when the file does not come.
@@ -566,10 +571,13 @@ check "runner in a worktree starts a runner" 'alive "$(cat "$tmp/runner.pid")"'
 check "runner in a worktree uses the api of the worktree" 'grep -q "api http://localhost:$port$" "$tmp/runner.log"'
 
 # A worktree .env without WATCHTOWER_API_PORT gives the port 8100 of the primary api: no runner starts.
+# The runner target stops the old runner before the start, and the shells of a stub that stops cleanly write
+# "Terminated" to the runner log. So the old runner stops before the log is emptied: the log then shows only the start.
+w -f Makefile -f - stop <<<'stop: ; @$(stop_runner)' >/dev/null
 : > "$tmp/runner.log"
 out=$(WPORT= w runner 2>&1); rc=$?
 check "runner in a worktree without a port fails and says why" '[ $rc -ne 0 ] && [[ $out == *"has no WATCHTOWER_API_PORT"* ]]'
-check "runner in a worktree without a port starts no runner" '[ ! -e "$tmp/runner.pid" ] && [ "$(stubs)" -eq 0 ] && [ ! -s "$tmp/runner.log" ]'
+check "runner in a worktree without a port starts no runner" '[ ! -e "$tmp/runner.pid" ] && [ "$(stubs)" -eq 0 ] && [ ! -s "$tmp/runner.log" ]' 'echo "pid file: $(cat "$tmp/runner.pid" 2>/dev/null), stubs: $(stubs), log: $(cat "$tmp/runner.log")"'
 : > "$tmp/calls"
 out=$(WPORT= w up WORKTREE_RUNNER=1 2>&1); rc=$?
 check "up WORKTREE_RUNNER=1 in a worktree without a port runs compose, starts no runner" '[ $rc -ne 0 ] && [ "$(cat "$tmp/calls")" = "compose without runner" ] && [ ! -e "$tmp/runner.pid" ] && [ "$(stubs)" -eq 0 ] && [[ $out == *"has no WATCHTOWER_API_PORT"* ]]'
@@ -1208,6 +1216,11 @@ WATCHTOWER_RUN=1 t -j1 test FOO=1 WATCHTOWER_TEAM=NS >/dev/null 2>&1
 check "test FOO=1 gives pnpm no state of make and no FOO, and the WATCHTOWER_ names stay" \
   '! grep -E "^env (MAKEFLAGS|MFLAGS|MAKELEVEL|MAKEOVERRIDES|WORKTREE|FOO)=" "$tmp/pnpm.log" && grep -qx "env WATCHTOWER_RUN=1" "$tmp/pnpm.log" && grep -qx "env WATCHTOWER_TEAM=NS" "$tmp/pnpm.log"' \
   'grep -E "^env (MAKE|MFLAGS|WORKTREE|FOO|WATCHTOWER_)" "$tmp/pnpm.log"'
+: > "$tmp/pnpm.log"
+t test VITEST_MAX_WORKERS=6 SHELL_TEST_JOBS=8 >/dev/null 2>&1
+check "test VITEST_MAX_WORKERS=6 SHELL_TEST_JOBS=8 gives pnpm both caps" \
+  'grep -qx "env VITEST_MAX_WORKERS=6" "$tmp/pnpm.log" && grep -qx "env SHELL_TEST_JOBS=8" "$tmp/pnpm.log"' \
+  'grep -E "^env (VITEST_MAX_WORKERS|SHELL_TEST_JOBS)=" "$tmp/pnpm.log"'
 : > "$tmp/pnpm.log"
 WORKTREE=1 WORKTREE_RUNNER=1 t test >/dev/null 2>&1
 check "test in a worktree gives pnpm no WORKTREE" \

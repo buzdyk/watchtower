@@ -56,7 +56,7 @@ pnpm typecheck
 make test
 ```
 
-`make test` runs `pnpm test` without the state of make in its env: use it in place of `pnpm test`. `pnpm test` runs 2 packages at a time, each with at most 2 vitest workers.
+`make test` runs `pnpm test` without the state of make in its env: use it in place of `pnpm test`. `pnpm test` runs the vitest tests of the packages, then the shell tests (`scripts/test-shell`). [docs/ci.md](docs/ci.md) gives the caps of the two parts and their variables.
 
 CI runs the same checks on each PR and each push to `main`. See [docs/ci.md](docs/ci.md).
 

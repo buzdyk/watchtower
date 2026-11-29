@@ -274,9 +274,11 @@ install:
 
 ## Run the tests of the checkout: pnpm test, with the state of make removed from the env.
 ## pnpm test runs test/make.sh, which calls make again: without UNSET_ENV, the inner calls get the MAKEFLAGS,
-## WORKTREE and command-line variables of this make. The WATCHTOWER_ names stay.
+## WORKTREE and command-line variables of this make. The WATCHTOWER_ names stay, and so do the caps of pnpm test,
+## VITEST_MAX_WORKERS and SHELL_TEST_JOBS: make test VITEST_MAX_WORKERS=6 sets 6 workers. The Makefile does not
+## read the caps, so the inner calls do not change with them.
 test:
-	env $(UNSET_ENV) pnpm test
+	env $(call unset_env,VITEST_MAX_WORKERS SHELL_TEST_JOBS) pnpm test
 
 ## Pack the runner package of the contract of this checkout into .data/runner-package/<contract>.<digest>.tgz (ADR
 ## 0033, Runner package). GET /runner-package of the api serves it to watchtower install of a project devcontainer.
@@ -353,7 +355,9 @@ NAME_CHARS := _ a b c d e f g h i j k l m n o p q r s t u v w x y z A B C D E F 
 # the recipe, so UNSET_ENV does not include it.
 shell_name = $(if $(call strip_chars,$(1),$(NAME_CHARS)),,$(if $(filter 0% 1% 2% 3% 4% 5% 6% 7% 8% 9%,$(1)),,$(1)))
 COMMAND_LINE_NAMES = $(foreach v,$(.VARIABLES),$(if $(filter command line,$(origin $(v))),$(call shell_name,$(v))))
-UNSET_ENV = $(addprefix -u ,$(sort $(MAKE_STATE) $(filter-out WATCHTOWER_%,$(COMMAND_LINE_NAMES))))
+# $(call unset_env,names) is UNSET_ENV without the command-line variables of names.
+unset_env = $(addprefix -u ,$(sort $(MAKE_STATE) $(filter-out WATCHTOWER_% $(1),$(COMMAND_LINE_NAMES))))
+UNSET_ENV = $(call unset_env)
 
 # setsid makes the runner the leader of a new session, so a closed terminal does not stop it.
 # The session leader writes its own pid: setsid forks when it is already a process group leader.

@@ -3,15 +3,15 @@ import { eq, sql } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 import { type Client, EXTRACTION_PAGE_MAX, EXTRACTION_QUESTION, INTERRUPT_LIMIT, RunKind } from "@watchtower/contract";
 import { extractions, runs, sightings, wakeups, watches } from "../src/db/schema.ts";
-import { fixHereMessage } from "../src/routes/extractions.ts";
+import { fixHereKindBlock, fixHereMessage } from "../src/routes/extractions.ts";
 import { giveBackMessage } from "../src/routes/messages.ts";
 import { agentRun, issueInput, setup } from "./helpers.ts";
 
 const extraction = { title: "Retry the Linear sync", body: "It stops after one error.", team: "WT" } as const;
 
 // A watch on WT-1 with a running run.
-async function running() {
-  const t = await setup();
+async function running(opts: { isolated?: boolean } = {}) {
+  const t = await setup(opts);
   const run = await agentRun(t.client, "WT-1");
   return { ...t, run };
 }
@@ -76,19 +76,14 @@ describe("extractions", () => {
     expect(await client.watches.extractions(run.watchId!)).toHaveLength(4);
   });
 
-  it("returns 404 for an unknown run", async () => {
-    const { call } = await setup();
-    const unknown = await call("POST", "/extractions", { runId: "missing", ...extraction });
-    expect(unknown).toEqual({ status: 404, body: { error: "run not found" } });
-  });
-
-  it("returns 409 for an extraction from a run whose watch is done", async () => {
+  it("returns 409 for an extraction from a run whose watch is done, and 404 for an unknown run", async () => {
     const { call, client, run } = await running();
     await client.runs.update(run.id, { status: "failed" });
     await client.watches.done(run.watchId!);
     const { status, body } = await call("POST", "/extractions", { runId: run.id, ...extraction });
     expect({ status, body }).toEqual({ status: 409, body: { error: "the watch is done" } });
     expect(await client.watches.extractions(run.watchId!)).toEqual([]);
+    expect(await call("POST", "/extractions", { runId: "missing", ...extraction })).toEqual({ status: 404, body: { error: "run not found" } });
   });
 
   it("returns the stored extraction for a tool call ID it has, also when the watch is done now", async () => {
@@ -523,7 +518,8 @@ describe("scope and dev", () => {
   // The rival is in a watch with no issue. The default rival has the issue of the run and breaks only
   // runs_active_issue_unique. A rival with id "NEW.id" and issue "NULL" breaks only runs_pkey.
   async function race({ id = "'rival'", issue = "NEW.issue" } = {}) {
-    const t = await running();
+    // A fresh store: the trigger stays after the reset of the shared store.
+    const t = await running({ isolated: true });
     await t.db.execute(sql`INSERT INTO watches (id, issue, team, created_at) VALUES ('w2', NULL, 'WT', '2026-01-01T00:00:00.000Z')`);
     await t.db.execute(
       sql.raw(`CREATE FUNCTION rival() RETURNS trigger AS $$ BEGIN
@@ -767,10 +763,12 @@ describe("fix here", () => {
       ["check", "the latest run of the watch has no worktree"],
       [null, "the latest run of the watch has no worktree"],
     ];
-    it("has a verdict for each kind of run", () => {
+    it("fixHereKindBlock has a verdict for each kind of run", () => {
       expect(new Set(verdicts.map(([kind]) => kind))).toEqual(new Set([...RunKind.options, null]));
+      for (const [kind, error] of verdicts) expect.soft(fixHereKindBlock(kind), String(kind)).toBe(error);
     });
-    for (const [kind, error] of verdicts) {
+    // The route gives the verdict: one accepted kind, the answer run, and a kind with no worktree.
+    for (const [kind, error] of verdicts.filter(([kind]) => kind === "dev" || kind === "answer" || kind === null)) {
       it(`${error ? "refuses" : "accepts"} Fix here when the queued run is of kind ${kind}`, async () => {
         const { call, client, db, run, e, handoff } = await queuedHandoff();
         await db.update(runs).set({ kind }).where(eq(runs.id, handoff.id));

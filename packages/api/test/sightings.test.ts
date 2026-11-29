@@ -381,7 +381,7 @@ describe("sightings", () => {
   });
 
   it("does not list a dismissed or a watched sighting as open", async () => {
-    const { client } = await synced();
+    const { client, db } = await synced();
     await client.issues.upsert([
       issueInput({ key: "WT-2", updatedAt: after() }),
       issueInput({ key: "WT-3", updatedAt: after() }),
@@ -390,10 +390,14 @@ describe("sightings", () => {
     const byIssue = new Map((await client.sightings.list()).map((s) => [s.issue, s.id]));
     await client.sightings.decide(byIssue.get("WT-2")!, { action: "dismiss", message: null });
     await client.sightings.decide(byIssue.get("WT-3")!, { action: "scope", message: "Go." });
+    // A watched sighting whose watch moved to chats has no watch (ADR 0037, ADR 0038).
+    await db
+      .insert(sightings)
+      .values({ id: randomUUID(), issue: "WT-5", team: "WT", status: "watched", message: "Go.", watchId: null, createdAt: LATER_SYNC, decidedAt: LATER_SYNC });
 
     expect((await client.sightings.list({ status: "open" })).map((s) => s.issue)).toEqual(["WT-4"]);
     expect((await client.sightings.list({ status: "dismissed" })).map((s) => s.issue)).toEqual(["WT-2"]);
-    expect((await client.sightings.list({ status: "watched" })).map((s) => s.issue)).toEqual(["WT-3"]);
+    expect((await client.sightings.list({ status: "watched" })).map((s) => s.issue).sort()).toEqual(["WT-3", "WT-5"]);
   });
 
   it("does not open a dismissed issue again when it changes in Linear, and a watch can still start", async () => {

@@ -2,7 +2,7 @@ import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
 import { describe, expect, it, vi } from "vitest";
 import { openDb, storeLabel } from "../src/db/index.ts";
-import { agentRun, questionInput, setup } from "./helpers.ts";
+import { agentRun, freshDb, questionInput, setup } from "./helpers.ts";
 
 describe("the store", () => {
   // The routes that check, then write, run in one transaction each. On PGlite the transactions run one at a
@@ -79,12 +79,45 @@ describe("the store", () => {
     expect(await client.questions.list({ runId: run.id })).toHaveLength(1);
   });
 
-  it("gives each test a fresh PGlite database", async () => {
+});
+
+// The first setup() of a test gets the shared store of the file. The reset after the test empties it to the seed: the
+// rows and the sequence values of the public tables after the migrations. The two tests run in this order.
+describe("the shared store of the file", () => {
+  let shared: PGlite | undefined;
+  // The rows of each public table and the values of the sequences: equal on the shared store after the reset and on a
+  // fresh store.
+  const contents = async (client: PGlite) => {
+    const { rows: tables } = await client.query<{ name: string }>("SELECT tablename AS name FROM pg_tables WHERE schemaname = 'public' ORDER BY 1");
+    const rows: Record<string, unknown> = {};
+    for (const { name } of tables) rows[name] = (await client.query(`SELECT * FROM "${name}"`)).rows;
+    const { rows: sequences } = await client.query("SELECT sequencename, last_value FROM pg_sequences WHERE schemaname = 'public' ORDER BY 1");
+    return { rows, sequences };
+  };
+  const timezone = async (client: PGlite) => (await client.query<{ TimeZone: string }>("SHOW timezone")).rows[0]!.TimeZone;
+
+  it("gives a later setup() of the test, and an isolated store, a fresh PGlite database", async () => {
     const one = await setup();
     const two = await setup();
+    const three = await freshDb(undefined, { isolated: true });
     expect(one.db.$client).toBeInstanceOf(PGlite);
+    expect(new Set([one.db.$client, two.db.$client, three.$client]).size).toBe(3);
+    shared = one.db.$client;
     await one.client.watches.create({ prompt: "Only in one", issue: "WT-1" }, { team: "WT" });
-    expect(await one.client.watches.list()).toHaveLength(1);
+    expect((await one.call("POST", "/questions", questionInput((await agentRun(one.client, "WT-2")).id))).status).toBe(201);
+    expect(await one.client.watches.list()).toHaveLength(2);
     expect(await two.client.watches.list()).toEqual([]);
+    await one.db.$client.exec("SET timezone = 'Asia/Tokyo'");
+    expect(await timezone(one.db.$client)).toBe("Asia/Tokyo");
+  });
+
+  it("empties the shared store to the seed, and resets the session settings, after each test", async () => {
+    const { db, client } = await setup();
+    const fresh = await freshDb(undefined, { isolated: true });
+    expect(db.$client).toBe(shared);
+    expect(await client.watches.list()).toEqual([]);
+    expect(await contents(db.$client)).toEqual(await contents(fresh.$client));
+    expect((await contents(db.$client)).rows.team_settings_versions).not.toEqual([]);
+    expect(await timezone(db.$client)).toBe(await timezone(fresh.$client));
   });
 });

@@ -71,22 +71,11 @@ describe("cli run", () => {
     expect(await cli(["run", "WT-1"])).toEqual([{ issue: "WT-1", prompt: "", kind: "scoping", startedBy: "user" }]);
   }, 60_000);
 
+  // The kinds of --kind are the kinds of CreateWatch (schemas.test.ts of the contract).
   it("starts the kind of --kind", async () => {
-    expect(await cli(["run", "WT-1", "--kind", "dev"])).toEqual([
-      { issue: "WT-1", prompt: "", kind: "dev", startedBy: "user" },
+    expect(await cli(["run", "WT-1", "--kind", "handoff"])).toEqual([
+      { issue: "WT-1", prompt: "", kind: "handoff", startedBy: "user" },
     ]);
-  }, 60_000);
-
-  it("starts a handoff run with --kind handoff", async () => {
-    expect(await cli(["run", "WT-1", "--kind", "handoff"])).toEqual([{ issue: "WT-1", prompt: "", kind: "handoff", startedBy: "user" }]);
-  }, 60_000);
-
-  it("starts a merge run with --kind merge", async () => {
-    expect(await cli(["run", "WT-1", "--kind", "merge"])).toEqual([{ issue: "WT-1", prompt: "", kind: "merge", startedBy: "user" }]);
-  }, 60_000);
-
-  it("starts an answer run with --kind answer", async () => {
-    expect(await cli(["run", "WT-1", "--kind", "answer"])).toEqual([{ issue: "WT-1", prompt: "", kind: "answer", startedBy: "user" }]);
   }, 60_000);
 
   // A chat is its own entity (ADR 0038).
@@ -166,12 +155,9 @@ describe("cli serve", () => {
     });
   }, 60_000);
 
-  // ADR 0033: a runner with no team, or a bad one, takes no lease. The api is a fake that counts the requests.
-  it.each([
-    ["", "WATCHTOWER_TEAM is not set, and WATCHTOWER_TOKEN is not a team token. Set WATCHTOWER_TEAM to the team key of the runner, for example WT.\n"],
-    ["wt", 'WATCHTOWER_TEAM must be a team key, such as WT, not "wt".\n'],
-    ["W-T", 'WATCHTOWER_TEAM must be a team key, such as WT, not "W-T".\n'],
-  ])("fails with WATCHTOWER_TEAM %j, says why and sends no request to the api", async (team, stderr) => {
+  // ADR 0033: a runner with no team, or a bad one, takes no lease. The api is a fake that counts the requests. The
+  // other errors of WATCHTOWER_TEAM are in team.test.ts.
+  it('fails with WATCHTOWER_TEAM "wt", says why and sends no request to the api', async () => {
     let requests = 0;
     const server = createServer((_req, res) => {
       requests++;
@@ -180,9 +166,9 @@ describe("cli serve", () => {
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const { port } = server.address() as AddressInfo;
     try {
-      expect(await serve({ WATCHTOWER_RUN: "", LINEAR_TOKEN: "x", WATCHTOWER_TEAM: team, WATCHTOWER_API_URL: `http://127.0.0.1:${port}` })).toMatchObject({
+      expect(await serve({ WATCHTOWER_RUN: "", LINEAR_TOKEN: "x", WATCHTOWER_TEAM: "wt", WATCHTOWER_API_URL: `http://127.0.0.1:${port}` })).toMatchObject({
         code: 1,
-        stderr,
+        stderr: 'WATCHTOWER_TEAM must be a team key, such as WT, not "wt".\n',
       });
     } finally {
       server.close();
@@ -235,30 +221,6 @@ describe("cli serve", () => {
       server.close();
     }
     expect(requests).toEqual(["GET /token"]);
-  }, 60_000);
-
-  it("fails with a WATCHTOWER_TEAM that is not the team of the team token, names both teams and sends no request", async () => {
-    let requests = 0;
-    const server = createServer((_req, res) => {
-      requests++;
-      res.end("{}");
-    });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const { port } = server.address() as AddressInfo;
-    try {
-      expect(
-        await serve({
-          WATCHTOWER_RUN: "",
-          LINEAR_TOKEN: "x",
-          WATCHTOWER_TEAM: "WT",
-          WATCHTOWER_TOKEN: makeTeamToken({ team: "NS" }),
-          WATCHTOWER_API_URL: `http://127.0.0.1:${port}`,
-        }),
-      ).toMatchObject({ code: 1, stderr: "WATCHTOWER_TEAM is WT, but WATCHTOWER_TOKEN is a team token of team NS.\n" });
-    } finally {
-      server.close();
-    }
-    expect(requests).toBe(0);
   }, 60_000);
 
   // With a team token and no WATCHTOWER_REPO, the start clones the repo of the token. A failed clone stops the start
@@ -646,14 +608,13 @@ describe("cli supervise", () => {
     expect(stderr).toContain("supervisor: team NS, pid ");
   }, 60_000);
 
+  // The other values that are not a team key are in team.test.ts.
   it("exits 1 with the reason for a WATCHTOWER_TEAM that is not the key of a team", async () => {
-    for (const team of ["ns", "1N", "N-1"]) {
-      expect(await supervise({ WATCHTOWER_RUN: "", WATCHTOWER_TEAM: team })).toEqual({
-        code: 1,
-        stderr: `supervise: WATCHTOWER_TEAM must be a team key, such as WT, not ${JSON.stringify(team)}.\n`,
-      });
-    }
-  }, 120_000);
+    expect(await supervise({ WATCHTOWER_RUN: "", WATCHTOWER_TEAM: "N-1" })).toEqual({
+      code: 1,
+      stderr: 'supervise: WATCHTOWER_TEAM must be a team key, such as WT, not "N-1".\n',
+    });
+  }, 60_000);
 
   // The supervisor reads the team of a team token, as serve does.
   it("has the team of the team token in the start line when WATCHTOWER_TEAM is not set", async () => {
@@ -669,15 +630,13 @@ describe("cli supervise", () => {
     });
   }, 60_000);
 
-  // As serve, the supervisor has no default team (teamFromEnv). An empty value is not set.
-  it("exits 1 with the reason when WATCHTOWER_TEAM is not set or empty", async () => {
-    for (const team of [undefined, ""]) {
-      expect(await supervise({ WATCHTOWER_RUN: "", WATCHTOWER_TEAM: team })).toEqual({
-        code: 1,
-        stderr: "supervise: WATCHTOWER_TEAM is not set, and WATCHTOWER_TOKEN is not a team token. Set WATCHTOWER_TEAM to the team key of the runner, for example WT.\n",
-      });
-    }
-  }, 120_000);
+  // As serve, the supervisor has no default team (teamFromEnv). An empty value is not set (team.test.ts).
+  it("exits 1 with the reason when WATCHTOWER_TEAM is not set", async () => {
+    expect(await supervise({ WATCHTOWER_RUN: "", WATCHTOWER_TEAM: undefined })).toEqual({
+      code: 1,
+      stderr: "supervise: WATCHTOWER_TEAM is not set, and WATCHTOWER_TOKEN is not a team token. Set WATCHTOWER_TEAM to the team key of the runner, for example WT.\n",
+    });
+  }, 60_000);
 });
 
 // The handover of the Makefile runs cli wait-ops-idle before it stops a supervisor outside the loop.
