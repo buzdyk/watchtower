@@ -3,8 +3,8 @@ import map from "./processMap.json" with { type: "json" };
 import { watchPath } from "./owner.ts";
 import { issuePath, teamPath } from "./team.tsx";
 
-// The status machines of the Quint specs, from specs/quint/process_map.qnt. The specs check fails when
-// processMap.json is not the export of the spec.
+// The status machines of the Quint specs, from specs/quint/process_map.qnt. Only the manual specs check
+// (pnpm --filter @watchtower/specs test) fails when processMap.json is not the export of the spec.
 export type MachineId = "run" | "issue" | "sighting" | "pr";
 export type Move = { name: string; from: string; to: string; what: string; test: string };
 // A move from each state to each other state.

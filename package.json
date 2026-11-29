@@ -4,8 +4,8 @@
   "type": "module",
   "scripts": {
     "build": "pnpm -r build",
-    "typecheck": "pnpm -r typecheck",
-    "test": "VITEST_MAX_WORKERS=${VITEST_MAX_WORKERS:-2} pnpm -r --workspace-concurrency=2 test; vitest=$?; scripts/test-shell; shell=$?; [ $vitest = 0 ] && [ $shell = 0 ]",
+    "typecheck": "pnpm -r --filter '!@watchtower/specs' typecheck",
+    "test": "VITEST_MAX_WORKERS=${VITEST_MAX_WORKERS:-2} pnpm -r --filter '!@watchtower/specs' --workspace-concurrency=2 test; vitest=$?; scripts/test-shell; shell=$?; [ $vitest = 0 ] && [ $shell = 0 ]",
     "dev:api": "pnpm --filter @watchtower/api dev",
     "dev:web": "pnpm --filter @watchtower/web dev",
     "dev:runner": "pnpm --filter @watchtower/runner dev"

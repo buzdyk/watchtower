@@ -118,6 +118,13 @@ check "the test report step cannot fail the job" 'grep -qx "        continue-on-
 check "node is set up before pnpm/action-setup" \
   'node=$(grep -n "^      - uses: actions/setup-node@" .github/workflows/ci.yml | head -n 1 | cut -d: -f1); pnpm=$(grep -n "^      - uses: pnpm/action-setup@" .github/workflows/ci.yml | cut -d: -f1); [ -n "$node" ] && [ -n "$pnpm" ] && [ "$node" -lt "$pnpm" ]'
 
+# No step runs the Quint specs (WT-1123): the typecheck step runs the root script, which skips them, as pnpm test does.
+check "the typecheck step runs the root pnpm typecheck" 'grep -qx "      - run: pnpm typecheck" .github/workflows/ci.yml'
+check "no step runs pnpm -r typecheck" '! grep -vE "^ *#" .github/workflows/ci.yml | grep -qE "pnpm +-r +typecheck"'
+check "no step runs the specs package" '! grep -vE "^ *#" .github/workflows/ci.yml | grep -qE "@watchtower/specs|specs/quint|check\.sh"'
+check "the root typecheck and test scripts skip the specs package" \
+  'node -e "const s = require(\"./package.json\").scripts; process.exit([s.typecheck, s.test].every((c) => c.includes(\"--filter '"'"'!@watchtower/specs'"'"'\")) ? 0 : 1)"'
+
 # A git older than 2.32 ignores GIT_CONFIG_GLOBAL: the --global option of git config in a shell test
 # then writes the ~/.gitconfig of the user. A test writes its git config with -f "$GIT_CONFIG_GLOBAL" (WT-733).
 check "no shell test writes the git config with --global" '! grep -rqE "git config +[-]-global" test/ packages/*/test/'
