@@ -28,19 +28,21 @@ export function failureState({ extraction }: ReleaseTestFailure): string {
 // The test files that failed in the test phase of op_resolve of a release (WT-1154). The supervisor did not stop the
 // release for them, and filed an extraction for each file: the row gives its Linear issue once the runner filed it,
 // else the state of the extraction. The run summary gives the error of an extraction that the supervisor could not
-// record or file. The visible label separates them from the PRs.
+// record or file. A package whose test command did not run (notRun) has a row "tests did not run". The visible label
+// separates them from the PRs, and names the tests that did not run only when there are some.
 export function ReleaseTestFailures({ failures }: { failures: ReleaseTestFailure[] }) {
   const id = useId();
   if (failures.length === 0) return null;
   return (
     <>
       <p id={`${id}-tests`} className="release-list-label">
-        Failed tests, filed as issues
+        {failures.some((f) => f.notRun) ? "Failed tests and tests that did not run, filed as issues" : "Failed tests, filed as issues"}
       </p>
       <ul className="release-prs" aria-labelledby={`${id}-tests`}>
         {failures.map((f, i) => (
           <li key={`${f.extractionId ?? "none"}-${i}`}>
-            <code>{f.file ?? `packages/${f.package}`}</code>{" "}
+            <code>{f.file ?? `packages/${f.package}`}</code>
+            {f.notRun ? ": tests did not run" : ""}{" "}
             {f.issue ? <IssueLink issue={f.issue} /> : <span className="issue">{failureState(f)}</span>}
           </li>
         ))}

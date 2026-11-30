@@ -22,6 +22,10 @@ describe("releases", () => {
     expect(PutRelease.safeParse({ ...ok, testFailures: [{ ...failure, issue: "WT-1" }] }).success).toBe(false);
     expect(PutRelease.safeParse({ ...ok, testFailures: [{ ...failure, extraction: null }] }).success).toBe(false);
     expect(PutRelease.safeParse({ ...ok, testFailures: [{ ...failure, package: "" }] }).success).toBe(false);
+    // A package whose test command did not run keeps notRun: the Ops page tells it from a failed test.
+    const notRun = { package: "runner", file: null, extractionId: "e2", notRun: true };
+    expect(PutRelease.parse({ ...ok, testFailures: [notRun] }).testFailures).toEqual([notRun]);
+    expect(PutRelease.safeParse({ ...ok, testFailures: [{ ...notRun, notRun: false }] }).success).toBe(false);
   });
 
   // The API fills the issue and the state of the extraction, so that the Ops page tells a filing from a filing that

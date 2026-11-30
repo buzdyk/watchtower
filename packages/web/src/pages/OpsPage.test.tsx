@@ -825,6 +825,22 @@ describe("ops page", () => {
     expect(await within(await releaseList(v)).findByRole("link", { name: /WT-77/ })).toBeInTheDocument();
   });
 
+  // A package whose test command did not run is no failed test file: the row and the label say so.
+  it("shows a package whose tests did not run, under a label that names them", async () => {
+    const releases = [
+      release({
+        prevSha: "f".repeat(40),
+        testFailures: [
+          { package: "api", file: "packages/api/test/a.test.ts", extractionId: "e1", issue: "WT-77", extraction: { status: "filed", filing: false, error: null } },
+          { package: "runner", file: null, extractionId: "e2", notRun: true, issue: null, extraction: { status: "unfiled", filing: true, error: null } },
+        ],
+      }),
+    ];
+    const v = view(fakeClient({ ops: async () => ops(), releases: async () => releases }), "/ops");
+    const list = await within(await releaseList(v)).findByRole("list", { name: "Failed tests and tests that did not run, filed as issues" });
+    expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["packages/api/test/a.test.ts WT-77", "packages/runner: tests did not run No issue yet"]);
+  });
+
   it("a failed release with no failed step and no line of the supervisor says that no cause is recorded", async () => {
     const releases = [release({ status: "failed", failedStep: null })];
     const v = view(fakeClient({ ops: async () => ops(), releases: async () => releases }), "/ops");

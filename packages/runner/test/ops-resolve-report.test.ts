@@ -1,6 +1,6 @@
 import { ApiRequestError, type Client } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
-import { type FailedTest, failedTestFiles, failedTestsOf, failureExtraction, fileTestFailures, notRunFailure, testFailuresLine } from "../src/ops-resolve-report.ts";
+import { type FailedTest, failedTestFiles, failedTestsOf, failureExtraction, fileTestFailures, notRunFailure, releaseTestFailures, testFailuresLine } from "../src/ops-resolve-report.ts";
 import { fakeClient } from "./fakes.ts";
 import { TEST_MIN_MS, TYPECHECK_RESERVE_MS, testPackageOf, testPhaseCommands, testTimeout } from "../src/ops.ts";
 
@@ -124,6 +124,23 @@ describe("a test command that did not run", () => {
     const failedStep = failureExtraction(failure, { runId: "ops1", sha: "abc", command: failure.command, output: "", steps: { failedStep: "make install", headMoved: true }, notRun: true }).body;
     expect(failedStep).toContain("the supervisor did not stop the release for it. The checkout moved to the merge commit, then `make install` of the release failed.");
     expect(failedStep).not.toContain("A failed test");
+  });
+});
+
+// The release record keeps the package, the file and the extraction of each failure, and notRun for a package whose
+// tests did not run (WT-1154).
+describe("releaseTestFailures", () => {
+  it("sends notRun only for a package whose tests did not run", () => {
+    const failures = [
+      { package: "api", file: "packages/api/test/a.test.ts", tests: ["a"], extractionId: "e1", error: "x" },
+      { package: "runner", file: null, tests: [], extractionId: "e2", notRun: true as const },
+    ];
+    expect(releaseTestFailures({ status: "resolved", files: [], testFailures: failures })).toEqual({
+      testFailures: [
+        { package: "api", file: "packages/api/test/a.test.ts", extractionId: "e1" },
+        { package: "runner", file: null, extractionId: "e2", notRun: true },
+      ],
+    });
   });
 });
 

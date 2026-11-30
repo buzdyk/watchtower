@@ -149,11 +149,13 @@ describe("releases", () => {
       { package: "api", file: "packages/api/test/a.test.ts", extractionId: filed.id },
       { package: "api", file: null, extractionId: dropped.id },
       { package: "web", file: "packages/web/src/b.test.tsx", extractionId: null },
+      // A package whose test command did not run keeps notRun.
+      { package: "runner", file: null, extractionId: null, notRun: true as const },
     ];
     const body: PutRelease = { status: "done", sha: SHA1, failedStep: null, prs: [], testFailures };
     const done = await client.releases.finish(run.id, body);
     // The web app tells a filing from a dropped extraction and no extraction.
-    const states = [{ status: "unfiled", filing: true, error: null }, { status: "dropped", filing: false, error: null }, null];
+    const states = [{ status: "unfiled", filing: true, error: null }, { status: "dropped", filing: false, error: null }, null, null];
     expect(done.testFailures).toEqual(testFailures.map((f, i) => ({ ...f, issue: null, extraction: states[i] })));
     await client.extractions.link(filed.id, { issue: "WT-77" });
     const linked = testFailures.map((f, i) => ({ ...f, issue: i === 0 ? "WT-77" : null, extraction: i === 0 ? { status: "filed", filing: false, error: null } : states[i] }));
@@ -162,6 +164,8 @@ describe("releases", () => {
     // A retry with the same failed test files gets the stored release, and other files get 409.
     expect((await client.releases.finish(run.id, body)).testFailures).toEqual(linked);
     await expect(client.releases.finish(run.id, { ...body, testFailures: testFailures.slice(1) })).rejects.toMatchObject({ status: 409 });
+    // A retry without the notRun of a package is another end.
+    await expect(client.releases.finish(run.id, { ...body, testFailures: testFailures.map(({ package: p, file, extractionId }) => ({ package: p, file, extractionId })) })).rejects.toMatchObject({ status: 409 });
   });
 
   // The release row names only the extractions that the supervisor recorded on the ops run of the release.

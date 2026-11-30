@@ -201,7 +201,7 @@ export async function failRunningRelease(tx: Store, runId: string, at: string): 
 }
 
 // True when the release ended with the body of the PUT: the same status, sha, failedStep, prsError, PRs, commits and
-// failed test files, in the same order. A body with no commits or no testFailures has none.
+// failed test files with their notRun, in the same order. A body with no commits or no testFailures has none.
 function isSameEnd(release: Release, input: PutRelease): boolean {
   const commits = input.commits ?? [];
   const failures = input.testFailures ?? [];
@@ -223,7 +223,7 @@ function isSameEnd(release: Release, input: PutRelease): boolean {
     release.testFailures.length === failures.length &&
     release.testFailures.every((f, i) => {
       const other = failures[i]!;
-      return f.package === other.package && f.file === other.file && f.extractionId === other.extractionId;
+      return f.package === other.package && f.file === other.file && f.extractionId === other.extractionId && f.notRun === other.notRun;
     })
   );
 }

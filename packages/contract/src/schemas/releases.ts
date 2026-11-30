@@ -26,11 +26,13 @@ export const ReleaseCommit = z.object({
 // A test file that failed in the test phase of op_resolve of the release (ADR 0041, WT-1154), as the supervisor sends
 // it: the supervisor did not stop the release for it, and filed an extraction for the file. package: the package of
 // the test command. file: the path in the repo, null when the output of the command names no test file. extractionId:
-// null when the supervisor cannot record the extraction.
+// null when the supervisor cannot record the extraction. notRun: the test command of the package did not run, as the
+// phase had too little time left before the type check, so file is null. None for a failed test.
 export const PutTestFailure = z.object({
   package: z.string().min(1),
   file: z.string().min(1).nullable(),
   extractionId: Id.nullable(),
+  notRun: z.literal(true).optional(),
 });
 
 // The API fills these fields from the extraction. issue: the Linear issue of the extraction, after the runner filed it.

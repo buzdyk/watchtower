@@ -15,7 +15,7 @@ export const TEST_FAILURE_TAIL = 2000;
 // the repo, null when the output names no test file. tests: the names of the failed tests, "describe > test".
 // extractionId: null when the record failed. error: why the record or the file of the extraction failed.
 // notRun: the test command of the package did not run (notRunFailure), so the failure is of no test file. The release
-// record does not keep it.
+// record keeps it.
 export type TestFailure = PutTestFailure & { tests: string[]; error?: string; notRun?: true };
 
 // The result of op_resolve (ADR 0041), and the data of its line of the summary. sha: the merge commit, when resolved.
@@ -126,7 +126,7 @@ export function failedTestsOf(command: TestCommand, output: string, mask: (text:
 // None with no failed test.
 export function releaseTestFailures(r: ResolveReport | undefined): { testFailures?: PutTestFailure[] } {
   const failures = r?.testFailures ?? [];
-  return failures.length ? { testFailures: failures.map((f) => ({ package: f.package, file: f.file, extractionId: f.extractionId })) } : {};
+  return failures.length ? { testFailures: failures.map((f) => ({ package: f.package, file: f.file, extractionId: f.extractionId, ...(f.notRun ? { notRun: f.notRun } : {}) })) } : {};
 }
 
 // Records an extraction on the ops watch of the run for each failure, and files it: the runner of the team creates
