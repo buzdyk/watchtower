@@ -142,6 +142,9 @@ hook_ "hook: an Edit after characters of more than one byte applies at its text"
   "$(refused "$src/wide.ts" "$src/wide.ts:f: 306 lines, limit 300: $fix")"
 hook_ "hook: an Edit that does not grow a file already over its limit: pass" --hook \
   "$(edit "$h/$src/over.ts" "$(printf 'x();\nx();')" "x();")" 0 ""
+hook_ "hook: an Edit with an empty old text that creates a file of 601 lines: refused, limit 600" --hook \
+  "$(edit "$h/$src/created.ts" "" "$(lines 601 "x();")"$'\n')" 2 \
+  "$(refused "$src/created.ts" "$src/created.ts: 601 lines, limit 600: $fix")"
 hook_ "hook: an Edit whose old text is not in the file: pass, the tool fails on it" --hook \
   "$(edit "$h/$src/listed.ts" "nowhere" "$(lines 400 "x();")")" 0 ""
 # An Edit of more than 128 KiB, the limit of one argument: 300 lines of 500 characters.
