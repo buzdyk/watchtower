@@ -1,0 +1,142 @@
+import type { Client, ReleaseTestFailure, Team } from "@watchtower/contract";
+import { tail } from "./ops-exec.ts";
+import { sentenceOf } from "./ops-parse.ts";
+import { type TestCommand, testPackageOf } from "./ops-resolve.ts";
+
+// The report of op_resolve (ADR 0041): the lines of the summary, and the test files that failed in the test phase.
+// A failed test does not stop the release: the supervisor files an extraction for each failed file (WT-1154).
+
+// The most characters of the output of a failed command of the test phase in the reason of op_resolve, and in the
+// body of the extraction of a failed test file: the end of the output, with the summary of the test runner.
+export const TEST_FAILURE_TAIL = 2000;
+
+// A test file that failed in the test phase, with the extraction that the supervisor filed for it. file: the path in
+// the repo, null when the output names no test file. tests: the names of the failed tests, "describe > test".
+// extractionId: null when the record failed. error: why the record or the file of the extraction failed.
+export type TestFailure = Omit<ReleaseTestFailure, "issue"> & { tests: string[]; error?: string };
+
+// The line of the summary about op_resolve, with the data of its result.
+export type ResolveReport = {
+  status: "resolved" | "asked-stop" | "failed";
+  sha?: string;
+  files: string[];
+  tests?: string[];
+  reason?: string;
+  testFailures?: TestFailure[];
+};
+
+// The steps of op_resolve that rejected after the resolver session committed sha. started: false when the note
+// before the steps rejected, so no step ran.
+export type ResolveError = { sha: string; reason: string; started: boolean };
+
+// The escape sequences of a terminal, which a test runner can write also with no terminal.
+const ANSI = /\x1b\[[0-9;]*[A-Za-z]/g;
+
+// The failed test files of the output of a vitest run, in the order of the output, each with the names of its failed
+// tests. vitest names each failed test on a line "FAIL  <file> > <describe> > <test>", and a file that did not load
+// on a line "FAIL  <file> [ <file> ]". A prefix of pnpm before FAIL counts for nothing. Empty when the output names no
+// test file.
+export function failedTestFiles(output: string): { file: string; tests: string[] }[] {
+  const files = new Map<string, string[]>();
+  for (const line of output.replace(ANSI, "").split("\n")) {
+    const m = /(?:^|\s)FAIL\s+(\S+\.(?:test|spec)\.[cm]?[jt]sx?)(?:\s+>\s+(.+?)|\s+\[.*\])?\s*$/.exec(line);
+    if (!m) continue;
+    const tests = files.get(m[1]!) ?? [];
+    if (m[2] && !tests.includes(m[2])) tests.push(m[2]);
+    files.set(m[1]!, tests);
+  }
+  return [...files].map(([file, tests]) => ({ file, tests }));
+}
+
+// The title and the body of the extraction of a failed test file of pkg. command: the command of the test phase.
+// output: the end of its output, masked.
+export function failureExtraction(f: { package: string; file: string | null; tests: string[] }, ctx: { runId: string; sha: string; command: string; output: string }) {
+  const where = f.file ?? `packages/${f.package}`;
+  const tests = f.tests.length ? f.tests.map((t) => `- ${t}`).join("\n") : "- The output names no failed test.";
+  const body = [
+    `\`${ctx.command}\` failed in the test phase of op_resolve of the release of ops run ${ctx.runId}, on the merge commit ${ctx.sha}. The release went on: a failed test does not stop a release (ADR 0041).`,
+    `Package: ${f.package}\nFile: ${where}`,
+    `Failed tests:\n${tests}`,
+    `The end of the output:\n\n\`\`\`\n${ctx.output}\n\`\`\``,
+  ].join("\n\n");
+  return { title: `Test fails after a release resolve: ${where}`, body };
+}
+
+// A failed test file of the test phase, before the supervisor files it: the command and the end of its output, masked.
+export type FailedTest = { package: string; file: string | null; tests: string[]; command: string; output: string };
+
+// The failed test files of a command of the test phase that exited with a code other than 0, as in its output. A
+// failed test command does not stop the release (WT-1154): the supervisor files an extraction for each file. A test
+// command whose output names no test file gives one failure with no file. Null for the install and the type check:
+// they stay a gate, as does the deadline of the phase.
+export function failedTestsOf(command: TestCommand, output: string, mask: (text: string) => string): FailedTest[] | null {
+  const pkg = testPackageOf(command);
+  if (pkg === null) return null;
+  const at = { package: pkg, command: command.join(" "), output: failureTail(output, mask) };
+  const files = failedTestFiles(output);
+  if (!files.length) return [{ ...at, file: null, tests: [] }];
+  return files.map(({ file, tests }) => ({ ...at, file: `packages/${pkg}/${file.replace(/^\.\//, "")}`, tests }));
+}
+
+// The failed test files of the report of the release (PUT /runs/:id/release), as its field: the API fills the issues.
+// None with no failed test, so that the body stays as before WT-1154.
+export function releaseTestFailures(r: ResolveReport | undefined): { testFailures?: Omit<ReleaseTestFailure, "issue">[] } {
+  const failures = r?.testFailures ?? [];
+  return failures.length ? { testFailures: failures.map((f) => ({ package: f.package, file: f.file, extractionId: f.extractionId })) } : {};
+}
+
+// Records an extraction on the ops watch of the run for each failure, and files it: the runner of the team creates
+// the Linear issue in Backlog (leftover: the action is of Watch Tower). A failed record or file does not stop the
+// release: the failure keeps the error, and the summary names it.
+export async function fileTestFailures(
+  client: Pick<Client, "extractions">,
+  failures: FailedTest[],
+  ctx: { runId: string; sha: string; team: Team },
+): Promise<TestFailure[]> {
+  const out: TestFailure[] = [];
+  for (const { command, output, ...f } of failures) {
+    const { title, body } = failureExtraction(f, { runId: ctx.runId, sha: ctx.sha, command, output });
+    const recorded = await client.extractions.record({ runId: ctx.runId, title, body, team: ctx.team }).catch((err: Error) => err);
+    if (recorded instanceof Error) {
+      out.push({ ...f, extractionId: null, error: sentenceOf(`The supervisor cannot record the extraction: ${recorded.message}`) });
+      continue;
+    }
+    const filed = await client.extractions.file(recorded.id, { leftover: true }).catch((err: Error) => err);
+    out.push({ ...f, extractionId: recorded.id, ...(filed instanceof Error ? { error: sentenceOf(`The extraction stays unfiled: ${filed.message}`) } : {}) });
+  }
+  return out;
+}
+
+// The line of the summary about the test files that failed in the test phase of a resolved release.
+export function testFailuresLine(failures: TestFailure[]): string {
+  const items = failures.map((f) => {
+    const where = f.file ?? `the tests of packages/${f.package}`;
+    if (f.extractionId === null) return `${where}: no extraction. ${f.error}`;
+    return `${where}: extraction ${f.extractionId}${f.error ? `. ${f.error}` : ", filed"}`;
+  });
+  return `Tests failed in the test phase, and the release went on. The supervisor filed an extraction for each failed test file, and the runner creates its Linear issue: ${items.join("; ")}.`;
+}
+
+// The line of the summary about op_resolve (ADR 0041). moved: the fast-forward to the merge commit exited 0.
+export function resolveLine(r: ResolveReport, moved = false): string {
+  const files = `the conflict in ${r.files.join(", ")}`;
+  const tests = r.tests?.length ? ` Tests: ${r.tests.join("; ")}.` : "";
+  const failures = r.testFailures?.length ? ` ${testFailuresLine(r.testFailures)}` : "";
+  if (r.status === "resolved") {
+    const ff = moved ? ", and the supervisor fast-forwarded the checkout to it" : ". The checkout did not move to it";
+    return `A resolver session resolved ${files} in a scratch worktree with the merge commit ${r.sha}${ff}.${tests}${failures}`;
+  }
+  const what = r.status === "asked-stop" ? "The user stopped the resolver session of" : "The resolver session did not resolve";
+  return `${what} ${files}: ${r.reason} HEAD and the work tree did not move, and nothing was pushed. The scratch worktree is removed.${tests} A person merges origin/main into main, resolves the conflict and pushes main, or starts a new release.`;
+}
+
+// The line of the steps of op_resolve that rejected after the resolver session committed sha (ADR 0041).
+export function resolveErrorLine({ sha, reason, started }: ResolveError): string {
+  if (!started) {
+    return `op_resolve failed after the resolver session committed ${sha}, before the fast-forward: ${sentenceOf(reason)} No step ran, so the checkout did not move.`;
+  }
+  return `op_resolve failed after the resolver session committed ${sha}: ${sentenceOf(reason)} The supervisor does not know which steps from the fast-forward on ran: read the output on the watch, and check HEAD and origin/main.`;
+}
+
+// The end of the output of a failed command of the test phase, for a reason or an extraction.
+export const failureTail = (output: string, mask: (text: string) => string) => mask(tail(output.trim(), TEST_FAILURE_TAIL)) || "no output";

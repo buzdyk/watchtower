@@ -51,6 +51,7 @@ describe("releases", () => {
         prs: [],
         commits: [],
         prsError: null,
+        testFailures: [],
         startedAt: run.createdAt,
         finishedAt: null,
         number: null,
@@ -134,6 +135,31 @@ describe("releases", () => {
     });
     expect(release.startedAt).toBe("2026-11-01T10:00:00.000Z");
     expect(await client.releases.get(release.id)).toEqual(done);
+  });
+
+  // WT-1154: the supervisor files an extraction for each test file that failed in the test phase of op_resolve.
+  it("stores the failed test files, and fills the issue of each extraction once the runner linked it", async () => {
+    const { client } = await setup();
+    const { run, release } = await startRelease(client);
+    const filed = await client.extractions.record({ runId: run.id, title: "Test fails: packages/api/test/a.test.ts", team: "WT" });
+    const unfiled = await client.extractions.record({ runId: run.id, title: "Test fails: packages/api", team: "WT" });
+    await client.extractions.file(filed.id, { leftover: true });
+    await client.extractions.file(unfiled.id, { leftover: true });
+    const testFailures = [
+      { package: "api", file: "packages/api/test/a.test.ts", extractionId: filed.id },
+      { package: "api", file: null, extractionId: unfiled.id },
+      { package: "web", file: "packages/web/src/b.test.tsx", extractionId: null },
+    ];
+    const body: PutRelease = { status: "done", sha: SHA1, failedStep: null, prs: [], testFailures };
+    const done = await client.releases.finish(run.id, body);
+    expect(done.testFailures).toEqual(testFailures.map((f) => ({ ...f, issue: null })));
+    await client.extractions.link(filed.id, { issue: "WT-77" });
+    const linked = testFailures.map((f, i) => ({ ...f, issue: i === 0 ? "WT-77" : null }));
+    expect((await client.releases.get(release.id)).testFailures).toEqual(linked);
+    expect((await client.releases.list()).find((r) => r.id === release.id)!.testFailures).toEqual(linked);
+    // A retry with the same failed test files gets the stored release, and other files get 409.
+    expect((await client.releases.finish(run.id, body)).testFailures).toEqual(linked);
+    await expect(client.releases.finish(run.id, { ...body, testFailures: testFailures.slice(1) })).rejects.toMatchObject({ status: 409 });
   });
 
   it("stores the commits with no PR in their order, and none when the body has no field", async () => {

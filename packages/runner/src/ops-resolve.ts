@@ -29,6 +29,12 @@ export function testPhaseCommands(packages: string[], installDeps: boolean): Tes
   ];
 }
 
+// The package of a test command of testPhaseCommands, null for the install and the type check. A failed test command
+// does not stop the release (WT-1154).
+export function testPackageOf(command: TestCommand): string | null {
+  return command.at(-1) === "test" ? (/^@watchtower\/(.+)$/.exec(command[2] ?? "")?.[1] ?? null) : null;
+}
+
 // The scratch worktree of op_resolve (ADR 0041) for the checkout at cwd: its add and its removal, the check of the
 // commit of the resolver session, the test phase in it, and the changes to the checkout since op_execute. env: the env
 // of the supervisor, for the env of the session. killGrace: the milliseconds from the SIGTERM to the SIGKILL of a

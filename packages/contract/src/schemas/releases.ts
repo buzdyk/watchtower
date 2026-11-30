@@ -22,6 +22,17 @@ export const ReleaseCommit = z.object({
   url: z.string().url(),
 });
 
+// A test file that failed in the test phase of op_resolve of the release (ADR 0041, WT-1154): the release went on, and
+// the supervisor filed an extraction for the file. package: the package of the test command. file: the path in the
+// repo, null when the output of the command names no test file. extractionId: null when the supervisor cannot record
+// the extraction. issue: the Linear issue of the extraction, after the runner filed it.
+export const ReleaseTestFailure = z.object({
+  package: z.string().min(1),
+  file: z.string().min(1).nullable(),
+  extractionId: Id.nullable(),
+  issue: IssueKey.nullable(),
+});
+
 export const ReleaseStatus = z.enum(["running", "done", "failed"]);
 
 // The tag of the GitHub release of a done release: "release-<number>" (ADR 0026).
@@ -53,6 +64,8 @@ export const Release = z.object({
   // empty. Null when the supervisor read the list, for a first release, while running, and when the release ended
   // with no PUT.
   prsError: z.string().nullable(),
+  // The failed test files of the test phase of op_resolve, in the order of the phase. Empty with no failed test.
+  testFailures: z.array(ReleaseTestFailure),
   startedAt: Timestamp,
   finishedAt: Timestamp.nullable(),
   // The publish of the release (ADR 0026). number: set when the release becomes done, the highest number + 1. Null
@@ -89,6 +102,8 @@ export const PutRelease = z
     ),
     commits: z.array(ReleaseCommit.strict()).default([]),
     prsError: z.string().min(1).nullable().default(null),
+    // The API fills the issue of each extraction. A body with no testFailures has none.
+    testFailures: z.array(ReleaseTestFailure.omit({ issue: true }).strict()).default([]),
   })
   .strict()
   .refine((r) => r.status !== "done" || r.failedStep === null, { message: "a done release has no failed step", path: ["failedStep"] })
@@ -128,6 +143,7 @@ export const PutPublish = z
 
 export type ReleasePr = z.infer<typeof ReleasePr>;
 export type ReleaseCommit = z.infer<typeof ReleaseCommit>;
+export type ReleaseTestFailure = z.infer<typeof ReleaseTestFailure>;
 export type ReleaseStatus = z.infer<typeof ReleaseStatus>;
 export type Release = z.infer<typeof Release>;
 export type ReleaseListItem = z.infer<typeof ReleaseListItem>;

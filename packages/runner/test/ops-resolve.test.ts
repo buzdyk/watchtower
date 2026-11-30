@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Question } from "@watchtower/contract";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
-import { OP_EXECUTE, OP_FINISH, OP_HEALTH, OP_RESOLVE, type OpsToolContext, RESOLVE_NEXT, RESOLVE_STOP, type ResolveState, TEST_FAILURE_TAIL } from "../src/ops-tools.ts";
+import { OP_EXECUTE, OP_FINISH, OP_HEALTH, OP_RESOLVE, type OpsToolContext, RESOLVE_NEXT, RESOLVE_STOP, type ResolveState } from "../src/ops-tools.ts";
+import { TEST_FAILURE_TAIL } from "../src/ops-resolve-report.ts";
 import { TOOL_TIMEOUT_MS } from "../src/mcp-servers.ts";
 import { DRAIN_MS } from "@watchtower/contract";
 import {
@@ -517,22 +518,111 @@ describe("the test phase of op_resolve (WT-1045)", () => {
     expect(res.json).toMatchObject({ status: "resolved", tests: [`${INSTALL} (exit 0)`, `${TYPECHECK} (exit 0)`] });
   });
 
-  it("a command exits with a code other than 0: failed, the commands after it do not run, the reason names the command and the end of its output, and the checkout does not move", async () => {
+  // The type check stays a gate: a type error means that the resolution does not compile (WT-1154).
+  it("the type check exits with a code other than 0: failed, the reason names the command and the end of its output, and the checkout does not move", async () => {
     const o = await gitRepo();
-    await conflictIn(o, ["packages/runner/src/a.ts", "packages/api/src/b.ts"]);
-    const output = `${"x".repeat(5000)}\nFAIL test/a.test.ts > a > fails\nTests  1 failed | 99 passed\n`;
-    o.phase.testResult = async (c) => (c.line === "pnpm --filter @watchtower/api --fail-if-no-match test" ? { exitCode: 1, output, timedOut: false } : PASSED);
+    await conflictIn(o, ["packages/runner/src/a.ts"]);
+    const output = `${"x".repeat(5000)}\nsrc/a.ts(1,1): error TS2322: Type 'string' is not assignable to type 'number'.\n`;
+    o.phase.testResult = async (c) => (c.line === TYPECHECK ? { exitCode: 2, output, timedOut: false } : PASSED);
     const { s, res, unmoved } = await phase(o);
-    expect(o.testCalls.map((c) => c.line)).toEqual([INSTALL, "pnpm --filter @watchtower/api --fail-if-no-match test"]);
-    expect(res.json).toMatchObject({ status: "failed", tests: [`${INSTALL} (exit 0)`, "pnpm --filter @watchtower/api --fail-if-no-match test (exit 1)"] });
+    const runner = "pnpm --filter @watchtower/runner --fail-if-no-match test";
+    expect(res.json).toMatchObject({ status: "failed", tests: [`${INSTALL} (exit 0)`, `${runner} (exit 0)`, `${TYPECHECK} (exit 2)`] });
     const reason = res.json.reason as string;
-    expect(reason).toContain("`pnpm --filter @watchtower/api --fail-if-no-match test` exited with 1 in the scratch worktree, so the supervisor does not take the commit");
+    expect(reason).toContain("`pnpm typecheck` exited with 2 in the scratch worktree, so the supervisor does not take the commit");
     expect(reason).toContain("The checkout did not move.");
-    expect(reason).toContain("Tests  1 failed | 99 passed");
+    expect(reason).toContain("error TS2322");
     expect(reason).not.toContain("x".repeat(TEST_FAILURE_TAIL));
+    expect(s.fake.extractions.record).not.toHaveBeenCalled();
     unmoved();
-    await s.call(OP_FINISH, { status: "failed", summary: "The tests failed." });
+    await s.call(OP_FINISH, { status: "failed", summary: "The type check failed." });
     expect(s.tools.finished()!.release).toMatchObject({ status: "failed", failedStep: OP_RESOLVE });
+    expect(s.tools.finished()!.release).not.toHaveProperty("testFailures");
+  });
+
+  it("the install exits with a code other than 0: failed, and the commands after it do not run", async () => {
+    const o = await gitRepo();
+    await conflictIn(o, ["packages/api/src/b.ts"]);
+    o.phase.testResult = async (c) => (c.line === INSTALL ? { exitCode: 1, output: "ERR_PNPM_OUTDATED_LOCKFILE\n", timedOut: false } : PASSED);
+    const { res, unmoved } = await phase(o);
+    expect(o.testCalls.map((c) => c.line)).toEqual([INSTALL]);
+    expect(res.json).toMatchObject({ status: "failed", tests: [`${INSTALL} (exit 1)`] });
+    expect(res.json.reason).toContain("ERR_PNPM_OUTDATED_LOCKFILE");
+    unmoved();
+  });
+
+  // 2026-11-30, ops runs 703b7a1f and db23bbfe: api tests that fail also on origin/main threw the release away.
+  it("the tests of a package fail: the release goes on to the commit, ends done, and files an extraction for each failed test file", async () => {
+    const o = await gitRepo();
+    // A conflict in packages/api only: the follow-up is up, with no new runner lease to wait for.
+    await conflictIn(o, ["packages/api/src/b.ts"]);
+    const api = "pnpm --filter @watchtower/api --fail-if-no-match test";
+    const output = [
+      " FAIL  test/migrations.test.ts > migrations > removes the schema copy",
+      "Error: ENOTEMPTY: directory not empty",
+      " FAIL  test/migrations.test.ts > migrations > applies each file",
+      " FAIL  test/runs.test.ts > runs > lists the runs",
+      "Tests  3 failed | 99 passed",
+    ].join("\n");
+    o.phase.testResult = async (c) => (c.line === api ? { exitCode: 1, output, timedOut: false } : PASSED);
+    const s = await release(o, [keepOrigin]);
+    s.fake.extractions.record.mockImplementation(async (input) => ({ ...(await s.fake.extractions.get("x")), id: `e-${(input as { title: string }).title.split("/").at(-1)}` }));
+    await s.call(OP_EXECUTE);
+    const res = await s.call(OP_RESOLVE);
+    // The commands after the failed tests run: the type check stays a gate.
+    expect(o.testCalls.map((c) => c.line)).toEqual([INSTALL, api, TYPECHECK]);
+    const sha = o.git(o.checkout, "rev-parse", "HEAD");
+    expect(o.git(o.origin, "rev-parse", "main")).toBe(sha);
+    expect(res.json).toMatchObject({ status: "resolved", sha, exitCode: 0, failedStep: null });
+    expect(res.json.testFailures).toEqual([
+      { package: "api", file: "packages/api/test/migrations.test.ts", tests: ["migrations > removes the schema copy", "migrations > applies each file"], extractionId: "e-migrations.test.ts" },
+      { package: "api", file: "packages/api/test/runs.test.ts", tests: ["runs > lists the runs"], extractionId: "e-runs.test.ts" },
+    ]);
+    // One extraction on the ops run for each file, filed at once: the runner creates the Linear issue.
+    expect(s.fake.extractions.record.mock.calls.map(([input]) => (input as { title: string }).title)).toEqual([
+      "Test fails after a release resolve: packages/api/test/migrations.test.ts",
+      "Test fails after a release resolve: packages/api/test/runs.test.ts",
+    ]);
+    const first = s.fake.extractions.record.mock.calls[0]![0] as { runId: string; team: string; body: string };
+    expect(first).toMatchObject({ runId: "ops1", team: "WT" });
+    expect(first.body).toContain(`\`${api}\` failed in the test phase of op_resolve of the release of ops run ops1, on the merge commit ${sha}.`);
+    expect(first.body).toContain("Package: api\nFile: packages/api/test/migrations.test.ts");
+    expect(first.body).toContain("- migrations > removes the schema copy\n- migrations > applies each file");
+    expect(first.body).toContain("Error: ENOTEMPTY: directory not empty");
+    expect(s.fake.extractions.file.mock.calls).toEqual([["e-migrations.test.ts", { leftover: true }], ["e-runs.test.ts", { leftover: true }]]);
+    await s.call(OP_HEALTH);
+    await s.call(OP_FINISH, { status: "done", summary: "Released with failed tests." });
+    const finished = s.tools.finished()!;
+    expect(finished.status).toBe("done");
+    expect(finished.release).toMatchObject({
+      status: "done",
+      sha,
+      failedStep: null,
+      testFailures: [
+        { package: "api", file: "packages/api/test/migrations.test.ts", extractionId: "e-migrations.test.ts" },
+        { package: "api", file: "packages/api/test/runs.test.ts", extractionId: "e-runs.test.ts" },
+      ],
+    });
+    expect(finished.summary).toContain(
+      "The supervisor filed an extraction for each failed test file, and the runner creates its Linear issue: packages/api/test/migrations.test.ts: extraction e-migrations.test.ts, filed; packages/api/test/runs.test.ts: extraction e-runs.test.ts, filed.",
+    );
+  });
+
+  it("a failed test whose extraction cannot be recorded or filed: the release goes on, and the summary names the error", async () => {
+    const o = await gitRepo();
+    await conflictIn(o, ["packages/api/src/b.ts", "packages/runner/src/a.ts"]);
+    // The output of the runner tests names no test file: one failure for the package.
+    o.phase.testResult = async (c) => (c.line.includes("@watchtower/") ? { exitCode: 1, output: c.line.includes("api") ? " FAIL  test/a.test.ts > a > fails\n" : "Segmentation fault\n", timedOut: false } : PASSED);
+    const s = await release(o, [keepOrigin]);
+    s.fake.extractions.record.mockRejectedValueOnce(new Error("api is down"));
+    s.fake.extractions.file.mockRejectedValueOnce(new Error("no runner of the team"));
+    await s.call(OP_EXECUTE);
+    const res = await s.call(OP_RESOLVE);
+    expect(res.json).toMatchObject({ status: "resolved", exitCode: 0 });
+    expect(res.json.testFailures).toEqual([
+      { package: "api", file: "packages/api/test/a.test.ts", tests: ["a > fails"], extractionId: null, error: "The supervisor cannot record the extraction: api is down." },
+      { package: "runner", file: null, tests: [], extractionId: expect.any(String), error: "The extraction stays unfiled: no runner of the team." },
+    ]);
+    expect((s.fake.extractions.record.mock.calls[1]![0] as { title: string }).title).toBe("Test fails after a release resolve: packages/runner");
   });
 
   it("the phase deadline passes: the command is killed, failed, the reason gives the timeout, and the checkout does not move", async () => {

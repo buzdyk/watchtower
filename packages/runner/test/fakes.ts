@@ -640,6 +640,7 @@ export function release(over: Partial<Release> = {}): Release {
     publishedAt: null,
     publishError: null,
     prsError: null,
+    testFailures: [],
     ...over,
   };
 }
@@ -1030,7 +1031,8 @@ export function fakeClient() {
       finish: vi.fn(async (runId: string, input: PutRelease): Promise<Release> => {
         const f = PutRelease.parse(input);
         const number = f.status === "done" ? ++highest : null;
-        return release({ runId, ...f, prs: f.prs.map((pr) => ({ ...pr, issue: null })), finishedAt: now, number });
+        const testFailures = f.testFailures.map((t) => ({ ...t, issue: null }));
+        return release({ runId, ...f, prs: f.prs.map((pr) => ({ ...pr, issue: null })), testFailures, finishedAt: now, number });
       }),
       get: vi.fn(async (id: string): Promise<Release> => ({
         id,
@@ -1042,6 +1044,7 @@ export function fakeClient() {
         prs: [],
         commits: [],
         prsError: null,
+        testFailures: [],
         startedAt: now,
         finishedAt: now,
         number: 1,

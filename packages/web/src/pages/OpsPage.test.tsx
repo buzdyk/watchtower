@@ -68,6 +68,7 @@ const release = (overrides: Partial<ReleaseListItem>): ReleaseListItem => ({
   prs: [],
   commits: [],
   prsError: null,
+  testFailures: [],
   startedAt: "2026-11-01T10:00:00.000Z",
   finishedAt: "2026-11-01T10:05:00.000Z",
   number: (overrides.status ?? "done") === "done" ? 1 : null,
@@ -794,6 +795,21 @@ describe("ops page", () => {
     releases = [release({ summary: "Released a1b2c3d." })];
     await act(async () => changes.change("runs"));
     expect(await within(await releaseList(v)).findByText("Summary")).toBeInTheDocument();
+  });
+
+  // WT-1154: a failed test of the test phase of op_resolve does not stop the release, and the row names its issue.
+  it("shows the failed test files of a done release with the issue of each, and loads them again on a change of the extractions", async () => {
+    const failures = (issue: string | null) => [
+      { package: "api", file: "packages/api/test/a.test.ts", extractionId: "e1", issue },
+      { package: "web", file: null, extractionId: null, issue: null },
+    ];
+    let releases = [release({ prevSha: "f".repeat(40), testFailures: failures(null) })];
+    const v = view(fakeClient({ ops: async () => ops(), releases: async () => releases }), "/ops");
+    const list = await within(await releaseList(v)).findByRole("list", { name: "Failed tests, filed as issues" });
+    expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["packages/api/test/a.test.ts No issue yet", "packages/web No issue yet"]);
+    releases = [release({ prevSha: "f".repeat(40), testFailures: failures("WT-77") })];
+    await act(async () => changes.change("extractions"));
+    expect(await within(await releaseList(v)).findByRole("link", { name: /WT-77/ })).toBeInTheDocument();
   });
 
   it("a failed release with no failed step and no line of the supervisor says that no cause is recorded", async () => {

@@ -5,6 +5,7 @@ import type {
   ReleaseCommit,
   ReleasePr,
   ReleaseStatus,
+  ReleaseTestFailure,
   ReplyRoundStatus,
   Severity,
   Triage,
@@ -136,6 +137,8 @@ export const releases = pgTable(
     prs: jsonb("prs").$type<ReleasePr[]>().notNull(),
     commits: jsonb("commits").$type<ReleaseCommit[]>().notNull().default([]),
     prsError: text("prs_error"),
+    // The failed test files of the test phase of op_resolve (WT-1154). The API reads the issue from the extraction.
+    testFailures: jsonb("test_failures").$type<Omit<ReleaseTestFailure, "issue">[]>().notNull().default([]),
     startedAt: timestamptz("started_at").notNull(),
     finishedAt: timestamptz("finished_at"),
     // The publish of the release (ADR 0026). number: the highest number + 1 when the release becomes done, not a

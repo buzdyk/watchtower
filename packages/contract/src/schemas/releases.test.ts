@@ -7,11 +7,20 @@ describe("releases", () => {
   const commit = { sha: "d".repeat(40), subject: "docs: a typo", url: `https://github.com/o/r/commit/${"d".repeat(40)}` };
 
   it("takes the end of a release, and no other field in it or in a PR", () => {
-    expect(PutRelease.parse(ok)).toEqual({ ...ok, commits: [], prsError: null });
+    expect(PutRelease.parse(ok)).toEqual({ ...ok, commits: [], prsError: null, testFailures: [] });
     expect(PutRelease.safeParse({ ...ok, finishedAt: "2026-11-01T00:00:00.000Z" }).success).toBe(false);
     expect(PutRelease.safeParse({ ...ok, prs: [{ ...ok.prs[0], issue: "WT-1" }] }).success).toBe(false);
     expect(PutRelease.safeParse({ ...ok, status: "running" }).success).toBe(false);
     expect(PutRelease.safeParse({ ...ok, prs: [{ ...ok.prs[0], number: 0 }] }).success).toBe(false);
+  });
+
+  // WT-1154: the API fills the issue of each extraction, so the supervisor sends none.
+  it("takes the failed test files of the test phase, with no issue", () => {
+    const failure = { package: "api", file: "packages/api/test/a.test.ts", extractionId: "e1" };
+    expect(PutRelease.parse({ ...ok, testFailures: [failure] }).testFailures).toEqual([failure]);
+    expect(PutRelease.parse({ ...ok, testFailures: [{ ...failure, file: null, extractionId: null }] }).testFailures).toHaveLength(1);
+    expect(PutRelease.safeParse({ ...ok, testFailures: [{ ...failure, issue: "WT-1" }] }).success).toBe(false);
+    expect(PutRelease.safeParse({ ...ok, testFailures: [{ ...failure, package: "" }] }).success).toBe(false);
   });
 
   it("needs the GitHub PR URL of the number of each PR", () => {

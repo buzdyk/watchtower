@@ -82,8 +82,9 @@ describe("READS", () => {
   });
 
   // GET /releases joins each release to its run for the summary, so the end of a release run loads the list again.
-  it("gives releases and runs for the releases", () => {
-    expect(READS.releases).toEqual(["releases", "runs"]);
+  // WT-1154: the issue of the extraction of each failed test file of a release.
+  it("gives releases, runs and extractions for the releases", () => {
+    expect(READS.releases).toEqual(["releases", "runs", "extractions"]);
   });
 
   // GET /watches/:id/path reads the watch, the spansReadAt of its issue and the status spans, the PR log, the runs and
