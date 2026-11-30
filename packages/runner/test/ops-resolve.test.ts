@@ -588,6 +588,7 @@ describe("the test phase of op_resolve (WT-1045)", () => {
     expect(first.body).toContain("Package: api\nFile: packages/api/test/migrations.test.ts");
     expect(first.body).toContain("- migrations > removes the schema copy\n- migrations > applies each file");
     expect(first.body).toContain("Error: ENOTEMPTY: directory not empty");
+    expect(first.body).toContain("The release went on: a failed test does not stop a release (ADR 0041).");
     expect(s.fake.extractions.file.mock.calls).toEqual([["e-migrations.test.ts", { leftover: true }], ["e-runs.test.ts", { leftover: true }]]);
     await s.call(OP_HEALTH);
     await s.call(OP_FINISH, { status: "done", summary: "Released with failed tests." });
@@ -607,7 +608,7 @@ describe("the test phase of op_resolve (WT-1045)", () => {
     );
   });
 
-  it("a failed test whose extraction cannot be recorded or filed: the release goes on, and the summary names the error", async () => {
+  it("a failed test whose extraction cannot be recorded or filed: the release goes on, and the result names the error", async () => {
     const o = await gitRepo();
     await conflictIn(o, ["packages/api/src/b.ts", "packages/runner/src/a.ts"]);
     // The output of the runner tests names no test file: one failure for the package.
@@ -623,6 +624,61 @@ describe("the test phase of op_resolve (WT-1045)", () => {
       { package: "runner", file: null, tests: [], extractionId: expect.any(String), error: "The extraction stays unfiled: no runner of the team." },
     ]);
     expect((s.fake.extractions.record.mock.calls[1]![0] as { title: string }).title).toBe("Test fails after a release resolve: packages/runner");
+  });
+
+  // The extractions of the failed tests come only after the steps returned: else the release row names none, and the
+  // filed issues say that a release went on that failed.
+  describe("failed tests and a release that does not reach the steps: no extraction", () => {
+    const api = "pnpm --filter @watchtower/api --fail-if-no-match test";
+    async function failing() {
+      const o = await gitRepo();
+      await conflictIn(o, ["packages/api/src/b.ts"]);
+      o.phase.testResult = async (c) => (c.line === api ? { exitCode: 1, output: " FAIL  test/a.test.ts > a > fails\n", timedOut: false } : PASSED);
+      return o;
+    }
+
+    it("a stop of the supervisor during the reads after the session", async () => {
+      const o = await failing();
+      const controller = new AbortController();
+      const s = await release(o, [keepOrigin], new Map(), { signal: controller.signal });
+      await s.call(OP_EXECUTE);
+      const items = [releaseItem({ id: "rel0", runId: "old", status: "done", sha: o.base }), releaseItem({ prevSha: o.base })];
+      s.fake.releases.list.mockImplementation(async () => {
+        controller.abort();
+        return items;
+      });
+      const res = await s.call(OP_RESOLVE);
+      expect(res.json).toMatchObject({ status: "failed", reason: expect.stringContaining("The supervisor stopped before the fast-forward") });
+      expect(s.fake.extractions.record).not.toHaveBeenCalled();
+      expect(s.fake.extractions.file).not.toHaveBeenCalled();
+    });
+
+    it("the steps of op_resolve reject", async () => {
+      const o = await failing();
+      const execute = vi.fn<typeof o.ops.execute>(async (...args) => {
+        if (execute.mock.calls.length === 1) return o.ops.execute(...args);
+        throw new Error("spawn git ENOENT");
+      });
+      const s = await release(o, [keepOrigin], new Map(), { ops: { ...o.ops, services: async () => HEALTHY, execute } });
+      await s.call(OP_EXECUTE);
+      await expect(s.call(OP_RESOLVE)).rejects.toThrow("spawn git ENOENT");
+      expect(s.fake.extractions.record).not.toHaveBeenCalled();
+    });
+
+    it("a step after the fast-forward fails: the extraction names the step, and does not say that the release went on", async () => {
+      const o = await failing();
+      const execute = vi.fn<typeof o.ops.execute>(async (...args) => {
+        if (execute.mock.calls.length === 1) return o.ops.execute(...args);
+        return { exitCode: 1, outputTail: "rejected", failedStep: "make install", headMoved: true };
+      });
+      const s = await release(o, [keepOrigin], new Map(), { ops: { ...o.ops, services: async () => HEALTHY, execute } });
+      await s.call(OP_EXECUTE);
+      const res = await s.call(OP_RESOLVE);
+      expect(res.json.testFailures).toEqual([{ package: "api", file: "packages/api/test/a.test.ts", tests: ["a > fails"], extractionId: expect.any(String) }]);
+      const body = (s.fake.extractions.record.mock.calls[0]![0] as { body: string }).body;
+      expect(body).toContain("The checkout moved to the merge commit, then `make install` of the release failed.");
+      expect(body).not.toContain("The release went on");
+    });
   });
 
   it("the phase deadline passes: the command is killed, failed, the reason gives the timeout, and the checkout does not move", async () => {

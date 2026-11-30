@@ -48,13 +48,27 @@ export function failedTestFiles(output: string): { file: string; tests: string[]
   return [...files].map(([file, tests]) => ({ file, tests }));
 }
 
+// What the steps of the release from the fast-forward on did, after the test phase. failedStep: the step that failed,
+// null when each step exited 0. moved: the fast-forward moved the checkout to the merge commit.
+export type StepsOutcome = { failedStep: string | null; moved: boolean };
+
+// The sentence of the body of an extraction about the steps after the test phase.
+function stepsSentence({ failedStep, moved }: StepsOutcome): string {
+  if (failedStep === null) return "The release went on: a failed test does not stop a release (ADR 0041).";
+  if (moved) return `A failed test does not stop a release (ADR 0041). The checkout moved to the merge commit, then \`${failedStep}\` of the release failed.`;
+  return `A failed test does not stop a release (ADR 0041), but \`${failedStep}\` of the release failed.`;
+}
+
 // The title and the body of the extraction of a failed test file of pkg. command: the command of the test phase.
-// output: the end of its output, masked.
-export function failureExtraction(f: { package: string; file: string | null; tests: string[] }, ctx: { runId: string; sha: string; command: string; output: string }) {
+// output: the end of its output, masked. steps: what the steps of the release did after the test phase.
+export function failureExtraction(
+  f: { package: string; file: string | null; tests: string[] },
+  ctx: { runId: string; sha: string; command: string; output: string; steps: StepsOutcome },
+) {
   const where = f.file ?? `packages/${f.package}`;
   const tests = f.tests.length ? f.tests.map((t) => `- ${t}`).join("\n") : "- The output names no failed test.";
   const body = [
-    `\`${ctx.command}\` failed in the test phase of op_resolve of the release of ops run ${ctx.runId}, on the merge commit ${ctx.sha}. The release went on: a failed test does not stop a release (ADR 0041).`,
+    `\`${ctx.command}\` failed in the test phase of op_resolve of the release of ops run ${ctx.runId}, on the merge commit ${ctx.sha}. ${stepsSentence(ctx.steps)}`,
     `Package: ${f.package}\nFile: ${where}`,
     `Failed tests:\n${tests}`,
     `The end of the output:\n\n\`\`\`\n${ctx.output}\n\`\`\``,
@@ -86,16 +100,17 @@ export function releaseTestFailures(r: ResolveReport | undefined): { testFailure
 }
 
 // Records an extraction on the ops watch of the run for each failure, and files it: the runner of the team creates
-// the Linear issue in Backlog (leftover: the action is of Watch Tower). A failed record or file does not stop the
-// release: the failure keeps the error, and the summary names it.
+// the Linear issue in Backlog (leftover: the action is of Watch Tower). The supervisor calls it only after the steps
+// of the release returned, so that the body tells what they did. A failed record or file does not stop the release:
+// the failure keeps the error, and the summary names it.
 export async function fileTestFailures(
   client: Pick<Client, "extractions">,
   failures: FailedTest[],
-  ctx: { runId: string; sha: string; team: Team },
+  ctx: { runId: string; sha: string; team: Team; steps: StepsOutcome },
 ): Promise<TestFailure[]> {
   const out: TestFailure[] = [];
   for (const { command, output, ...f } of failures) {
-    const { title, body } = failureExtraction(f, { runId: ctx.runId, sha: ctx.sha, command, output });
+    const { title, body } = failureExtraction(f, { runId: ctx.runId, sha: ctx.sha, command, output, steps: ctx.steps });
     const recorded = await client.extractions.record({ runId: ctx.runId, title, body, team: ctx.team }).catch((err: Error) => err);
     if (recorded instanceof Error) {
       out.push({ ...f, extractionId: null, error: sentenceOf(`The supervisor cannot record the extraction: ${recorded.message}`) });
@@ -114,7 +129,7 @@ export function testFailuresLine(failures: TestFailure[]): string {
     if (f.extractionId === null) return `${where}: no extraction. ${f.error}`;
     return `${where}: extraction ${f.extractionId}${f.error ? `. ${f.error}` : ", filed"}`;
   });
-  return `Tests failed in the test phase, and the release went on. The supervisor filed an extraction for each failed test file, and the runner creates its Linear issue: ${items.join("; ")}.`;
+  return `Tests failed in the test phase, and the supervisor did not stop the release for them. The supervisor filed an extraction for each failed test file, and the runner creates its Linear issue: ${items.join("; ")}.`;
 }
 
 // The line of the summary about op_resolve (ADR 0041). moved: the fast-forward to the merge commit exited 0.

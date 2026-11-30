@@ -805,7 +805,7 @@ export function createOpsTools({
     );
     if (typeof row === "string") return stopped("failed", `${row} The checkout did not move.`);
     releaseRow = { prevSha: row.prevSha };
-    const result: ResolveResult = { status: "resolved", sha: commit.sha, files, tests, ...(failed.length ? { testFailures: await fileTestFailures(client, failed, { runId: r.id, sha: commit.sha, team }) } : {}) };
+    const result: ResolveResult = { status: "resolved", sha: commit.sha, files, tests };
     // A stop of the supervisor during the reads above: no step runs. No await comes between this check and executing.
     if (signal.aborted) return stopped("failed", "The supervisor stopped before the fast-forward, so no step ran. The checkout did not move.");
     let done!: () => void;
@@ -814,7 +814,15 @@ export function createOpsTools({
     try {
       await client.runs.addMessage(r.id, { text: `The supervisor runs \`${resolvedStep(commit.sha)} && ${PUSH_STEP} && make install\`, then the follow-up.`, note: true });
       started = true;
-      executed = { ...(await ops.execute("release", row.prevSha, state.ahead, drains ? drain : undefined, commit.sha)), resolve: result };
+      const steps = await ops.execute("release", row.prevSha, state.ahead, drains ? drain : undefined, commit.sha);
+      executed = { ...steps, resolve: result };
+      // The extractions of the failed test files, only after the steps returned: their body tells what the steps did.
+      // A stop of the supervisor or a rejection of the steps files nothing.
+      if (failed.length) {
+        const moved = merged(steps) || (isMerge(steps.failedStep) && steps.headMoved === true);
+        const testFailures = await fileTestFailures(client, failed, { runId: r.id, sha: commit.sha, team, steps: { failedStep: steps.failedStep, moved } });
+        executed = { ...steps, resolve: { ...result, testFailures } };
+      }
     } catch (err) {
       // As for op_execute: the agent gets the rejection. The line of a failed release and the summary name it.
       resolveError = { sha: commit.sha, reason: (err as Error).message, started };
@@ -827,7 +835,7 @@ export function createOpsTools({
       done();
     }
     return ok({
-      ...result,
+      ...executed!.resolve,
       ...executed,
       resolve: undefined,
       ...(drains ? { drain: drained } : {}),
