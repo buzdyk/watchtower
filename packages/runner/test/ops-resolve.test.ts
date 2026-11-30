@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { BundleVersion, Question } from "@watchtower/contract";
+import { ApiRequestError, ApiTimeoutError, type BundleVersion, type Question } from "@watchtower/contract";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { OP_EXECUTE, OP_FINISH, OP_HEALTH, OP_RESOLVE, type OpsToolContext, RESOLVE_NEXT, RESOLVE_STOP, type ResolveState } from "../src/ops-tools.ts";
 import { TEST_FAILURE_TAIL } from "../src/ops-resolve-report.ts";
@@ -1211,48 +1211,52 @@ describe("the resolver session", () => {
 // supervisor, read on each start and resume (WT-1165).
 describe("the AGENTS.md of the team in the resolver session", () => {
   const INPUT = { runId: "ops1", cwd: "/w", prompt: { head: "a".repeat(40), origin: "b".repeat(40), files: ["ops.ts"], branch: "release-merge-ops1" }, resume: null };
-  async function start(bundle: (team: string) => Promise<BundleVersion>, resume: string | null = null) {
-    const { fakeClient } = await import("./fakes.ts");
-    const { fake, client } = fakeClient();
-    fake.teams.bundle.mockImplementation(bundle);
-    const appends: string[] = [];
-    const query = ((params: { options: import("@anthropic-ai/claude-agent-sdk").Options }) => {
-      appends.push((params.options.systemPrompt as { append: string }).append);
-      return (async function* () {
-        yield init("sess1");
-        yield result();
-      })();
-    }) as unknown as import("../src/runner.ts").QueryFn;
-    const logs: string[] = [];
-    const session = createResolveSession({ query, client, team: "NS", env: {}, log: (l) => logs.push(l) });
-    const end = await session({ ...INPUT, resume, signal: new AbortController().signal });
-    return { fake, appends, logs, end };
+  function setup(bundle: (team: string) => Promise<BundleVersion>) {
+    return import("./fakes.ts").then(({ fakeClient }) => {
+      const { fake, client } = fakeClient();
+      fake.teams.bundle.mockImplementation(bundle);
+      const appends: string[] = [];
+      const query = ((params: { options: import("@anthropic-ai/claude-agent-sdk").Options }) => {
+        appends.push((params.options.systemPrompt as { append: string }).append);
+        return (async function* () {
+          yield init("sess1");
+          yield result();
+        })();
+      }) as unknown as import("../src/runner.ts").QueryFn;
+      const logs: string[] = [];
+      const session = createResolveSession({ query, client, team: "NS", env: {}, log: (l) => logs.push(l) });
+      const call = (resume: string | null = null) => session({ ...INPUT, resume, signal: new AbortController().signal });
+      return { fake, appends, logs, call };
+    });
   }
+  const withAgents = (content: string) => bundleVersion({ files: [...BUNDLE_FILES, { path: "AGENTS.md", content, executable: false }] });
 
-  it("a start and a resume end the append with the section of the current version of the bundle of the team", async () => {
-    const files = [...BUNDLE_FILES, { path: "AGENTS.md", content: "Team rules.\n", executable: false }];
-    for (const resume of [null, "sess1"]) {
-      const { fake, appends, end } = await start(async () => bundleVersion({ files }), resume);
-      expect(fake.teams.bundle).toHaveBeenCalledWith("NS");
-      expect(appends).toHaveLength(1);
-      expect(appends[0]!.endsWith(`\n${TEAM_AGENTS_HEADING}\nTeam rules.`)).toBe(true);
-      expect(end.error).toBeNull();
-    }
+  // The runner reads the bundle on each start and resume, and passes the section in the options of the query. Where the
+  // CLI records the system prompt of a session, a resumed session can keep the append of its first turn (docs/runner.md).
+  it("the options of a start and of a resume of one session end the append with the section of the current version of the bundle of the team", async () => {
+    const { fake, appends, call } = await setup(async () => withAgents(""));
+    fake.teams.bundle.mockResolvedValueOnce(withAgents("Old rule.\n")).mockResolvedValueOnce(withAgents("New rule.\n"));
+    expect((await call(null)).error).toBeNull();
+    expect((await call("sess1")).error).toBeNull();
+    expect(fake.teams.bundle.mock.calls).toEqual([["NS"], ["NS"]]);
+    expect(appends).toHaveLength(2);
+    expect(appends[0]!.endsWith(`\n${TEAM_AGENTS_HEADING}\nOld rule.`)).toBe(true);
+    expect(appends[1]!.endsWith(`\n${TEAM_AGENTS_HEADING}\nNew rule.`)).toBe(true);
   });
 
-  it("a version with no AGENTS.md, no bundle and a failed read give no section, and the session runs", async () => {
-    const cases: [(team: string) => Promise<BundleVersion>, string[]][] = [
-      [async () => bundleVersion(), []],
-      [async () => { throw new Error("404 no bundle"); }, ["resolver: no AGENTS.md of the bundle of team NS: 404 no bundle"]],
-    ];
-    for (const [bundle, logged] of cases) {
-      const { appends, logs, end } = await start(bundle);
-      expect(appends).toHaveLength(1);
-      expect(appends[0]).not.toContain(TEAM_AGENTS_HEADING);
-      expect(appends[0]).toMatch(/^You are the resolver session of a release of Watch Tower\./);
-      expect(logs).toEqual(logged);
-      expect(end).toEqual({ sessionId: "sess1", question: null, error: null });
-    }
+  it.each<[string, (team: string) => Promise<BundleVersion>, string[]]>([
+    ["a version with no AGENTS.md", async () => bundleVersion(), []],
+    ["no bundle (404)", async () => { throw new ApiRequestError(404, { error: "no bundle" }); }, ["resolver: team NS has no bundle"]],
+    ["a read that failed (500)", async () => { throw new ApiRequestError(500, { error: "boom" }); }, ["resolver: the read of the bundle of team NS failed: boom"]],
+    ["a read with no answer", async () => { throw new ApiTimeoutError(30_000); }, ["resolver: the read of the bundle of team NS failed: the API did not answer in 30 s"]],
+  ])("%s gives no section, logs its cause, and the session runs", async (_name, bundle, logged) => {
+    const { appends, logs, call } = await setup(bundle);
+    const end = await call();
+    expect(appends).toHaveLength(1);
+    expect(appends[0]).not.toContain(TEAM_AGENTS_HEADING);
+    expect(appends[0]).toMatch(/^You are the resolver session of a release of Watch Tower\./);
+    expect(logs).toEqual(logged);
+    expect(end).toEqual({ sessionId: "sess1", question: null, error: null });
   });
 });
 

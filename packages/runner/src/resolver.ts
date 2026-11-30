@@ -1,5 +1,5 @@
 import type { HookCallback, Options } from "@anthropic-ai/claude-agent-sdk";
-import type { Client, Question, Team } from "@watchtower/contract";
+import { ApiRequestError, type Client, type Question, type Team } from "@watchtower/contract";
 import { teamAgentsOf } from "./bundle.ts";
 import { message as errorMessage } from "./errors.ts";
 import { pushGate } from "./gate.ts";
@@ -91,7 +91,7 @@ export function createResolveSession({
     const agents = await client.teams.bundle(team).then(
       (version) => teamAgentsOf(version.files),
       (err) => {
-        log(`resolver: no AGENTS.md of the bundle of team ${team}: ${errorMessage(err)}`);
+        log(err instanceof ApiRequestError && err.status === 404 ? `resolver: team ${team} has no bundle` : `resolver: the read of the bundle of team ${team} failed: ${errorMessage(err)}`);
         return null;
       },
     );
