@@ -8,7 +8,9 @@ app stay in the watchtower devcontainer. The template of a project devcontainer 
 ## Make it
 
 1. Start the watchtower devcontainer: its api serves the runner package.
-2. Make a team token at `/wt/settings/tokens` ([team-tokens.md](team-tokens.md)). The token also makes the team.
+2. Make the team in the New team section of `/wt/settings` ([team-tokens.md](team-tokens.md#the-teams)). Then make its
+   token at `/<team>/settings/tokens`: the Team field lists only the teams that you made. A runner of a team with no
+   row gets 400 `no team <T>`.
 3. Optional: set `linear_team` or `linear_project` at `/<team>/settings` ([runner.md](runner.md#the-settings-of-the-team)).
 4. Run `scripts/project-devcontainer <project checkout>`. It copies the template into `.devcontainer/` of the project,
    and keeps a file that is there already. It always copies the feature `watchtower-runner` again. It adds
@@ -18,7 +20,7 @@ app stay in the watchtower devcontainer. The template of a project devcontainer 
 6. When the api port is not 8100, set it in `WATCHTOWER_API_URL` of `containerEnv` (below).
 7. Open the project in its devcontainer.
 8. Give the team a bundle at `/<team>/settings/bundles`. `make up` seeds one only for `WT`, and a run with no bundle
-   fails. The page shows only after the first report of the runner of the team.
+   fails. The switcher goes to the page also before the first report of the runner of the team.
 
 ## The parts of the template
 
