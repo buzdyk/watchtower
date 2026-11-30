@@ -942,8 +942,10 @@ a {
   font-size: var(--text-sm);
 }
 
-/* A row of a failed test: the path wraps, and the issue or the state of the extraction stays on one line. */
-.release-test-path {
+/* A row of a failed test: the path and the error of the filing wrap, and the issue or the state of the extraction
+   stays on one line. */
+.release-test-path,
+.release-test-error {
   overflow-wrap: anywhere;
 }
 

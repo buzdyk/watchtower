@@ -851,6 +851,7 @@ describe("ops page", () => {
         testFailures: [
           { package: "api", file: "packages/api/test/a.test.ts", extractionId: "e1", issue: "WT-1200", extraction: { status: "filed", filing: false, error: null } },
           { package: "web", file: null, extractionId: null, issue: null, extraction: null },
+          { package: "web", file: "packages/web/src/b.test.tsx", extractionId: "e2", issue: null, extraction: { status: "unfiled", filing: false, error: `Linear answered 503: ${"the service is not available, try again later. ".repeat(4)}` } },
         ],
       }),
     ];
@@ -859,9 +860,14 @@ describe("ops page", () => {
     expect(within(list).getByRole("link", { name: "WT-1200" }).parentElement).toHaveClass("release-test-state");
     expect(within(list).getByText("No extraction").parentElement).toHaveClass("release-test-state");
     expect(within(list).getByText("packages/api/test/a.test.ts")).toHaveClass("release-test-path");
+    // The error of a filing that failed wraps: it is outside the span that does not wrap.
+    const error = within(list).getByText(/Linear answered 503/);
+    expect(error).toHaveClass("release-test-error");
+    expect(error.closest(".release-test-state")).toBeNull();
+    expect(within(list).getByText("Not filed").parentElement).toHaveClass("release-test-state");
     const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
     expect(css).toMatch(/\.release-test-state \{[^}]*white-space: nowrap;/);
-    expect(css).toMatch(/\.release-test-path \{[^}]*overflow-wrap: anywhere;/);
+    expect(css).toMatch(/\.release-test-path,\s*\.release-test-error \{[^}]*overflow-wrap: anywhere;/);
   });
 
   it("a failed release with no failed step and no line of the supervisor says that no cause is recorded", async () => {

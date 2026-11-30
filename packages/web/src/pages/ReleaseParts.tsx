@@ -16,13 +16,18 @@ export function ReleaseSummary({ summary }: { summary: string | null }) {
   );
 }
 
-// The state of the extraction of a failed test file with no issue. "No issue yet" only while the runner files it.
+// The state of the extraction of a failed test file with no issue. "No issue yet" only while the runner files it. The
+// error of a filing that failed is not in it: failureError gives it.
 export function failureState({ extraction }: ReleaseTestFailure): string {
   if (!extraction) return "No extraction";
   if (extraction.status === "dropped") return "Dropped";
   if (extraction.status !== "unfiled") return extraction.status === "fixing" ? "Fixing" : extraction.status === "fixed" ? "Fixed" : "Filed";
-  if (extraction.filing) return "No issue yet";
-  return extraction.error ? `Not filed: ${extraction.error}` : "Not filed";
+  return extraction.filing ? "No issue yet" : "Not filed";
+}
+
+// The error of the filing of an extraction that is not filed, null when none.
+export function failureError({ issue, extraction }: ReleaseTestFailure): string | null {
+  return !issue && extraction?.status === "unfiled" && !extraction.filing ? extraction.error : null;
 }
 
 // The test files that failed in the test phase of op_resolve of a release (WT-1154). The supervisor did not stop the
@@ -45,6 +50,8 @@ export function ReleaseTestFailures({ failures }: { failures: ReleaseTestFailure
             <code className="release-test-path">{f.file ?? `packages/${f.package}`}</code>
             {f.notRun ? ": tests did not run" : ""}{" "}
             <span className="release-test-state">{f.issue ? <IssueLink issue={f.issue} /> : <span className="issue">{failureState(f)}</span>}</span>
+            {/* The error can be long: it is outside the span that does not wrap. */}
+            {failureError(f) && <span className="release-test-error">: {failureError(f)}</span>}
           </li>
         ))}
       </ul>
