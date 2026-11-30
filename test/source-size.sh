@@ -100,13 +100,18 @@ case_ "an overload signature ends on its line" "" 1 "$src/f.ts:f: 301 lines, lim
   | put $src/f.ts
 case_ "a listed function with an overload signature, at its ceiling: pass" "301 $src/f.ts:f"$'\n' 0 ""
 
-# hook_ NAME MODE JSON WANT_EXIT WANT_STDERR: runs scripts/size-lint MODE with JSON on stdin, and checks its exit code
-# and its stderr.
+# hook_ NAME MODE JSON WANT_EXIT WANT_STDERR [WANT_STDOUT]: runs scripts/size-lint MODE with JSON on stdin and the
+# variables of the array hook_env, and checks its exit code, its stderr and its stdout (default empty).
+hook_env=()
 hook_() {
-  local err rc
-  err=$(scripts/size-lint "$2" <<<"$3" 2>&1 >/dev/null); rc=$?
-  if [ "$rc" = "$4" ] && [ "$err" = "$5" ]; then echo "ok   $1"
-  else echo "FAIL $1: exit $rc, stderr:"; printf '%s\n' "$err" | sed 's/^/     /'; fails=$((fails + 1)); fi
+  local err out rc
+  env "${hook_env[@]}" scripts/size-lint "$2" <<<"$3" >"$tmp/stdout" 2>"$tmp/stderr"; rc=$?
+  err=$(cat "$tmp/stderr"); out=$(cat "$tmp/stdout")
+  if [ "$rc" = "$4" ] && [ "$err" = "$5" ] && [ "$out" = "${6:-}" ]; then echo "ok   $1"
+  else
+    echo "FAIL $1: exit $rc, stderr:"; printf '%s\n' "$err" | sed 's/^/     /'
+    echo "     stdout:"; printf '%s\n' "$out" | sed 's/^/     /'; fails=$((fails + 1))
+  fi
 }
 # write PATH TEXT and edit PATH OLD NEW print the JSON of a Write and of an Edit.
 write() { jq -n --arg p "$1" --arg t "$2" '{tool_name: "Write", tool_input: {file_path: $p, content: $t}}'; }
@@ -146,6 +151,15 @@ jq -n --arg p "$h/$src/listed.ts" --rawfile n "$tmp/big-edit" \
 hook_ "hook: an Edit of more than 128 KiB that grows a function past its ceiling: refused" --hook \
   "$(cat "$tmp/big-edit.json")" 2 \
   "$(refused "$src/listed.ts" "$src/listed.ts: 949 lines, limit 700: $fix"$'\n'"$src/listed.ts:f: 604 lines, limit 310: $fix")"
+hook_ "hook: an Edit that jq cannot apply: pass, not checked" --hook \
+  "$(jq '.tool_input.old_string = 1' <<<"$(edit "$h/$src/listed.ts" a b)")" 0 "" \
+  '{"systemMessage":"size-lint: cannot apply the edit of packages/a/src/listed.ts, not checked"}'
+# A PATH with bash and cat, and no jq.
+mkdir -p "$tmp/nojq"; ln -s "$(command -v bash)" "$(command -v cat)" "$tmp/nojq/"
+hook_env=(PATH="$tmp/nojq")
+hook_ "hook: no jq: pass, not checked" --hook "$(write "$h/$src/new.ts" "$(lines 700 "x();")")" 0 "" \
+  '{"systemMessage": "size-lint: jq missing, not checked"}'
+hook_env=()
 hook_ "hook: a test file of any size: pass" --hook "$(write "$h/$src/big.test.ts" "$(lines 700 "x();")")" 0 ""
 hook_ "hook: a file outside packages/*/src/: pass" --hook "$(write "$h/scripts/big.ts" "$(lines 700 "x();")")" 0 ""
 mkdir -p "$h/.worktrees/w/test"; printf '700 %s\n' "$src/big.ts" >"$h/.worktrees/w/test/source-size.allow"

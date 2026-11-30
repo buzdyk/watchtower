@@ -6,7 +6,9 @@
 #   scripts/size-lint ROOT    # check the repo root ROOT; prints one line for each failure, exit 1 when one failed
 #   scripts/size-lint --hook  # Claude Code PreToolUse hook (Write|Edit|MultiEdit): reads the tool call JSON on
 #                             # stdin, and exits 2 with the reason on stderr when the write takes a file or a
-#                             # top-level function past its limit or its ceiling, and past its count before
+#                             # top-level function past its limit or its ceiling, and past its count before. When
+#                             # it cannot check the write (no jq, an edit that jq cannot apply), it exits 0 and
+#                             # tells the user so in a systemMessage on stdout
 #   scripts/size-lint --stop  # Claude Code Stop hook: checks ROOT (the cwd of the JSON on stdin) and exits 2 with
 #                             # the failures of the files of git status on stderr, for the edits made through Bash
 #
@@ -92,6 +94,7 @@ case "${1:-}" in
 
   --hook)
     input=$(cat)
+    if ! command -v jq >/dev/null; then echo '{"systemMessage": "size-lint: jq missing, not checked"}'; exit 0; fi
     case "$(jq -r '.tool_name // ""' <<<"$input")" in Write|Edit|MultiEdit) ;; *) exit 0 ;; esac
     path=$(jq -r '.tool_input.file_path // ""' <<<"$input")
     # ROOT is the path before the last packages/<name>/src/, so a worktree has its own allowlist.
@@ -104,17 +107,22 @@ case "${1:-}" in
     if jq -e '.tool_name == "Write"' <<<"$input" >/dev/null; then
       jq -j '.tool_input.content // ""' <<<"$input" >"$work/after/$rel"
     else
-      # Each edit replaces its old_string in the file on disk. An edit that the tool cannot apply is not checked:
-      # the tool fails on it. split, not index: index of jq 1.6 counts bytes, and a slice counts characters.
+      # Each edit replaces its old_string in the file on disk. An edit that the tool cannot apply ("no match") is not
+      # checked: the tool fails on it. Another error of jq tells the user that the write was not checked.
+      # split, not index: index of jq 1.6 counts bytes, and a slice counts characters.
       [ -f "$path" ] || exit 0
       # The input goes on stdin: an argument of more than 128 KiB fails.
-      jq --rawfile c "$path" '
+      if ! jq --rawfile c "$path" '
         reduce ([.tool_input | if .edits then .edits[] else . end][]) as $e ($c;
           split($e.old_string) as $parts
           | if $e.old_string == "" or ($parts | length) < 2 then error("no match")
             elif $e.replace_all then $parts | join($e.new_string)
             else $parts[0] + $e.new_string + ($parts[1:] | join($e.old_string)) end)
-      ' -j <<<"$input" >"$work/after/$rel" 2>/dev/null || exit 0
+      ' -j <<<"$input" >"$work/after/$rel" 2>"$work/error"; then
+        grep -q ': no match$' "$work/error" ||
+          jq -nc --arg p "$rel" '{systemMessage: ("size-lint: cannot apply the edit of " + $p + ", not checked")}'
+        exit 0
+      fi
     fi
     before=""
     if [ -f "$root/$rel" ]; then before=$(cd "$root" && measure "$rel"); fi
