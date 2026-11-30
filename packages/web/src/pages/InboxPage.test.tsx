@@ -517,6 +517,21 @@ describe("questions", () => {
     await waitFor(() => expect(v.getByRole("heading", { level: 1, name: "Questions" })).toHaveFocus());
   });
 
+  it("keeps the choice and the focus of a card that an escalate moves to the part of the user", async ({ signal }) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = setupUser(signal);
+    let open = [question()];
+    const v = view(fakeClient({ runs: async () => runs, open: async () => open }), "/inbox/questions");
+    const overseer = await card(v);
+    await user.click(within(overseer).getByRole("radio", { name: "Linear agent sessions" }));
+    open = [question({ owner: "user", ownerReason: "the options are evenly balanced" })];
+    await reload();
+    const mine = await v.findByRole("region", { name: "For you 1" });
+    const radio = within(mine).getByRole("radio", { name: "Linear agent sessions" });
+    expect(radio).toBeChecked();
+    expect(radio).toHaveFocus();
+  });
+
   it("takes out a card on the next load when the user answered it on the watch page", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let open = [question()];

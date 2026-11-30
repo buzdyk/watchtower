@@ -14,7 +14,7 @@ import { PageBody, PageState } from "../components/PageBody.tsx";
 import { useLive } from "../useLive.ts";
 import { Time } from "../components/Time.tsx";
 import { topicsOf } from "../topics.ts";
-import { QuestionCard } from "./QuestionCard.tsx";
+import { type Drafts, QuestionCard } from "./QuestionCard.tsx";
 import { type Focus, SightingCard } from "./SightingCard.tsx";
 import { ownerPath, watchPath } from "../owner.ts";
 import { useTeam } from "../team.tsx";
@@ -176,8 +176,11 @@ export function QuestionsPage() {
     ?.toSorted((a, b) => ownerRank(a) - ownerRank(b) || b.createdAt.localeCompare(a.createdAt))
     .map((question): OpenQuestion => ({ question, watchId: watchFor.get(question.runId) ?? null }));
   const { focus, leave } = useFocusAfterLeave(shown, (q) => q.question.id);
+  // An escalate moves a question from the part of the overseer to the part of the user, and its row mounts again.
+  const [drafts] = useState<Drafts>(() => new Map());
   // An answered question leaves the page at once. So does a 409: the question is already answered.
   const gone = (question: Question, card: HTMLElement | null) => {
+    drafts.delete(question.id);
     leave(question.id, card);
     shared.update((list) => list.filter((q) => q.id !== question.id));
   };
@@ -217,6 +220,7 @@ export function QuestionsPage() {
                       withTime
                       onAnswered={gone}
                       onGone={gone}
+                      drafts={drafts}
                       focus={focus?.target === question.id ? focus : null}
                       // A question with no issue has its "Watch" text link to the same page, so it gets no icon.
                       links={

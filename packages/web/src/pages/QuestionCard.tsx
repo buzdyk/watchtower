@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ApiRequestError, type AnswerQuestion, type Question } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { BoxToggle, useBoxOpen, type Box } from "../components/ChatBox.tsx";
@@ -7,6 +7,10 @@ import { Time } from "../components/Time.tsx";
 import type { Focus } from "./SightingCard.tsx";
 
 type Choice = { kind: "option"; key: string } | { kind: "text" } | null;
+
+// The answers in progress of a page, by question ID. A row that moves to another list mounts again: it takes its
+// choice and its text from here, and gets the focus again when the focus was in it.
+export type Drafts = Map<string, { choice: Choice; text: string; focused?: boolean }>;
 
 // The row gives its element with the answer and with a 409, so that the page knows if the focus
 // is in the row.
@@ -27,6 +31,7 @@ type Props = {
   // The text in place of the answer form, for an open question that does not wait (Question.waits). With this prop,
   // the row can get the focus.
   noWait?: string;
+  drafts?: Drafts;
 };
 
 export function QuestionCard(props: Props) {
@@ -50,6 +55,7 @@ function Card({
   onToggle,
   onShow,
   noWait,
+  drafts,
 }: Props & { open: boolean; onToggle?: () => void; onShow?: () => void }) {
   const Heading = `h${headingLevel}` as const;
   const client = useClient();
@@ -74,8 +80,27 @@ function Card({
     formHadFocus.current = false;
     if (document.activeElement === null || document.activeElement === document.body) ref.current?.focus();
   }, [noWait]);
-  const [choice, setChoice] = useState<Choice>(null);
-  const [text, setText] = useState("");
+  const [choice, setChoice] = useState<Choice>(() => drafts?.get(question.id)?.choice ?? null);
+  const [text, setText] = useState(() => drafts?.get(question.id)?.text ?? "");
+  useEffect(() => {
+    drafts?.set(question.id, { choice, text });
+  }, [drafts, question.id, choice, text]);
+  // The cleanup runs before React removes the row, so the row still holds the focus.
+  useLayoutEffect(() => {
+    const card = ref.current;
+    if (!drafts || !card) return;
+    const draft = drafts.get(question.id);
+    if (draft?.focused) {
+      drafts.set(question.id, { ...draft, focused: false });
+      if (document.activeElement === null || document.activeElement === document.body) {
+        (card.querySelector<HTMLElement>("textarea, input:checked") ?? card).focus();
+      }
+    }
+    return () => {
+      const left = drafts.get(question.id);
+      if (left && card.contains(document.activeElement)) drafts.set(question.id, { ...left, focused: true });
+    };
+  }, [drafts, question.id]);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
