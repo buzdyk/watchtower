@@ -78,6 +78,9 @@ function claimOf({
   // The items of the digest of the watch (WT-948). None by default.
   digest = [] as DigestItem[],
   ensureWorktree = (async () => "/repo/.worktrees/wt-12") as (input: { key: string; branch: string; runId?: string }) => Promise<string>,
+  // The check of the queue, made on the signal of each claim. Undefined: each run is free.
+  check = undefined as ((signal: AbortSignal) => (r: Run) => Promise<{ heldBy: string[]; heldByPaths: [] }>) | undefined,
+  runnerStopped = (() => false) as () => boolean,
 } = {}) {
   const client = {
     watches: { get: vi.fn(async () => watch), digest: vi.fn(async (_id: string, _query: { before: string }): Promise<Digest> => ({ items: digest })) },
@@ -91,7 +94,7 @@ function claimOf({
     wakeups: { pending: vi.fn(async () => []) },
     inProgress: { list: vi.fn(inProgress) },
     runs: {
-      listReadable: vi.fn(async () => ({ runs: [], unreadable: [] })),
+      listReadable: vi.fn(async () => ({ runs: [] as Run[], unreadable: [] as unknown[] })),
       claim: vi.fn(async (query: { runner?: string; forced?: true; chat?: true; skipDev?: true } = {}) => {
         const next = (query.chat ? chatClaims : claims).shift() ?? null;
         if (next instanceof Error) throw next;
@@ -118,7 +121,7 @@ function claimOf({
     client: client as unknown as TeamClient,
     linear: fakeLinear() as unknown as LinearPort,
     github: github as unknown as GitHubPort,
-    order: { check: () => async () => ({ heldBy: [], heldByPaths: [] }), of: async () => ({ base: null, heldBy, heldByPaths: [] }) } as unknown as ReturnType<typeof createOrder>,
+    order: { check: check ?? (() => async () => ({ heldBy: [], heldByPaths: [] })), of: async () => ({ base: null, heldBy, heldByPaths: [] }) } as unknown as ReturnType<typeof createOrder>,
     slots,
     root: "/repo",
     prBase: "main",
@@ -144,6 +147,7 @@ function claimOf({
     ...(maxOpenPrs && { prLimit: { max: maxOpenPrs, closed: () => false, everyMs: PR_EVERY_MS } }),
     now: () => clock.now,
     log: (line) => lines.push(line),
+    runnerStopped,
   });
   return { claim, client, slots, claimedIds, startRun, handoffShape, lines, clock, lease, github, fetchOrigin };
 }
@@ -1630,5 +1634,31 @@ describe("createClaim", () => {
       expect(lines).toContain(`run ${claimed.id}: the user stopped the run before its turn. The runner starts no turn.`);
       expect(client.runs.update).not.toHaveBeenCalledWith(claimed.id, expect.objectContaining({ status: "failed" }));
     });
+  });
+});
+
+// The check of the queue ends at the stop of the runner also while the signal of the claim stays live.
+describe("a stop of the runner during the check of the queue", () => {
+  it("ends the check that waits for a read, and writes no hold and logs no hold line", async () => {
+    let stop = false;
+    let reads = 0;
+    // The read of the check answers only at an abort of its signal.
+    const check = (signal: AbortSignal) => () => {
+      reads++;
+      return new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+    };
+    const { claim, client, lines } = claimOf({ check, runnerStopped: () => stop });
+    client.runs.listReadable.mockResolvedValue({ runs: [run({ kind: "dev", status: "queued", claimedAt: null })], unreadable: [] });
+    let done = false;
+    const claimed = claim.claim(new AbortController().signal).then(() => (done = true));
+    await vi.waitFor(() => expect(reads).toBe(1));
+    stop = true;
+    claim.abortSetups();
+    await settled();
+    expect(done).toBe(true);
+    await claimed;
+    expect(client.runs.update).not.toHaveBeenCalled();
+    expect(lines.filter((l) => l.includes("hold"))).toEqual([]);
+    expect(client.runs.claim).not.toHaveBeenCalled();
   });
 });
