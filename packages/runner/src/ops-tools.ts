@@ -41,7 +41,7 @@ import {
   type ResolveError,
   resolveErrorLine,
   resolveLine,
-  type TestFailure,
+  type ResolveReport,
 } from "./ops-resolve-report.ts";
 import type { ResolvePrompt, ResolveSession } from "./resolver.ts";
 import { maskStrings } from "./run-env.ts";
@@ -59,19 +59,8 @@ export const RESOLVE_STOP = "stop";
 // The only tools of the ops agent (ADR 0017, ADR 0041).
 export const OPS_TOOLS = [OP_CHECK, OP_EXECUTE, OP_RESOLVE, OP_HEALTH, ASK_QUESTION, OP_FINISH] as const;
 
-// The result of op_resolve (ADR 0041). sha: the merge commit, when resolved. files: the files with a conflict. tests:
-// the runs of the test phase of the supervisor, in order: "<command> (exit <n>)" or "<command> (timed out after <m>
-// min)", with m the deadline of the phase (TEST_PHASE_TIMEOUT_MS). None when no run of the phase ended before a stop of
-// the supervisor. reason: when failed or asked-stop. testFailures: the failed test files of a resolved release, each
-// with its extraction (WT-1154).
-export type ResolveResult = {
-  status: "resolved" | "asked-stop" | "failed";
-  sha?: string;
-  files: string[];
-  tests?: string[];
-  reason?: string;
-  testFailures?: TestFailure[];
-};
+// The result of op_resolve (ADR 0041).
+export type ResolveResult = ResolveReport;
 
 // The state of op_resolve of a release, from the check of op_execute to the end of op_resolve. The supervisor keeps it
 // for each run, so that a turn after an answer to the resolver session resumes it. A restart of the supervisor loses
@@ -814,15 +803,9 @@ export function createOpsTools({
     try {
       await client.runs.addMessage(r.id, { text: `The supervisor runs \`${resolvedStep(commit.sha)} && ${PUSH_STEP} && make install\`, then the follow-up.`, note: true });
       started = true;
-      const steps = await ops.execute("release", row.prevSha, state.ahead, drains ? drain : undefined, commit.sha);
-      executed = { ...steps, resolve: result };
-      // The extractions of the failed test files, only after the steps returned: their body tells what the steps did.
-      // A stop of the supervisor or a rejection of the steps files nothing.
-      if (failed.length) {
-        const moved = merged(steps) || (isMerge(steps.failedStep) && steps.headMoved === true);
-        const testFailures = await fileTestFailures(client, failed, { runId: r.id, sha: commit.sha, team, steps: { failedStep: steps.failedStep, moved } });
-        executed = { ...steps, resolve: { ...result, testFailures } };
-      }
+      executed = { ...(await ops.execute("release", row.prevSha, state.ahead, drains ? drain : undefined, commit.sha)), resolve: result };
+      // Only after the steps: a stop or a rejection files no extraction, and the body tells what the steps did.
+      if (failed.length) executed.resolve = { ...result, testFailures: await fileTestFailures(client, failed, { runId: r.id, sha: commit.sha, team, steps: executed }) };
     } catch (err) {
       // As for op_execute: the agent gets the rejection. The line of a failed release and the summary name it.
       resolveError = { sha: commit.sha, reason: (err as Error).message, started };
@@ -834,13 +817,8 @@ export function createOpsTools({
       executing = null;
       done();
     }
-    return ok({
-      ...executed!.resolve,
-      ...executed,
-      resolve: undefined,
-      ...(drains ? { drain: drained } : {}),
-      ...(drained ? { drainNote: drainNote(drained) } : {}),
-    });
+    const drainFields = { ...(drains ? { drain: drained } : {}), ...(drained ? { drainNote: drainNote(drained) } : {}) };
+    return ok({ ...executed!.resolve, ...executed, resolve: undefined, ...drainFields });
   }
 
   // One read of the health. healthy is null for pull.

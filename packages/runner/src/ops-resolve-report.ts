@@ -15,7 +15,11 @@ export const TEST_FAILURE_TAIL = 2000;
 // extractionId: null when the record failed. error: why the record or the file of the extraction failed.
 export type TestFailure = PutTestFailure & { tests: string[]; error?: string };
 
-// The line of the summary about op_resolve, with the data of its result.
+// The result of op_resolve (ADR 0041), and the data of its line of the summary. sha: the merge commit, when resolved.
+// files: the files with a conflict. tests: the runs of the test phase of the supervisor, in order: "<command> (exit
+// <n>)" or "<command> (timed out after <m> min)", with m the deadline of the phase (TEST_PHASE_TIMEOUT_MS). None when
+// no run of the phase ended before a stop of the supervisor. reason: when failed or asked-stop. testFailures: the
+// failed test files of a resolved release, each with its extraction (WT-1154).
 export type ResolveReport = {
   status: "resolved" | "asked-stop" | "failed";
   sha?: string;
@@ -49,13 +53,13 @@ export function failedTestFiles(output: string): { file: string; tests: string[]
 }
 
 // What the steps of the release from the fast-forward on did, after the test phase. failedStep: the step that failed,
-// null when each step exited 0. moved: the fast-forward moved the checkout to the merge commit.
-export type StepsOutcome = { failedStep: string | null; moved: boolean };
+// null when each step exited 0. headMoved: true when the fast-forward moved the checkout to the merge commit.
+export type StepsOutcome = { failedStep: string | null; headMoved?: boolean };
 
 // The sentence of the body of an extraction about the steps after the test phase.
-function stepsSentence({ failedStep, moved }: StepsOutcome): string {
+function stepsSentence({ failedStep, headMoved }: StepsOutcome): string {
   if (failedStep === null) return "The release went on: a failed test does not stop a release (ADR 0041).";
-  if (moved) return `A failed test does not stop a release (ADR 0041). The checkout moved to the merge commit, then \`${failedStep}\` of the release failed.`;
+  if (headMoved === true) return `A failed test does not stop a release (ADR 0041). The checkout moved to the merge commit, then \`${failedStep}\` of the release failed.`;
   return `A failed test does not stop a release (ADR 0041), but \`${failedStep}\` of the release failed.`;
 }
 

@@ -45,7 +45,7 @@ describe("failedTestsOf", () => {
 // The client of the supervisor sends a request again after a timeout or a 502 to 504 (WT-1154).
 describe("fileTestFailures", () => {
   const failure: FailedTest = { package: "api", file: "packages/api/test/a.test.ts", tests: ["a"], command: "pnpm test", output: "FAIL" };
-  const ctx = { runId: "ops1", sha: "abc", team: "WT" as const, steps: { failedStep: null, moved: true } };
+  const ctx = { runId: "ops1", sha: "abc", team: "WT" as const, steps: { failedStep: null, headMoved: true } };
   const conflict = (error: string) => new ApiRequestError(409, { error });
 
   it("records with a toolCallId of the run, the package and the file, so that the API gives the stored row to a repeat", async () => {
