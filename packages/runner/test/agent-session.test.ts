@@ -122,6 +122,7 @@ describe("runSession", () => {
   it.each<[string, SDKMessage[], { resetsAt: number | undefined; limit: string | null } | null]>([
     ["no event", [failedResult], null],
     ["a rejected event", [rateEvent({ status: "rejected", resetsAt: 1000, rateLimitType: "five_hour" }), failedResult], { resetsAt: 1000, limit: "five_hour" }],
+    ["a rejected event, then a success result", [rateEvent({ status: "rejected", resetsAt: 1000, rateLimitType: "five_hour" }), result()], { resetsAt: 1000, limit: "five_hour" }],
     ["a rejected event on overage", [rateEvent({ status: "rejected", isUsingOverage: true }), failedResult], null],
     ["a rejected event with the overage rejected", [rateEvent({ status: "rejected", isUsingOverage: true, overageStatus: "rejected" }), failedResult], { resetsAt: undefined, limit: null }],
     ["a rejected event, then one that allows", [rateEvent({ status: "rejected" }), rateEvent({ status: "allowed" }), failedResult], null],

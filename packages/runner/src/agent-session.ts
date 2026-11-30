@@ -48,7 +48,7 @@ export type SessionEnd = {
   queried: boolean;
   // True when the messages of the watch have text of the main agent from this query.
   replied: boolean;
-  // The usage limit that stopped the query, else null. It counts only when the query ended with an error.
+  // The last usage limit that the query hit, else null. The caller counts it only when error is not null.
   rateLimit: RateLimit | null;
 };
 
