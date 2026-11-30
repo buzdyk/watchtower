@@ -439,28 +439,16 @@ describe("start popup", () => {
   });
 
   it("keeps the focus in the popup on Tab", async ({ signal }) => {
+    // Modal.test.tsx checks the trap. This test checks that the popup uses it.
     const user = setupUser(signal);
     const v = view(fakeClient(), "/chats");
     await openForm(user, v);
-    const close = within(v.getByRole("dialog")).getByRole("button", { name: "Close" });
-    await user.tab({ shift: true });
-    await user.tab({ shift: true });
-    await user.tab({ shift: true });
-    expect(v.getByRole("dialog")).toContainElement(document.activeElement as HTMLElement);
-    close.focus();
-    await user.tab({ shift: true });
-    expect(start(v)).toHaveFocus();
-    // After a click on the title, the popup has the focus. Tab goes to the first item, Shift+Tab to the last item.
-    const title = within(v.getByRole("dialog")).getByRole("heading", { name: "New chat" });
-    await user.click(title);
-    await user.tab();
-    expect(close).toHaveFocus();
-    await user.click(title);
+    within(v.getByRole("dialog")).getByRole("button", { name: "Close" }).focus();
     await user.tab({ shift: true });
     expect(start(v)).toHaveFocus();
   });
 
-  it("keeps the focus in the popup on Tab while the watch starts", async ({ signal }) => {
+  it("puts the focus on Close when the popup opens while the watch starts", async ({ signal }) => {
     const user = setupUser(signal);
     const client = fakeClient({ startChat: () => new Promise(() => {}) });
     const v = view(client, "/chats");
@@ -469,13 +457,8 @@ describe("start popup", () => {
     await user.click(start(v));
     await user.click(within(v.getByRole("dialog")).getByRole("button", { name: "Close" }));
     await openForm(user, v);
-    const close = within(v.getByRole("dialog")).getByRole("button", { name: "Close" });
-    expect(close).toHaveFocus();
-    // The fields are disabled, so Close is the only item that can have the focus.
-    await user.tab();
-    expect(close).toHaveFocus();
-    await user.tab({ shift: true });
-    expect(close).toHaveFocus();
+    // The prompt box is disabled, so the focus goes to Close.
+    expect(within(v.getByRole("dialog")).getByRole("button", { name: "Close" })).toHaveFocus();
   });
 
   it("moves the focus to Close when the watch starts, so that Escape closes the popup", async ({ signal }) => {

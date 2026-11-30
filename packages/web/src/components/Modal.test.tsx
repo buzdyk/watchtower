@@ -2,18 +2,24 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { Modal } from "./Modal.tsx";
 
-// The items of the dialog in order: Close, Alpha, Beta, and a hidden button after Beta. fireEvent does not move the
-// focus on Tab, so a focus that changes is the work of the dialog, and a Tab that the dialog does not stop keeps
-// the focus where it is.
-function open(props: { focusFirst?: string } = {}) {
+// The items of the dialog in order: Close, Alpha, Beta, and after Beta a hidden button or a disabled button. Neither
+// can have the focus, so Beta is the last item. fireEvent does not move the focus on Tab, so a focus that changes is
+// the work of the dialog, and a Tab that the dialog does not stop keeps the focus where it is.
+function open(props: { focusFirst?: string } = {}, after: "hidden" | "disabled" = "hidden") {
   const onClose = vi.fn();
   render(
     <Modal title="Things" onClose={onClose} {...props}>
       <a href="#alpha">Alpha</a>
       <button type="button">Beta</button>
-      <div hidden>
-        <button type="button">Hidden</button>
-      </div>
+      {after === "hidden" ? (
+        <div hidden>
+          <button type="button">Hidden</button>
+        </div>
+      ) : (
+        <button type="button" disabled>
+          Disabled
+        </button>
+      )}
     </Modal>,
   );
   const dialog = screen.getByRole("dialog", { name: "Things" });
@@ -24,15 +30,16 @@ const item = (name: string) => (name === "dialog" ? screen.getByRole("dialog") :
 
 describe("Modal", () => {
   it.each([
-    ["Tab", "Beta", "Close", true],
-    ["Shift+Tab", "Close", "Beta", true],
-    ["Tab", "dialog", "Close", true],
-    ["Shift+Tab", "dialog", "Beta", true],
-    ["Tab", "Alpha", "Alpha", false],
-    ["Shift+Tab", "Alpha", "Alpha", false],
-  ] as const)("on %s with the focus on %s, puts the focus on %s (stops the key: %s)", (key, from, to, stopped) => {
-    // Beta is the last item: the hidden button after it does not count.
-    open();
+    ["Tab", "Beta", "Close", true, "hidden"],
+    ["Shift+Tab", "Close", "Beta", true, "hidden"],
+    ["Tab", "dialog", "Close", true, "hidden"],
+    ["Shift+Tab", "dialog", "Beta", true, "hidden"],
+    ["Tab", "Alpha", "Alpha", false, "hidden"],
+    ["Shift+Tab", "Alpha", "Alpha", false, "hidden"],
+    ["Tab", "Beta", "Close", true, "disabled"],
+    ["Shift+Tab", "Close", "Beta", true, "disabled"],
+  ] as const)("on %s with the focus on %s, puts the focus on %s (stops the key: %s, a %s button after Beta)", (key, from, to, stopped, after) => {
+    open({}, after);
     item(from).focus();
     const passed = fireEvent.keyDown(item(from), { key: "Tab", shiftKey: key === "Shift+Tab" });
     expect(item(to)).toHaveFocus();
