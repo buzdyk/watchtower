@@ -7,7 +7,7 @@ import { CopyButton } from "../components/CopyButton.tsx";
 import { PageState } from "../components/PageBody.tsx";
 import { SettingsTabs } from "../components/SettingsTabs.tsx";
 import { Time } from "../components/Time.tsx";
-import { useTeams } from "../runners.tsx";
+import { useRunners, useTeams } from "../runners.tsx";
 import { topicsOf } from "../topics.ts";
 import { useLive } from "../useLive.ts";
 
@@ -79,10 +79,14 @@ export const unseenHint = ({ team }: { team: string }) =>
 // POST /team-tokens. The Team field picks from the rows of GET /teams: a person makes the team first, on the settings
 // page. The api checks the team: its 400 shows under the form, for example for a team that another tab deleted. The
 // token carries only the team: the runner reads the repo from the origin of the checkout of the project that it starts
-// in.
+// in. Before the first load of GET /teams the field is disabled, and after a failed first load an alert tells why.
 function NewToken({ onMade }: { onMade: (created: TeamTokenCreated) => void }) {
   const client = useClient();
   const teams = useTeams();
+  const { teams: teamsLive } = useRunners();
+  const teamsPending = !teamsLive.data && teamsLive.error === undefined;
+  const teamsError = teamsLive.data ? undefined : teamsLive.error;
+  const noTeams = teamsPending || teamsError !== undefined;
   const id = useId();
   const [team, setTeam] = useState("");
   const [sending, setSending] = useState(false);
@@ -119,14 +123,19 @@ function NewToken({ onMade }: { onMade: (created: TeamTokenCreated) => void }) {
       <form className="watch-fields" aria-labelledby="token-new" onSubmit={submit} noValidate>
         <div className="field">
           <label htmlFor={`${id}-team`}>Team</label>
-          <select id={`${id}-team`} ref={teamInput} className="mono" value={team} onChange={(e) => setTeam(e.target.value)} disabled={sending}>
-            <option value="">Pick a team</option>
+          <select id={`${id}-team`} ref={teamInput} className="mono" value={team} onChange={(e) => setTeam(e.target.value)} disabled={sending || noTeams}>
+            <option value="">{teamsPending ? "Loading the teams…" : "Pick a team"}</option>
             {teams.map((t) => (
               <option key={t} value={t}>
                 {t}
               </option>
             ))}
           </select>
+          {teamsError && (
+            <p className="state-error" role="alert">
+              Could not load the teams: {errorText(teamsError)}
+            </p>
+          )}
         </div>
         {error && (
           <p className="state-error" role="alert">

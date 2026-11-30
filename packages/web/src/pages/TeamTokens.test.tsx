@@ -234,6 +234,18 @@ describe("tokens page", () => {
     expect(within(form).getByRole("button", { name: "Make token" })).toBeDisabled();
   });
 
+  it.each([
+    { load: "pending", teams: () => new Promise<never>(() => {}), first: "Loading the teams…", alert: null },
+    { load: "failed", teams: () => Promise.reject(new Error("boom")), first: "Pick a team", alert: "Could not load the teams: boom" },
+  ])("a $load first load of GET /teams disables the Team field", async ({ teams, first, alert }) => {
+    const v = view(fakeClient({ teams }), "/wt/settings/tokens");
+    const form = await main(v).findByRole("form", { name: "New token" });
+    if (alert) expect(await within(form).findByRole("alert")).toHaveTextContent(alert);
+    else expect(within(form).queryByRole("alert")).toBeNull();
+    expect(teamField(form)).toBeDisabled();
+    expect(within(teamField(form)).getAllByRole("option")[0]).toHaveTextContent(first);
+  });
+
   it("shows the error of a 400 under the form, and shows no box", async ({ signal }) => {
     const user = setupUser(signal);
     const createTeamToken = vi.fn(async () => {
