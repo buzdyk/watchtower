@@ -62,15 +62,25 @@ export function runStopped(signal: AbortSignal): string {
 // make no call. A call that started before the abort runs to its end. Without a signal, the port as it is.
 export function guarded<T extends object>(port: T, signal: AbortSignal | undefined): T {
   if (!signal) return port;
+  return proxied(port, (call) => (signal.aborted ? Promise.reject(new Error(runStopped(signal))) : call()));
+}
+
+// A port as guarded, whose calls reject with the reason of the signal, and whose awaits also reject with it at the
+// abort: abortable. A call after the abort makes no call. A call in flight runs to its end, and its result goes
+// nowhere. Without a signal, the port as it is.
+export function bound<T extends object>(port: T, signal: AbortSignal | undefined): T {
+  if (!signal) return port;
+  return proxied(port, (call) => (signal.aborted ? Promise.reject(signal.reason) : abortable(Promise.resolve(call()), signal)));
+}
+
+// The port, with each function of it and of its nested objects wrapped in around. call makes the call of the port.
+function proxied<T extends object>(port: T, around: (call: () => unknown) => unknown): T {
   const groups = new WeakMap<object, unknown>();
   const wrap = <U extends object>(target: U): U =>
     new Proxy(target, {
       get(obj, key, receiver) {
         const value: unknown = Reflect.get(obj, key, receiver);
-        if (typeof value === "function") {
-          return (...args: unknown[]) =>
-            signal.aborted ? Promise.reject(new Error(runStopped(signal))) : Reflect.apply(value, obj, args);
-        }
+        if (typeof value === "function") return (...args: unknown[]) => around(() => Reflect.apply(value, obj, args));
         if (value !== null && typeof value === "object") {
           if (!groups.has(value)) groups.set(value, wrap(value));
           return groups.get(value);

@@ -591,7 +591,7 @@ export function createClaim(
     await reportClaim(stopped);
     if (stopped()) return;
     // The check of the queue reads only the API and origin, so it runs also when the runner claims no run.
-    await holdQueued(stopped);
+    await holdQueued(stopped, signal);
     if (stopped()) return;
     // The disk check also reports the disks, so it runs also during a pause.
     const diskFull = await diskHeld();
@@ -788,8 +788,8 @@ export function createClaim(
   // its issue (ADR 0042). Frees each held run that has none of them. The claim skips a held run, so
   // the claim after this check gets a free run. A check that fails leaves the run as it is, and the next poll checks
   // it again. The check skips a queued run that the runner cannot read: it cannot read its hold. A newer runner
-  // holds it, or the claim of this runner fails it.
-  async function holdQueued(stopped: () => boolean): Promise<void> {
+  // holds it, or the claim of this runner fails it. The signal of the claim and the stop of the runner abort the check.
+  async function holdQueued(stopped: () => boolean, signal: AbortSignal | undefined): Promise<void> {
     let queued: Run[];
     try {
       ({ runs: queued } = await client.runs.listReadable({ status: "queued" }));
@@ -801,7 +801,7 @@ export function createClaim(
     if (stopped()) return;
     const dev = queued.filter((r) => r.kind === "dev" && !r.worktree);
     for (const id of holdLines.keys()) if (!dev.some((r) => r.id === id)) holdLines.delete(id);
-    const check = order.check(stopped);
+    const check = order.check(AbortSignal.any(signal ? [signal, runnerStop.signal] : [runnerStop.signal]));
     for (const r of dev) {
       try {
         const { heldBy, heldByPaths } = await check(r);
