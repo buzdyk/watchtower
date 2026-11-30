@@ -9,8 +9,9 @@
 #                             # top-level function past its limit or its ceiling, and past its count before. When
 #                             # it cannot check the write (no jq, an edit that jq cannot apply), it exits 0 and
 #                             # tells the user so in a systemMessage on stdout
-#   scripts/size-lint --stop  # Claude Code Stop hook: checks ROOT (the cwd of the JSON on stdin) and exits 2 with
-#                             # the failures of the files of git status on stderr, for the edits made through Bash
+#   scripts/size-lint --stop  # Claude Code Stop hook: checks ROOT (the repo of the cwd of the JSON on stdin, else
+#                             # of $CLAUDE_PROJECT_DIR) and exits 2 with the failures of the files of git status
+#                             # on stderr, for the edits made through Bash
 #
 # The files are the *.ts and *.tsx files under ROOT/packages/*/src/, except *.test.ts and *.test.tsx. A top-level
 # function starts on a line at column 0 that declares a function, or a const bound to an arrow or a function
@@ -148,7 +149,9 @@ case "${1:-}" in
     input=$(cat)
     [ "$(jq -r '.stop_hook_active // false' <<<"$input")" = true ] && exit 0
     root=$(jq -r '.cwd // ""' <<<"$input"); [ -n "$root" ] || root=$PWD
-    root=$(git -C "$root" rev-parse --show-toplevel 2>/dev/null) || exit 0
+    # A cwd outside a repo falls back to the project dir of Claude Code.
+    root=$(git -C "$root" rev-parse --show-toplevel 2>/dev/null) ||
+      root=$(git -C "${CLAUDE_PROJECT_DIR:-/nonexistent}" rev-parse --show-toplevel 2>/dev/null) || exit 0
     # The paths of git status: of a rename, both paths. A change to the allowlist can fail an entry of a file that
     # did not change (a lower ceiling, an entry of a gone file), so when the allowlist changed, all failures show.
     changed=$(git -C "$root" status --porcelain=v1 -z --untracked-files=all | tr '\0' '\n' | sed -E 's/^.. //')

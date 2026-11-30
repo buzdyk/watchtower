@@ -170,7 +170,9 @@ hook_ "hook: a file of a worktree uses the allowlist of the worktree" --hook \
   "$(write "$h/.worktrees/w/$src/big.ts" "$(lines 650 "x();")")" 0 ""
 hook_ "hook: a Read: pass" --hook '{"tool_name": "Read", "tool_input": {"file_path": "x"}}' 0 ""
 
-# The Stop hook reads git status: a repo of the test, with its own git config.
+# The Stop hook reads git status: a repo of the test, with its own git config, and no project dir of the session
+# that runs the test.
+unset CLAUDE_PROJECT_DIR
 g=$tmp/g; mkdir -p "$g/test" "$g/$src"
 export GIT_CONFIG_GLOBAL="$tmp/gitconfig" GIT_CONFIG_NOSYSTEM=1
 git config -f "$GIT_CONFIG_GLOBAL" user.name test; git config -f "$GIT_CONFIG_GLOBAL" user.email test@example.com
@@ -183,6 +185,11 @@ hook_ "stop: a new file over its limit: blocked, with the failure line" --stop "
   "$(printf 'size-lint: the changed files fail the size check of test/source-size.sh. Fix them before you stop.\n%s' \
     "$src/new.ts: 610 lines, limit 600: $fix")"
 hook_ "stop: a second stop in a row: pass" --stop "$(stop "$g" true)" 0 ""
+hook_env=(CLAUDE_PROJECT_DIR="$g")
+hook_ "stop: a cwd outside a repo: checks the repo of CLAUDE_PROJECT_DIR, blocked" --stop "$(stop "$tmp")" 2 \
+  "$(printf 'size-lint: the changed files fail the size check of test/source-size.sh. Fix them before you stop.\n%s' \
+    "$src/new.ts: 610 lines, limit 600: $fix")"
+hook_env=()
 echo "x();" >>"$g/$src/old.ts"; rm "$g/$src/new.ts"
 hook_ "stop: a changed file over its limit: blocked" --stop "$(stop "$g")" 2 \
   "$(printf 'size-lint: the changed files fail the size check of test/source-size.sh. Fix them before you stop.\n%s' \
