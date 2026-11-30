@@ -572,7 +572,7 @@ describe("the supervisor", () => {
 
     it("says in the summary that the supervisor starts again when the files since the previous release change the contract, and restarts after the report", async () => {
       // The fast-forward is a no-op: the files come from the previous SHA, not from this pull.
-      const s = await setup([releaseTurn("done", "Released.")], { exec: { behind: 0, diffs: { [`${PREV}..${"a".repeat(40)}`]: ["packages/contract/src/schemas.ts", "compose.yaml"] } } });
+      const s = await setup([releaseTurn("done", "Released.")], { exec: { behind: 0, diffs: { [`${PREV}..${"a".repeat(40)}`]: ["packages/contract/src/schemas/runs.ts", "compose.yaml"] } } });
       s.fake.releases.list.mockResolvedValue([releaseItem({ prevSha: PREV })]);
       s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
       await tickAndWait(s.supervisor);
