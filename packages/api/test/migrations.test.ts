@@ -245,6 +245,19 @@ describe("migrations", { timeout: 60_000 }, () => {
     expect(await storeDefs(db, Object.keys(expected))).toEqual(expected);
   });
 
+  // The drift test reads only the exports of schema.ts: a group file with no `export *` line would escape it.
+  it("export each table of db/schema/ through schema.ts, and no helper of columns.ts but fields, isoFromDriver and Row", async () => {
+    const folder = fileURLToPath(new URL("../src/db/schema", import.meta.url));
+    const exported = new Set<unknown>(Object.values(schema));
+    const missing: string[] = [];
+    for (const file of readdirSync(folder).filter((f) => f.endsWith(".ts"))) {
+      const group = (await import(join(folder, file))) as Record<string, unknown>;
+      for (const [name, value] of Object.entries(group)) if (is(value, PgTable) && !exported.has(value)) missing.push(`${file}: ${name}`);
+    }
+    expect(missing).toEqual([]);
+    for (const helper of ["timestamptz", "seq", "fieldsWithout", "oneOwner"]) expect(Object.keys(schema)).not.toContain(helper);
+  });
+
   it("give drift for a multi-column constraint with one more column in schema.ts", async () => {
     const db = await emptyDb();
     await migrate(db, migrationsFolder, silent);
