@@ -7,7 +7,7 @@
 # The files are the *.ts and *.tsx files under ROOT/packages/*/src/, except *.test.ts and *.test.tsx. A top-level
 # function starts on a line at column 0 that declares a function, or a const bound to an arrow or a function
 # expression. It ends at the next line that starts with "}", and its count includes both lines. A declaration
-# whose first line ends with ";" has 1 line.
+# whose first line ends with ";", such as an overload signature, is not a function.
 #
 # ROOT/test/source-size.allow lists each file and function that is still over its limit, with a ceiling:
 # "<ceiling> <path>" or "<ceiling> <path>:<function>", sorted by path. An entry passes while its count is at most
@@ -36,7 +36,7 @@ sizes() {
       sub(/^(export )?(default )?(async )?(function[ *]*|const )/, "", line)
       name = match(line, /^[A-Za-z0-9_$]+/) ? substr(line, 1, RLENGTH) : "default"
       start = FNR
-      if ($0 ~ /;[ \t]*$/) { print 1, FILENAME ":" name; name = "" }
+      if ($0 ~ /;[ \t]*$/) name = ""
       next
     }
     /^}/ && name != "" { print FNR - start + 1, FILENAME ":" name; name = "" }
@@ -155,6 +155,9 @@ case_ "a one-line declaration ends on its line" "" 1 "$src/f.ts:g: 301 lines, li
 { echo "export function f(a: string): void;"; echo "export function f(a: unknown) {"; lines 299 "  x();"; echo "}"; } \
   | put $src/f.ts
 case_ "an overload signature ends on its line" "" 1 "$src/f.ts:f: 301 lines, limit 300"
+{ echo "export function f(a: string): void;"; echo "export function f(a: unknown) {"; lines 299 "  x();"; echo "}"; } \
+  | put $src/f.ts
+case_ "a listed function with an overload signature, at its ceiling: pass" "301 $src/f.ts:f"$'\n' 0 ""
 
 echo "=== the checkout"
 if check .; then echo "ok   the checkout"; else fails=$((fails + 1)); fi
