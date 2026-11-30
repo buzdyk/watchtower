@@ -144,8 +144,10 @@ const alreadyFiled = (err: Error) =>
 export function testFailuresLine(failures: TestFailure[]): string {
   const items = failures.map((f) => {
     const where = f.file ?? `the tests of packages/${f.package}`;
-    if (f.extractionId === null) return `${where}: no extraction. ${f.error}`;
-    return `${where}: extraction ${f.extractionId}${f.error ? `. ${f.error}` : ", filed"}`;
+    // The error is a sentence, and the line ends with its own period.
+    const error = f.error?.replace(/\.$/, "");
+    if (f.extractionId === null) return `${where}: no extraction. ${error}`;
+    return `${where}: extraction ${f.extractionId}${error ? `. ${error}` : ", filed"}`;
   });
   return `Tests failed in the test phase, and the supervisor did not stop the release for them. The supervisor filed an extraction for each failed test file, and the runner creates its Linear issue: ${items.join("; ")}.`;
 }

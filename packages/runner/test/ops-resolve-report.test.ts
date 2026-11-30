@@ -89,8 +89,8 @@ describe("failureExtraction", () => {
 describe("testFailuresLine", () => {
   const at = { package: "api", tests: [] };
   it.each([
-    ["no extraction, with the error", { ...at, file: "packages/api/test/a.test.ts", extractionId: null, error: "The supervisor cannot record the extraction: down." }, "packages/api/test/a.test.ts: no extraction. The supervisor cannot record the extraction: down."],
-    ["an extraction that stays unfiled, with the error", { ...at, file: null, extractionId: "e1", error: "The extraction stays unfiled: no runner." }, "the tests of packages/api: extraction e1. The extraction stays unfiled: no runner."],
+    ["no extraction, with the error", { ...at, file: "packages/api/test/a.test.ts", extractionId: null, error: "The supervisor cannot record the extraction: down." }, "packages/api/test/a.test.ts: no extraction. The supervisor cannot record the extraction: down"],
+    ["an extraction that stays unfiled, with the error", { ...at, file: null, extractionId: "e1", error: "The extraction stays unfiled: no runner." }, "the tests of packages/api: extraction e1. The extraction stays unfiled: no runner"],
     ["a filed extraction", { ...at, file: "packages/api/test/a.test.ts", extractionId: "e1" }, "packages/api/test/a.test.ts: extraction e1, filed"],
   ])("%s", (_name, failure, item) => {
     expect(testFailuresLine([failure])).toBe(
