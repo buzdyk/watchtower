@@ -517,7 +517,7 @@ export function createAgentTurn(
             systemPrompt: {
               type: "preset",
               preset: "claude_code",
-              append: systemAppend(true, false, undefined, true, true, true, bundle.dir),
+              append: systemAppend(true, false, undefined, true, true, true, bundle.dir, true, bundle.agents),
             },
             ...(resumeId ? { resume: resumeId } : {}),
           }
@@ -556,7 +556,7 @@ export function createAgentTurn(
               type: "preset",
               preset: "claude_code",
               append: checkRun
-                ? checkSystemAppend(withLinear, test ? test.pr : testSetup && "error" in testSetup ? testSetup : null, bundle.dir)
+                ? checkSystemAppend(withLinear, test ? test.pr : testSetup && "error" in testSetup ? testSetup : null, bundle.dir, bundle.agents)
                 : systemAppend(
                     withLinear,
                     r.issue !== null,
@@ -566,6 +566,7 @@ export function createAgentTurn(
                     scoping,
                     bundle.dir,
                     implementing,
+                    bundle.agents,
                   ),
             },
             // The SDK sends the text of a subagent only with this option. The messages of the watch show the

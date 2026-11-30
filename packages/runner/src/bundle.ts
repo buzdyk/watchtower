@@ -18,6 +18,9 @@ const SKILLS_DIR = "docs/skills/";
 // turn skips each other file.
 const LOADED_DIRS: readonly string[] = BUNDLE_LOADED_DIRS;
 const MANIFEST = ".claude-plugin/plugin.json";
+// The AGENTS.md of the team at the root of a bundle. The turn keeps its content for the system prompt, and does not
+// write it to the plugin directory.
+export const TEAM_AGENTS = "AGENTS.md";
 const MANIFEST_JSON = `${JSON.stringify({ name: PLUGIN, skills: `./${SKILLS_DIR}` })}\n`;
 
 // The bundle root of the runner of a checkout: a directory under the OS temp directory, outside each checkout and
@@ -42,6 +45,8 @@ export type TurnBundle = {
   dir: string;
   // The name of each skill of the version (skillsOf).
   skills: string[];
+  // The content of the AGENTS.md of the team (teamAgentsOf), null when the version has none.
+  agents: string | null;
   // The handoff files of the version: its blocks and its shape table (ADR 0031). A getter: only a handoff turn reads
   // them, so the check and the log of a version with no handoff files come only for a handoff run.
   readonly handoff: HandoffConfig;
@@ -134,9 +139,9 @@ export function createBundles({
     try {
       for (const file of version.files) {
         if (!LOADED_DIRS.some((d) => file.path.startsWith(d))) {
-          // The manifest of the runner goes at its path below. The handoff files are not part of the plugin: the claim
-          // and the turn read them from the version.
-          if (file.path !== MANIFEST && !file.path.startsWith(HANDOFF_DIR)) log(`bundle: version ${version.number} of team ${team}: skipped ${file.path}, which is not in ${LOADED_DIRS.join(", ")}`);
+          // The manifest of the runner goes at its path below. The handoff files and the AGENTS.md of the team are not
+          // part of the plugin: the claim and the turn read them from the version.
+          if (file.path !== MANIFEST && file.path !== TEAM_AGENTS && !file.path.startsWith(HANDOFF_DIR)) log(`bundle: version ${version.number} of team ${team}: skipped ${file.path}, which is not in ${LOADED_DIRS.join(", ")}`);
           continue;
         }
         const path = join(dir, file.path);
@@ -156,6 +161,7 @@ export function createBundles({
       number: version.number,
       dir,
       skills: skillsOf(version.files),
+      agents: teamAgentsOf(version.files),
       get handoff() {
         return handoffs.forVersion(version);
       },
@@ -189,6 +195,11 @@ export function skillsOf(files: { path: string }[]): string[] {
     if (match) names.add(match[1]!.replace(/[^a-zA-Z0-9_-]/g, "-"));
   }
   return [...names].sort();
+}
+
+// The content of the AGENTS.md of the team at the root of the files, null when they have none.
+export function teamAgentsOf(files: { path: string; content: string }[]): string | null {
+  return files.find((f) => f.path === TEAM_AGENTS)?.content ?? null;
 }
 
 // The names of the skills and the commands that Claude Code loads from the checkout at the start of a session:

@@ -1,10 +1,12 @@
 import { type Check, type Client, drainedNote, type Finding, type FindingAnswer, type HandoffConfig, type OpsAction, type Question, type Review, type RunKind, type Team, type Wakeup } from "@watchtower/contract";
 import { PLUGIN } from "./bundle.ts";
+import { testPrErrorLines, testPrLines } from "./check-test-pr.ts";
 import { DISK_PATHS } from "./disk.ts";
 import { handoffMessage, type CappedShape, type Shape } from "./handoff/blocks.ts";
 import type { LinearIssue } from "./linear.ts";
 import { PROJECT_RUNNER_COMMAND } from "./ops.ts";
 import { RESOLVE_STOP, STOPPED_SUMMARY } from "./ops-tools.ts";
+import { teamAgentsLines } from "./team-agents.ts";
 
 // record_decision does not stop the run. It logs a choice that the agent took without asking.
 const RECORD_BAR =
@@ -206,6 +208,7 @@ function answerLines(pr: number, bundle: string | null): string[] {
 // `search` is true for a scoping run and a chat: they have search_web (ADR 0030).
 // `bundle` is the plugin directory of the turn (ADR 0034). Null: the session loads no bundle.
 // `bash` is false for a run with no Bash: a scoping run. A chat has no Bash either (ADR 0019).
+// `agents` is the content of the AGENTS.md of the bundle of the team: its section ends the prompt (teamAgentsLines).
 export function systemAppend(
   linear = false,
   issue = true,
@@ -215,6 +218,7 @@ export function systemAppend(
   search = false,
   bundle: string | null = null,
   bash = true,
+  agents: string | null = null,
 ): string {
   const decide = chat
     ? [CHAT_ASK_LINE, ...(!issue && linear ? [SUGGEST_LINE] : [])]
@@ -230,6 +234,7 @@ export function systemAppend(
     ...(handoff ? onPrLines(handoff, bundle) : []),
     ...(search ? SEARCH_LINES : []),
     ...read,
+    ...teamAgentsLines(agents),
   ].join("\n");
 }
 
@@ -250,30 +255,11 @@ const LINEAR_READ_LINES = [
   "Linear is read-only for you. The mcp__linear__ tools only read.",
 ];
 
-// The lines of a check run with the test tools of the test PR with this number (ADR 0027).
-function testPrLines(pr: number): string[] {
-  return [
-    `You also have the test tools of the test PR #${pr}: test_start_run, test_post, test_send_replies and test_wait. A write goes only to the test PR #${pr} and its watch. The runner does each write with its own token.`,
-    "Each test tool names its target, and refuses another PR, or a run or a round of another watch. Nothing is written then.",
-    "A check that needs a write that the test tools do not cover is still needs-user. When a test tool refuses because no open watch with an issue has the test PR, or the test PR is not open, record needs-user with the reason.",
-    "A run that test_start_run starts goes on after this run ends. Wait for it with test_wait before you record the result. When test_wait gives status waiting, the run waits for the user: record needs-user.",
-    "test_start_run gives 409 when another run is active on the test watch or its issue, for example a merge run that the runner started. The check did not fail: record needs-user with the reason, not failed.",
-  ];
-}
-
-// The lines of a check run whose test PR the runner could not find or open (ADR 0027): the failed step and its error.
-function testPrErrorLines(error: string): string[] {
-  return [
-    `The runner could not find or open the test PR of the release checks, so you have no test tools: ${error}`,
-    "Record needs-user for each check that needs a write, with this step and this error in the result.",
-  ];
-}
-
 // The system prompt of a check run (ADR 0024). It has no record_decision and no record_check, and it writes no file.
 // testPr: the number of the test PR when the run has the test tools (ADR 0027), the error of its setup when the runner
 // could not find or open it, else null.
-// bundle: the plugin directory of the turn (ADR 0034).
-export function checkSystemAppend(linear: boolean, test: number | { error: string } | null = null, bundle: string | null = null): string {
+// bundle: the plugin directory of the turn (ADR 0034). agents: the content of the AGENTS.md of the team (teamAgentsLines).
+export function checkSystemAppend(linear: boolean, test: number | { error: string } | null = null, bundle: string | null = null, agents: string | null = null): string {
   const testPr = typeof test === "number" ? test : null;
   return [
     "You run inside Watch Tower. Use the mcp__watchtower__ tools to reach it.",
@@ -287,6 +273,7 @@ export function checkSystemAppend(linear: boolean, test: number | { error: strin
     ...(testPr !== null ? testPrLines(testPr) : []),
     ...(test !== null && typeof test === "object" ? testPrErrorLines(test.error) : []),
     ...(linear ? LINEAR_READ_LINES : []),
+    ...teamAgentsLines(agents),
   ].join("\n");
 }
 

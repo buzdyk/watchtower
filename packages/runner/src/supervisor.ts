@@ -183,7 +183,7 @@ export function createSupervisor({
   // True after a call of stop(): a stop of the user. serve then gives "stopped", also after the end of a runner run.
   let stopCalled = false;
   const mask = (text: string) => masked(text, env);
-  const resolver = resolveSession ?? createResolveSession({ query, client: apiClient, env, mask, log });
+  const resolver = resolveSession ?? createResolveSession({ query, client: apiClient, team, env, mask, log });
   // The state of op_resolve of each run, from the check of op_execute to the end of the run (ADR 0041). A turn after an
   // answer to the resolver session reads it. A restart of the supervisor loses it.
   const resolves = new Map<string, ResolveState>();

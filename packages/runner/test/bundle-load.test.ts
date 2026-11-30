@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { bundleRootFor, createBundles, nodeBundleFs, repoSkillsOf, skillsOf } from "../src/bundle.ts";
 import { defaultHandoffFiles } from "../src/handoff/blocks.ts";
 import { handoffPrompt } from "../src/prompts.ts";
+import { TEAM_AGENTS_HEADING } from "../src/team-agents.ts";
 import { createRunner } from "../src/runner.ts";
 import {
   BUNDLE_FILES,
@@ -165,6 +166,42 @@ describe("the bundle of each turn", () => {
     expect(calls[1]!.options.plugins![0]!.path).not.toBe(calls[0]!.options.plugins![0]!.path);
     expect(fake.runs.setBundle.mock.calls.map(([, input]) => input.bundleVersionId)).toEqual(["bv1", "bv2"]);
     expect(fs.dirs(ROOT)).toEqual([]);
+  });
+
+  // The AGENTS.md of the bundle of the team ends the system prompt of each turn (WT-1165).
+  const agentsFile = (content: string) => ({ path: "AGENTS.md", content, executable: false });
+  for (const kind of KINDS) {
+    it(`the system prompt of a ${kind.name} run ends with the AGENTS.md of the team, and the file is not in the plugin directory`, async () => {
+      const { fake, runner, calls, seen } = setup({ queue: [kind.run()], ...(kind.found && { found: kind.found }) });
+      kind.prepare?.(fake);
+      fake.teams.bundle.mockResolvedValue(bundleVersion({ files: [...BUNDLE_FILES, agentsFile("# Rules\n\nUse tabs.\n")] }));
+      await runner.claim();
+      await runner.idle();
+      const { options } = calls[0]!;
+      expect(append(options).endsWith(`\n${TEAM_AGENTS_HEADING}\n# Rules\n\nUse tabs.`)).toBe(true);
+      expect([...seen[0]!.files.keys()].some((path) => path.endsWith("/AGENTS.md"))).toBe(false);
+    });
+  }
+
+  it("each turn has the AGENTS.md of the version that it loads: a resume turn gets the changed file, and a version with none or with only whitespace gets no section", async () => {
+    const { fake, runner, calls } = setup({ queue: [run({ kind: "scoping" })] });
+    fake.teams.bundle.mockResolvedValueOnce(bundleVersion({ files: [...BUNDLE_FILES, agentsFile("Old rule.")] }));
+    await runner.claim();
+    await runner.idle();
+    fake.runs.get.mockResolvedValue(run({ kind: "scoping", status: "waiting", sdkSessionId: "sdk-1" }));
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why?" })]);
+    const versions = [[...BUNDLE_FILES, agentsFile("New rule.")], [...BUNDLE_FILES, agentsFile(" \n\t\n")], BUNDLE_FILES];
+    for (const [i, files] of versions.entries()) {
+      fake.teams.bundle.mockResolvedValueOnce(bundleVersion({ id: `bv${i + 2}`, number: i + 2, files }));
+      fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+      await runner.poll();
+      await runner.idle();
+    }
+    expect(calls.map((c) => c.options.resume)).toEqual([undefined, "sdk-1", "sdk-1", "sdk-1"]);
+    const appends = calls.map((c) => append(c.options));
+    expect(appends[0]!.endsWith(`\n${TEAM_AGENTS_HEADING}\nOld rule.`)).toBe(true);
+    expect(appends[1]!.endsWith(`\n${TEAM_AGENTS_HEADING}\nNew rule.`)).toBe(true);
+    for (const a of appends.slice(2)) expect(a).not.toContain(TEAM_AGENTS_HEADING);
   });
 
   it("loads the bundle of the team of the runner", async () => {
@@ -496,17 +533,23 @@ describe("the end of the turn and the start of the runner", () => {
     const { fake, client } = fakeClient();
     const fs = memoryBundleFs();
     const logs: string[] = [];
-    const parts = ["hooks/hooks.json", ".mcp.json", "agents/a.md", "commands/c.md", "skills/s/SKILL.md", "docs/other.md"];
+    const parts = ["hooks/hooks.json", ".mcp.json", "agents/a.md", "commands/c.md", "skills/s/SKILL.md", "docs/other.md", "docs/AGENTS.md"];
     fake.teams.bundle.mockResolvedValueOnce(
-      bundleVersion({ number: 4, files: [...BUNDLE_FILES, ...parts.map((path) => ({ path, content: "{}", executable: false }))] }),
+      bundleVersion({
+        number: 4,
+        files: [...BUNDLE_FILES, ...parts.map((path) => ({ path, content: "{}", executable: false })), { path: "AGENTS.md", content: "Team rules.", executable: false }],
+      }),
     );
     const bundles = createBundles({ client, team: "WT", root: ROOT, fs, log: (line) => logs.push(line) });
     const turn = await bundles.load("run1");
     const written = [...fs.files.keys()].map((path) => path.slice(turn.dir.length + 1)).sort();
     expect(written).toEqual([...BUNDLE_FILES.map((f) => f.path), ".claude-plugin/plugin.json"].sort());
+    // The root AGENTS.md: kept on the turn, not written and not logged.
     expect(logs).toEqual(
       parts.map((path) => `bundle: version 4 of team WT: skipped ${path}, which is not in docs/skills/, docs/agents/, scripts/`),
     );
+    expect(turn.agents).toBe("Team rules.");
+    expect((await bundles.load("run2")).agents).toBeNull();
   });
 
   // The claim of a handoff run reads the version for its shape and its first message, and the turn loads it (WT-949).
@@ -514,10 +557,18 @@ describe("the end of the turn and the start of the runner", () => {
     const { fake, client } = fakeClient();
     const fs = memoryBundleFs();
     const bundles = createBundles({ client, team: "WT", root: ROOT, fs, log: () => {} });
-    const pinned = bundleVersion({ number: 7, files: [...BUNDLE_FILES, ...defaultHandoffFiles().map((f) => (f.path === "handoff/close.md" ? { ...f, content: "## 6. Close\n\nStop." } : f))] });
+    const pinned = bundleVersion({
+      number: 7,
+      files: [
+        ...BUNDLE_FILES,
+        ...defaultHandoffFiles().map((f) => (f.path === "handoff/close.md" ? { ...f, content: "## 6. Close\n\nStop." } : f)),
+        { path: "AGENTS.md", content: "Pinned rules.", executable: false },
+      ],
+    });
     const turn = await bundles.load("run1", pinned);
     expect(fake.teams.bundle).not.toHaveBeenCalled();
     expect(turn.number).toBe(7);
+    expect(turn.agents).toBe("Pinned rules.");
     expect(turn.handoff.blocks.close).toBe("## 6. Close\n\nStop.");
     // The handoff files are not part of the plugin.
     expect([...fs.files.keys()].some((path) => path.includes("/handoff/"))).toBe(false);

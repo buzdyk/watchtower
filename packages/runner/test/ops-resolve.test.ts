@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Question } from "@watchtower/contract";
+import type { BundleVersion, Question } from "@watchtower/contract";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { OP_EXECUTE, OP_FINISH, OP_HEALTH, OP_RESOLVE, type OpsToolContext, RESOLVE_NEXT, RESOLVE_STOP, type ResolveState } from "../src/ops-tools.ts";
 import { TEST_FAILURE_TAIL } from "../src/ops-resolve-report.ts";
@@ -30,9 +30,10 @@ import {
   testPhaseCommands,
 } from "../src/ops.ts";
 import { REPEATED_CHANGE, mergePrompt, resolverPrompt } from "../src/prompts.ts";
+import { TEAM_AGENTS_HEADING } from "../src/team-agents.ts";
 import { BLOCKS } from "../src/handoff/blocks.ts";
 import { createResolveSession, RESOLVER_TIMEOUT_MS, type ResolveSession, type ResolveSessionInput } from "../src/resolver.ts";
-import { assistant, init, question, releaseItem, result } from "./fakes.ts";
+import { assistant, BUNDLE_FILES, bundleVersion, init, question, releaseItem, result } from "./fakes.ts";
 import { callTool, fakeOrigin, HEALTHY, opsSetup, stubDocker } from "./ops-fakes.ts";
 
 // op_resolve of a release whose check of git merge-tree found a conflict (ADR 0041, WT-1036): a resolver session in a
@@ -1174,7 +1175,7 @@ describe("the resolver session", () => {
         yield result();
       })();
     }) as unknown as import("../src/runner.ts").QueryFn;
-    const session = createResolveSession({ query, client, env: { PATH: "/usr/bin", GH_TOKEN: "gh-secret", WATCHTOWER_TOKEN: "wt-secret", HOME: "/home/x" } });
+    const session = createResolveSession({ query, client, team: "WT", env: { PATH: "/usr/bin", GH_TOKEN: "gh-secret", WATCHTOWER_TOKEN: "wt-secret", HOME: "/home/x" } });
     const end = await session({ runId: "ops1", cwd: "/w", prompt: { head: "a".repeat(40), origin: "b".repeat(40), files: ["ops.ts"], branch: "release-merge-ops1" }, resume: null, signal: new AbortController().signal });
     expect(end).toEqual({ sessionId: "sess1", question: "q9", error: null });
     expect(fake.questions.create).toHaveBeenCalledWith(expect.objectContaining({ runId: "ops1", question: "Keep #580?" }));
@@ -1203,6 +1204,55 @@ describe("the resolver session", () => {
     }
     expect(seen!.prompt).toContain(`git merge --no-edit ${"b".repeat(40)}`);
     expect(fake.runs.addMessage).toHaveBeenCalledWith("ops1", { text: "Resolver session: I asked the user." }, expect.anything());
+  });
+});
+
+// The resolver session ends its system prompt with the AGENTS.md of the current version of the bundle of the team of the
+// supervisor, read on each start and resume (WT-1165).
+describe("the AGENTS.md of the team in the resolver session", () => {
+  const INPUT = { runId: "ops1", cwd: "/w", prompt: { head: "a".repeat(40), origin: "b".repeat(40), files: ["ops.ts"], branch: "release-merge-ops1" }, resume: null };
+  async function start(bundle: (team: string) => Promise<BundleVersion>, resume: string | null = null) {
+    const { fakeClient } = await import("./fakes.ts");
+    const { fake, client } = fakeClient();
+    fake.teams.bundle.mockImplementation(bundle);
+    const appends: string[] = [];
+    const query = ((params: { options: import("@anthropic-ai/claude-agent-sdk").Options }) => {
+      appends.push((params.options.systemPrompt as { append: string }).append);
+      return (async function* () {
+        yield init("sess1");
+        yield result();
+      })();
+    }) as unknown as import("../src/runner.ts").QueryFn;
+    const logs: string[] = [];
+    const session = createResolveSession({ query, client, team: "NS", env: {}, log: (l) => logs.push(l) });
+    const end = await session({ ...INPUT, resume, signal: new AbortController().signal });
+    return { fake, appends, logs, end };
+  }
+
+  it("a start and a resume end the append with the section of the current version of the bundle of the team", async () => {
+    const files = [...BUNDLE_FILES, { path: "AGENTS.md", content: "Team rules.\n", executable: false }];
+    for (const resume of [null, "sess1"]) {
+      const { fake, appends, end } = await start(async () => bundleVersion({ files }), resume);
+      expect(fake.teams.bundle).toHaveBeenCalledWith("NS");
+      expect(appends).toHaveLength(1);
+      expect(appends[0]!.endsWith(`\n${TEAM_AGENTS_HEADING}\nTeam rules.`)).toBe(true);
+      expect(end.error).toBeNull();
+    }
+  });
+
+  it("a version with no AGENTS.md, no bundle and a failed read give no section, and the session runs", async () => {
+    const cases: [(team: string) => Promise<BundleVersion>, string[]][] = [
+      [async () => bundleVersion(), []],
+      [async () => { throw new Error("404 no bundle"); }, ["resolver: no AGENTS.md of the bundle of team NS: 404 no bundle"]],
+    ];
+    for (const [bundle, logged] of cases) {
+      const { appends, logs, end } = await start(bundle);
+      expect(appends).toHaveLength(1);
+      expect(appends[0]).not.toContain(TEAM_AGENTS_HEADING);
+      expect(appends[0]).toMatch(/^You are the resolver session of a release of Watch Tower\./);
+      expect(logs).toEqual(logged);
+      expect(end).toEqual({ sessionId: "sess1", question: null, error: null });
+    }
   });
 });
 
