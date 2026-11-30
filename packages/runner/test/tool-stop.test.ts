@@ -1,6 +1,6 @@
 import { STOPPED_BY_USER } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
-import { guarded, runStopped } from "../src/abort.ts";
+import { runStopped } from "../src/abort.ts";
 import { createFetchQueue } from "../src/fetch-queue.ts";
 import type { GitHubPort } from "../src/github.ts";
 import { LEASE_LAPSED } from "../src/lease.ts";
@@ -67,33 +67,6 @@ describe("runStopped", () => {
     expect(runStopped(abort(STOPPED_BY_USER))).toBe(STOPPED_TEXT);
     expect(runStopped(abort(LEASE_LAPSED))).toBe(`The run stopped: ${LEASE_LAPSED.replace(/\.$/, "")}.`);
     expect(runStopped(abort())).toBe("The run stopped: The runner stopped before the turn ended.");
-  });
-});
-
-describe("guarded", () => {
-  it("gives the port as it is without a signal", () => {
-    const port = { a: async () => 1 };
-    expect(guarded(port, undefined)).toBe(port);
-  });
-
-  it("rejects each function of the port and of its groups after the abort, and makes no call", async () => {
-    const { fake, client } = fakeClient();
-    const abort = new AbortController();
-    const port = guarded(client, abort.signal);
-    await port.extractions.get("e1");
-    expect(fake.extractions.get).toHaveBeenCalledTimes(1);
-    abort.abort(STOPPED_BY_USER);
-    await expect(port.extractions.get("e1")).rejects.toThrow(STOPPED_TEXT);
-    expect(fake.extractions.get).toHaveBeenCalledTimes(1);
-  });
-
-  it("rejects a function at the top of the port after the abort, and makes no call", async () => {
-    const github = fakeGitHub();
-    const abort = new AbortController();
-    const port = guarded(github, abort.signal);
-    abort.abort(STOPPED_BY_USER);
-    await expect(port.pushHead({ cwd: worktree, branch: "greg/wt-12" })).rejects.toThrow(STOPPED_TEXT);
-    expect(github.pushHead).not.toHaveBeenCalled();
   });
 });
 
