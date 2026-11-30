@@ -1,4 +1,5 @@
-import { type FormEvent, useId, useState } from "react";
+import { type FormEvent, type RefObject, useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useNavigate } from "react-router";
 import { ApiRequestError } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
@@ -7,6 +8,15 @@ import { MAIN_TEAM, teamsOf, useRunners } from "../runners.tsx";
 import { readLastTeam, teamPath } from "../team.tsx";
 
 // The make and the delete of a team, on the settings page of a team (ADR 0033).
+
+// Shows the error of a failed write. The disabled input and button lost the focus: the focus moves to the input, but
+// only from the button or from no element.
+function showError(message: string, set: (error: string | null, sending: boolean) => void, input: RefObject<HTMLInputElement | null>, button: RefObject<HTMLButtonElement | null>) {
+  const active = document.activeElement;
+  const focused = active === null || active === document.body || active === button.current;
+  flushSync(() => set(message, false));
+  if (focused) input.current?.focus();
+}
 
 // POST /teams: the person types the key of a new team. After the make, the row goes into the teams before the next
 // load, and the page goes to the settings of the new team: its settings, its token and its bundle come next. A 4xx
@@ -19,6 +29,12 @@ export function NewTeam() {
   const [key, setKey] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const set = (message: string | null, busy: boolean) => {
+    setError(message);
+    setSending(busy);
+  };
 
   const make = async (event: FormEvent) => {
     event.preventDefault();
@@ -31,9 +47,11 @@ export function NewTeam() {
       teams.update((list) => [...list.filter((t) => t.team !== row.team), row].toSorted((a, b) => a.team.localeCompare(b.team)));
       void navigate(teamPath(row.team, "/settings"));
     } catch (err) {
-      if (err instanceof ApiRequestError && err.status < 500) setError(`Could not make team ${team}: ${errorText(err)}.`);
-      else setError(`The page does not know if the API made team ${team}. Reload the page and check the teams.`);
-      setSending(false);
+      const message =
+        err instanceof ApiRequestError && err.status < 500
+          ? `Could not make team ${team}: ${errorText(err)}.`
+          : `The page does not know if the API made team ${team}. Reload the page and check the teams.`;
+      showError(message, set, input, button);
     }
   };
 
@@ -48,23 +66,25 @@ export function NewTeam() {
           <label htmlFor={`${id}-key`}>Team key</label>
           <input
             id={`${id}-key`}
+            ref={input}
             className="mono field-narrow"
             value={key}
             onChange={(e) => setKey(e.target.value)}
             disabled={sending}
-            aria-describedby={`${id}-hint`}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? `${id}-hint ${id}-error` : `${id}-hint`}
             placeholder="NS"
             autoComplete="off"
             spellCheck={false}
           />
         </div>
         <div className="actions">
-          <button type="submit" className="primary" disabled={sending || key.trim() === ""}>
+          <button ref={button} type="submit" className="primary" disabled={sending || key.trim() === ""}>
             {sending ? "Making…" : "Make team"}
           </button>
         </div>
         {error && (
-          <p className="state-error" role="alert">
+          <p id={`${id}-error`} className="state-error" role="alert">
             {error}
           </p>
         )}
@@ -87,6 +107,12 @@ export function DeleteTeam({ team }: { team: string }) {
   const [typed, setTyped] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const set = (message: string | null, busy: boolean) => {
+    setError(message);
+    setSending(busy);
+  };
 
   const remove = async (event: FormEvent) => {
     event.preventDefault();
@@ -98,9 +124,11 @@ export function DeleteTeam({ team }: { team: string }) {
     } catch (err) {
       // A 4xx tells why the api did not delete the team, for example a 409 for live work. A timeout, a 5xx or a body
       // that does not parse leaves the page with no knowledge of the delete.
-      if (err instanceof ApiRequestError && err.status < 500) setError(`Could not delete team ${team}: ${err.message}.`);
-      else setError(`The page does not know if the API deleted team ${team}. Reload the page and check the teams.`);
-      setSending(false);
+      const message =
+        err instanceof ApiRequestError && err.status < 500
+          ? `Could not delete team ${team}: ${err.message}.`
+          : `The page does not know if the API deleted team ${team}. Reload the page and check the teams.`;
+      showError(message, set, input, button);
       return;
     }
     // The team is gone, so a failed load of the teams does not stop the move: the stream loads them again.
@@ -128,22 +156,24 @@ export function DeleteTeam({ team }: { team: string }) {
           <label htmlFor={`${id}-key`}>Type {team} to confirm</label>
           <input
             id={`${id}-key`}
+            ref={input}
             className="mono field-narrow"
             value={typed}
             onChange={(e) => setTyped(e.target.value)}
             disabled={sending}
-            aria-describedby={`${id}-confirm`}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? `${id}-confirm ${id}-error` : `${id}-confirm`}
             autoComplete="off"
             spellCheck={false}
           />
         </div>
         <div className="actions">
-          <button type="submit" className="danger" disabled={sending || typed !== team}>
+          <button ref={button} type="submit" className="danger" disabled={sending || typed !== team}>
             {sending ? "Deleting…" : `Delete team ${team}`}
           </button>
         </div>
         {error && (
-          <p className="state-error" role="alert">
+          <p id={`${id}-error`} className="state-error" role="alert">
             {error}
           </p>
         )}

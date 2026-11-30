@@ -851,6 +851,23 @@ describe("new team", () => {
     expect(await within(await newTeam(v)).findByRole("alert")).toHaveTextContent(text);
     expect(at.current).toBe("/wt/settings");
   });
+
+  it("a failed make gives the focus to the Team key field, after the disabled button lost it, and the error describes the field", async ({ signal }) => {
+    const user = setupUser(signal);
+    const createTeam = vi.fn(async () => {
+      // A real browser blurs the disabled Make team button: the focus is on no element.
+      (document.activeElement as HTMLElement | null)?.blur();
+      throw new ApiRequestError(409, { error: "team AB exists" });
+    });
+    const v = view(wt({ createTeam }), "/wt/settings");
+    await make(user, v, "AB");
+    const el = within(await newTeam(v));
+    await el.findByRole("alert");
+    const field = el.getByRole("textbox", { name: "Team key" });
+    expect(field).toHaveFocus();
+    expect(field).toBeInvalid();
+    expect(field).toHaveAccessibleDescription(expect.stringContaining("Could not make team AB: team AB exists."));
+  });
 });
 
 // The Delete team section of a team that is not WT (WT-1082).
@@ -923,6 +940,24 @@ describe("delete team", () => {
     expect(within(await section(v)).getByRole("textbox", { name: "Type NS to confirm" })).toHaveValue("NS");
     expect(deleteButton(v)).toBeEnabled();
     expect(await form(v, "NS")).toBeInTheDocument();
+  });
+
+  it("a failed delete gives the focus to the key field, after the disabled button lost it, and the error describes the field", async ({ signal }) => {
+    const user = setupUser(signal);
+    const client = ns(async () => {
+      // A real browser blurs the disabled Delete button: the focus is on no element.
+      (document.activeElement as HTMLElement | null)?.blur();
+      throw new ApiRequestError(409, { error: "the runner of the team holds its lease" });
+    });
+    const v = view(client, "/ns/settings");
+    await typeKey(user, v, "NS");
+    await user.click(deleteButton(v));
+    const el = within(await section(v));
+    await el.findByRole("alert");
+    const field = el.getByRole("textbox", { name: "Type NS to confirm" });
+    expect(field).toHaveFocus();
+    expect(field).toBeInvalid();
+    expect(field).toHaveAccessibleDescription(expect.stringContaining("Could not delete team NS: the runner of the team holds its lease."));
   });
 
   it("a 200 loads the teams of GET /teams again and goes to the Dashboard of WT when the last team is the deleted team", async ({ signal }) => {
