@@ -263,7 +263,8 @@ export function createClient(options: ClientOptions) {
       get: (questionId: string) => call("GET", `/questions/${id(questionId)}`, s.Question),
       answer: (questionId: string, input: s.AnswerQuestion) =>
         call("POST", `/questions/${id(questionId)}/answer`, s.Question, input),
-      // The overseer escalates an open question to the user, with the reason. 409 when the question is answered.
+      // Escalates an open question to the user, with the reason. 409 when the question is answered or is already of the
+      // user.
       escalate: (questionId: string, input: s.EscalateQuestion) =>
         call("POST", `/questions/${id(questionId)}/escalate`, s.Question, input),
       // Links the ADR of the question, or clears it with null. A new link replaces the old one.

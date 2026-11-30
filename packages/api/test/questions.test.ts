@@ -374,9 +374,6 @@ describe("owner", () => {
 
     const escalated = await client.questions.escalate(question.id, { reason: "the options are evenly balanced" });
     expect(escalated).toEqual({ ...question, owner: "user", ownerReason: "the options are evenly balanced" });
-    // A second escalate gives the new reason.
-    const again = await client.questions.escalate(question.id, { reason: "a team setting" });
-    expect(again.ownerReason).toBe("a team setting");
     expect((await call("GET", "/wakeups?team=WT")).body).toEqual([]);
 
     expect((await client.questions.list({ owner: "user" })).map((q) => q.id)).toEqual([question.id]);
@@ -384,7 +381,7 @@ describe("owner", () => {
     expect((await call("GET", "/questions?owner=team")).status).toBe(400);
   });
 
-  it("refuses to escalate an answered question, an empty reason and an unknown question", async () => {
+  it("refuses to escalate an answered question, an empty reason, an unknown question and a question of the user", async () => {
     const { call, run } = await withRun();
     const question = (await call("POST", "/questions", questionInput(run.id))).body;
     expect((await call("POST", `/questions/${question.id}/escalate`, { reason: " " })).status).toBe(400);
@@ -392,6 +389,10 @@ describe("owner", () => {
     expect((await call("POST", `/questions/${question.id}/escalate`, { reason: "a team setting" })).status).toBe(409);
     expect((await call("GET", `/questions/${question.id}`)).body.owner).toBe("overseer");
     expect((await call("POST", "/questions/missing/escalate", { reason: "a team setting" })).status).toBe(404);
+    // A question of the user keeps its first reason.
+    const ofUser = (await call("POST", "/questions", { ...questionInput(run.id), owner: "user", ownerReason: "needs a GitHub token" })).body;
+    expect((await call("POST", `/questions/${ofUser.id}/escalate`, { reason: "a team setting" })).status).toBe(409);
+    expect((await call("GET", `/questions/${ofUser.id}`)).body).toMatchObject({ owner: "user", ownerReason: "needs a GitHub token" });
   });
 });
 

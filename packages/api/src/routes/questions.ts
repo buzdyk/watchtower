@@ -147,13 +147,14 @@ export function questionRoutes(db: Api) {
       });
       return c.json(toQuestion(row));
     })
-    // The overseer escalates an open question to the user: the owner becomes user, with the reason. A second escalate
-    // gives the new reason. No status, answer, run or wakeup changes.
+    // Escalates an open question to the user: the owner becomes user, with the reason. 409 when the question is answered
+    // or is already of the user, so the first reason stays. No status, answer, run or wakeup changes.
     .post("/:id/escalate", async (c) => {
       const { reason } = await readBody(c, EscalateQuestion);
       const row = await db.write(async (tx) => {
         const question = await requireQuestion(tx, c.req.param("id"));
         if (question.status === "answered") throw conflict("question is already answered");
+        if (question.owner === "user") throw conflict("the question is already of the user");
         const [row] = await tx
           .update(questions)
           .set({ owner: "user", ownerReason: reason })
