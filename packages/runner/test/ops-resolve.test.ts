@@ -715,6 +715,43 @@ describe("the test phase of op_resolve (WT-1045)", () => {
     expect(s.fake.extractions.file).toHaveBeenCalledTimes(1);
   });
 
+  // The first test command uses the whole time of the tests: the second does not start with a timeout of 1 ms, as
+  // then its extraction blames tests that did not run. It does not run, and its extraction says so.
+  it("a conflict in two packages, and the first test command runs to its deadline: the second does not run, its extraction says so, and the type check runs", async () => {
+    const o = await gitRepo();
+    await conflictIn(o, ["packages/api/src/b.ts", "packages/runner/src/a.ts"]);
+    const api = "pnpm --filter @watchtower/api --fail-if-no-match test";
+    const runner = "pnpm --filter @watchtower/runner --fail-if-no-match test";
+    let clock!: { at: number };
+    o.phase.testResult = async (c) => {
+      if (c.line !== api) return PASSED;
+      clock.at += c.timeout;
+      return { exitCode: 124, output: "RUN  v3\n", timedOut: true };
+    };
+    const s = await release(o, [keepOrigin]);
+    clock = s.clock;
+    await s.call(OP_EXECUTE);
+    const res = await s.call(OP_RESOLVE);
+    expect(o.testCalls.map((c) => [c.line, c.timeout])).toEqual([
+      [INSTALL, TEST_PHASE_TIMEOUT_MS],
+      [api, TEST_PHASE_TIMEOUT_MS - TYPECHECK_RESERVE_MS],
+      [TYPECHECK, TYPECHECK_RESERVE_MS],
+    ]);
+    expect(res.json).toMatchObject({
+      status: "resolved",
+      exitCode: 0,
+      tests: [`${INSTALL} (exit 0)`, `${api} (timed out after 15 min)`, `${runner} (did not run: no time left before the type check)`, `${TYPECHECK} (exit 0)`],
+    });
+    expect(res.json.testFailures).toEqual([
+      { package: "api", file: null, tests: [], extractionId: expect.any(String) },
+      { package: "runner", file: null, tests: [], extractionId: expect.any(String) },
+    ]);
+    const bodies = s.fake.extractions.record.mock.calls.map(([input]) => (input as { body: string }).body);
+    expect(bodies[1]).toContain(`\`${runner}\` did not run in the test phase of op_resolve`);
+    expect(bodies[1]).toContain("the phase had no time left before the 5 min that it keeps for the type check.");
+    for (const body of bodies) expect(body).not.toContain("timed out after 0 min");
+  });
+
   it("the install runs to the deadline of the phase: failed, the commands after it do not run, and the checkout does not move", async () => {
     const o = await gitRepo();
     await repeatedChange(o);

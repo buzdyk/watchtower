@@ -18,8 +18,6 @@ import {
   MERGE_STEP,
   PAUSE_TIMER_MS,
   PUSH_STEP,
-  TEST_PHASE_TIMEOUT_MS,
-  testTimeout,
   type CheckoutFacts,
   type GitFacts,
   type IndexLock,
@@ -34,11 +32,7 @@ import {
 import { DRAIN_POLL_MS, type DrainEnd, drainRunner, RESUME_AFTER_CUT } from "./drain.ts";
 import { unreadableLine } from "./errors.ts";
 import {
-  type FailedTest,
-  failedTestsOf,
-  failureTail,
   fileTestFailures,
-  minutesOf,
   releaseTestFailures,
   type ResolveError,
   resolveErrorLine,
@@ -47,6 +41,7 @@ import {
 } from "./ops-resolve-report.ts";
 import type { ResolvePrompt, ResolveSession } from "./resolver.ts";
 import { maskStrings } from "./run-env.ts";
+import { runTestPhase } from "./ops-test-phase.ts";
 import { teamClient } from "./team.ts";
 import { ASK_QUESTION, askQuestionTool } from "./tools.ts";
 import { logOnce } from "./unreadable.ts";
@@ -760,27 +755,9 @@ export function createOpsTools({
     if (signal.aborted) return stopped("failed", "The supervisor stopped, so it stopped the resolver session. The checkout did not move.");
     const commit = await ops.checkResolved(state.path!, refs);
     if ("reason" in commit) return stopped("failed", `${commit.reason}${end.error ? ` The session ended with: ${sentence(end.error)}` : ""} The checkout did not move.`);
-    // The test phase: only the exit codes of the runs of the supervisor count, not the tests of the session.
-    const deadline = now() + TEST_PHASE_TIMEOUT_MS;
-    const failed: FailedTest[] = [];
-    for (const command of await ops.testPhase(state.path!, files)) {
-      const line = command.join(" ");
-      // No command starts after a stop of the supervisor.
-      if (signal.aborted) return stopped("failed", `The supervisor stopped before \`${line}\` of the test phase, so it did not run. The checkout did not move.`);
-      const timeout = testTimeout(command, deadline - now());
-      const run = await ops.runTest(state.path!, command, { timeout, signal });
-      if (signal.aborted) return stopped("failed", `The supervisor stopped, so it stopped \`${line}\` of the test phase. The checkout did not move.`);
-      // A test command that timed out gives failures as a failed test does (WT-1154). The install and the type check
-      // stay a gate.
-      const failures = run.exitCode === 0 && !run.timedOut ? [] : failedTestsOf(command, run.output, mask, run.timedOut ? timeout : undefined);
-      if (run.timedOut && failures === null) {
-        tests.push(`${line} (timed out after ${minutesOf(TEST_PHASE_TIMEOUT_MS)} min)`);
-        return stopped("failed", `The test phase ran longer than ${minutesOf(TEST_PHASE_TIMEOUT_MS)} min, so the supervisor killed \`${line}\`. The checkout did not move.`);
-      }
-      tests.push(run.timedOut ? `${line} (timed out after ${minutesOf(timeout)} min)` : `${line} (exit ${run.exitCode})`);
-      if (failures === null) return stopped("failed", `\`${line}\` exited with ${run.exitCode} in the scratch worktree, so the supervisor does not take the commit ${commit.sha}. The checkout did not move. The end of its output: ${failureTail(run.output, mask)}`);
-      failed.push(...failures);
-    }
+    const phase = await runTestPhase({ ops, now, signal, mask }, state.path!, files, commit.sha, tests);
+    if ("reason" in phase) return stopped("failed", phase.reason);
+    const { failed } = phase;
     // The Bash of the session can write outside the scratch worktree: the supervisor aborts nothing, as it cannot tell
     // who made the change.
     const changes = await ops.checkoutChanges(refs.head);

@@ -1,6 +1,6 @@
 import { ApiRequestError, type Client } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
-import { type FailedTest, failedTestFiles, failedTestsOf, failureExtraction, fileTestFailures, testFailuresLine } from "../src/ops-resolve-report.ts";
+import { type FailedTest, failedTestFiles, failedTestsOf, failureExtraction, fileTestFailures, notRunFailure, testFailuresLine } from "../src/ops-resolve-report.ts";
 import { fakeClient } from "./fakes.ts";
 import { TYPECHECK_RESERVE_MS, testPackageOf, testPhaseCommands, testTimeout } from "../src/ops.ts";
 
@@ -45,12 +45,14 @@ describe("failedTestsOf", () => {
 });
 
 // A test command ends TYPECHECK_RESERVE_MS before the deadline of the phase, so that a test that hangs leaves the
-// type check its time (WT-1154). The install and the type check get the time left. Each timeout is at least 1 ms.
+// type check its time (WT-1154). A test command with no time over the reserve does not run. The install and the type
+// check get the time left, at least 1 ms.
 describe("testTimeout", () => {
   const [install, api, typecheck] = testPhaseCommands(["api"], false);
   it.each([
     ["a test command, with the reserve left", api!, TYPECHECK_RESERVE_MS + 60_000, 60_000],
-    ["a test command, with no time over the reserve", api!, TYPECHECK_RESERVE_MS, 1],
+    ["a test command, with 1 ms over the reserve", api!, TYPECHECK_RESERVE_MS + 1, 1],
+    ["a test command, with no time over the reserve: it does not run", api!, TYPECHECK_RESERVE_MS, null],
     ["the install", install!, 20 * 60_000, 20 * 60_000],
     ["the type check", typecheck!, TYPECHECK_RESERVE_MS, TYPECHECK_RESERVE_MS],
     ["the type check after the deadline", typecheck!, -5, 1],
@@ -102,6 +104,21 @@ describe("failureExtraction", () => {
     expect(body).toContain(want);
     if (name !== "each step exited 0" && !timedOut) expect(body).not.toContain("The release went on");
     if (!timedOut) expect(body).toContain("`pnpm test` failed in the test phase");
+  });
+});
+
+// A test command with no time left before the time of the type check did not run: its extraction says so, with no
+// timeout, no failed test and no output (WT-1154).
+describe("a test command that did not run", () => {
+  it("gives one failure for the package, with no file, and an extraction that says that it did not run", () => {
+    const [, api] = testPhaseCommands(["api"], false);
+    const failure = notRunFailure(api!);
+    expect(failure).toEqual({ package: "api", file: null, tests: [], command: api!.join(" "), output: "", notRun: true });
+    const { title, body } = failureExtraction(failure, { runId: "ops1", sha: "abc", command: failure.command, output: "", steps: { failedStep: null, headMoved: true }, notRun: true });
+    expect(title).toBe("Tests did not run after a release resolve: packages/api");
+    expect(body).toBe(
+      `\`${api!.join(" ")}\` did not run in the test phase of op_resolve of the release of ops run ops1, on the merge commit abc: the phase had no time left before the 5 min that it keeps for the type check. No test of the package ran. The release went on: a failed test does not stop a release (ADR 0041).\n\nPackage: api\nFile: packages/api`,
+    );
   });
 });
 

@@ -2,6 +2,7 @@ import { ApiRequestError, type Client, type PutTestFailure, type Team } from "@w
 import { tail } from "./ops-exec.ts";
 import { sentenceOf } from "./ops-parse.ts";
 import { type TestCommand, testPackageOf } from "./ops-resolve.ts";
+import { TYPECHECK_RESERVE_MS } from "./ops-steps.ts";
 
 // The report of op_resolve (ADR 0041): the lines of the summary, and the test files that failed in the test phase.
 // A failed test does not stop the release: the supervisor files an extraction for each failed file (WT-1154).
@@ -68,16 +69,22 @@ function stepsSentence({ failedStep, headMoved, stopped, stoppedStep }: StepsOut
 
 // The title and the body of the extraction of a failed test file of pkg. command: the command of the test phase.
 // output: the end of its output, masked. steps: what the steps of the release did after the test phase. timedOut: the
-// timeout in milliseconds, when the supervisor killed the command at its deadline.
+// timeout in milliseconds, when the supervisor killed the command at its deadline. notRun: the command did not run, as
+// the test phase had no time left before the time of the type check (testTimeout).
 export function failureExtraction(
   f: { package: string; file: string | null; tests: string[] },
-  ctx: { runId: string; sha: string; command: string; output: string; steps: StepsOutcome; timedOut?: number },
+  ctx: { runId: string; sha: string; command: string; output: string; steps: StepsOutcome; timedOut?: number; notRun?: boolean },
 ) {
   const where = f.file ?? `packages/${f.package}`;
+  const at = `in the test phase of op_resolve of the release of ops run ${ctx.runId}, on the merge commit ${ctx.sha}`;
+  if (ctx.notRun) {
+    const why = `\`${ctx.command}\` did not run ${at}: the phase had no time left before the ${minutesOf(TYPECHECK_RESERVE_MS)} min that it keeps for the type check. No test of the package ran.`;
+    return { title: `Tests did not run after a release resolve: ${where}`, body: [`${why} ${stepsSentence(ctx.steps)}`, `Package: ${f.package}\nFile: ${where}`].join("\n\n") };
+  }
   const tests = f.tests.length ? f.tests.map((t) => `- ${t}`).join("\n") : "- The output names no failed test.";
   const what = ctx.timedOut === undefined ? "failed" : `timed out after ${minutesOf(ctx.timedOut)} min, so the supervisor killed it,`;
   const body = [
-    `\`${ctx.command}\` ${what} in the test phase of op_resolve of the release of ops run ${ctx.runId}, on the merge commit ${ctx.sha}. ${stepsSentence(ctx.steps)}`,
+    `\`${ctx.command}\` ${what} ${at}. ${stepsSentence(ctx.steps)}`,
     `Package: ${f.package}\nFile: ${where}`,
     `Failed tests:\n${tests}`,
     `The end of the output:\n\n\`\`\`\n${ctx.output}\n\`\`\``,
@@ -86,8 +93,15 @@ export function failureExtraction(
 }
 
 // A failed test file of the test phase, before the supervisor files it: the command and the end of its output, masked.
-// timedOut: the timeout of the command in milliseconds, when the supervisor killed it at its deadline.
-export type FailedTest = { package: string; file: string | null; tests: string[]; command: string; output: string; timedOut?: number };
+// timedOut: the timeout of the command in milliseconds, when the supervisor killed it at its deadline. notRun: the
+// command did not run, as the phase had no time left before the time of the type check.
+export type FailedTest = { package: string; file: string | null; tests: string[]; command: string; output: string; timedOut?: number; notRun?: true };
+
+// The failure of a test command that did not run: the test phase had no time left before the time of the type check
+// (testTimeout). One failure for the package, with no file: no test of the package ran.
+export function notRunFailure(command: TestCommand): FailedTest {
+  return { package: testPackageOf(command) ?? command.join(" "), file: null, tests: [], command: command.join(" "), output: "", notRun: true };
+}
 
 // The failed test files of a command of the test phase that exited with a code other than 0, or that the supervisor
 // killed at its deadline (timedOut, in milliseconds), as in its output. A failed or timed-out test command does not
@@ -121,8 +135,8 @@ export async function fileTestFailures(
   ctx: { runId: string; sha: string; team: Team; steps: StepsOutcome },
 ): Promise<TestFailure[]> {
   const out: TestFailure[] = [];
-  for (const { command, output, timedOut, ...f } of failures) {
-    const { title, body } = failureExtraction(f, { runId: ctx.runId, sha: ctx.sha, command, output, steps: ctx.steps, timedOut });
+  for (const { command, output, timedOut, notRun, ...f } of failures) {
+    const { title, body } = failureExtraction(f, { runId: ctx.runId, sha: ctx.sha, command, output, steps: ctx.steps, timedOut, notRun });
     // The client sends a request again after a timeout or a 502 to 504: the API gives the stored row for the same
     // toolCallId, so a repeat makes no second extraction.
     const toolCallId = `release-test:${ctx.runId}:${f.package}:${f.file ?? ""}`;
