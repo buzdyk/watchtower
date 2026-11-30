@@ -11,7 +11,7 @@
 #                             # tells the user so in a systemMessage on stdout
 #   scripts/size-lint --stop  # Claude Code Stop hook: checks ROOT (the repo of the cwd of the JSON on stdin, else
 #                             # of $CLAUDE_PROJECT_DIR) and exits 2 with the failures of the files of git status
-#                             # on stderr, for the edits made through Bash
+#                             # on stderr: the edits that are not committed, also the edits made through Bash
 #
 # The files are the *.ts and *.tsx files under ROOT/packages/*/src/, except *.test.ts and *.test.tsx. A top-level
 # function starts on a line at column 0 that declares a function, or a const bound to an arrow or a function

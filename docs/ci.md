@@ -46,9 +46,11 @@ function. Each line of a file or a function over its limit ends with the fix: mo
 its own module.
 
 The same check runs in Claude Code as two hooks of `.claude/settings.json`. `scripts/size-lint
---hook`, before a Write or an Edit, refuses a write that takes a file or a function past its limit
-or its ceiling. `scripts/size-lint --stop`, at the end of a turn, checks the files of `git status`,
-so it also finds the edits made through Bash.
+--hook`, before a Write, an Edit or a MultiEdit, refuses a write that takes a file or a function
+past its limit or its ceiling. `scripts/size-lint --stop`, at the end of a turn, checks the files
+of `git status`: the edits that are not committed, also the edits made through Bash. When the
+allowlist is in `git status`, the Stop hook shows all the failures of the check. The Stop hook does
+not check an edit that a commit of the same turn includes: CI finds it.
 
 The CI job sets no `VITEST_MAX_WORKERS` and no `SHELL_TEST_JOBS`: it keeps 2 workers and a cap
 of 4.
