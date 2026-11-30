@@ -444,11 +444,12 @@ describe("watch messages", () => {
     expect(unsent).toHaveTextContent("One more thing.");
   });
 
-  it("tells the user that no agent reads the message when the latest run did not start", async () => {
-    const { v } = chat(async () => [], { getWatch: async () => ({ ...withRuns(run({ status: "failed" })), latestRunUnstarted: true }) });
-    expect(await v.findByRole("textbox", { name: "Message" })).toHaveAccessibleDescription(
-      "The latest run did not start, so no agent reads this message now. A new run reads it when it starts.",
-    );
+  it.each([
+    { latestRunUnstarted: true, note: "The latest run did not start, so no agent reads this message now. A new run reads it when it starts." },
+    { latestRunUnstarted: false, note: "" },
+  ])("tells the user that no agent reads the message only when the latest run did not start: latestRunUnstarted $latestRunUnstarted", async ({ latestRunUnstarted, note }) => {
+    const { v } = chat(async () => [], { getWatch: async () => ({ ...withRuns(run({ status: "failed" })), latestRunUnstarted }) });
+    expect(await v.findByRole("textbox", { name: "Message" })).toHaveAccessibleDescription(note);
   });
 
   it("shows no message box in a watch that is done", async () => {
