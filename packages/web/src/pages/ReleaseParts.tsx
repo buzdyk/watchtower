@@ -29,21 +29,22 @@ export function failureState({ extraction }: ReleaseTestFailure): string {
 // release for them, and filed an extraction for each file: the row gives its Linear issue once the runner filed it,
 // else the state of the extraction. The run summary gives the error of an extraction that the supervisor could not
 // record or file. A package whose test command did not run (notRun) has a row "tests did not run". The visible label
-// separates them from the PRs, and names the tests that did not run only when there are some.
+// separates them from the PRs, and names the tests that did not run only when there are some. It does not say that
+// each row is filed: a row can be not filed, dropped or have no extraction.
 export function ReleaseTestFailures({ failures }: { failures: ReleaseTestFailure[] }) {
   const id = useId();
   if (failures.length === 0) return null;
   return (
     <>
       <p id={`${id}-tests`} className="release-list-label">
-        {failures.some((f) => f.notRun) ? "Failed tests and tests that did not run, filed as issues" : "Failed tests, filed as issues"}
+        {failures.some((f) => f.notRun) ? "Failed tests and tests that did not run" : "Failed tests"}
       </p>
       <ul className="release-prs" aria-labelledby={`${id}-tests`}>
         {failures.map((f, i) => (
           <li key={`${f.extractionId ?? "none"}-${i}`}>
-            <code>{f.file ?? `packages/${f.package}`}</code>
+            <code className="release-test-path">{f.file ?? `packages/${f.package}`}</code>
             {f.notRun ? ": tests did not run" : ""}{" "}
-            {f.issue ? <IssueLink issue={f.issue} /> : <span className="issue">{failureState(f)}</span>}
+            <span className="release-test-state">{f.issue ? <IssueLink issue={f.issue} /> : <span className="issue">{failureState(f)}</span>}</span>
           </li>
         ))}
       </ul>

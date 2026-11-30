@@ -942,6 +942,15 @@ a {
   font-size: var(--text-sm);
 }
 
+/* A row of a failed test: the path wraps, and the issue or the state of the extraction stays on one line. */
+.release-test-path {
+  overflow-wrap: anywhere;
+}
+
+.release-test-state {
+  white-space: nowrap;
+}
+
 .release-list-label + .release-prs {
   margin-top: var(--space-1);
 }

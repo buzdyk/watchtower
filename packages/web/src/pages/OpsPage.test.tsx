@@ -810,7 +810,7 @@ describe("ops page", () => {
     ];
     let releases = [release({ prevSha: "f".repeat(40), testFailures: failures(null) })];
     const v = view(fakeClient({ ops: async () => ops(), releases: async () => releases }), "/ops");
-    const list = await within(await releaseList(v)).findByRole("list", { name: "Failed tests, filed as issues" });
+    const list = await within(await releaseList(v)).findByRole("list", { name: "Failed tests" });
     // "No issue yet" only while the runner files the extraction.
     expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
       "packages/api/test/a.test.ts No issue yet",
@@ -837,8 +837,31 @@ describe("ops page", () => {
       }),
     ];
     const v = view(fakeClient({ ops: async () => ops(), releases: async () => releases }), "/ops");
-    const list = await within(await releaseList(v)).findByRole("list", { name: "Failed tests and tests that did not run, filed as issues" });
+    const list = await within(await releaseList(v)).findByRole("list", { name: "Failed tests and tests that did not run" });
     expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["packages/api/test/a.test.ts WT-77", "packages/runner: tests did not run No issue yet"]);
+    // The label does not say that each row is filed.
+    expect(within(await releaseList(v)).queryByText(/filed as issues/)).not.toBeInTheDocument();
+  });
+
+  // At phone width the issue key or the state of a failed test does not break ("WT-" / "1200"): only the path wraps.
+  it("keeps the issue or the state of a failed test on one line, and lets the path wrap", async () => {
+    const releases = [
+      release({
+        prevSha: "f".repeat(40),
+        testFailures: [
+          { package: "api", file: "packages/api/test/a.test.ts", extractionId: "e1", issue: "WT-1200", extraction: { status: "filed", filing: false, error: null } },
+          { package: "web", file: null, extractionId: null, issue: null, extraction: null },
+        ],
+      }),
+    ];
+    const v = view(fakeClient({ ops: async () => ops(), releases: async () => releases }), "/ops");
+    const list = await within(await releaseList(v)).findByRole("list", { name: "Failed tests" });
+    expect(within(list).getByRole("link", { name: "WT-1200" }).parentElement).toHaveClass("release-test-state");
+    expect(within(list).getByText("No extraction").parentElement).toHaveClass("release-test-state");
+    expect(within(list).getByText("packages/api/test/a.test.ts")).toHaveClass("release-test-path");
+    const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
+    expect(css).toMatch(/\.release-test-state \{[^}]*white-space: nowrap;/);
+    expect(css).toMatch(/\.release-test-path \{[^}]*overflow-wrap: anywhere;/);
   });
 
   it("a failed release with no failed step and no line of the supervisor says that no cause is recorded", async () => {
