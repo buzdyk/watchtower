@@ -164,6 +164,20 @@ describe("releases", () => {
     await expect(client.releases.finish(run.id, { ...body, testFailures: testFailures.slice(1) })).rejects.toMatchObject({ status: 409 });
   });
 
+  // The release row names only the extractions that the supervisor recorded on the ops run of the release.
+  it("refuses with 400 a failed test file whose extraction is not of the run, and keeps the release running", async () => {
+    const { client } = await setup();
+    const first = await startRelease(client);
+    const other = await client.extractions.record({ runId: first.run.id, title: "Test fails: packages/api", team: "WT" });
+    await endRelease(client, first.run.id, "done", SHA1);
+    const { run, release } = await startRelease(client);
+    for (const extractionId of [other.id, "00000000-0000-4000-8000-000000000000"]) {
+      const body: PutRelease = { status: "done", sha: SHA2, failedStep: null, prs: [], testFailures: [{ package: "api", file: null, extractionId }] };
+      await expect(client.releases.finish(run.id, body)).rejects.toMatchObject({ status: 400 });
+    }
+    expect((await client.releases.get(release.id)).status).toBe("running");
+  });
+
   it("stores the commits with no PR in their order, and none when the body has no field", async () => {
     const { call, client } = await setup();
     const first = await startRelease(client);
