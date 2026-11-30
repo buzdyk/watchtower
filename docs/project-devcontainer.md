@@ -9,7 +9,7 @@ app stay in the watchtower devcontainer. The template of a project devcontainer 
 
 1. Start the watchtower devcontainer: its api serves the runner package.
 2. Make the team in the New team section of `/wt/settings` ([team-tokens.md](team-tokens.md#the-teams)). Then make its
-   token at `/<team>/settings/tokens`: the Team field lists only the teams that you made. A runner of a team with no
+   token at `/<team>/settings/tokens`: the Team field lists the teams of `GET /teams`. A runner of a team with no
    row gets 400 `no team <T>`.
 3. Optional: set `linear_team` or `linear_project` at `/<team>/settings` ([runner.md](runner.md#the-settings-of-the-team)).
 4. Run `scripts/project-devcontainer <project checkout>`. It copies the template into `.devcontainer/` of the project,
