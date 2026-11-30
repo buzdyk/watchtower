@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { HookCallback, Options } from "@anthropic-ai/claude-agent-sdk";
+import type { HookCallback } from "@anthropic-ai/claude-agent-sdk";
 import {
   ApiRequestError,
   ApiTimeoutError,
@@ -16,6 +16,7 @@ import {
 } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { sleep } from "./abort.ts";
+import { endSession, runSession, type SessionOptions } from "./agent-session.ts";
 import { type ApiHealth, healthReader } from "./contract-check.ts";
 import { OPS_TOOL_NAMES, opsServer, SERVER } from "./mcp-servers.ts";
 import { createOpsTools, isProject, OP_FINISH, OP_RESOLVE, OPS_TOOLS, type OpsToolset, projectRestartLine, type ResolveState } from "./ops-tools.ts";
@@ -23,7 +24,7 @@ import { CONTRACT_PATTERN, type ExecuteResult, type OpsPort, projectRunnerSteps,
 import { noAnswer, retryPost } from "./post.ts";
 import { answersPrompt, OPS_RESTART_PROMPT, opsPrompt, opsSystemPrompt } from "./prompts.ts";
 import { rawKind } from "./errors.ts";
-import { ACTIVITY_FLUSH_MS, type QueryFn } from "./runner.ts";
+import type { QueryFn } from "./runner.ts";
 import { createResolveSession, type ResolveSession } from "./resolver.ts";
 import { masked, sessionEnv } from "./run-env.ts";
 import { teamClient } from "./team.ts";
@@ -656,8 +657,6 @@ export function createSupervisor({
     // query, and its run is interrupted.
     if (stopped) abortController.abort();
     const activity = activityLog({ client, runId: r.id, mask, log });
-    const stopAfter: HookCallback = async () =>
-      tools.asked() ? { continue: false, stopReason: "Waiting for an answer in Watch Tower." } : tools.finished() ? { continue: false, stopReason: "The ops run ended." } : {};
     // The second wall after the tool list: a call of any other tool is denied.
     const onlyOps: HookCallback = async (input) => {
       if (input.hook_event_name !== "PreToolUse" || OPS_TOOL_NAMES.includes(input.tool_name)) return {};
@@ -669,9 +668,8 @@ export function createSupervisor({
         },
       };
     };
-    const options: Options = {
+    const options: SessionOptions = {
       cwd,
-      abortController,
       env: sessionEnv(env, "ops"),
       // No built-in tool: no Bash, Read, Edit, Write, Agent or Skill.
       tools: [],
@@ -681,58 +679,40 @@ export function createSupervisor({
       strictMcpConfig: true,
       allowedTools: OPS_TOOL_NAMES,
       systemPrompt: opsSystemPrompt(),
-      hooks: {
-        ...activity.hooks,
-        PreToolUse: [{ hooks: [activity.gate(onlyOps)] }],
-        PostToolUse: [
-          { matcher: `mcp__${SERVER}__${ASK_QUESTION}`, hooks: [stopAfter] },
-          { matcher: `mcp__${SERVER}__${OP_FINISH}`, hooks: [stopAfter] },
-          { matcher: `mcp__${SERVER}__${OP_RESOLVE}`, hooks: [stopAfter] },
-          ...activity.hooks.PostToolUse,
-        ],
-      },
       ...(resumeId ? { resume: resumeId } : {}),
     };
     let error: string | null = null;
-    let sdkSessionId = resumeId;
     // True from the call of query(). A turn with no query gets no stop activity.
     let queried = false;
     try {
-      abortController.signal.throwIfAborted();
-      const messages = query({ prompt, options });
-      queried = true;
-      await onStart?.();
-      for await (const message of messages) {
-        if (message.type === "system" && message.subtype === "init" && message.session_id !== sdkSessionId) {
-          sdkSessionId = message.session_id;
-          await client.runs.update(r.id, { sdkSessionId });
-        } else if (message.type === "assistant" && message.parent_tool_use_id === null && !message.error) {
-          const text = mask(
-            message.message.content
-              .flatMap((b) => (b.type === "text" ? [b.text.trim()] : []))
-              .filter((t) => t !== "")
-              .join("\n\n"),
-          );
-          if (text) await retryPost((o) => client.runs.addMessage(r.id, { text }, o)).catch((err) => log(`message ${r.id}: ${err}`));
-        } else if (message.type === "result") {
-          activity.usage("ops", message.modelUsage, message.session_id);
-          error = message.subtype === "success" ? (message.is_error ? message.result || "error" : null) : message.subtype;
-        }
-      }
-    } catch (err) {
-      error = abortController.signal.aborted ? SUPERVISOR_STOPPED : mask(err instanceof Error ? err.message : String(err));
+      // The query ends after ask_question, op_finish and op_resolve.
+      const session = await runSession({
+        client,
+        query,
+        log,
+        mask,
+        runId: r.id,
+        prompt,
+        options,
+        abortController,
+        activity,
+        hooks: { PreToolUse: [{ hooks: [onlyOps] }] },
+        stopAfter: {
+          tools: [ASK_QUESTION, OP_FINISH, OP_RESOLVE],
+          reason: () => (tools.asked() ? "Waiting for an answer in Watch Tower." : tools.finished() ? "The ops run ended." : null),
+        },
+        usage: "ops",
+        sdkSessionId: resumeId,
+        ...(onStart ? { onStart } : {}),
+      });
+      queried = session.queried;
+      error = session.stopped ? SUPERVISOR_STOPPED : session.error;
     } finally {
       beats.abort();
       controllers.delete(abortController);
     }
-    // The SDK fires no Stop or StopFailure hook for a turn that stopAfter ends with continue: false (after
-    // ask_question or op_finish), for an aborted query, or for a query that throws, so the supervisor posts the stop
-    // of a turn whose query started. stop() posts nothing when the last activity of the run is a stop of the agent.
-    if (queried) activity.stop();
-    // As in the runner: an api that does not answer does not hold the status of the run.
-    const flushWait = new AbortController();
-    await Promise.race([activity.flush(), sleep(ACTIVITY_FLUSH_MS, flushWait.signal)]);
-    flushWait.abort();
+    // The stop activity of a turn whose query started, and the wait for the activity posts, as in the runner.
+    await endSession({ activity, queried, runId: r.id, log });
     // A query that throws can leave op_execute or op_resolve running, and their steps can still change the supervisor.
     // op_finish refuses while they run, and they refuse after op_finish.
     await tools.settled();

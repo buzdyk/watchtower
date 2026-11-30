@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import type { HookCallback, Options, SDKMessage, SDKRateLimitInfo } from "@anthropic-ai/claude-agent-sdk";
+import type { HookCallback, Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { ApiRequestError, type BundleVersion, type ChatBefore, type Client, type HandBack, type Run, type RunKind, samePr, STOPPED_BY_USER, type Team } from "@watchtower/contract";
+import { endSession, type RateLimit, runSession, type SessionHooks, type SessionOptions } from "./agent-session.ts";
 import { type Bundles, NoBundleError, pluginSkill, type TurnBundle } from "./bundle.ts";
 import { modelOptions, type RunnerSettings } from "./config.ts";
 import { message } from "./errors.ts";
@@ -17,7 +18,7 @@ import type { createOrder } from "./order.ts";
 import { retryPost } from "./post.ts";
 import { checkSystemAppend, drainRequest, prNumber, skillPrompt, systemAppend } from "./prompts.ts";
 import { masked, secretValues, sessionEnv } from "./run-env.ts";
-import { addSubagents, assistantText, LINEAR_NOTES, linearNote, resultError, subagentOf } from "./turn-messages.ts";
+import { LINEAR_NOTES, linearNote } from "./turn-messages.ts";
 import type { SamePrOfRepo } from "./same-pr.ts";
 import type { WebSearch } from "./search.ts";
 import type { Slots } from "./slots.ts";
@@ -101,9 +102,7 @@ export type TurnEnd = {
 };
 
 export const STOPPED = "The runner stopped before the turn ended.";
-// The longest time that the end of a turn waits for the activity posts. An API that does not answer does
-// not hold the status of the run.
-export const ACTIVITY_FLUSH_MS = 30_000;
+export { ACTIVITY_FLUSH_MS } from "./agent-session.ts";
 
 // The pause at a Claude usage limit when the SDK gives no reset time, or a reset time that is less than
 // USAGE_LIMIT_MIN_MS ahead.
@@ -357,12 +356,15 @@ export function createAgentTurn({
       pr && "url" in pr
         ? { prUrl: pr.url, pr: prNumber(pr.url), merge: r.kind === "merge", answer: r.kind === "answer" }
         : undefined;
-    const stopAfterQuestion: HookCallback = async () =>
-      tools.asked() ? { continue: false, stopReason: "Waiting for an answer in Watch Tower." } : {};
-    const stopAfterHandBack: HookCallback = async () =>
-      tools.handedBack() ? { continue: false, stopReason: "Handed back to Scoping." } : {};
-    const stopAfterDrain: HookCallback = async () =>
-      tools.drained() !== null ? { continue: false, stopReason: "Stopped for a drain of the runner." } : {};
+    // The query ends after ask_question, hand_back and drain_stop.
+    const stopReason = () =>
+      tools.asked()
+        ? "Waiting for an answer in Watch Tower."
+        : tools.handedBack()
+          ? "Handed back to Scoping."
+          : tools.drained() !== null
+            ? "Stopped for a drain of the runner."
+            : null;
     // The kind of a run from before the kinds: a dev run has a branch.
     const drainRequest = { hooks: [drainHook(draining, r.kind ?? (r.branch ? "dev" : "scoping"))] };
 
@@ -409,7 +411,6 @@ export function createAgentTurn({
       ...(scoping || chatRun ? { search: (question: string, signal?: AbortSignal) => search.ask({ id: r.id, watchId: r.watchId, chatId: r.chatId, ...models }, question, signal, (usage, sessionId) => activity.usage("search", usage, sessionId)) } : {}),
     });
 
-    let sdkSessionId = r.sdkSessionId;
     let error: string | null = null;
     // True when the agent did not start: the run on a PR has no PR to work on.
     let notStarted = false;
@@ -420,14 +421,8 @@ export function createAgentTurn({
     if (inCheckout) checkout.enter(r.id);
     // True when stop() aborted the query.
     let stopped = false;
-    // The last rate_limit_event of the query when it rejected a request, and whether the last assistant message
-    // of the agent had the rate_limit error. With an error at the end, the turn stopped at a usage limit. A later
-    // event that does not reject clears the rejected event. A later message of the agent with no error clears
-    // both: the API accepted a request after the event. A rejected event on overage does not stop the query,
-    // so it is not a hit, but it is a hit when the overage is also rejected. The rate_limit error of a
-    // subagent message does not stop the agent, so it is not a hit.
-    let rejected: SDKRateLimitInfo | null = null;
-    let rateLimited = false;
+    // The usage limit at the end of the query (runSession).
+    let rateLimit: RateLimit | null = null;
     // True from the call of query(), or of onStart after a failed PR check or bundle load: the wakeups of the turn
     // have their acks. A stop before it is a stop before the turn started.
     let started = false;
@@ -486,14 +481,37 @@ export function createAgentTurn({
         skills,
         settings: { skillOverrides: Object.fromEntries(repoSkills.map((name) => [name, "off" as const])) },
       };
-      const gateSkills = { matcher: "Skill", hooks: [activity.gate(skillGate(skills))] };
+      const gateSkills = { matcher: "Skill", hooks: [skillGate(skills)] };
       // A handoff, a merge and an answer run write to their worktree as a dev run does.
       const implementing = r.kind === "dev" || onPr;
       const writeTools = r.kind === "handoff" || r.kind === "answer" ? HANDOFF_TOOLS : DEV_TOOLS;
-      const options: Options = chatRun
+      // The hooks of the kind. The session adds the activity hooks, the gate of the activity log on each PreToolUse
+      // hook, and the stop after ask_question, hand_back and drain_stop.
+      const hooks: SessionHooks = chatRun
+        ? // The skill gate and the drain request. No push gate. The hooks of the settings run too.
+          { PreToolUse: [gateSkills], PostToolUse: [drainRequest], PostToolUseFailure: [drainRequest] }
+        : {
+            // The gate also runs for each tool call of a subagent.
+            PreToolUse: [
+              {
+                hooks: [
+                  pushGate(cwd, {
+                    ...(handoff ? { handoff: { pr: handoff.pr, merge: handoff.merge, answer: handoff.answer } } : {}),
+                    documents: tools.tools.some((t) => t.name === SAVE_ISSUE_DOCUMENT),
+                    bundle: bundle.dir,
+                  }),
+                ],
+              },
+              gateSkills,
+            ],
+            PostToolUse: [drainRequest],
+            PostToolUseFailure: [drainRequest],
+          };
+      // Only a toolset with hand_back gets its stop, and a chat gets none. A merge and an answer run have no hand_back.
+      const stopTools = [ASK_QUESTION, ...(!chatRun && tools.tools.some((t) => t.name === HAND_BACK) ? [HAND_BACK] : []), DRAIN_STOP];
+      const options: SessionOptions = chatRun
         ? {
             cwd,
-            abortController,
             env: sessionEnv(env, r.kind, r.id),
             ...models,
             // The user, project and local settings: AGENTS.md, the skills, the hooks, the deny rules and
@@ -514,24 +532,10 @@ export function createAgentTurn({
               preset: "claude_code",
               append: systemAppend(true, false, undefined, true, true, true, bundle.dir),
             },
-            // The activity hooks, the skill gate, the drain request and the stop after ask_question and drain_stop. No
-            // push gate. The hooks of the settings run too.
-            hooks: {
-              ...activity.hooks,
-              PreToolUse: [gateSkills],
-              PostToolUse: [
-                { matcher: `mcp__${SERVER}__${ASK_QUESTION}`, hooks: [stopAfterQuestion] },
-                { matcher: `mcp__${SERVER}__${DRAIN_STOP}`, hooks: [stopAfterDrain] },
-                drainRequest,
-                ...activity.hooks.PostToolUse,
-              ],
-              PostToolUseFailure: [...activity.hooks.PostToolUseFailure, drainRequest],
-            },
             ...(resumeId ? { resume: resumeId } : {}),
           }
         : {
             cwd,
-            abortController,
             env: sessionEnv(env, r.kind, r.id),
             ...models,
             mcpServers: {
@@ -577,36 +581,6 @@ export function createAgentTurn({
                     implementing,
                   ),
             },
-            hooks: {
-              ...activity.hooks,
-              // The gate also runs for each tool call of a subagent.
-              // The record keeps each tool call that the gate denies.
-              PreToolUse: [
-                {
-                  hooks: [
-                    activity.gate(
-                      pushGate(cwd, {
-                        ...(handoff ? { handoff: { pr: handoff.pr, merge: handoff.merge, answer: handoff.answer } } : {}),
-                        documents: tools.tools.some((t) => t.name === SAVE_ISSUE_DOCUMENT),
-                        bundle: bundle.dir,
-                      }),
-                    ),
-                  ],
-                },
-                gateSkills,
-              ],
-              // Only a toolset with hand_back gets its hook. A merge and an answer run have no hand_back.
-              PostToolUse: [
-                { matcher: `mcp__${SERVER}__${ASK_QUESTION}`, hooks: [stopAfterQuestion] },
-                ...(tools.tools.some((t) => t.name === HAND_BACK)
-                  ? [{ matcher: `mcp__${SERVER}__${HAND_BACK}`, hooks: [stopAfterHandBack] }]
-                  : []),
-                { matcher: `mcp__${SERVER}__${DRAIN_STOP}`, hooks: [stopAfterDrain] },
-                drainRequest,
-                ...activity.hooks.PostToolUse,
-              ],
-              PostToolUseFailure: [...activity.hooks.PostToolUseFailure, drainRequest],
-            },
             // The SDK sends the text of a subagent only with this option. The messages of the watch show the
             // text of each subagent in its group.
             // The runner posts only text blocks, so the thinking of a subagent stays out.
@@ -621,50 +595,38 @@ export function createAgentTurn({
       // of the user at the end of the prompt of a chat-reply turn.
       const head = userMessage !== undefined && prompt.endsWith(userMessage) ? prompt.slice(0, prompt.length - userMessage.length) : prompt;
       const sent = head === prompt ? skillPrompt(prompt, runSkills) : `${head}${skillPrompt(userMessage!, runSkills)}`;
-      const messages = query({ prompt: sent, options });
-      queried = true;
-      await onStart?.(true);
-      // The label of each subagent that an agent started in this query, by the ID of its Agent call. A
-      // subagent can start a subagent, so the runner keeps the Agent calls of each thread.
-      const subagents = new Map<string, string>();
-      for await (const message of messages) {
-        if (message.type === "system" && message.subtype === "init") {
-          if (message.session_id !== sdkSessionId) {
-            sdkSessionId = message.session_id;
-            await client.runs.update(r.id, { sdkSessionId });
-          }
-          if (chatRun) {
-            const linearStatus = message.mcp_servers.find((m) => m.name === LINEAR_SERVER)?.status ?? null;
-            // A pending server gets no note: the runner reads the status only at the init.
-            const note = linearNote(linearStatus);
-            if (note) await notes.noteOnce(r.id, r, note, LINEAR_NOTES);
-          }
-        } else if (message.type === "rate_limit_event") {
-          const info = message.rate_limit_info;
-          const hit = info.isUsingOverage !== true || info.overageStatus === "rejected";
-          rejected = info.status === "rejected" && hit ? info : null;
-        } else if (message.type === "assistant") {
-          if (message.parent_tool_use_id === null) {
-            rateLimited = message.error === "rate_limit";
-            if (!message.error) rejected = null;
-          }
-          addSubagents(subagents, message, (text) => masked(text, env));
-          const text = masked(assistantText(message), env);
-          const subagent = subagentOf(subagents, message);
-          // The text goes into the messages of the watch of the run.
-          if (text) {
-            await retryPost((o) => client.runs.addMessage(r.id, { text, subagent }, o)).then(
-              () => (replied ||= message.parent_tool_use_id === null),
-              (err) => log(`message ${r.id}: ${err}`),
-            );
-          }
-        } else if (message.type === "result") {
-          // A result with success or with an error: the tokens of the query are spent.
-          activity.usage("turn", message.modelUsage, message.session_id);
-          const failed = resultError(message);
-          error = failed === null ? null : masked(failed, env);
-        }
-      }
+      const session = await runSession({
+        client,
+        query,
+        log,
+        mask: (text) => masked(text, env),
+        runId: r.id,
+        prompt: sent,
+        options,
+        abortController,
+        activity,
+        hooks,
+        stopAfter: { tools: stopTools, reason: stopReason },
+        usage: "turn",
+        sdkSessionId: r.sdkSessionId,
+        errorText: String,
+        onStart: async () => {
+          await onStart?.(true);
+        },
+        ...(chatRun
+          ? {
+              onInit: async (message) => {
+                const linearStatus = message.mcp_servers.find((m) => m.name === LINEAR_SERVER)?.status ?? null;
+                // A pending server gets no note: the runner reads the status only at the init.
+                const note = linearNote(linearStatus);
+                if (note) await notes.noteOnce(r.id, r, note, LINEAR_NOTES);
+              },
+            }
+          : {}),
+      });
+      ({ queried, replied, rateLimit } = session);
+      if (session.stopped) throw new Error(STOPPED);
+      error = session.error;
     } catch (err) {
       stopped = abortController.signal.aborted;
       const reason = abortController.signal.reason;
@@ -679,24 +641,8 @@ export function createAgentTurn({
       // The turn ended: done, failed, waiting, interrupted or stopped.
       await bundle?.remove();
     }
-    // The SDK fires no Stop or StopFailure hook for a turn that a PostToolUse hook ends with continue: false
-    // (stopAfterQuestion, stopAfterHandBack, stopAfterDrain), for an aborted query, or for a query that throws, so the
-    // runner posts the stop of a turn whose query started. stop() posts nothing when the last activity of the run is a
-    // stop of the agent.
-    if (queried) activity.stop();
-    // The last activity of the turn is in the store before the run gets its status, or the wait ends after
-    // ACTIVITY_FLUSH_MS.
-    let flushTimer: ReturnType<typeof setTimeout> | undefined;
-    const flushed = await Promise.race([
-      activity.flush().then(() => true),
-      new Promise<false>((resolve) => {
-        flushTimer = setTimeout(() => resolve(false), ACTIVITY_FLUSH_MS);
-      }),
-    ]);
-    clearTimeout(flushTimer);
-    if (!flushed) {
-      log(`activity ${r.id}: ${activity.pending()} posts not sent after ${ACTIVITY_FLUSH_MS} ms. The run gets its status.`);
-    }
+    // The stop activity of a turn whose query started, and the wait for the activity posts (endSession).
+    const flushed = await endSession({ activity, queried, runId: r.id, log });
     // Each end of the turn says when the lease lapse aborted it, or when the lease is lapsed at the end. The controller
     // of the turn left controllers before the wait for the activity posts, so a lapse during that wait does not abort
     // it. The lease stays lapsed until the next held renew, and a turn that begins during a lapse gets the abort at
@@ -727,9 +673,9 @@ export function createAgentTurn({
     // A Claude usage limit stopped the turn. The run is interrupted, also in a chat turn on a waiting run, and
     // resumes after the reset. A query that goes on after a rejected event (for example on overage) and ends
     // with no error is a normal turn.
-    if (error && (rejected || rateLimited) && !tools.handedBack()) {
-      const resumeAt = resumeTime(rejected?.resetsAt);
-      const limit = rejected?.rateLimitType ?? null;
+    if (error && rateLimit && !tools.handedBack()) {
+      const resumeAt = resumeTime(rateLimit.resetsAt);
+      const { limit } = rateLimit;
       const text = `The turn stopped at a Claude usage limit: ${error.replace(/\.+$/, "")}. The run resumes at ${new Date(resumeAt).toISOString()}.`;
       return end({ outcome: "interrupted", error: text, usageLimit: { resumeAt, limit } });
     }
