@@ -58,7 +58,6 @@ op_resolve: {} => {
   files: string[];     // the conflicted files
   tests?: string[];    // the runs of the test phase of the supervisor, in order, each with its exit code or its timeout
   reason?: string;     // when failed
-  testFailures?: { package: string; file: string | null; extractionId: string | null }[]; // when resolved: each failed test file
 }
 ```
 
@@ -95,7 +94,7 @@ no Bash call of the session: a test of the session counts for nothing.
 The install and the type check are a gate: a command after them runs only when they exit 0. A type error
 means that the resolution does not compile. A test command is not a gate: a failed test does not stop the
 release, and the commands after it run. A test can fail also on `origin/main`, for a cause that has no
-relation to the conflict, as on 2026-11-30. The phase has one deadline of 20 minutes
+relation to the conflict. The phase has one deadline of 20 minutes
 (`TEST_PHASE_TIMEOUT_MS`). The supervisor kills a command at the deadline, and at a stop of the
 supervisor. The shell tests of a conflicted script or `Makefile`, and the tests of the files of the
 fix outside the conflicted files, are not in the phase: the prompt asks the session to run them.
