@@ -144,9 +144,9 @@ module process {
   // no reopenForRun that leaves the watch done. canMerge also needs quiet(watch), which needs a watch that is not done.
   def watchAsks(watch: int): bool =
     not(w.watchDone.get(watch)) and runsOf(watch).exists(r => hasOpenQuestion(w, r) and not(at(r).stopped))
-  // queueHandoff in turns.ts: a merged PR, a counted handoff run, after a merge run the checks of the dev run and of
-  // the open PR, and an issue in Scoping (a hand back left it there). After a merge run, only the handoff runs of
-  // handoffAfterMerge count. The model leaves out the hand back of a handoff run (ADR 0039).
+  // queueHandoff in queue-handoff.ts: a merged PR, a counted handoff run, after a merge run the checks of the dev run
+  // and of the open PR, and an issue in Scoping (a hand back left it there). After a merge run, only the handoff runs
+  // of handoffAfterMerge count. The model leaves out the hand back of a handoff run (ADR 0039).
   def handoffSkipped(watch: int): bool = or {
     pr(watch).mergedSeen,
     if (pr(watch).dueByMerge)
@@ -626,7 +626,7 @@ module process {
 
   // --- The runner: the queues, the publish, the filing and the merge check -----------------------
 
-  // Send of the user on the reply round, then sendReplies in wakeup-actions.ts with no turn, after the turn of the run
+  // Send of the user on the reply round, then sendReplies in send-replies.ts with no turn, after the turn of the run
   // (exclusive). A PR that is not open, or a head that moved since the save, fails the send with no push. Else the
   // runner pushes the commits of the answer run: the model takes each send as a new head. The send does not read
   // the round of a handoff run: the poll checks only that the answer run is not in a turn, and the api route of the
@@ -1018,9 +1018,9 @@ module process {
   val doneNoUnfiled = EXTRACTIONS.forall(e => ext(e).status == Unfiled implies not(w.watchDone.get(ext(e).watch)))
   val mergeEndsOnce = ISSUE_WATCHES.forall(x => pr(x).mergeEnds <= 1 and (pr(x).mergeDone implies pr(x).status == PrMerged))
   // The runner queues one handoff run of a PR, one more after a handoff run of the PR failed, and one more for each
-  // merge run of the PR that ended done. queueHandoff in turns.ts does not count a failed handoff run, so the next
-  // done turn of the dev run queues the handoff again (handoffAgainAfterFailedHandoffTest). After a merge run, a done
-  // handoff run before it does not count: the merge run pushed a head that no round covers. The user can
+  // merge run of the PR that ended done. queueHandoff in queue-handoff.ts does not count a failed handoff run, so the
+  // next done turn of the dev run queues the handoff again (handoffAgainAfterFailedHandoffTest). After a merge run, a
+  // done handoff run before it does not count: the merge run pushed a head that no round covers. The user can
   // start more from the watch page. The rule counts each handoff run of the PR that failed once: a chat message or an
   // answer can resume a failed run later (resumedFailedHandoffTest).
   def failedHandoffs(watch: int): int =

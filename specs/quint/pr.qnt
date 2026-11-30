@@ -12,14 +12,14 @@
 // pass. The verdict that the merge check stores changes no state of the model.
 // Maps to the code (packages/runner/src unless named):
 //   devDone         run() (turns.ts): the dev run ends done with the PR of open_pr. The watch takes the PR.
-//   queueHandoff    queueHandoff() (turns.ts), after a dev run or a merge run that ends done (WT-590). No handoff when the
-//                   api stored a merge of the PR. After a dev run, no handoff when a handoff run that is not failed
-//                   has an updatedAt at or after the open of the PR. After a merge run, only an active handoff run
-//                   of the PR, one that ended done after the merge run, or one that handed back, until a later dev
-//                   run ends done (ADR 0039), counts: the merge run pushed a head that no round covers (WT-715).
-//                   The model leaves the hand back out. The last dev run must have ended done with the PR, and prState
-//                   (github.ts) must give the PR open. A 409 of the create (another run is active) logs a line, and
-//                   the next merge run that ends done tries again.
+//   queueHandoff    queueHandoff() (queue-handoff.ts), after a dev run or a merge run that ends done (WT-590). No
+//                   handoff when the api stored a merge of the PR. After a dev run, no handoff when a handoff run that
+//                   is not failed has an updatedAt at or after the open of the PR. After a merge run, only an active
+//                   handoff run of the PR, one that ended done after the merge run, or one that handed back, until a
+//                   later dev run ends done (ADR 0039), counts: the merge run pushed a head that no round covers
+//                   (WT-715). The model leaves the hand back out. The last dev run must have ended done with the PR,
+//                   and prState (github.ts) must give the PR open. A 409 of the create (another run is active) logs a
+//                   line, and the next merge run that ends done tries again.
 //                   After a merge run, only when the commits after the coversSha of the newest round have changes of
 //                   their own (ownCommits, ADR 0031): a clean merge of main queues no handoff. The model has only
 //                   merge_main: conflicts, so each merge run that ends done has the fix of a conflict.
@@ -275,7 +275,7 @@ module pr {
 
   // In this model, the runner queues one handoff run of a PR, and one more for each merge run that ends done: the
   // merge run pushes a head that no round covers. The user can start more from the watch page.
-  // The code queues more: after a dev run, a failed handoff run does not count (queueHandoff in turns.ts), so a
+  // The code queues more: after a dev run, a failed handoff run does not count (queueHandoff in queue-handoff.ts), so a
   // later done turn of the dev run queues the handoff again. This model leaves out the chat turns of a dev run, and
   // a second dev run of the watch opens a new PR (devDone). process.qnt has the bound of the code: oneHandoffPerPr
   // is autoHandoffs <= 1 + failedHandoffs + mergePushes, with handoffAgainAfterFailedHandoffTest.
