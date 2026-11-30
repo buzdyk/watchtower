@@ -128,6 +128,7 @@ describe("runSession", () => {
     ["a rejected event, then one that allows", [rateEvent({ status: "rejected" }), rateEvent({ status: "allowed" }), failedResult], null],
     ["a rejected event, then a message of the agent", [rateEvent({ status: "rejected" }), text("go on"), failedResult], null],
     ["the rate_limit error of the agent", [limited(), failedResult], { resetsAt: undefined, limit: null }],
+    ["the rate_limit error of the agent, then a message of the agent", [limited(), text("go on"), failedResult], null],
     ["the rate_limit error of a subagent", [limited("a1"), failedResult], null],
   ])("rateLimit after %s", async (_name, messages, want) => {
     expect((await session(messages)).end.rateLimit).toEqual(want);
