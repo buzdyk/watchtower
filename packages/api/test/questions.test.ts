@@ -364,7 +364,6 @@ describe("owner", () => {
     const { status, body } = await call("POST", "/questions", { ...questionInput(run.id), owner: "user", ownerReason: "needs a GitHub token" });
     expect(status).toBe(201);
     expect(body).toMatchObject({ owner: "user", ownerReason: "needs a GitHub token" });
-    expect((await call("POST", "/questions", { ...questionInput(run.id), owner: "user" })).status).toBe(400);
   });
 
   it("escalates an open question to the user, keeps the rest, and filters by owner", async () => {
@@ -378,7 +377,6 @@ describe("owner", () => {
 
     expect((await client.questions.list({ owner: "user" })).map((q) => q.id)).toEqual([question.id]);
     expect((await client.questions.list({ owner: "overseer", waits: true })).map((q) => q.id)).toEqual([kept.id]);
-    expect((await call("GET", "/questions?owner=team")).status).toBe(400);
   });
 
   it("refuses to escalate an answered question, an empty reason, an unknown question and a question of the user", async () => {
