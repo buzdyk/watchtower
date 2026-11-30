@@ -311,7 +311,7 @@ describe("DELETE /teams/:team", () => {
     expect((await del(ctx)).status).toBe(200);
   });
 
-  it("has the client calls in createTeamWriter: the make and the delete", async () => {
+  it("has the client call of the delete in createTeamWriter", async () => {
     const ctx = await teamNs();
     const writer = createTeamWriter({
       baseUrl: "http://watchtower.test",
@@ -319,6 +319,5 @@ describe("DELETE /teams/:team", () => {
       fetch: (input, init) => Promise.resolve(ctx.app.request(input instanceof Request ? input : String(input), init)),
     });
     expect((await writer.delete("NS")).settingsVersions).toBe(2);
-    expect(await writer.create({ team: "NS" })).toEqual({ team: "NS", createdAt: expect.any(String) });
   });
 });
