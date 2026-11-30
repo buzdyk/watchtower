@@ -1,6 +1,6 @@
-// Payload shapes shared by the API, the `watchtower` agent tools and the web app (ADR 0004, ADR 0005).
-// A change here is a change to all three.
-// Each area is a file in schemas/. An area imports the areas that it uses, so the imports have no cycle.
+// The payload shapes shared by the API, the `watchtower` agent tools and the web app (ADR 0004, ADR 0005), one file
+// for each area in schemas/. A change to a shape is a change to all three. An area file imports the area files that
+// it uses, with no import cycle.
 
 export * from "./schemas/base.ts";
 export * from "./schemas/messages.ts";

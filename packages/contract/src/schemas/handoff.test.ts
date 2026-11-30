@@ -152,7 +152,7 @@ describe("handoff shapes", () => {
       expect(HandoffShape.safeParse({ ...noJev, review: "skim", reviewReason: "size" }).success).toBe(false);
     });
 
-    // WT-1023: a claim compares the head of the pick with HEAD.
+    // A claim compares the head of the pick with HEAD (WT-1023).
     it("takes the head of the pick on a skim of the size rule with no range, and refuses it on another shape", () => {
       const head = "a".repeat(40);
       expect(HandoffShape.parse({ ...skim, head })).toEqual({ ...skim, head });
