@@ -6,6 +6,7 @@ import { createHints } from "../src/hints.ts";
 import { fixedSettings } from "../src/config.ts";
 import { createRunner } from "../src/runner.ts";
 import {
+  deferred,
   fakeClient,
   fakeGitHub,
   fakeLinear,
@@ -17,6 +18,7 @@ import {
   run,
   RUNNER_ID,
   serveRuns,
+  settled,
   TEST_LEASE,
   wakeup,
   type Script,
@@ -863,6 +865,58 @@ describe("the order of a dev run", () => {
     remote.state.earlier = [stackedRun({ status: "done" })];
     remote.github.remoteBranches.mockRejectedValue(new Error("git ls-remote: timeout"));
     await hinted(remote);
+  });
+});
+
+// The check of the queue on the signal of the claim (WT-1160). After the abort, it starts no read, and it rejects at
+// once with the reason of the signal. A read in flight ends in the background, and the check makes no call after it.
+describe("an abort of the check of the queue", () => {
+  const STOP = new Error("the stop");
+  const own = "greg/wt-12-own";
+  const queued = (over: Partial<Run> = {}) => run({ kind: "dev", status: "queued", claimedAt: null, ...over });
+  const calls = (t: ReturnType<typeof setup>) =>
+    t.fake.runs.list.mock.calls.length +
+    t.fake.issues.get.mock.calls.length +
+    t.fake.issues.syncStatus.mock.calls.length +
+    t.github.head.mock.calls.length +
+    t.github.remoteBranches.mock.calls.length;
+
+  it("starts no read on a signal that aborted before the check, and rejects with the reason", async () => {
+    const t = setup({ queue: [], blockers: [blocker("WT-7")], branches: ["WT-7"] });
+    const abort = new AbortController();
+    abort.abort(STOP);
+    await expect(t.order.check(abort.signal)(queued({ branch: own }))).rejects.toBe(STOP);
+    expect(calls(t)).toBe(0);
+  });
+
+  // The read that hangs until gate resolves, and the run whose check makes it.
+  it.each<[string, Partial<Run>, (t: ReturnType<typeof setup>, gate: Promise<void>) => () => void]>([
+    ["git head of the branch of the run", { branch: own }, (t, gate) => {
+      t.github.head.mockImplementation(() => gate.then(() => null));
+      return () => expect(t.github.head).toHaveBeenCalled();
+    }],
+    ["the remote branches", { branch: own }, (t, gate) => {
+      t.github.head.mockResolvedValue(null);
+      t.github.remoteBranches.mockImplementation(() => gate.then(() => [own]));
+      return () => expect(t.github.remoteBranches).toHaveBeenCalled();
+    }],
+    ["the API read of the earlier runs of the issue", {}, (t, gate) => {
+      t.fake.runs.list.mockImplementation(() => gate.then(() => []));
+      return () => expect(t.fake.runs.list).toHaveBeenCalled();
+    }],
+  ])("rejects at once with the reason when the signal aborts during %s, and makes no call after the read", async (_read, over, hang) => {
+    const t = setup({ queue: [], blockers: [blocker("WT-7")], branches: ["WT-7"] });
+    const gate = deferred();
+    const started = hang(t, gate.promise);
+    const abort = new AbortController();
+    const checked = t.order.check(abort.signal)(queued(over));
+    await vi.waitFor(started);
+    abort.abort(STOP);
+    await expect(checked).rejects.toBe(STOP);
+    const before = calls(t);
+    gate.resolve();
+    await settled();
+    expect(calls(t)).toBe(before);
   });
 });
 

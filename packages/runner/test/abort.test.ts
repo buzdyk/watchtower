@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { sleep } from "../src/abort.ts";
+import { bound, sleep } from "../src/abort.ts";
 
 afterEach(() => vi.useRealTimers());
 
@@ -24,5 +24,45 @@ describe("sleep", () => {
     stop.abort();
     await vi.advanceTimersByTimeAsync(0);
     expect(ended).toBe(true);
+  });
+});
+
+describe("bound", () => {
+  const STOP = new Error("the stop");
+  function port() {
+    let answer!: (value: number) => void;
+    const read = vi.fn(() => new Promise<number>((resolve) => (answer = resolve)));
+    return { port: { group: { read } }, read, answer: (value: number) => answer(value) };
+  }
+
+  it("gives the port as it is without a signal", () => {
+    const { port: p } = port();
+    expect(bound(p, undefined)).toBe(p);
+  });
+
+  it("resolves a call before the abort with its result", async () => {
+    const { port: p, answer } = port();
+    const read = bound(p, new AbortController().signal).group.read();
+    answer(7);
+    expect(await read).toBe(7);
+  });
+
+  it("rejects a call in flight at once with the reason at the abort, and the call runs to its end", async () => {
+    const { port: p, read, answer } = port();
+    const abort = new AbortController();
+    const call = bound(p, abort.signal).group.read();
+    abort.abort(STOP);
+    await expect(call).rejects.toBe(STOP);
+    const result = read.mock.results[0]!.value as Promise<number>;
+    answer(7);
+    expect(await result).toBe(7);
+  });
+
+  it("rejects a call after the abort with the reason, and makes no call", async () => {
+    const { port: p, read } = port();
+    const abort = new AbortController();
+    abort.abort(STOP);
+    await expect(bound(p, abort.signal).group.read()).rejects.toBe(STOP);
+    expect(read).not.toHaveBeenCalled();
   });
 });

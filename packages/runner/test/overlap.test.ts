@@ -1,5 +1,5 @@
 import { ApiRequestError, type InProgressWatch, type IssueBlocker, type Run } from "@watchtower/contract";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fixedSettings } from "../src/config.ts";
 import { createOrder } from "../src/order.ts";
 import { overlapping, overlaps, parsePaths } from "../src/paths.ts";
@@ -12,11 +12,13 @@ import {
   fakeProcesses,
   fakeQuery,
   fakeWorktrees,
+  deferred,
   init,
   issue,
   memoryBundleFs,
   result,
   run,
+  settled,
   TEST_LEASE,
   watchWithRuns,
   type Script,
@@ -611,5 +613,54 @@ describe("the overlap hold of a queued dev run (ADR 0042)", () => {
       ["run-WT-1019", { heldBy: [], heldByPaths: byFirst }],
     ]);
     expect(t.holds()).toContain("run run-WT-1018: waits for WT-1017 (same paths: docs/team-tokens.md, packages/api/test/)");
+  });
+});
+
+// The abort of the check of the queue during the diff of open work (WT-1160).
+describe("an abort of the check of the queue during the diff of open work", () => {
+  const STOP = new Error("the stop");
+  // An open PR whose diff answers when gate resolves. WT-12 and WT-14 declare a path of the diff.
+  function hung() {
+    const t = setup({
+      open: [watchOf("WT-993")],
+      remote: ["main", branchOf("WT-993")],
+      issues: { "WT-12": { description: spec("docs/") }, "WT-14": { description: spec("docs/") } },
+    });
+    const gate = deferred();
+    t.github.branchFiles.mockImplementation(() => gate.promise.then(() => Promise.reject(new Error("fatal: unable to read tree 1234abcd"))));
+    return { ...t, gate };
+  }
+
+  it("rejects the check at once with the reason, logs no line of a diff that git cannot read, and reads nothing more", async () => {
+    const t = hung();
+    const lines: string[] = [];
+    const order = createOrder({ client: t.client, team: "WT", linear: t.linear, github: t.github, root: "/repo", log: (l) => lines.push(l) });
+    const abort = new AbortController();
+    const checked = order.check(abort.signal)(queuedOf("WT-12"));
+    await vi.waitFor(() => expect(t.github.branchFiles).toHaveBeenCalled());
+    abort.abort(STOP);
+    // The diff has not answered: the check does not wait for it.
+    await expect(checked).rejects.toBe(STOP);
+    const gets = t.fake.issues.get.mock.calls.length;
+    t.gate.resolve();
+    await settled();
+    // The diff fails after the abort: no line, and no read of the Paths: line of WT-993.
+    expect(lines).toEqual([]);
+    expect(t.fake.issues.get).toHaveBeenCalledTimes(gets);
+  });
+
+  it("the hold check writes no hold and logs no line, and does not check the next run", async () => {
+    const t = hung();
+    t.state.queued = [queuedOf("WT-12"), queuedOf("WT-14")];
+    const abort = new AbortController();
+    const claimed = t.runner.claim(abort.signal);
+    await vi.waitFor(() => expect(t.github.branchFiles).toHaveBeenCalled());
+    abort.abort(STOP);
+    await claimed;
+    t.gate.resolve();
+    await settled();
+    expect(t.fake.runs.update).not.toHaveBeenCalled();
+    expect(t.lines.filter((l) => l.startsWith("run run-WT-") || l.includes("git cannot read"))).toEqual([]);
+    expect(t.fake.issues.get).not.toHaveBeenCalledWith("WT-14");
   });
 });
