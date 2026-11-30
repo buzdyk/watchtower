@@ -1,6 +1,6 @@
 import { ApiRequestError, type Client } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
-import { type FailedTest, failedTestFiles, failedTestsOf, fileTestFailures } from "../src/ops-resolve-report.ts";
+import { type FailedTest, failedTestFiles, failedTestsOf, fileTestFailures, testFailuresLine } from "../src/ops-resolve-report.ts";
 import { fakeClient } from "./fakes.ts";
 import { testPackageOf, testPhaseCommands } from "../src/ops.ts";
 
@@ -66,5 +66,18 @@ describe("fileTestFailures", () => {
     fake.extractions.file.mockRejectedValueOnce(conflict(error));
     const [out] = await fileTestFailures(client as unknown as Pick<Client, "extractions">, [failure], ctx);
     expect(out!.error).toBe(want);
+  });
+});
+
+describe("testFailuresLine", () => {
+  const at = { package: "api", tests: [] };
+  it.each([
+    ["no extraction, with the error", { ...at, file: "packages/api/test/a.test.ts", extractionId: null, error: "The supervisor cannot record the extraction: down." }, "packages/api/test/a.test.ts: no extraction. The supervisor cannot record the extraction: down."],
+    ["an extraction that stays unfiled, with the error", { ...at, file: null, extractionId: "e1", error: "The extraction stays unfiled: no runner." }, "the tests of packages/api: extraction e1. The extraction stays unfiled: no runner."],
+    ["a filed extraction", { ...at, file: "packages/api/test/a.test.ts", extractionId: "e1" }, "packages/api/test/a.test.ts: extraction e1, filed"],
+  ])("%s", (_name, failure, item) => {
+    expect(testFailuresLine([failure])).toBe(
+      `Tests failed in the test phase, and the supervisor did not stop the release for them. The supervisor filed an extraction for each failed test file, and the runner creates its Linear issue: ${item}.`,
+    );
   });
 });
