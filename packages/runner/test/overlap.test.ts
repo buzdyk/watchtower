@@ -616,7 +616,6 @@ describe("the overlap hold of a queued dev run (ADR 0042)", () => {
   });
 });
 
-// The abort of the check of the queue during the diff of open work (WT-1160).
 describe("an abort of the check of the queue during the diff of open work", () => {
   const STOP = new Error("the stop");
   // An open PR whose diff answers when gate resolves. WT-12 and WT-14 declare a path of the diff.
@@ -644,7 +643,7 @@ describe("an abort of the check of the queue during the diff of open work", () =
     const gets = t.fake.issues.get.mock.calls.length;
     t.gate.resolve();
     await settled();
-    // The diff fails after the abort: no line, and no read of the Paths: line of WT-993.
+    // No line of a diff that git cannot read, and no read of the Paths: line of WT-993.
     expect(lines).toEqual([]);
     expect(t.fake.issues.get).toHaveBeenCalledTimes(gets);
   });

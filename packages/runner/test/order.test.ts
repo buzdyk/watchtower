@@ -869,8 +869,6 @@ describe("the order of a dev run", () => {
   });
 });
 
-// The check of the queue on the signal of the claim (WT-1160). After the abort, it starts no read, and it rejects at
-// once with the reason of the signal. A read in flight ends in the background, and the check makes no call after it.
 describe("an abort of the check of the queue", () => {
   const STOP = new Error("the stop");
   const own = "greg/wt-12-own";

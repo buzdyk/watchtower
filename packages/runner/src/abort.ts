@@ -73,8 +73,7 @@ export function bound<T extends object>(port: T, signal: AbortSignal | undefined
   return proxied(port, (call) => (signal.aborted ? Promise.reject(signal.reason) : abortable(Promise.resolve(call()), signal)));
 }
 
-// The port with each of its functions, also those of its nested objects, through around. call makes the call of the
-// port.
+// The port, with each function of it and of its nested objects wrapped in around. call makes the call of the port.
 function proxied<T extends object>(port: T, around: (call: () => unknown) => unknown): T {
   const groups = new WeakMap<object, unknown>();
   const wrap = <U extends object>(target: U): U =>
