@@ -3,8 +3,9 @@ import { describe, expect, it, vi } from "vitest";
 import { Modal } from "./Modal.tsx";
 
 // The items of the dialog in order: Close, Alpha, Beta, and after Beta a hidden button, a disabled button or a button
-// in a disabled fieldset. None of them can have the focus, so Beta is the last item. fireEvent does not move the focus on Tab, so a focus that changes is
-// the work of the dialog, and a Tab that the dialog does not stop keeps the focus where it is.
+// in a disabled fieldset. None of them can have the focus, so Beta is the last item. fireEvent does not move the focus
+// on Tab, so a focus that changes is the work of the dialog, and a Tab that the dialog does not stop keeps the focus
+// where it is.
 const afterBeta = {
   hidden: (
     <div hidden>
