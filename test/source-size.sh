@@ -127,11 +127,13 @@ h=$tmp/h; mkdir -p "$h/test" "$h/$src"
 printf '700 %s\n310 %s\n' "$src/listed.ts" "$src/listed.ts:f" >"$h/test/source-size.allow"
 { fn f 305; lines 345 "x();"; } >"$h/$src/listed.ts"
 { lines 650 "x();"; } >"$h/$src/over.ts"
-hook_ "hook: a Write of a new file of 600 lines: pass" --hook "$(write "$h/$src/new.ts" "$(lines 600 "x();")")" 0 ""
+hook_ "hook: a Write of a new file of 600 lines: pass" --hook "$(write "$h/$src/new.ts" "$(lines 600 "x();")"$'\n')" 0 ""
 hook_ "hook: a Write of a new file of 601 lines: refused, limit 600" --hook "$(write "$h/$src/new.ts" "$(lines 601 "x();")"$'\n')" 2 \
   "$(refused "$src/new.ts" "$src/new.ts: 601 lines, limit 600: $fix")"
 hook_ "hook: an Edit that grows a listed file within its ceiling: pass" --hook \
   "$(edit "$h/$src/listed.ts" "$(printf 'x();\nx();')" "$(printf 'x();\nx();\nx();')")" 0 ""
+hook_ "hook: an Edit that grows a listed function to its ceiling: pass" --hook \
+  "$(edit "$h/$src/listed.ts" "  x();" "$(lines 6 "  x();")")" 0 ""
 hook_ "hook: an Edit that grows a listed function past its ceiling: refused, limit the ceiling" --hook \
   "$(edit "$h/$src/listed.ts" "  x();" "$(lines 7 "  x();")")" 2 \
   "$(refused "$src/listed.ts" "$src/listed.ts:f: 311 lines, limit 310: $fix")"
