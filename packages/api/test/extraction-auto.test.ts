@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { type Client, EXTRACTION_QUESTION, type ExtractionAction } from "@watchtower/contract";
-import { fixHereMessage, parseExtractionAuto } from "../src/routes/extractions.ts";
+import { fixHereMessage, parseExtractionAuto } from "../src/store/extractions.ts";
 import { agentRun, issueInput, setup } from "./helpers.ts";
 
 const MODEL = "jev-latest@1.14.0";

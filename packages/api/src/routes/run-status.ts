@@ -35,7 +35,7 @@ import { closePublishedParent, requireNotDone, requireWatch } from "../store/wat
 import { findBundleVersion } from "./bundles.ts";
 import { requireChat, requireChatOpen } from "./chats.ts";
 import { dropPutBackExchange, fillExchangeHead } from "./exchanges.ts";
-import { withdrawWaitingFixes } from "./extractions.ts";
+import { withdrawWaitingFixes } from "../store/extractions.ts";
 import { wakeForWaitingMessages } from "./messages.ts";
 import { endTurn, startTurn } from "./turns.ts";
 import { addWakeup } from "./wakeups.ts";

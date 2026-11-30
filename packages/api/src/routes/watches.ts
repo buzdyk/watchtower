@@ -52,7 +52,7 @@ import { ACTIVITY_RETENTION_DAYS, listWatchActivity } from "./activity.ts";
 import { listAsks } from "./asks.ts";
 import { dropChecks, dropChecksOfPr, listChecks } from "./checks.ts";
 import { watchDigest } from "./digest.ts";
-import { listExtractions, unfixMerged } from "./extractions.ts";
+import { listExtractions, unfixMerged } from "../store/extractions.ts";
 import { addUserMessage, latestRunUnstarted, listMessages, messageWaits } from "./messages.ts";
 import { ofWatch } from "./owner.ts";
 import { watchPath } from "./path.ts";

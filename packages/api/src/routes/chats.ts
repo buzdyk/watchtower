@@ -33,7 +33,7 @@ import { conflict, notFound, now, readBody, teamQuery, tokenTeamOf, validate } f
 import { requireRowTeam } from "../row-team.ts";
 import { startedBy, type Writer, writerOf } from "../writer.ts";
 import { ACTIVITY_RETENTION_DAYS, listWatchActivity } from "./activity.ts";
-import { listExtractions } from "./extractions.ts";
+import { listExtractions } from "../store/extractions.ts";
 import { addUserMessage, latestRunUnstarted, listMessages, messageWaits } from "./messages.ts";
 import { ofChat } from "./owner.ts";
 import { requireRunnerTeam } from "./runner.ts";
