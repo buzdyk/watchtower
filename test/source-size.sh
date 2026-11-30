@@ -187,7 +187,10 @@ git config -f "$GIT_CONFIG_GLOBAL" user.name test; git config -f "$GIT_CONFIG_GL
 lines 601 "x();" >"$g/$src/old.ts"; : >"$g/test/source-size.allow"
 git -C "$g" init -q && git -C "$g" add -A && git -C "$g" commit -qm init
 stop() { jq -n --arg c "$1" --argjson a "${2:-false}" '{cwd: $c, stop_hook_active: $a}'; }
+# A small untracked file makes git status not empty, so the hook filters the failures by the files of git status.
+echo note >"$g/note.txt"
 hook_ "stop: a failure only in a file that git status does not show: pass" --stop "$(stop "$g")" 0 ""
+rm "$g/note.txt"
 lines 610 "x();" >"$g/$src/new.ts"
 hook_ "stop: a new file over its limit: blocked, with the failure line" --stop "$(stop "$g/$src")" 2 \
   "$(printf 'size-lint: the changed files fail the size check of test/source-size.sh. Fix them before you stop.\n%s' \
