@@ -426,6 +426,31 @@ describe("watch messages", () => {
     expect(within(log).getAllByRole("article").map((a) => a.getAttribute("aria-label"))).toEqual(["Your message", "Agent message"]);
   });
 
+  it("keeps the text on the page when the next load shows that the watch is done", async ({ signal }) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = setupUser(signal, { advanceTimers: vi.advanceTimersByTime });
+    let current = withRuns(run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" }));
+    const { v } = chat(async () => [], {
+      getWatch: async () => current,
+      addMessage: () => Promise.reject(new ApiRequestError(409, { error: "the watch is done" })),
+    });
+    await user.type(await v.findByRole("textbox", { name: "Message" }), "One more thing.");
+    await user.click(v.getByRole("button", { name: "Send" }));
+    await v.findByRole("alert");
+
+    current = { ...current, doneAt: "2026-10-20T12:00:00.000Z" };
+    await reload();
+    const unsent = v.getByRole("region", { name: "The watch is done. This message did not go to the agent:" });
+    expect(unsent).toHaveTextContent("One more thing.");
+  });
+
+  it("tells the user that no agent reads the message when the latest run did not start", async () => {
+    const { v } = chat(async () => [], { getWatch: async () => ({ ...withRuns(run({ status: "failed" })), latestRunUnstarted: true }) });
+    expect(await v.findByRole("textbox", { name: "Message" })).toHaveAccessibleDescription(
+      "The latest run did not start, so no agent reads this message now. A new run reads it when it starts.",
+    );
+  });
+
   it("shows no message box in a watch that is done", async () => {
     const client = fakeClient({
       getWatch: async () => ({ ...watch({ doneAt: "2026-10-20T12:00:00.000Z" }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], usage: null, runs: [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })] }),
