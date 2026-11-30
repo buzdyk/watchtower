@@ -111,13 +111,15 @@ case "${1:-}" in
       # Each edit replaces its old_string in the file on disk. An edit that the tool cannot apply ("no match") is not
       # checked: the tool fails on it. Another error of jq tells the user that the write was not checked.
       # split, not index: index of jq 1.6 counts bytes, and a slice counts characters. On a file that does not exist,
-      # a first edit with an empty old_string creates the file with its new_string, and the next edits apply to it.
+      # or a file that has only whitespace, a first edit with an empty old_string writes the file with its new_string,
+      # and the next edits apply to it.
       on_disk=$path new=false
       if [ ! -f "$path" ]; then on_disk=/dev/null new=true; fi
       # The input goes on stdin: an argument of more than 128 KiB fails.
       if ! jq --rawfile c "$on_disk" --argjson new "$new" '
         [.tool_input | if .edits then .edits[] else . end] as $edits
-        | if $new and ($edits[0].old_string // "x") == "" then [$edits[0].new_string, $edits[1:]]
+        | if ($new or ($c | test("\\A\\s*\\z"))) and ($edits[0].old_string // "x") == ""
+          then [$edits[0].new_string, $edits[1:]]
           elif $new then error("no match") else [$c, $edits] end
         | reduce .[1][] as $e (.[0];
           split($e.old_string) as $parts
