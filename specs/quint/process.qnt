@@ -22,7 +22,7 @@
 // Maps to the code: each action names the action of the segment that it composes. The checks that cross segments are
 // the claim (work() in packages/runner/src/claim.ts: the live status for a scoping and a dev run, watchPr in
 // agent-turn.ts for a handoff, merge or answer run), the resume (resume() in poll.ts: the live issue of a scoping and a
-// dev run, the change to running with requireNoActiveRun), insertRun (packages/api/src/routes/runs.ts), and Mark done
+// dev run, the change to running with requireNoActiveRun), insertRun (packages/api/src/store/runs.ts), and Mark done
 // (doneBlocker in packages/api/src/routes/watches.ts).
 module process {
   import base.* from "./base"
