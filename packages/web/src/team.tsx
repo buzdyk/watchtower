@@ -1,7 +1,7 @@
 import { createContext, useContext } from "react";
 import { Team as TeamSchema, type Team } from "@watchtower/contract";
 import { matchPath } from "react-router";
-import { MAIN_TEAM, useRunners, useTeams } from "./runners.tsx";
+import { MAIN_TEAM, useRunners, useTeams, useTeamsPending } from "./runners.tsx";
 
 // The team of the pages: the first segment of the path, the lowercase key of the Watch Tower team (/wt/inbox/questions).
 // It is not the Linear key: team NS can sync the issues of Linear team DEV.
@@ -69,8 +69,9 @@ export function switchPath(pathname: string, to: Team): string {
 export function useLastTeam(): Team | null {
   const { teams: rows } = useRunners();
   const teams = useTeams();
+  const pending = useTeamsPending();
   const last = readLastTeam();
   if (!last || teams.includes(last)) return last ?? MAIN_TEAM;
   if (rows.data) return MAIN_TEAM;
-  return rows.error === undefined ? null : last;
+  return pending ? null : last;
 }

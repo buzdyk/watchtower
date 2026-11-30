@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { IssueKey, Team as TeamSchema, type Team } from "@watchtower/contract";
 import { matchPath, matchRoutes, Navigate, Outlet, type RouteObject, useLocation, useParams } from "react-router";
 import { useClient } from "./client.tsx";
+import { errorText } from "./errorText.ts";
 import { Layout } from "./components/Layout.tsx";
 import { OpenAsksProvider } from "./openAsks.tsx";
 import { OpenChatsProvider } from "./openChats.tsx";
@@ -9,7 +10,7 @@ import { OpenQuestionsProvider } from "./openQuestions.tsx";
 import { OpenSightingsProvider } from "./openSightings.tsx";
 import { OpenWatchesProvider } from "./openWatches.tsx";
 import { NotFoundPage } from "./pages/NotFoundPage.tsx";
-import { MAIN_TEAM, useRunners, useTeams, useTeamsFailed } from "./runners.tsx";
+import { MAIN_TEAM, useRunners, useTeams, useTeamsFailed, useTeamsPending } from "./runners.tsx";
 import { isItemPath, TeamContext, teamPath, useLastTeam, useTeam, writeLastTeam } from "./team.tsx";
 import { UnfiledExtractionsProvider } from "./unfiledExtractions.tsx";
 import { useLive } from "./useLive.ts";
@@ -23,14 +24,14 @@ function useTeamOfPath(): { team: Team | null; known: boolean; unknown: boolean;
   const { pathname } = useLocation();
   const teams = useTeams();
   const failed = useTeamsFailed();
-  const { teams: rows } = useRunners();
+  const teamsPending = useTeamsPending();
   const segment = matchPath("/:team/*", pathname)?.params.team ?? "";
   const team = segment.toUpperCase();
   const lower = segment === segment.toLowerCase() && TeamSchema.safeParse(team).success;
   const known = lower && teams.includes(team);
   const item = lower && isItemPath(pathname);
   const unknown = lower && !known && !item && failed;
-  const pending = lower && !known && !item && !failed && !rows.data;
+  const pending = lower && !known && !item && teamsPending;
   return { team: known || item || unknown || pending ? team : null, known, unknown, pending };
 }
 
@@ -72,7 +73,7 @@ export function TeamRoute() {
   const { team, known, unknown, pending } = useTeamOfPath();
   const { teams: rows } = useRunners();
   const teams = useTeams();
-  const failed = useTeamsFailed();
+  const teamsPending = useTeamsPending();
   const { pathname, search, hash } = useLocation();
   const loaded = rows.data !== undefined;
   const asked = new URLSearchParams(search).get("team");
@@ -83,7 +84,7 @@ export function TeamRoute() {
   // the query. A team that is not in the teams after the load, or after a failed first load, drops the query only.
   if (asked !== null) {
     const to = asked.toUpperCase();
-    if (!teams.includes(to) && !loaded && !failed) return <Loading />;
+    if (!teams.includes(to) && teamsPending) return <Loading />;
     const params = new URLSearchParams(search);
     params.delete("team");
     const query = params.toString();
@@ -95,7 +96,7 @@ export function TeamRoute() {
       <section className="page">
         <h1>{team}</h1>
         <p className="state state-error" role="alert">
-          Could not load the teams: {rows.error?.message}
+          Could not load the teams: {errorText(rows.error)}
         </p>
       </section>
     );

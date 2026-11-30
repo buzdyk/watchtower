@@ -68,6 +68,12 @@ export function useTeams(): string[] {
   return teamsOf(useRunners().teams.data);
 }
 
+// True before the first load of GET /teams ends: then the web app knows only WT, and a page of another team waits.
+export function useTeamsPending(): boolean {
+  const { teams } = useRunners();
+  return !teams.data && teams.error === undefined;
+}
+
 // True after a failed first load of GET /teams: then the web app knows only WT, and a list of the teams tells why.
 export function useTeamsFailed(): boolean {
   const { teams } = useRunners();

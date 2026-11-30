@@ -7,7 +7,7 @@ import { CopyButton } from "../components/CopyButton.tsx";
 import { PageState } from "../components/PageBody.tsx";
 import { SettingsTabs } from "../components/SettingsTabs.tsx";
 import { Time } from "../components/Time.tsx";
-import { useRunners, useTeams } from "../runners.tsx";
+import { useRunners, useTeams, useTeamsFailed, useTeamsPending } from "../runners.tsx";
 import { topicsOf } from "../topics.ts";
 import { useLive } from "../useLive.ts";
 
@@ -83,10 +83,10 @@ export const unseenHint = ({ team }: { team: string }) =>
 function NewToken({ onMade }: { onMade: (created: TeamTokenCreated) => void }) {
   const client = useClient();
   const teams = useTeams();
-  const { teams: teamsLive } = useRunners();
-  const teamsPending = !teamsLive.data && teamsLive.error === undefined;
-  const teamsError = teamsLive.data ? undefined : teamsLive.error;
-  const noTeams = teamsPending || teamsError !== undefined;
+  const { teams: rows } = useRunners();
+  const teamsPending = useTeamsPending();
+  const teamsFailed = useTeamsFailed();
+  const noTeams = teamsPending || teamsFailed;
   const id = useId();
   const [team, setTeam] = useState("");
   const [sending, setSending] = useState(false);
@@ -131,9 +131,9 @@ function NewToken({ onMade }: { onMade: (created: TeamTokenCreated) => void }) {
               </option>
             ))}
           </select>
-          {teamsError && (
+          {teamsFailed && (
             <p className="state-error" role="alert">
-              Could not load the teams: {errorText(teamsError)}
+              Could not load the teams: {errorText(rows.error)}
             </p>
           )}
         </div>
