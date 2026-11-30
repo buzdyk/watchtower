@@ -25,10 +25,10 @@ export function failureState({ extraction }: ReleaseTestFailure): string {
   return extraction.error ? `Not filed: ${extraction.error}` : "Not filed";
 }
 
-// The test files that failed in the test phase of op_resolve of a release (WT-1154). The release went on, and the
-// supervisor filed an extraction for each file: the row gives its Linear issue once the runner filed it, else the state
-// of the extraction. The run summary gives the error of an extraction that the supervisor could not record or file. The visible label separates them from the
-// PRs.
+// The test files that failed in the test phase of op_resolve of a release (WT-1154). The supervisor did not stop the
+// release for them, and filed an extraction for each file: the row gives its Linear issue once the runner filed it,
+// else the state of the extraction. The run summary gives the error of an extraction that the supervisor could not
+// record or file. The visible label separates them from the PRs.
 export function ReleaseTestFailures({ failures }: { failures: ReleaseTestFailure[] }) {
   const id = useId();
   if (failures.length === 0) return null;
