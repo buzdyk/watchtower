@@ -1,8 +1,8 @@
-import { RunnerState } from "@watchtower/contract";
+import { ApiRequestError, RunnerState } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { claimReport, fakeClient } from "./fakes.ts";
+import { claimReport, fakeClient, run, serveRuns } from "./fakes.ts";
 
 describe("fakeClient", () => {
   it("gives the runner state in the shape of the contract, with the drain record", async () => {
@@ -45,5 +45,21 @@ describe("claimReport", () => {
     const report = { claimStop: null, usageLimit: null, repo: null, contract: CONTRACT_VERSION, host: null, code: null, openPrs: null, targetRepo: null, linear: null, runner: "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01" };
     expect({ ...report, slots: null }).not.toEqual(claimReport({ claimStop: null, usageLimit: null }));
     expect({ ...report, slots: { maxRuns: 2, active: 0, forced: 0, chats: 0 } }).toEqual(claimReport({ claimStop: null, usageLimit: null }));
+  });
+});
+
+describe("serveRuns", () => {
+  // A running run of a kind that is newer than this runner.
+  const at = new Date(0).toISOString();
+  const newer = { ...run({ id: "newer", lastHeartbeatAt: at, claimedAt: at, status: "running" }), kind: "deploy" };
+
+  it("serves the rows as the api does: a 404 for a run that is not there, a strict list, and the issue filter", async () => {
+    const { fake } = fakeClient();
+    serveRuns(fake, [newer]);
+    const gone = await fake.runs.get("gone").catch((err: unknown) => err);
+    expect(gone).toBeInstanceOf(ApiRequestError);
+    expect((gone as ApiRequestError).status).toBe(404);
+    await expect(fake.runs.list({ status: "running" })).rejects.toThrow();
+    expect(await fake.runs.listReadable({ issue: "WT-99" })).toEqual({ runs: [], unreadable: [] });
   });
 });
