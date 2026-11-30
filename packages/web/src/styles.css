@@ -684,8 +684,7 @@ a {
   font-variant-numeric: tabular-nums;
 }
 
-/* A plain count apart from the plain count next to it: the questions of the user next to the questions of the
-   overseer. Still no bubble (WT-855). */
+/* A plain count apart from the plain count next to it. No bubble (WT-855). */
 .count-accent {
   font-weight: 600;
   color: var(--accent-fg);

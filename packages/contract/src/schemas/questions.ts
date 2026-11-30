@@ -129,8 +129,8 @@ export const UpdateQuestion = z.object({
   adr: AdrUrl.nullable(),
 });
 
-// The overseer escalates an open question to the user: the owner becomes user, with the reason. The status, the
-// answer and the run stay the same.
+// Escalates an open question to the user: the owner becomes user, with the reason. The status, the answer and the run
+// stay the same.
 export const EscalateQuestion = z.object({
   reason: OwnerReason,
 });
