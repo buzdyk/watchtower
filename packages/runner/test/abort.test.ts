@@ -47,15 +47,15 @@ describe("bound", () => {
     expect(await read).toBe(7);
   });
 
-  it("rejects a call in flight at once with the reason at the abort, and the call runs to its end", async () => {
-    const { port: p, read, answer } = port();
+  it("rejects a call in flight at once with the reason at the abort, and its late answer goes nowhere", async () => {
+    let fail!: (error: Error) => void;
+    const read = vi.fn(() => new Promise<number>((_, reject) => (fail = reject)));
     const abort = new AbortController();
-    const call = bound(p, abort.signal).group.read();
+    const call = bound({ group: { read } }, abort.signal).group.read();
     abort.abort(STOP);
     await expect(call).rejects.toBe(STOP);
-    const result = read.mock.results[0]!.value as Promise<number>;
-    answer(7);
-    expect(await result).toBe(7);
+    fail(new Error("late"));
+    await expect(call).rejects.toBe(STOP);
   });
 
   it("rejects a call after the abort with the reason, and makes no call", async () => {
