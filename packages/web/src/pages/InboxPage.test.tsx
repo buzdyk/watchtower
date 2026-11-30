@@ -445,6 +445,7 @@ describe("questions", () => {
     const v = view(client, "/inbox/questions");
     const open = await card(v);
     await user.click(within(open).getByRole("radio", { name: "Write my own answer" }));
+    expect(within(open).getByRole("textbox", { name: "Free-text answer" })).toHaveFocus();
     await user.type(within(open).getByRole("textbox", { name: "Free-text answer" }), "  Postgres ");
     await user.click(within(open).getByRole("button", { name: "Confirm answer" }));
     expect(client.questions.answer).toHaveBeenCalledWith("q1", { optionKey: null, text: "Postgres" });
@@ -529,6 +530,24 @@ describe("questions", () => {
     const mine = await v.findByRole("region", { name: "For you 1" });
     const radio = within(mine).getByRole("radio", { name: "Linear agent sessions" });
     expect(radio).toBeChecked();
+    expect(radio).toHaveFocus();
+  });
+
+  it("does not take the focus from another card when a card with a text answer moves to the part of the user", async ({ signal }) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = setupUser(signal);
+    const other = question({ id: "q2", question: "Which port?", createdAt: "2026-10-20T09:00:00.000Z" });
+    let open = [question(), other];
+    const v = view(fakeClient({ runs: async () => runs, open: async () => open }), "/inbox/questions");
+    const first = await card(v);
+    await user.click(within(first).getByRole("radio", { name: "Write my own answer" }));
+    await user.type(within(first).getByRole("textbox", { name: "Free-text answer" }), "Postgres");
+    const radio = within(v.getByRole("article", { name: "Which port?" })).getByRole("radio", { name: "Linear agent sessions" });
+    await user.click(radio);
+    open = [question({ owner: "user", ownerReason: "the options are evenly balanced" }), other];
+    await reload();
+    const mine = await v.findByRole("region", { name: "For you 1" });
+    expect(within(mine).getByRole("textbox", { name: "Free-text answer" })).toHaveValue("Postgres");
     expect(radio).toHaveFocus();
   });
 

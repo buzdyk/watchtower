@@ -101,6 +101,13 @@ function Card({
       if (left && card.contains(document.activeElement)) drafts.set(question.id, { ...left, focused: true });
     };
   }, [drafts, question.id]);
+  // Only a click on "Write my own answer" moves the focus to the text box. A row that mounts again with the text
+  // choice does not take the focus from another row.
+  const focusText = useRef(false);
+  const textRef = useCallback((box: HTMLTextAreaElement | null) => {
+    if (box && focusText.current) box.focus();
+    focusText.current = false;
+  }, []);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -203,7 +210,10 @@ function Card({
                   type="radio"
                   name={id}
                   checked={choice?.kind === "text"}
-                  onChange={() => setChoice({ kind: "text" })}
+                  onChange={() => {
+                    focusText.current = true;
+                    setChoice({ kind: "text" });
+                  }}
                 />
                 <span className="option-body">
                   <span className="option-label">Write my own answer</span>
@@ -212,7 +222,7 @@ function Card({
               {choice?.kind === "text" && (
                 <label className="free-text">
                   <span className="visually-hidden">Free-text answer</span>
-                  <textarea value={text} rows={3} onChange={(e) => setText(e.target.value)} autoFocus />
+                  <textarea ref={textRef} value={text} rows={3} onChange={(e) => setText(e.target.value)} />
                 </label>
               )}
             </fieldset>
