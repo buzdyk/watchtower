@@ -174,7 +174,7 @@ describe("team settings", () => {
     expect((await call("GET", "/teams/NS/settings/versions")).body).toHaveLength(2);
   });
 
-  it("a write of a team with no row gives 400 no team, and writes no version (WT-1150)", async () => {
+  it("a write of a team with no row gives 400 no team, and writes no version", async () => {
     const { call } = await setup();
     const res = await call("POST", "/teams/ZZ/settings/versions", { base: null, note: "", settings });
     expect(res.status).toBe(400);

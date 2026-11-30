@@ -122,8 +122,9 @@ export const clearDrain = (tx: Store, where: SQL | undefined) =>
   tx.update(runnerReport).set(noDrain).where(and(where, isNotNull(runnerReport.drainRunner)));
 
 // GET /runners: the runner of each team that has a runner report, in the order of team. The teams of the api are the
-// rows of GET /teams (ADR 0033): a team with a row and no report is not in this list. A team with only a lease or a drain record is not in the list. A team token gets the whole
-// state only of its team, and only the team key of the others: the runner offers them to record_extraction.
+// rows of GET /teams (ADR 0033). A team with a row and no report, or with only a lease or a drain record, is not in
+// this list. A team token gets the whole state only of its team, and only the team key of the others: the runner
+// offers them to record_extraction.
 export function runnersRoutes(db: Api) {
   return new Hono().get("/", async (c) => {
     const token = c.get("tokenTeam");

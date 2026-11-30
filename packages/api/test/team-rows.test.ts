@@ -5,8 +5,7 @@ import { setup, TOKEN } from "./helpers.ts";
 
 const noTeam = (team: string) => ({ status: 400, body: { error: `no team ${team}`, issues: [{ path: "team", message: `no team ${team}` }] } });
 
-// The rows of the teams table (WT-1150, ADR 0033): GET /teams and POST /teams, and the 400 of the writes of a team with
-// no row.
+// The rows of the teams table (ADR 0033): GET /teams and POST /teams, and the 400 of the writes of a team with no row.
 describe("the teams table", () => {
   it("POST /teams makes the row of a new key, and GET /teams lists the rows in the order of team", async () => {
     const { call, client } = await setup();

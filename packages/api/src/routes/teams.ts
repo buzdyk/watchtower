@@ -28,8 +28,7 @@ import {
 import { conflict, forbidden, HttpError, notFound, now, readBody, validate } from "../http.ts";
 import { writerOf } from "../writer.ts";
 
-// Throws 400 on path when the team has no row in the teams table: a person makes the team first (POST /teams). The
-// writes of a token, a settings version, a bundle, a runner report and a lease call it in their transaction.
+// Throws 400 on path when the team has no row in the teams table: a person makes the team first (POST /teams).
 export async function requireTeamRow(store: Reader, team: Team, path = "team") {
   if (await first(store.select({ team: teams.team }).from(teams).where(eq(teams.team, team)).limit(1))) return;
   const error = `no team ${team}`;

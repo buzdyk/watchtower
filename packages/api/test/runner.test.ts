@@ -563,7 +563,7 @@ describe("the runner of each team", () => {
     expect(await client.runner.get({ team: "AB2" })).toEqual({ ...ab2, lease, heartbeatAt: expect.any(String) });
   });
 
-  // The runner does not make the row of its team (WT-1150): a person makes it with POST /teams.
+  // The runner does not make the row of its team: a person makes it with POST /teams.
   it("answers 400 no team to a report and a lease take of a team with no row, and writes no row", async () => {
     const { call, client } = await setup();
     for (const [path, body] of [["/runner?team=ZZ", stopped], ["/runner/lease?team=ZZ", A]] as const) {

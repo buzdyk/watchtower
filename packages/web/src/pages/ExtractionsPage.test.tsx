@@ -676,7 +676,7 @@ describe("extractions page", () => {
 
     it("lists WT first, then the teams of GET /runners, and keeps the team of the extraction", async ({ signal }) => {
       const user = setupUser(signal);
-      // CD has a row of GET /teams and no runner: a file to it gets 400, so the picker does not list it (WT-1150).
+      // CD has a row of GET /teams and no runner: a file to it gets 400, so the picker does not list it.
       const teams = async () => teamRowsOf([{ team: "CD" }, { team: "NS" }, { team: "OPS" }, { team: "WT" }]);
       const { v } = open(() => [extraction({ team: "AB" })], { runners: async () => [runnerState("NS"), runnerState("OPS")], teams });
       const c = await card(v, "Retry the Linear sync");

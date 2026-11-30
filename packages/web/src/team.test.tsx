@@ -649,7 +649,7 @@ describe("the signals of the switcher", () => {
     expect(await nameOf("XY")).toBe("XY, runner stopped");
   });
 
-  // A team of GET /teams before the first report of its runner (WT-1150).
+  // A team of GET /teams before the first report of its runner.
   it("lists each row of GET /teams, and shows no runner yet for a team with no runner report, not a stopped runner", async () => {
     const teams = async () => teamRowsOf([{ team: "AB" }, { team: "NS" }, { team: "WT" }]);
     renderAt("/wt", withSignals({ teams }));

@@ -803,7 +803,7 @@ describe("settings page", () => {
   });
 });
 
-// The New team form of the settings page (WT-1150): POST /teams, then the settings of the new team.
+// The New team form of the settings page: POST /teams, then the settings of the new team.
 describe("new team", () => {
   const made = { team: "AB", createdAt: "2026-11-30T09:00:00.000Z" };
   const newTeam = (v: View) => main(v).findByRole("form", { name: "New team" });
