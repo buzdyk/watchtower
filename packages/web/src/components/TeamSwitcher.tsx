@@ -34,8 +34,8 @@ export const NO_RUNNER = "no runner yet";
 const waitWords = (count: number) => (count === 1 ? "1 question waits" : `${count} questions wait`);
 
 // The name of the closed button: the team, then the summary of the other teams, so that their signals show while the
-// dialog is closed (WT-874). Nothing is in the summary when no question of another team is open and each other runner is
-// online.
+// dialog is closed (WT-874). Nothing is in the summary when no question of another team is open and each other
+// runner is online.
 export const switcherName = (team: string, questions: number, stopped: number): string => {
   const parts = [
     ...(questions > 0 ? [questions === 1 ? "1 open question" : `${questions} open questions`] : []),
@@ -45,10 +45,11 @@ export const switcherName = (team: string, questions: number, stopped: number): 
 };
 
 // The team of the pages, and a change of it: the teams of GET /teams, and the team of the page when the list does
-// not have it. A team with no runner report shows "no runner yet" in place of the dot. A button opens a modal dialog with the links of the teams: the team changes only on a click or Enter
-// on a link (WCAG 3.2.2). The links show the signals of each team apart (WT-874): the dot of the runner of each
-// team, and the count of the questions that wait of each other team, from a load of the questions that wait with no
-// team. The shared load of the questions that wait has only the team of the pages, so the switcher has its own load.
+// not have it. A team with no runner report shows "no runner yet" in place of the dot. A button opens a modal dialog
+// with the links of the teams: the team changes only on a click or Enter on a link (WCAG 3.2.2). The links show the
+// signals of each team apart: the dot of the runner of each team, and the count of the questions that wait of each
+// other team, from a load of the questions that wait with no team. The shared load of the questions that wait has
+// only the team of the pages, so the switcher has its own load.
 export function TeamSwitcher({ onNavigate }: { onNavigate?: () => void }) {
   const team = useTeam();
   const rows = useTeams();
@@ -101,7 +102,6 @@ export function TeamSwitcher({ onNavigate }: { onNavigate?: () => void }) {
         <ChevronRight className="nav-toggle-icon" size={16} aria-hidden="true" focusable="false" />
       </button>
       {open && (
-        // The focus goes to the link of the team of the pages.
         <Modal title="Teams" onClose={close} focusFirst='a[aria-current="true"]' className="modal-small team-dialog">
           <ul className="nav-links">
             {teams.map((t) => {

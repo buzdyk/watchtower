@@ -29,9 +29,8 @@ export function Modal({
     // Only on mount: the dialog opens when it mounts.
   }, []);
 
-  // Escape closes the dialog. Tab stays in the dialog.
-  // A click on a spot that cannot have the focus, such as the title or a disabled button, moves the focus to the dialog.
-  // Then Tab goes to the first item and Shift+Tab to the last item.
+  // A click on a spot that cannot have the focus, such as the title or a disabled button, moves the focus to the
+  // dialog. Then Tab goes to the first item and Shift+Tab to the last item.
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key === "Escape") {
       event.stopPropagation();
