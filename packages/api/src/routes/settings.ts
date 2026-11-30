@@ -6,6 +6,7 @@ import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { teamSettingsVersions } from "../db/schema.ts";
 import { conflict, forbidden, HttpError, notFound, now, pathTeamOf, readBody, validate } from "../http.ts";
 import { writerOf } from "../writer.ts";
+import { requireTeamRow } from "./teams.ts";
 
 // The runner settings of each team (ADR 0036). The runner client has only the reads.
 
@@ -133,7 +134,10 @@ export function settingsRoutes(db: Api) {
         if (writerOf(c).marked) throw forbidden("only a person writes the settings");
         const team = pathTeamOf(c);
         const input = await readBody(c, WriteSettingsVersion);
-        const version = await db.write((tx) => writeSettingsVersion(tx, team, input));
+        const version = await db.write(async (tx) => {
+          await requireTeamRow(tx, team);
+          return writeSettingsVersion(tx, team, input);
+        });
         return c.json(version satisfies SettingsVersion, 201);
       })
   );

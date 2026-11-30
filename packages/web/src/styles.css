@@ -491,6 +491,12 @@ a {
   }
 }
 
+/* A team with no runner report: the words in place of the state of the dot. The dot keeps its place, with no shape. */
+.team-switcher-none {
+  font-size: var(--text-xs);
+  color: var(--neutral-fg);
+}
+
 /* The team of the page, in the look of the link of the current page. */
 .team-switcher .nav-links > li > a[aria-current="true"] {
   font-weight: 600;

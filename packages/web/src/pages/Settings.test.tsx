@@ -803,10 +803,60 @@ describe("settings page", () => {
   });
 });
 
+// The New team form of the settings page (WT-1150): POST /teams, then the settings of the new team.
+describe("new team", () => {
+  const made = { team: "AB", createdAt: "2026-11-30T09:00:00.000Z" };
+  const newTeam = (v: View) => main(v).findByRole("form", { name: "New team" });
+  const make = async (user: ReturnType<typeof setupUser>, v: View, key: string) => {
+    const el = within(await newTeam(v));
+    await user.type(el.getByRole("textbox", { name: "Team key" }), key);
+    await user.click(el.getByRole("button", { name: "Make team" }));
+  };
+
+  it("shows on the settings page of each team, WT too; Make team is disabled with no key", async () => {
+    const v = view(wt(), "/wt/settings");
+    const el = within(await newTeam(v));
+    expect(main(v).getByRole("heading", { level: 2, name: "New team" })).toBeInTheDocument();
+    expect(el.getByRole("button", { name: "Make team" })).toBeDisabled();
+  });
+
+  it("a 201 puts the row into the switcher and goes to the settings of the new team, with no runner report", async ({ signal }) => {
+    const user = setupUser(signal);
+    let rows = [{ team: "WT", createdAt: made.createdAt }];
+    const createTeam = vi.fn(async () => {
+      rows = [made, ...rows];
+      return made;
+    });
+    const { v, at } = viewAt(wt({ teams: async () => rows, createTeam }), "/wt/settings");
+    await make(user, v, "AB");
+    expect(createTeam).toHaveBeenCalledWith({ team: "AB" });
+    await waitFor(() => expect(at.current).toBe("/ab/settings"));
+    expect(await form(v, "AB")).toBeInTheDocument();
+    const aside = within(v.getByRole("complementary"));
+    await user.click(aside.getByRole("button", { name: /^Team [A-Z]+(\.|$)/ }));
+    expect(await within(aside.getByRole("list", { name: "Teams" })).findByRole("link", { name: "AB, no runner yet" })).toBeInTheDocument();
+  });
+
+  it.for([
+    ["a 409", new ApiRequestError(409, { error: "team AB exists" }), "Could not make team AB: team AB exists."],
+    ["a 400", new ApiRequestError(400, { error: "validation failed", issues: [{ path: "team", message: "Invalid string" }] }), "Could not make team AB: team: Invalid string."],
+    ["a 500", new ApiRequestError(500, { error: "internal error" }), "The page does not know if the API made team AB. Reload the page and check the teams."],
+  ] as const)("%s shows the message under the form, and the page stays", async ([, error, text], { signal }) => {
+    const user = setupUser(signal);
+    const createTeam = vi.fn(async () => {
+      throw error;
+    });
+    const { v, at } = viewAt(wt({ createTeam }), "/wt/settings");
+    await make(user, v, "AB");
+    expect(await within(await newTeam(v)).findByRole("alert")).toHaveTextContent(text);
+    expect(at.current).toBe("/wt/settings");
+  });
+});
+
 // The Delete team section of a team that is not WT (WT-1082).
 describe("delete team", () => {
   const deleted = { team: "NS", revokedTokens: 1, issues: 3, sightings: 0, settingsVersions: 2 };
-  // WT and NS have a runner report until the delete, then only WT.
+  // WT and NS have a row and a runner report until the delete, then only WT.
   const ns = (deleteTeam: (team: string) => Promise<typeof deleted>, teams: string[] = ["WT", "NS"]) => {
     let list = teams;
     return wt({
@@ -860,8 +910,8 @@ describe("delete team", () => {
     });
     const { v, at } = viewAt(client, "/ns/settings");
     await typeKey(user, v, "NS");
-    await waitFor(() => expect(client.runners.list).toHaveBeenCalled());
-    const loads = client.runners.list.mock.calls.length;
+    await waitFor(() => expect(client.teams.list).toHaveBeenCalled());
+    const loads = client.teams.list.mock.calls.length;
     await user.click(deleteButton(v));
     const alert = await within(await section(v)).findByRole("alert");
     expect(alert).toHaveTextContent("Could not delete team NS: the runner of the team holds its lease.");
@@ -869,24 +919,24 @@ describe("delete team", () => {
     expect(deleteButton(v).compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(client.teams.delete).toHaveBeenCalledWith("NS");
     expect(at.current).toBe("/ns/settings");
-    expect(client.runners.list).toHaveBeenCalledTimes(loads);
+    expect(client.teams.list).toHaveBeenCalledTimes(loads);
     expect(within(await section(v)).getByRole("textbox", { name: "Type NS to confirm" })).toHaveValue("NS");
     expect(deleteButton(v)).toBeEnabled();
     expect(await form(v, "NS")).toBeInTheDocument();
   });
 
-  it("a 200 loads the teams of GET /runners again and goes to the Dashboard of WT when the last team is the deleted team", async ({ signal }) => {
+  it("a 200 loads the teams of GET /teams again and goes to the Dashboard of WT when the last team is the deleted team", async ({ signal }) => {
     const user = setupUser(signal);
     const client = ns(async () => deleted);
     const { v, at } = viewAt(client, "/ns/settings");
     await typeKey(user, v, "NS");
-    await waitFor(() => expect(client.runners.list).toHaveBeenCalled());
+    await waitFor(() => expect(client.teams.list).toHaveBeenCalled());
     localStorage.setItem(LAST_TEAM_KEY, "NS");
-    const loads = client.runners.list.mock.calls.length;
+    const loads = client.teams.list.mock.calls.length;
     await user.click(deleteButton(v));
     await waitFor(() => expect(at.current).toBe("/wt/dashboard"));
     expect(client.teams.delete).toHaveBeenCalledWith("NS");
-    expect(client.runners.list.mock.calls.length).toBeGreaterThan(loads);
+    expect(client.teams.list.mock.calls.length).toBeGreaterThan(loads);
     // The team switcher has no NS after the load.
     const aside = within(v.getByRole("complementary"));
     await user.click(aside.getByRole("button", { name: /^Team [A-Z]+(\.|$)/ }));
@@ -900,7 +950,7 @@ describe("delete team", () => {
     const client = ns(async () => deleted, ["WT", "AB", "NS"]);
     const { v, at } = viewAt(client, "/ns/settings");
     await typeKey(user, v, "NS");
-    await waitFor(() => expect(client.runners.list).toHaveBeenCalled());
+    await waitFor(() => expect(client.teams.list).toHaveBeenCalled());
     localStorage.setItem(LAST_TEAM_KEY, "AB");
     await user.click(deleteButton(v));
     await waitFor(() => expect(at.current).toBe("/ab/dashboard"));
@@ -911,7 +961,7 @@ describe("delete team", () => {
     const client = ns(async () => deleted);
     const { v, at } = viewAt(client, "/ns/settings");
     await typeKey(user, v, "NS");
-    await waitFor(() => expect(client.runners.list).toHaveBeenCalled());
+    await waitFor(() => expect(client.teams.list).toHaveBeenCalled());
     localStorage.removeItem(LAST_TEAM_KEY);
     await user.click(deleteButton(v));
     await waitFor(() => expect(at.current).toBe("/wt/dashboard"));

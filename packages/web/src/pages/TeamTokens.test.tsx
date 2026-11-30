@@ -3,10 +3,18 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, ApiTimeoutError, type TeamToken, type TeamTokenCreate, UnreadableBodyError } from "@watchtower/contract";
 import { mockClipboard } from "../test/clipboard.ts";
 import { teamToken } from "../test/fixtures.ts";
-import { changes, fakeClient, setupUser, view, type View } from "../test/render.tsx";
+import { changes, fakeClient as fake, setupUser, teamRowsOf, view, type View } from "../test/render.tsx";
 import { REVOKE_CONFIRM, unseenHint } from "./TeamTokens.tsx";
 
 const main = (v: View) => within(v.getByRole("main"));
+// The teams of GET /teams: the Team field picks from them.
+const fakeClient = (overrides: Parameters<typeof fake>[0] = {}) => fake({ teams: async () => teamRowsOf([{ team: "NS" }, { team: "WT" }]), ...overrides });
+const teamField = (form: HTMLElement) => within(form).getByRole("combobox", { name: "Team" });
+// Picks the team in the Team field, after the load of the teams.
+const pick = async (user: ReturnType<typeof setupUser>, form: HTMLElement, team: string) => {
+  await within(form).findByRole("option", { name: team });
+  await user.selectOptions(teamField(form), team);
+};
 const TOKEN = "wtp.eyJ2IjoxLCJ0ZWFtIjoiTlMifQ.c2VjcmV0";
 const made = { ...teamToken({ id: "0a7b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", createdAt: "2026-11-24T09:00:00.000Z" }), token: TOKEN };
 
@@ -73,7 +81,7 @@ describe("tokens page", () => {
     await user.click(main(v).getByRole("button", { name: "Revoke the token of NS made at 2026-11-20T10:00:00.000Z" }));
     await waitFor(async () => expect((await rowsOf(v))[1]![2]).not.toBe("Revoke"));
     const form = main(v).getByRole("form", { name: "New token" });
-    await user.type(within(form).getByRole("textbox", { name: "Team key" }), "NS");
+    await pick(user, form, "NS");
     await user.click(within(form).getByRole("button", { name: "Make token" }));
     await main(v).findByRole("region", { name: "Token of NS" });
     expect((await rowsOf(v)).map((r) => [r[0], r[2]])).toEqual([
@@ -93,7 +101,7 @@ describe("tokens page", () => {
     const form = main(v).getByRole("form", { name: "New token" });
     const make = within(form).getByRole("button", { name: "Make token" });
     expect(make).toBeDisabled();
-    await user.type(within(form).getByRole("textbox", { name: "Team key" }), "NS");
+    await pick(user, form, "NS");
     await user.click(make);
     expect(tokens.createTeamToken).toHaveBeenCalledWith({ team: "NS" });
     const box = await main(v).findByRole("region", { name: "Token of NS" });
@@ -104,7 +112,7 @@ describe("tokens page", () => {
     await user.click(within(box).getByRole("button", { name: "Copy token" }));
     expect(writeText).toHaveBeenCalledWith(TOKEN);
     // The form is empty for the next token, and the list has the row with no token.
-    expect(within(form).getByRole("textbox", { name: "Team key" })).toHaveValue("");
+    expect(teamField(form)).toHaveValue("");
     expect(await rowsOf(v)).toEqual([["NS", expect.any(String), "Revoke"]]);
     // A load of the list on a change keeps the box.
     await act(async () => changes.change("team_tokens"));
@@ -127,7 +135,7 @@ describe("tokens page", () => {
     const user = setupUser(signal);
     const v = view(fakeClient(store()), "/settings/tokens");
     const form = await main(v).findByRole("form", { name: "New token" });
-    await user.type(within(form).getByRole("textbox", { name: "Team key" }), "NS");
+    await pick(user, form, "NS");
     await user.click(within(form).getByRole("button", { name: "Make token" }));
     const box = await main(v).findByRole("region", { name: "Token of NS" });
     await user.click(within(box).getByRole("button", { name: "Close" }));
@@ -139,7 +147,7 @@ describe("tokens page", () => {
     const user = setupUser(signal);
     const v = view(fakeClient(store()), "/settings/tokens");
     const form = await main(v).findByRole("form", { name: "New token" });
-    await user.type(within(form).getByRole("textbox", { name: "Team key" }), "NS");
+    await pick(user, form, "NS");
     await user.click(within(form).getByRole("button", { name: "Make token" }));
     await main(v).findByRole("region", { name: "Token of NS" });
     vi.spyOn(window, "confirm").mockReturnValue(true);
@@ -153,7 +161,7 @@ describe("tokens page", () => {
     const tokens = store();
     const v = view(fakeClient(tokens), "/settings/tokens");
     const form = await main(v).findByRole("form", { name: "New token" });
-    await user.type(within(form).getByRole("textbox", { name: "Team key" }), "NS");
+    await pick(user, form, "NS");
     await user.click(within(form).getByRole("button", { name: "Make token" }));
     await main(v).findByRole("region", { name: "Token of NS" });
     // Another tab revokes the token, and the change loads the list again.
@@ -168,7 +176,7 @@ describe("tokens page", () => {
     const tokens = store();
     const v = view(fakeClient(tokens), "/settings/tokens");
     const form = await main(v).findByRole("form", { name: "New token" });
-    await user.type(within(form).getByRole("textbox", { name: "Team key" }), "NS");
+    await pick(user, form, "NS");
     await user.click(within(form).getByRole("button", { name: "Make token" }));
     const box = await main(v).findByRole("region", { name: "Token of NS" });
     act(() => within(box).getByRole("button", { name: "Copy token" }).focus());
@@ -184,7 +192,7 @@ describe("tokens page", () => {
     const tokens = store();
     const v = view(fakeClient(tokens), "/settings/tokens");
     const form = await main(v).findByRole("form", { name: "New token" });
-    await user.type(within(form).getByRole("textbox", { name: "Team key" }), "NS");
+    await pick(user, form, "NS");
     await user.click(within(form).getByRole("button", { name: "Make token" }));
     const box = await main(v).findByRole("region", { name: "Token of NS" });
     const copy = within(box).getByRole("button", { name: "Copy token" });
@@ -202,8 +210,8 @@ describe("tokens page", () => {
     const tokens = store();
     const v = view(fakeClient(tokens), "/settings/tokens");
     const form = await main(v).findByRole("form", { name: "New token" });
-    const team = within(form).getByRole("textbox", { name: "Team key" });
-    await user.type(team, "NS");
+    const team = teamField(form);
+    await pick(user, form, "NS");
     await user.click(within(form).getByRole("button", { name: "Make token" }));
     const box = await main(v).findByRole("region", { name: "Token of NS" });
     act(() => within(box).getByRole("button", { name: "Copy token" }).focus());
@@ -217,29 +225,35 @@ describe("tokens page", () => {
     expect(document.activeElement).toBe(document.body);
   });
 
+  it("the Team field picks from the teams of GET /teams, WT first when the list has no WT, with no free text", async () => {
+    const v = view(fakeClient({ teams: async () => teamRowsOf([{ team: "AB" }, { team: "NS" }]) }), "/settings/tokens");
+    const form = await main(v).findByRole("form", { name: "New token" });
+    await within(form).findByRole("option", { name: "AB" });
+    expect(within(teamField(form)).getAllByRole("option").map((o) => o.textContent)).toEqual(["Pick a team", "WT", "AB", "NS"]);
+    expect(within(form).queryByRole("textbox")).toBeNull();
+    expect(within(form).getByRole("button", { name: "Make token" })).toBeDisabled();
+  });
+
   it("shows the error of a 400 under the form, and shows no box", async ({ signal }) => {
     const user = setupUser(signal);
     const createTeamToken = vi.fn(async () => {
-      // The body of the 400 of the api for a team key in lower case.
-      throw new ApiRequestError(400, {
-        error: "validation failed",
-        issues: [{ path: "team", message: "Invalid string: must match pattern /^[A-Z][A-Z0-9]*$/" }],
-      });
+      // The body of the 400 of the api for a team that another tab deleted.
+      throw new ApiRequestError(400, { error: "no team NS", issues: [{ path: "team", message: "no team NS" }] });
     });
     const v = view(fakeClient({ createTeamToken }), "/settings/tokens");
     const form = await main(v).findByRole("form", { name: "New token" });
-    await user.type(within(form).getByRole("textbox", { name: "Team key" }), "ns");
+    await pick(user, form, "NS");
     await user.click(within(form).getByRole("button", { name: "Make token" }));
     const alert = await within(form).findByRole("alert");
-    expect(alert).toHaveTextContent(/^Could not make the token: team: Invalid string/);
-    // The value stays, so the user can fix it.
-    expect(within(form).getByRole("textbox", { name: "Team key" })).toHaveValue("ns");
+    expect(alert).toHaveTextContent(/^Could not make the token: team: no team NS/);
+    // The value stays.
+    expect(teamField(form)).toHaveValue("NS");
     expect(main(v).queryByRole("region", { name: /^Token of/ })).toBeNull();
     // A 400 made no token, so the error does not say to revoke one.
     expect(alert).not.toHaveTextContent("revoke");
   });
 
-  it("a failed make gives the focus to the Team key field, after the disabled button lost it", async ({ signal }) => {
+  it("a failed make gives the focus to the Team field, after the disabled button lost it", async ({ signal }) => {
     const user = setupUser(signal);
     const createTeamToken = vi.fn(async () => {
       // A real browser blurs the disabled Make token button: the focus is on no element.
@@ -251,10 +265,10 @@ describe("tokens page", () => {
     });
     const v = view(fakeClient({ createTeamToken }), "/settings/tokens");
     const form = await main(v).findByRole("form", { name: "New token" });
-    await user.type(within(form).getByRole("textbox", { name: "Team key" }), "NS");
+    await pick(user, form, "NS");
     await user.click(within(form).getByRole("button", { name: "Make token" }));
     await within(form).findByRole("alert");
-    expect(within(form).getByRole("textbox", { name: "Team key" })).toHaveFocus();
+    expect(teamField(form)).toHaveFocus();
   });
 
   it("a make that times out after the api made the token says to revoke the new row of the list", async ({ signal }) => {
@@ -268,7 +282,7 @@ describe("tokens page", () => {
     });
     const v = view(fakeClient(tokens), "/settings/tokens");
     const form = await main(v).findByRole("form", { name: "New token" });
-    await user.type(within(form).getByRole("textbox", { name: "Team key" }), "NS");
+    await pick(user, form, "NS");
     await user.click(within(form).getByRole("button", { name: "Make token" }));
     const alert = await within(form).findByRole("alert");
     expect(alert).toHaveTextContent(/^Could not make the token: /);
@@ -296,7 +310,7 @@ describe("tokens page", () => {
     });
     const v = view(fakeClient({ createTeamToken }), "/settings/tokens");
     const form = await main(v).findByRole("form", { name: "New token" });
-    await user.type(within(form).getByRole("textbox", { name: "Team key" }), "NS");
+    await pick(user, form, "NS");
     await user.click(within(form).getByRole("button", { name: "Make token" }));
     const alert = await within(form).findByRole("alert");
     expect(alert.textContent).toBe(text);
@@ -307,7 +321,7 @@ describe("tokens page", () => {
     const createTeamToken = vi.fn(async (input: TeamTokenCreate) => ({ ...made, ...input }));
     const v = view(fakeClient({ createTeamToken }), "/settings/tokens");
     const form = await main(v).findByRole("form", { name: "New token" });
-    await user.type(within(form).getByRole("textbox", { name: "Team key" }), "WT");
+    await pick(user, form, "WT");
     await user.click(within(form).getByRole("button", { name: "Make token" }));
     expect(await main(v).findByRole("region", { name: "Token of WT" })).toBeInTheDocument();
   });
@@ -402,7 +416,7 @@ describe("tokens page", () => {
     const table = await main(v).findByRole("table", { name: "Tokens" });
     vi.spyOn(window, "confirm").mockReturnValue(true);
     await user.click(within(table).getByRole("button", { name: /^Revoke/ }));
-    const team = within(main(v).getByRole("form", { name: "New token" })).getByRole("textbox", { name: "Team key" });
+    const team = teamField(main(v).getByRole("form", { name: "New token" }));
     act(() => team.focus());
     await act(async () => answer());
     await waitFor(() => expect(within(table).queryByRole("button", { name: /^Revok/ })).toBeNull());

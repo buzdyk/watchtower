@@ -1,5 +1,5 @@
 import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useParams } from "react-router";
 import {
   ApiRequestError,
   ApiTimeoutError,
@@ -19,7 +19,7 @@ import { PageState } from "../components/PageBody.tsx";
 import { SettingsTabs } from "../components/SettingsTabs.tsx";
 import { CodeList } from "../components/TargetRepoLine.tsx";
 import { Time } from "../components/Time.tsx";
-import { MAIN_TEAM, teamsOf, useLiveReports, useRunners } from "../runners.tsx";
+import { MAIN_TEAM, useLiveReports } from "../runners.tsx";
 import {
   CHOICE_LABELS,
   changedKeys,
@@ -39,9 +39,10 @@ import {
   threshold,
   wholeNumber,
 } from "../settings.ts";
-import { readLastTeam, teamPath, useTeam } from "../team.tsx";
+import { useTeam } from "../team.tsx";
 import { topicsOf } from "../topics.ts";
 import { useLive } from "../useLive.ts";
+import { DeleteTeam, NewTeam } from "./TeamForms.tsx";
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -89,86 +90,8 @@ function SettingsPage({ team }: { team: string }) {
           </PageState>
         </section>
       </div>
+      <NewTeam />
       {team !== MAIN_TEAM && <DeleteTeam team={team} />}
-    </section>
-  );
-}
-
-export const deleteConfirmText = (team: string) =>
-  `Delete team ${team}? Its tokens are revoked, and its issue rows, settings and runner reports are removed. Done watches and runs stay.`;
-
-// The delete of a team that is not WT: the person types the team key, and the page sends DELETE /teams/:team. After the
-// delete, the page loads the teams of GET /runners again and goes to the Dashboard of the last team, or of WT when the
-// last team is the deleted team.
-function DeleteTeam({ team }: { team: string }) {
-  const client = useClient();
-  const { live } = useRunners();
-  const navigate = useNavigate();
-  const id = useId();
-  const [typed, setTyped] = useState("");
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const remove = async (event: FormEvent) => {
-    event.preventDefault();
-    if (typed !== team) return;
-    setSending(true);
-    setError(null);
-    try {
-      await client.teams.delete(team);
-    } catch (err) {
-      // A 4xx tells why the api did not delete the team, for example a 409 for live work. A timeout, a 5xx or a body
-      // that does not parse leaves the page with no knowledge of the delete.
-      if (err instanceof ApiRequestError && err.status < 500) setError(`Could not delete team ${team}: ${err.message}.`);
-      else setError(`The page does not know if the API deleted team ${team}. Reload the page and check the teams.`);
-      setSending(false);
-      return;
-    }
-    // The team is gone, so a failed load of the teams does not stop the move: the stream loads them again.
-    let teams: string[] | null = null;
-    try {
-      const list = await client.runners.list();
-      live.update(() => list);
-      teams = teamsOf(list);
-    } catch {
-      // The teams stay as they were.
-    }
-    const last = readLastTeam();
-    const to = last && last !== team && (teams === null || teams.includes(last)) ? last : MAIN_TEAM;
-    void navigate(teamPath(to, "/dashboard"));
-  };
-
-  return (
-    <section className="bundle-section settings-delete" aria-labelledby={`${id}-title`}>
-      <h2 id={`${id}-title`} className="section-title">
-        Delete team
-      </h2>
-      <form className="watch-fields" aria-label={`Delete team ${team}`} onSubmit={remove} noValidate>
-        <p id={`${id}-confirm`}>{deleteConfirmText(team)}</p>
-        <div className="field">
-          <label htmlFor={`${id}-key`}>Type {team} to confirm</label>
-          <input
-            id={`${id}-key`}
-            className="mono field-narrow"
-            value={typed}
-            onChange={(e) => setTyped(e.target.value)}
-            disabled={sending}
-            aria-describedby={`${id}-confirm`}
-            autoComplete="off"
-            spellCheck={false}
-          />
-        </div>
-        <div className="actions">
-          <button type="submit" className="danger" disabled={sending || typed !== team}>
-            {sending ? "Deleting…" : `Delete team ${team}`}
-          </button>
-        </div>
-        {error && (
-          <p className="state-error" role="alert">
-            {error}
-          </p>
-        )}
-      </form>
     </section>
   );
 }

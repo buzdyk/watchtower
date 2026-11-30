@@ -1,8 +1,8 @@
 import { Hono } from "hono";
-import { and, eq, gt, inArray, isNull, notInArray, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, notInArray, or, type SQL, sql } from "drizzle-orm";
 import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
-import { Team, type TeamDeleted } from "@watchtower/contract";
-import { type Api, first, type Store } from "../db/index.ts";
+import { Team, TeamCreate, type TeamDeleted, type TeamRow } from "@watchtower/contract";
+import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import {
   chats,
   checkoutReport,
@@ -21,11 +21,20 @@ import {
   supervisorReport,
   teamBundles,
   teamSettingsVersions,
+  teams,
   teamTokens,
   watches,
 } from "../db/schema.ts";
-import { conflict, forbidden, HttpError, notFound, now, validate } from "../http.ts";
+import { conflict, forbidden, HttpError, notFound, now, readBody, validate } from "../http.ts";
 import { writerOf } from "../writer.ts";
+
+// Throws 400 on path when the team has no row in the teams table: a person makes the team first (POST /teams). The
+// writes of a token, a settings version, a bundle, a runner report and a lease call it in their transaction.
+export async function requireTeamRow(store: Reader, team: Team, path = "team") {
+  if (await first(store.select({ team: teams.team }).from(teams).where(eq(teams.team, team)).limit(1))) return;
+  const error = `no team ${team}`;
+  throw new HttpError(400, { error, issues: [{ path, message: error }] });
+}
 
 // The tables with one row or more for each team, each with its team column. The delete removes their rows of the team.
 const teamTables: [PgTable, PgColumn][] = [
@@ -42,10 +51,11 @@ const teamTables: [PgTable, PgColumn][] = [
 
 const exists = async (tx: Store, table: PgTable, where: SQL | undefined) => Boolean(await first(tx.select({ one: sql`1` }).from(table).where(where).limit(1)));
 
-// True when the store has a row of the team: a token that is not revoked, an issue row, a sighting, a settings version,
+// True when the store has a row of the team: its row in the teams table, a token that is not revoked, an issue row, a sighting, a settings version,
 // or a row of one of the team tables. The revoked tokens stay after a delete, so they do not count.
 async function hasTeam(tx: Store, team: Team): Promise<boolean> {
   const checks: [PgTable, SQL | undefined][] = [
+    [teams, eq(teams.team, team)],
     [teamTokens, and(eq(teamTokens.team, team), isNull(teamTokens.revokedAt))],
     [issues, eq(issues.team, team)],
     [sightings, eq(sightings.team, team)],
@@ -77,7 +87,7 @@ async function requireNoLiveWork(tx: Store, team: Team) {
   }
 }
 
-// Revokes the tokens of the team and removes its rows, in one write. The done watches, the runs, the closed chats and
+// Revokes the tokens of the team and removes its rows, its row of the teams table too, in one write. The done watches, the runs, the closed chats and
 // their rows stay as history: the runs of the team lose only their settings version (ADR 0036).
 async function deleteTeam(tx: Store, team: Team): Promise<TeamDeleted> {
   if (!(await hasTeam(tx, team))) throw notFound(`team ${team}`);
@@ -103,19 +113,44 @@ async function deleteTeam(tx: Store, team: Team): Promise<TeamDeleted> {
   for (const [table, column] of teamTables) await tx.delete(table).where(eq(column, team));
   const versions = tx.select({ id: teamSettingsVersions.id }).from(teamSettingsVersions).where(eq(teamSettingsVersions.team, team));
   await tx.update(runs).set({ settingsVersionId: null }).where(inArray(runs.settingsVersionId, versions));
+  await tx.delete(teams).where(eq(teams.team, team));
   const removedVersions = await tx.delete(teamSettingsVersions).where(eq(teamSettingsVersions.team, team)).returning({ id: teamSettingsVersions.id });
   return { team, revokedTokens: revoked.length, issues: keys.length, sightings: removedSightings, settingsVersions: removedVersions.length };
 }
 
-// DELETE /teams/:team (ADR 0033). Only the global token with no headers of the overseer deletes a team, as the make and
-// the revoke of a token (ADR 0040). The routes of /teams share one mount, so the checks are in the handler and not in
-// a middleware.
-export function teamDeleteRoutes(db: Api) {
-  return new Hono().delete("/:team", async (c) => {
-    if (c.get("tokenTeam")) throw forbidden("only the global token deletes a team");
-    if (writerOf(c).marked) throw forbidden("only a person deletes a team");
-    const team = validate(Team, c.req.param("team"));
-    if (team === "WT") throw new HttpError(400, { error: "the WT team cannot be deleted" });
-    return c.json((await db.write((tx) => deleteTeam(tx, team))) satisfies TeamDeleted);
-  });
+// GET /teams, POST /teams and DELETE /teams/:team (ADR 0033). Only the global token with no headers of the overseer
+// makes or deletes a team, as the make and the revoke of a token (ADR 0040). The routes of /teams share one mount, so
+// the checks are in the handlers and not in a middleware.
+export function teamsRoutes(db: Api) {
+  return (
+    new Hono()
+      // In the order of team. A team token gets only the row of its team.
+      .get("/", async (c) => {
+        const token = c.get("tokenTeam");
+        const rows = await db
+          .select({ team: teams.team, createdAt: teams.createdAt })
+          .from(teams)
+          .where(token ? eq(teams.team, token.team) : undefined)
+          .orderBy(asc(teams.team));
+        return c.json(rows satisfies TeamRow[]);
+      })
+      .post("/", async (c) => {
+        if (c.get("tokenTeam")) throw forbidden("only the global token makes a team");
+        if (writerOf(c).marked) throw forbidden("only a person makes a team");
+        const { team } = await readBody(c, TeamCreate);
+        const row = await db.write(async (tx) => {
+          if (await first(tx.select({ team: teams.team }).from(teams).where(eq(teams.team, team)).limit(1))) throw conflict(`team ${team} exists`);
+          const [made] = await tx.insert(teams).values({ team, createdAt: now() }).returning({ team: teams.team, createdAt: teams.createdAt });
+          return made!;
+        });
+        return c.json(row satisfies TeamRow, 201);
+      })
+      .delete("/:team", async (c) => {
+        if (c.get("tokenTeam")) throw forbidden("only the global token deletes a team");
+        if (writerOf(c).marked) throw forbidden("only a person deletes a team");
+        const team = validate(Team, c.req.param("team"));
+        if (team === "WT") throw new HttpError(400, { error: "the WT team cannot be deleted" });
+        return c.json((await db.write((tx) => deleteTeam(tx, team))) satisfies TeamDeleted);
+      })
+  );
 }

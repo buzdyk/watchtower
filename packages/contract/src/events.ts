@@ -46,6 +46,7 @@ export const CHANGE_TOPICS = [
   "team_bundles",
   "team_settings_versions",
   "team_tokens",
+  "teams",
   "wakeups",
   "watch_prs",
   "watches",

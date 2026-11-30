@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode } from "react";
-import type { OpenPrs, RunnerReport, RunnerState } from "@watchtower/contract";
+import type { OpenPrs, RunnerReport, RunnerState, TeamRow } from "@watchtower/contract";
 import { useClient } from "./client.tsx";
 import { leaseOver } from "./runnerWarnings.ts";
 import { useLive, useNow, type Live } from "./useLive.ts";
@@ -14,20 +14,23 @@ type Health = { ok: true; contract?: string };
 export type Runners = {
   // The runner of each team that has a runner report, in the order of GET /runners.
   live: Live<RunnerState[]>;
+  // The rows of GET /teams: the teams of the web app (ADR 0033), also a team with no runner report.
+  teams: Live<TeamRow[]>;
   // The contract version of the api. Undefined before the load, after a failed load, and from an api that does not
   // send it.
   contract: string | undefined;
 };
 
-// One shared load of the runners and of the contract of the api.
+// One shared load of the runners, of the teams and of the contract of the api.
 const RunnersContext = createContext<Runners | null>(null);
 
 export function RunnersProvider({ children }: { children: ReactNode }) {
   const client = useClient();
   const live = useLive(() => client.runners.list(), topicsOf("runner"));
+  const teams = useLive(() => client.teams.list(), topicsOf("teams"));
   // No table holds the contract: it changes when the api starts again, and the stream is then ready again.
   const health = useLive<Health>(() => client.health(), []);
-  return <RunnersContext value={{ live, contract: health.data?.contract }}>{children}</RunnersContext>;
+  return <RunnersContext value={{ live, teams, contract: health.data?.contract }}>{children}</RunnersContext>;
 }
 
 export function useRunners(): Runners {
@@ -50,9 +53,9 @@ export function useOpenPrs(): { team: string; open: OpenPrs }[] {
   return useLiveReports().flatMap(({ team, report }) => (report.openPrs ? [{ team, open: report.openPrs }] : []));
 }
 
-// The teams of the web app: the teams of GET /runners, in its order. WT is always one of them: first when the list
-// does not have it.
-export const teamsOf = (list: RunnerState[] | undefined): string[] => {
+// The teams of a list, in its order: the rows of GET /teams, or the runners of GET /runners. WT is always one of them:
+// first when the list does not have it.
+export const teamsOf = (list: { team: string }[] | undefined): string[] => {
   const teams = (list ?? []).map((r) => r.team);
   return teams.includes(MAIN_TEAM) ? teams : [MAIN_TEAM, ...teams];
 };
@@ -60,12 +63,24 @@ export const teamsOf = (list: RunnerState[] | undefined): string[] => {
 // The teams with WT first, for a picker that picks WT by default.
 export const pickerTeams = (teams: string[]): string[] => [MAIN_TEAM, ...teams.filter((t) => t !== MAIN_TEAM)];
 
+// The teams of the web app: the rows of GET /teams.
 export function useTeams(): string[] {
+  return teamsOf(useRunners().teams.data);
+}
+
+// True after a failed first load of GET /teams: then the web app knows only WT, and a list of the teams tells why.
+export function useTeamsFailed(): boolean {
+  const { teams } = useRunners();
+  return !teams.data && teams.error !== undefined;
+}
+
+// The teams with a runner report, from GET /runners: the teams that a file of an extraction takes (requireRunnerTeam).
+export function useRunnerTeams(): string[] {
   return teamsOf(useRunners().live.data);
 }
 
-// True after a failed first load of GET /runners: then the web app knows only WT, and a list of the teams tells why.
-export function useTeamsFailed(): boolean {
+// True after a failed first load of GET /runners.
+export function useRunnerTeamsFailed(): boolean {
   const { live } = useRunners();
   return !live.data && live.error !== undefined;
 }

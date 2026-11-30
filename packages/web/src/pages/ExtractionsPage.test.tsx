@@ -4,7 +4,7 @@ import { watchAdditions, watchChanges } from "../test/a11y.ts";
 import { extraction, extractionHint, run, runnerState, watch } from "../test/fixtures.ts";
 import { percentText } from "./Extractions.tsx";
 import { formatRelative } from "../time.ts";
-import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
+import { changes, fakeClient, reload, setupUser, teamRowsOf, view, type View } from "../test/render.tsx";
 import { mockClipboard } from "../test/clipboard.ts";
 import { expectSmallIcons, expectWatchIcon } from "../test/iconLinks.ts";
 
@@ -676,7 +676,9 @@ describe("extractions page", () => {
 
     it("lists WT first, then the teams of GET /runners, and keeps the team of the extraction", async ({ signal }) => {
       const user = setupUser(signal);
-      const { v } = open(() => [extraction({ team: "AB" })], { runners: async () => [runnerState("NS"), runnerState("OPS")] });
+      // CD has a row of GET /teams and no runner: a file to it gets 400, so the picker does not list it (WT-1150).
+      const teams = async () => teamRowsOf([{ team: "CD" }, { team: "NS" }, { team: "OPS" }, { team: "WT" }]);
+      const { v } = open(() => [extraction({ team: "AB" })], { runners: async () => [runnerState("NS"), runnerState("OPS")], teams });
       const c = await card(v, "Retry the Linear sync");
       await user.click(within(c).getByRole("button", { name: "File" }));
       const select = within(c).getByLabelText("Team") as HTMLSelectElement;

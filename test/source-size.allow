@@ -26,7 +26,7 @@
 777 packages/web/src/pages/MetricsPage.tsx
 971 packages/web/src/pages/OpsPage.tsx
 820 packages/web/src/pages/RunCard.tsx
-921 packages/web/src/pages/Settings.tsx
+844 packages/web/src/pages/Settings.tsx
 678 packages/web/src/pages/WatchPage.tsx
 548 packages/web/src/pages/WatchPage.tsx:WatchChat
 666 packages/web/src/test/fixtures.ts

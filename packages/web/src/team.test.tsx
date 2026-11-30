@@ -10,7 +10,7 @@ import { ChangesProvider } from "./changes.tsx";
 import { ClientProvider } from "./client.tsx";
 import { LAST_TEAM_KEY, switchPath, teamPath } from "./team.tsx";
 import { chatWithRuns, extraction, inProgressWatch, issue, question, run, runnerState, settingsVersion, watch } from "./test/fixtures.ts";
-import { changes, fakeClient, setupUser } from "./test/render.tsx";
+import { changes, fakeClient, setupUser, teamRowsOf } from "./test/render.tsx";
 
 type Overrides = Parameters<typeof fakeClient>[0];
 
@@ -28,7 +28,7 @@ const watchOf = (team: string, id = "w1") => ({
   runs: [],
 });
 
-// Two teams by default: NS and WT, in the order of GET /runners.
+// Two teams by default: NS and WT, in the order of GET /runners. fakeClient gives GET /teams a row of each.
 const twoTeams = (over: Overrides = {}): Overrides => ({ runners: async () => [runnerState("NS"), runnerState("WT")], ...over });
 
 // The app at the path, and the path of the router after each change.
@@ -110,7 +110,7 @@ describe("an old URL of a list, with no team", () => {
     await expectAt(ops.at, "/ns/ops?tab=stacks");
   });
 
-  it("goes to /wt when the last team is not in the teams of GET /runners", async () => {
+  it("goes to /wt when the last team is not in the teams of GET /teams", async () => {
     localStorage.setItem(LAST_TEAM_KEY, "AB");
     const { at } = renderAt("/watches/scoping");
     await expectAt(at, "/wt/watches/scoping");
@@ -258,43 +258,62 @@ describe("the page of an item under another team", () => {
   });
 });
 
-describe("a team that is not in the teams of GET /runners", () => {
+describe("a team that is not in the teams of GET /teams", () => {
   it("shows the not found page after the load", async () => {
     renderAt("/xx/inbox/questions");
     expect(await screen.findByRole("heading", { level: 1, name: "Page not found" })).toBeInTheDocument();
     expect(within(screen.getByRole("main")).getByRole("link", { name: "Go to Dashboard" })).toHaveAttribute("href", "/wt/dashboard");
   });
 
-  it("/xy/settings shows the settings form of XY, a team with no runner report, and keeps the last team", async () => {
+  it("/xy/settings and /xy/settings/versions/1 of a key with no row in GET /teams show the not found page", async () => {
+    renderAt("/xy/settings");
+    expect(await screen.findByRole("heading", { level: 1, name: "Page not found" })).toBeInTheDocument();
+    cleanup();
+    renderAt("/xy/settings/versions/1");
+    expect(await screen.findByRole("heading", { level: 1, name: "Page not found" })).toBeInTheDocument();
+  });
+
+  it("/xy/settings shows the settings form of XY, a team of GET /teams with no runner report, and writes the last team", async () => {
     localStorage.setItem(LAST_TEAM_KEY, "NS");
-    const { at } = renderAt("/xy/settings");
+    const { at } = renderAt("/xy/settings", twoTeams({ teams: async () => teamRowsOf([{ team: "NS" }, { team: "WT" }, { team: "XY" }]) }));
     const main = within(screen.getByRole("main"));
     expect(await main.findByRole("form", { name: "Settings of team XY" })).toBeInTheDocument();
     expect(main.queryByRole("combobox", { name: "Team" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Page not found" })).not.toBeInTheDocument();
     expect(at.path).toBe("/xy/settings");
-    expect(localStorage.getItem(LAST_TEAM_KEY)).toBe("NS");
+    await waitFor(() => expect(localStorage.getItem(LAST_TEAM_KEY)).toBe("XY"));
   });
 
-  it("/xy/settings/versions/1 shows the version page of XY, a team with no runner report", async () => {
+  it("/xy/settings/versions/1 shows the version page of XY, a team of GET /teams with no runner report", async () => {
     const v1 = settingsVersion({ team: "XY", number: 1 });
-    renderAt("/xy/settings/versions/1", twoTeams({ settingsVersion: async () => v1, settingsVersions: async () => [v1] }));
+    const teams = async () => teamRowsOf([{ team: "WT" }, { team: "XY" }]);
+    renderAt("/xy/settings/versions/1", twoTeams({ teams, settingsVersion: async () => v1, settingsVersions: async () => [v1] }));
     expect(await screen.findByRole("heading", { level: 1, name: "Settings of XY v1" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Page not found" })).not.toBeInTheDocument();
   });
 
-  it("/xy/settings/tokens of a team with no runner report shows the not found page", async () => {
+  it("/xy/settings/tokens and /xy/settings/bundles of a team of GET /teams with no runner report show their pages", async () => {
+    const teams = async () => teamRowsOf([{ team: "WT" }, { team: "XY" }]);
+    renderAt("/xy/settings/tokens", twoTeams({ teams }));
+    expect(await screen.findByRole("form", { name: "New token" })).toBeInTheDocument();
+    cleanup();
+    renderAt("/xy/settings/bundles", twoTeams({ teams }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Settings" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Page not found" })).not.toBeInTheDocument();
+  });
+
+  it("/xy/settings/tokens of a team with no row in GET /teams shows the not found page", async () => {
     renderAt("/xy/settings/tokens");
     expect(await screen.findByRole("heading", { level: 1, name: "Page not found" })).toBeInTheDocument();
   });
 
-  it("shows the page of a team of GET /runners", async () => {
+  it("shows the page of a team of GET /teams", async () => {
     renderAt("/ns/inbox/questions");
     expect(await screen.findByRole("heading", { level: 1, name: "Questions" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Page not found" })).not.toBeInTheDocument();
   });
 
-  it("waits for the load of GET /runners before it says not found", async () => {
+  it("waits for the load of GET /teams before it says not found", async () => {
     let load: (list: ReturnType<typeof runnerState>[]) => void = () => {};
     renderAt("/ns/inbox/questions", { runners: () => new Promise((resolve) => (load = resolve)) });
     expect(await screen.findByText("Loading…")).toBeInTheDocument();
@@ -304,8 +323,8 @@ describe("a team that is not in the teams of GET /runners", () => {
   });
 });
 
-describe("a failed load of GET /runners", () => {
-  it("a failed load of GET /runners keeps the last team", async () => {
+describe("a failed load of GET /teams", () => {
+  it("a failed load of GET /teams keeps the last team", async () => {
     localStorage.setItem(LAST_TEAM_KEY, "NS");
     const down = { runners: () => Promise.reject(new Error("the api is down")) };
     const { at } = renderAt("/", down);
@@ -318,7 +337,7 @@ describe("a failed load of GET /runners", () => {
     expect(localStorage.getItem(LAST_TEAM_KEY)).toBe("NS");
   });
 
-  it("a failed load of GET /runners does not say not found", async () => {
+  it("a failed load of GET /teams does not say not found", async () => {
     let runners = (): Promise<ReturnType<typeof runnerState>[]> => Promise.reject(new Error("the api is down"));
     renderAt("/ns/inbox/questions", { runners: () => runners() });
     expect(await within(screen.getByRole("main")).findByRole("alert")).toHaveTextContent("Could not load the teams: the api is down");
@@ -414,7 +433,7 @@ describe("the switcher", () => {
     expect(switcher()).toHaveAttribute("aria-expanded", "false");
   });
 
-  it("lists the teams of GET /runners with the link of the page under each team, and marks the team of the page", async ({ signal }) => {
+  it("lists the teams of GET /teams with the link of the page under each team, and marks the team of the page", async ({ signal }) => {
     const user = setupUser(signal);
     renderAt("/ns/ops");
     await user.click(switcher());
@@ -618,10 +637,35 @@ describe("the signals of the switcher", () => {
     expect(dotOf("WT")).toHaveClass("runner-dot-online");
   });
 
-  it("shows stopped for the team of the page with no runner report", async () => {
-    renderAt("/xy/settings", withSignals());
+  it("shows stopped for the team of the page with no row in GET /teams and no runner report", async () => {
+    renderAt("/xy/watches/w1", withSignals({ getWatch: async () => watchOf("XY") }));
     await waitFor(() => expect(dotOf("XY")).toHaveClass("runner-dot-stopped"));
     expect(await nameOf("XY")).toBe("XY, runner stopped");
+  });
+
+  // A team of GET /teams before the first report of its runner (WT-1150).
+  it("lists each row of GET /teams, and shows no runner yet for a team with no runner report, not a stopped runner", async () => {
+    const teams = async () => teamRowsOf([{ team: "AB" }, { team: "NS" }, { team: "WT" }]);
+    renderAt("/wt", withSignals({ teams }));
+    await waitFor(() => expect(teamLink("AB")).toHaveTextContent("ABno runner yet"));
+    expect(teamLinks().map((l) => l.textContent?.slice(0, 2))).toEqual(["AB", "NS", "WT"]);
+    expect(await nameOf("AB")).toBe("AB, no runner yet");
+    expect(dotOf("AB")).not.toHaveAttribute("data-shape");
+    expect(within(teamLink("AB")).getByText("no runner yet")).toHaveAttribute("aria-hidden", "true");
+    // The summary of the closed button counts no stopped runner for AB.
+    fireEvent.click(switcher());
+    expect(switcher()).toHaveAccessibleName("Team WT");
+  });
+
+  it("puts WT first when GET /teams has no row of WT, and lists a new row on a change of teams", async () => {
+    let rows = [{ team: "NS" }];
+    renderAt("/wt", withSignals({ teams: async () => teamRowsOf(rows) }));
+    await waitFor(() => teamLink("NS"));
+    expect(teamLinks()).toHaveLength(2);
+    expect(teamLinks().map((l) => l.textContent?.slice(0, 2))).toEqual(["WT", "NS"]);
+    rows = [{ team: "CD" }, { team: "NS" }];
+    await act(async () => changes.change("teams"));
+    await waitFor(() => expect(teamLinks().map((l) => l.textContent?.slice(0, 2))).toEqual(["WT", "CD", "NS"]));
   });
 
   it.each([

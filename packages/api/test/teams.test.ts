@@ -196,7 +196,7 @@ describe("the extractions by team", () => {
 
   // No fixed list of teams: any team of GET /runners takes an extraction and its File.
   it("records and files an extraction to a team that is not NS or WT, once it has a runner report", async () => {
-    const { call, client } = await setup();
+    const { call, client } = await setup({ teams: ["NS", "OPS"] });
     const run = await agentRun(client, "WT-4");
     expect((await call("POST", "/extractions", { runId: run.id, ...extraction, team: "OPS" })).status).toBe(400);
     await report(client, "OPS");

@@ -191,6 +191,9 @@ export function fakeClient(overrides: {
   revokeTeamToken?: WebClient["teamTokens"]["revoke"];
   // DELETE /teams/:team. Defaults to a rejection.
   deleteTeam?: WebClient["teams"]["delete"];
+  // The rows of GET /teams. Defaults to a row for each team of runners: the teams of a test are the teams of its runners.
+  teams?: WebClient["teams"]["list"];
+  createTeam?: WebClient["teams"]["create"];
 } = {}) {
   const open = overrides.open ?? ((_: QuestionsParams) => Promise.resolve([]));
   const answered = overrides.answered ?? (() => Promise.resolve([]));
@@ -463,10 +466,15 @@ export function fakeClient(overrides: {
       revoke: vi.fn<WebClient["teamTokens"]["revoke"]>(overrides.revokeTeamToken ?? (() => Promise.reject(new Error("not stubbed")))),
     },
     teams: {
+      list: vi.fn<WebClient["teams"]["list"]>(overrides.teams ?? (async () => teamRowsOf(await (overrides.runners ?? (() => Promise.resolve([])))()))),
+      create: vi.fn<WebClient["teams"]["create"]>(overrides.createTeam ?? (() => Promise.reject(new Error("not stubbed")))),
       delete: vi.fn<WebClient["teams"]["delete"]>(overrides.deleteTeam ?? (() => Promise.reject(new Error("not stubbed")))),
     },
   } satisfies WebClient;
 }
+
+// A row of GET /teams for each team of the list.
+export const teamRowsOf = (list: { team: string }[]) => list.map(({ team }) => ({ team, createdAt: "2026-11-30T08:00:00.000Z" }));
 
 // A component outside the routes of the App, in the context of a team (WT by default).
 export function InTeam({ team = "WT", children }: { team?: string; children: ReactNode }) {
