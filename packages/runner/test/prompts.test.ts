@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { answerPrompt, answersPrompt, checkSystemAppend, handoffPrompt, issuePrompt, mergePrompt, opsPrompt, opsSystemPrompt, prNumber, resolverPrompt, resumePrompt, skillPrompt, systemAppend, chatPrompt, chatReplyPrompt } from "../src/prompts.ts";
+import { TEAM_AGENTS_HEADING, teamAgentsLines } from "../src/team-agents.ts";
 import { fakeClient, issue, question, review, verdictOf, wakeup } from "./fakes.ts";
 
 describe("record_extraction in the prompts", () => {
@@ -903,5 +904,45 @@ describe("the resolver prompt (ADR 0041)", () => {
     // The prompt has no form rule for the test calls of the session: the supervisor reads none of them.
     expect(prompt).not.toContain("alone in its Bash call");
     expect(prompt).not.toContain("600000 ms");
+  });
+});
+
+// The AGENTS.md of the bundle of the team ends the system prompt (WT-1165).
+describe("the AGENTS.md of the team in the system prompt", () => {
+  const section = `${TEAM_AGENTS_HEADING}\n# Rules\n\nUse tabs.`;
+  const agents = "\n# Rules\n\nUse tabs.\n\n";
+
+  it("gives the heading, then the content, and nothing for no content or only whitespace", () => {
+    expect(TEAM_AGENTS_HEADING).toBe("The AGENTS.md of the team (from the bundle; the AGENTS.md of the repo wins on a conflict):");
+    expect(teamAgentsLines(agents)).toEqual([TEAM_AGENTS_HEADING, "# Rules\n\nUse tabs."]);
+    for (const none of [null, undefined, "", " \n\t\n"]) expect(teamAgentsLines(none)).toEqual([]);
+  });
+
+  // A subagent gets no system prompt: the main agent of a run that starts subagents gives each of them the path of the
+  // file in the plugin directory. Only a handoff run with subagents and an answer run start them.
+  const subagentLine = "Tell each subagent: the code rules of the team are in /b/AGENTS.md. The AGENTS.md of the repo wins on a conflict.";
+  it.each<[string, boolean, (a: string | null) => string]>([
+    ["dev", false, (a) => systemAppend(true, true, undefined, false, true, false, "/b", true, a)],
+    ["scoping", false, (a) => systemAppend(true, true, undefined, false, true, true, "/b", false, a)],
+    ["handoff", true, (a) => systemAppend(true, true, { pr: 12, shape: { proof: "output", review: "light" } }, false, true, false, "/b", true, a)],
+    ["skim handoff", false, (a) => systemAppend(true, true, { pr: 12, shape: { proof: "output", review: "skim" } }, false, true, false, "/b", true, a)],
+    ["merge", false, (a) => systemAppend(true, true, { pr: 12, merge: true }, false, true, false, "/b", true, a)],
+    ["answer", true, (a) => systemAppend(true, true, { pr: 12, answer: true }, false, true, false, "/b", true, a)],
+    ["answer with no plugin directory", false, (a) => systemAppend(true, true, { pr: 12, answer: true }, false, true, false, null, true, a)],
+    ["chat", false, (a) => systemAppend(true, false, undefined, true, true, true, "/b", true, a)],
+    ["check", false, (a) => checkSystemAppend(true, 12, "/b", a)],
+    ["check with a test PR error", false, (a) => checkSystemAppend(false, { error: "no PR" }, "/b", a)],
+  ])("the %s append ends with the section, has the subagent line: %s, and has neither with no content or only whitespace", (_name, subagent, build) => {
+    const lines = build(agents).split("\n");
+    expect(build(agents).endsWith(`\n${section}`)).toBe(true);
+    expect(lines.filter((l) => l === subagentLine)).toHaveLength(subagent ? 1 : 0);
+    expect(lines.filter((l) => l !== subagentLine).join("\n")).toBe(`${build(null)}\n${section}`);
+    expect(build(" \n ")).toBe(build(null));
+    expect(build(null)).not.toContain(TEAM_AGENTS_HEADING);
+    expect(build(null)).not.toContain("code rules of the team");
+  });
+
+  it("is not in the system prompt of an ops turn of the supervisor", () => {
+    expect(opsSystemPrompt()).not.toContain(TEAM_AGENTS_HEADING);
   });
 });

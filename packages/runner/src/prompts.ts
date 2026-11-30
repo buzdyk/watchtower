@@ -1,10 +1,12 @@
 import { type Check, type Client, drainedNote, type Finding, type FindingAnswer, type HandoffConfig, type OpsAction, type Question, type Review, type RunKind, type Team, type Wakeup } from "@watchtower/contract";
 import { PLUGIN } from "./bundle.ts";
+import { testPrErrorLines, testPrLines } from "./check-test-pr.ts";
 import { DISK_PATHS } from "./disk.ts";
 import { handoffMessage, type CappedShape, type Shape } from "./handoff/blocks.ts";
 import type { LinearIssue } from "./linear.ts";
 import { PROJECT_RUNNER_COMMAND } from "./ops.ts";
 import { RESOLVE_STOP, STOPPED_SUMMARY } from "./ops-tools.ts";
+import { subagentTeamAgentsLines, teamAgentsLines } from "./team-agents.ts";
 
 // record_decision does not stop the run. It logs a choice that the agent took without asking.
 const RECORD_BAR =
@@ -121,18 +123,15 @@ export function bundleLine(bundle: string): string {
 }
 
 // The system prompt goes only to the main agent. A subagent of a handoff or an answer run that runs a skill gets the
-// plugin directory from the main agent.
-function subagentBundleLines(bundle: string | null): string[] {
-  if (!bundle) return [];
-  return [
-    `Tell each subagent that runs a skill: the skills, the bindings and the scripts of this run are in the plugin directory ${bundle}. In the files of that directory, the paths docs/skills/, docs/agents/ and scripts/ are relative to that directory, not to the checkout, and /<name> is /${PLUGIN}:<name>. A file that is not in that directory is in the checkout.`,
-  ];
+// plugin directory from the main agent, and each subagent the AGENTS.md of the team (subagentTeamAgentsLines).
+function subagentBundleLines(bundle: string | null, agents: string | null): string[] {
+  return bundle ? [`Tell each subagent that runs a skill: the skills, the bindings and the scripts of this run are in the plugin directory ${bundle}. In the files of that directory, the paths docs/skills/, docs/agents/ and scripts/ are relative to that directory, not to the checkout, and /<name> is /${PLUGIN}:<name>. A file that is not in that directory is in the checkout.`, ...subagentTeamAgentsLines(bundle, agents)] : [];
 }
 
 // The lines of a handoff run on the PR with this number (ADR 0009). A run with a stored shape follows the steps of its
 // first message. A run with no shape started with /handoff-pr before the runner picked shapes, and keeps its lines on
-// each resume (ADR 0031). bundle: the plugin directory of the turn.
-function handoffLines(pr: number, shape: Shape | null, bundle: string | null): string[] {
+// each resume (ADR 0031). bundle: the plugin directory of the turn. agents: the AGENTS.md of the team.
+function handoffLines(pr: number, shape: Shape | null, bundle: string | null, agents: string | null): string[] {
   const steps = shape ? "the steps say" : `/${PLUGIN}:handoff-pr says`;
   // A skim review has no subagent: the main agent holds both seats (ADR 0031). It gets no line about a subagent. The
   // ENOSPC line of the main agent is in each run that asks.
@@ -154,7 +153,7 @@ function handoffLines(pr: number, shape: Shape | null, bundle: string | null): s
           `Only you, the main agent, ask the user, with ask_question. A subagent cannot ask: tell each subagent to stop with \`QUESTIONS — PR #${pr} <step>\` and its questions.`,
           `Tell each subagent that builds, installs, tests or starts the stack: on ENOSPC, stop with \`QUESTIONS — PR #${pr} <step>\` and put the output of \`${DF_COMMAND}\` in its report. Do not copy files from other runs, worktrees or /tmp.`,
           subagentLoadLine(pr),
-          ...subagentBundleLines(bundle),
+          ...subagentBundleLines(bundle, agents),
           "Call ask_question only when no subagent still runs. The call ends the turn and stops each subagent that still runs.",
           "After the answer, start a new subagent for that step. Give it the report of the earlier subagent and the answers.",
         ]),
@@ -179,7 +178,7 @@ function mergeLines(pr: number): string[] {
 }
 
 // The lines of an answer run on the PR with this number (ADR 0025). bundle: the plugin directory of the turn.
-function answerLines(pr: number, bundle: string | null): string[] {
+function answerLines(pr: number, bundle: string | null, agents: string | null): string[] {
   return [
     `This is an answer run on PR #${pr}. It works the open review threads with /${PLUGIN}:answer-pr, and drafts one reply for each thread.`,
     "This run does not push and does not post. Commit each fix with its pinning test on the current branch. git push, gh pr comment, gh pr review and each gh api write are blocked.",
@@ -190,7 +189,7 @@ function answerLines(pr: number, bundle: string | null): string[] {
     `Only you, the main agent, ask the user with ask_question and call save_replies. A subagent cannot: tell each subagent to stop with \`QUESTIONS — PR #${pr} <step>\` and its questions, and to put its draft replies in its report.`,
     `Tell each subagent that builds, installs, tests or starts the stack: on ENOSPC, stop with \`QUESTIONS — PR #${pr} <step>\` and put the output of \`${DF_COMMAND}\` in its report. Do not copy files from other runs, worktrees or /tmp.`,
     subagentLoadLine(pr),
-    ...subagentBundleLines(bundle),
+    ...subagentBundleLines(bundle, agents),
     "Call ask_question only when no subagent still runs. The call ends the turn and stops each subagent that still runs.",
     "This run has no hand_back, and the issue keeps its status. Put a gap in the spec in a question with ask_question or in record_extraction.",
   ];
@@ -206,6 +205,7 @@ function answerLines(pr: number, bundle: string | null): string[] {
 // `search` is true for a scoping run and a chat: they have search_web (ADR 0030).
 // `bundle` is the plugin directory of the turn (ADR 0034). Null: the session loads no bundle.
 // `bash` is false for a run with no Bash: a scoping run. A chat has no Bash either (ADR 0019).
+// `agents` is the content of the AGENTS.md of the bundle of the team: its section ends the prompt (teamAgentsLines).
 export function systemAppend(
   linear = false,
   issue = true,
@@ -215,6 +215,7 @@ export function systemAppend(
   search = false,
   bundle: string | null = null,
   bash = true,
+  agents: string | null = null,
 ): string {
   const decide = chat
     ? [CHAT_ASK_LINE, ...(!issue && linear ? [SUGGEST_LINE] : [])]
@@ -227,9 +228,10 @@ export function systemAppend(
     ...(chat ? CHAT_LINES : []),
     ...(bash && !chat ? LOAD_LINES : []),
     ...(bundle ? [bundleLine(bundle)] : []),
-    ...(handoff ? onPrLines(handoff, bundle) : []),
+    ...(handoff ? onPrLines(handoff, bundle, agents) : []),
     ...(search ? SEARCH_LINES : []),
     ...read,
+    ...teamAgentsLines(agents),
   ].join("\n");
 }
 
@@ -250,30 +252,11 @@ const LINEAR_READ_LINES = [
   "Linear is read-only for you. The mcp__linear__ tools only read.",
 ];
 
-// The lines of a check run with the test tools of the test PR with this number (ADR 0027).
-function testPrLines(pr: number): string[] {
-  return [
-    `You also have the test tools of the test PR #${pr}: test_start_run, test_post, test_send_replies and test_wait. A write goes only to the test PR #${pr} and its watch. The runner does each write with its own token.`,
-    "Each test tool names its target, and refuses another PR, or a run or a round of another watch. Nothing is written then.",
-    "A check that needs a write that the test tools do not cover is still needs-user. When a test tool refuses because no open watch with an issue has the test PR, or the test PR is not open, record needs-user with the reason.",
-    "A run that test_start_run starts goes on after this run ends. Wait for it with test_wait before you record the result. When test_wait gives status waiting, the run waits for the user: record needs-user.",
-    "test_start_run gives 409 when another run is active on the test watch or its issue, for example a merge run that the runner started. The check did not fail: record needs-user with the reason, not failed.",
-  ];
-}
-
-// The lines of a check run whose test PR the runner could not find or open (ADR 0027): the failed step and its error.
-function testPrErrorLines(error: string): string[] {
-  return [
-    `The runner could not find or open the test PR of the release checks, so you have no test tools: ${error}`,
-    "Record needs-user for each check that needs a write, with this step and this error in the result.",
-  ];
-}
-
 // The system prompt of a check run (ADR 0024). It has no record_decision and no record_check, and it writes no file.
 // testPr: the number of the test PR when the run has the test tools (ADR 0027), the error of its setup when the runner
 // could not find or open it, else null.
-// bundle: the plugin directory of the turn (ADR 0034).
-export function checkSystemAppend(linear: boolean, test: number | { error: string } | null = null, bundle: string | null = null): string {
+// bundle: the plugin directory of the turn (ADR 0034). agents: the content of the AGENTS.md of the team (teamAgentsLines).
+export function checkSystemAppend(linear: boolean, test: number | { error: string } | null = null, bundle: string | null = null, agents: string | null = null): string {
   const testPr = typeof test === "number" ? test : null;
   return [
     "You run inside Watch Tower. Use the mcp__watchtower__ tools to reach it.",
@@ -287,6 +270,7 @@ export function checkSystemAppend(linear: boolean, test: number | { error: strin
     ...(testPr !== null ? testPrLines(testPr) : []),
     ...(test !== null && typeof test === "object" ? testPrErrorLines(test.error) : []),
     ...(linear ? LINEAR_READ_LINES : []),
+    ...teamAgentsLines(agents),
   ].join("\n");
 }
 
@@ -305,9 +289,9 @@ export function checkPrompt(sha: string | null, checks: CheckOfRun[]): string {
 // The PR of a run on a PR, and the stored shape of a handoff run.
 type OnPr = { pr: number; merge?: boolean; answer?: boolean; shape?: Shape | null };
 
-function onPrLines({ pr, merge, answer, shape }: OnPr, bundle: string | null): string[] {
+function onPrLines({ pr, merge, answer, shape }: OnPr, bundle: string | null, agents: string | null): string[] {
   if (merge) return mergeLines(pr);
-  return answer ? answerLines(pr, bundle) : handoffLines(pr, shape ?? null, bundle);
+  return answer ? answerLines(pr, bundle, agents) : handoffLines(pr, shape ?? null, bundle, agents);
 }
 
 // The first message of an answer run runs the skill of the bundle on the PR.

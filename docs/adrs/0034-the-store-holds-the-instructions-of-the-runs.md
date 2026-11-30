@@ -20,11 +20,12 @@ instruction needs a PR in the repo of each team.
 ## Decision
 
 The store is the source of the instructions. The runner gets the instructions of its team
-from the api and loads them into each run. A target repo gives no instructions.
+from the api and loads them into each run. A target repo gives no skills, bindings or scripts.
+Its `AGENTS.md` still applies, and wins over the `AGENTS.md` of the team.
 
 | Point | Decision |
 | -- | -- |
-| Bundle | A bundle is a named set of files: skills, bindings and scripts, at the paths that the skills use, and the handoff files. One file of a bundle is a skill, a binding, a script or a handoff file. |
+| Bundle | A bundle is a named set of files: skills, bindings and scripts, at the paths that the skills use, the handoff files, and the `AGENTS.md` of the team at its root. One file of a bundle is a skill, a binding, a script, a handoff file or the `AGENTS.md` of the team. The system prompt of each turn of an agent run, a chat, a check run and the resolver session of the team holds the `AGENTS.md` of the team. Each subagent of a run gets it too. So the code rules of a team are in its bundle, and its project repos carry no trace of Watch Tower. |
 | Handoff files | The blocks of the first message of a handoff run and the shape table that picks the blocks and the skills of each shape, in `handoff/` ([ADR 0031](0031-the-runner-picks-the-shape-of-a-handoff-run.md)). The runner reads them from the version at each claim of a handoff run, with a cache by the ID of the version, and does not write them to the plugin directory. The api refuses a version whose handoff files fail the checks of ADR 0031, and the runner uses the handoff files of the last version that passed them since the runner started; before that, the default files. The predicates of the rules, the facts that they read, the runner tools and the merge check stay in the runner. |
 | Version | Each change to a bundle makes a new version. The store keeps all versions. A version does not change. |
 | Team | Each team has one bundle. The api gives the runner the current version of the bundle of its team. |
@@ -44,7 +45,8 @@ Rejected:
   copies drift.
 - Git as the source, with a sync to the store on merge: a change still needs a PR.
 - Instruction text in the prompt: a skill starts with a slash command, and the skills read the
-  bindings and run the scripts as files.
+  bindings and run the scripts as files. This rejects the skills in the prompt, not the
+  `AGENTS.md` of the team: that file holds rules for each turn, not steps that a skill runs.
 
 Out: the settings of `watchtower.yaml` (WT-788).
 

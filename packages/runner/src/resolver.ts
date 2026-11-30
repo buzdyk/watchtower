@@ -1,11 +1,14 @@
 import type { HookCallback, Options } from "@anthropic-ai/claude-agent-sdk";
-import type { Client, Question } from "@watchtower/contract";
+import { ApiRequestError, type Client, type Question, type Team } from "@watchtower/contract";
+import { teamAgentsOf } from "./bundle.ts";
+import { message as errorMessage } from "./errors.ts";
 import { pushGate } from "./gate.ts";
 import { runServer, runToolNames, SERVER } from "./mcp-servers.ts";
 import { retryPost } from "./post.ts";
 import { answersPrompt, resolverPrompt } from "./prompts.ts";
 import type { QueryFn } from "./runner.ts";
 import { sessionEnv } from "./run-env.ts";
+import { teamAgentsLines } from "./team-agents.ts";
 import { ASK_QUESTION, askQuestionTool } from "./tools.ts";
 
 // The resolver session of op_resolve (ADR 0041): an agent session in the scratch worktree of a release with a conflict.
@@ -50,6 +53,7 @@ const SYSTEM_APPEND = [
 export function createResolveSession({
   query,
   client,
+  team,
   env = process.env,
   mask = (text) => text,
   log = console.error,
@@ -57,6 +61,8 @@ export function createResolveSession({
 }: {
   query: QueryFn;
   client: Client;
+  // The team of the supervisor: the system prompt ends with the AGENTS.md of the current version of its bundle.
+  team: Team;
   env?: NodeJS.ProcessEnv;
   mask?: (text: string) => string;
   log?: (line: string) => void;
@@ -81,6 +87,14 @@ export function createResolveSession({
     signal.addEventListener("abort", stop, { once: true });
     timeout.addEventListener("abort", stop, { once: true });
     if (signal.aborted) stop();
+    // The session loads no plugin, so it needs no bundle: with no bundle, or a failed read, it runs with no section.
+    const agents = await client.teams.bundle(team).then(
+      (version) => teamAgentsOf(version.files),
+      (err) => {
+        log(err instanceof ApiRequestError && err.status === 404 ? `resolver: team ${team} has no bundle` : `resolver: the read of the bundle of team ${team} failed: ${errorMessage(err)}`);
+        return null;
+      },
+    );
     const stopAfter: HookCallback = async () => (question ? { continue: false, stopReason: "Waiting for an answer in Watch Tower." } : {});
     const options: Options = {
       cwd,
@@ -94,7 +108,7 @@ export function createResolveSession({
       settingSources: [],
       mcpServers: { [SERVER]: runServer(tools) },
       strictMcpConfig: true,
-      systemPrompt: { type: "preset", preset: "claude_code", append: SYSTEM_APPEND },
+      systemPrompt: { type: "preset", preset: "claude_code", append: [SYSTEM_APPEND, ...teamAgentsLines(agents)].join("\n") },
       hooks: {
         // The gate of an agent run: no push, no write outside the scratch worktree, no change of .git. Its deny reasons
         // name the work of the resolver session, not open_pr.
