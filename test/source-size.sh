@@ -204,6 +204,11 @@ hook_env=(CLAUDE_PROJECT_DIR="$g")
 hook_ "stop: a cwd outside a repo: checks the repo of CLAUDE_PROJECT_DIR, blocked" --stop "$(stop "$tmp")" 2 \
   "$(printf 'size-lint: the changed files fail the size check of test/source-size.sh. Fix them before you stop.\n%s' \
     "$src/new.ts: 610 lines, limit 600: $fix")"
+# A cwd in another repo, with a changed file over its limit: the hook checks both repos.
+o=$tmp/o; mkdir -p "$o/$src"; git -C "$o" init -q; lines 620 "x();" >"$o/$src/other.ts"
+hook_ "stop: a cwd in another repo: checks the repo of CLAUDE_PROJECT_DIR too, blocked" --stop "$(stop "$o")" 2 \
+  "$(printf 'size-lint: the changed files fail the size check of test/source-size.sh. Fix them before you stop.\n%s\n%s' \
+    "$o/$src/other.ts: 620 lines, limit 600: $fix" "$g/$src/new.ts: 610 lines, limit 600: $fix")"
 hook_env=()
 echo "x();" >>"$g/$src/old.ts"; rm "$g/$src/new.ts"
 hook_ "stop: a changed file over its limit: blocked" --stop "$(stop "$g")" 2 \

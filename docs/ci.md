@@ -48,7 +48,8 @@ its own module.
 The same check runs in Claude Code as two hooks of `.claude/settings.json`. `scripts/size-lint
 --hook`, before a Write, an Edit or a MultiEdit, refuses a write that takes a file or a function
 past its limit or its ceiling. `scripts/size-lint --stop`, at the end of a turn, checks the files
-of `git status`: the edits that are not committed, also the edits made through Bash. When the
+of `git status`: the edits that are not committed, also the edits made through Bash. It checks the
+repo of the working directory and the repo of the project of Claude Code. When the
 allowlist is in `git status`, the Stop hook shows all the failures of the check. The Stop hook does
 not check an edit that a commit of the same turn includes: CI finds it.
 
