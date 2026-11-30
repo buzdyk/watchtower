@@ -175,14 +175,18 @@ async function drift(db: Db, of: Schema = schema): Promise<string[]> {
   return statementsToExecute.filter((s) => !noise(s));
 }
 
-// A copy of schema.ts with `edit` applied, in a folder next to this file so that its imports resolve.
-async function schemaCopy(edit: (source: string) => string): Promise<Schema> {
-  const source = readFileSync(new URL("../src/db/schema.ts", import.meta.url), "utf8");
-  const edited = edit(source);
-  expect(edited).not.toBe(source);
+// A copy of schema.ts and its group files in schema/, with `edit` applied to the group file `group`, in a folder next to
+// this file so that its imports resolve.
+async function schemaCopy(group: string, edit: (source: string) => string): Promise<Schema> {
   const dir = mkdtempSync(join(fileURLToPath(new URL(".", import.meta.url)), ".schema-copy-"));
   dirs.push(dir);
-  writeFileSync(join(dir, "schema.ts"), edited);
+  cpSync(fileURLToPath(new URL("../src/db/schema.ts", import.meta.url)), join(dir, "schema.ts"));
+  cpSync(fileURLToPath(new URL("../src/db/schema", import.meta.url)), join(dir, "schema"), { recursive: true });
+  const file = join(dir, "schema", group);
+  const source = readFileSync(file, "utf8");
+  const edited = edit(source);
+  expect(edited).not.toBe(source);
+  writeFileSync(file, edited);
   return (await import(join(dir, "schema.ts"))) as Schema;
 }
 
@@ -244,7 +248,7 @@ describe("migrations", { timeout: 60_000 }, () => {
   it("give drift for a multi-column constraint with one more column in schema.ts", async () => {
     const db = await emptyDb();
     await migrate(db, migrationsFolder, silent);
-    const copy = await schemaCopy((source) =>
+    const copy = await schemaCopy("reviews.ts", (source) =>
       source.replace(`unique("findings_review_label_unique").on(t.reviewId, t.label)`, `unique("findings_review_label_unique").on(t.reviewId, t.label, t.path)`),
     );
     expect((await drift(db, copy)).join("\n")).toMatch(/ADD CONSTRAINT "findings_review_label_unique" UNIQUE\("review_id","label","path"\)/);
@@ -253,7 +257,7 @@ describe("migrations", { timeout: 60_000 }, () => {
   it("give drift for a multi-column primary key that schema.ts no longer has", async () => {
     const db = await emptyDb();
     await migrate(db, migrationsFolder, silent);
-    const copy = await schemaCopy((source) => source.replace(`(t) => [primaryKey({ columns: [t.issue, t.blocker] })],`, `() => [],`));
+    const copy = await schemaCopy("issues.ts", (source) => source.replace(`(t) => [primaryKey({ columns: [t.issue, t.blocker] })],`, `() => [],`));
     expect((await drift(db, copy)).join("\n")).toMatch(/DROP CONSTRAINT "issue_blockers_issue_blocker_pk"/);
   });
 
