@@ -14,6 +14,7 @@ import {
   fakeWorktrees,
   init,
   issue,
+  MAIN_SHA,
   result,
   run,
   RUNNER_ID,
@@ -879,7 +880,9 @@ describe("an abort of the check of the queue", () => {
     t.fake.issues.get.mock.calls.length +
     t.fake.issues.syncStatus.mock.calls.length +
     t.github.head.mock.calls.length +
-    t.github.remoteBranches.mock.calls.length;
+    t.github.remoteBranches.mock.calls.length +
+    t.fake.inProgress.list.mock.calls.length +
+    t.github.branchFiles.mock.calls.length;
 
   it("starts no read on a signal that aborted before the check, and rejects with the reason", async () => {
     const t = setup({ queue: [], blockers: [blocker("WT-7")], branches: ["WT-7"] });
@@ -889,13 +892,17 @@ describe("an abort of the check of the queue", () => {
     expect(calls(t)).toBe(0);
   });
 
-  // The read that hangs until gate resolves, and the run whose check makes it.
+  // The read that hangs until gate resolves, and the run whose check makes it: each await of the check that another
+  // read follows.
+  const earlierBranch = "greg/wt-12-earlier";
+  const earlier = () => [run({ id: "run-old", kind: "dev", status: "done", branch: earlierBranch })];
+  const refIs = (branch: string) => ({ ref }: { ref: string }) => ref === `refs/heads/${branch}`;
   it.each<[string, Partial<Run>, (t: ReturnType<typeof setup>, gate: Promise<void>) => () => void]>([
     ["git head of the branch of the run", { branch: own }, (t, gate) => {
       t.github.head.mockImplementation(() => gate.then(() => null));
       return () => expect(t.github.head).toHaveBeenCalled();
     }],
-    ["the remote branches", { branch: own }, (t, gate) => {
+    ["the remote branches for the branch of the run", { branch: own }, (t, gate) => {
       t.github.head.mockResolvedValue(null);
       t.github.remoteBranches.mockImplementation(() => gate.then(() => [own]));
       return () => expect(t.github.remoteBranches).toHaveBeenCalled();
@@ -903,6 +910,32 @@ describe("an abort of the check of the queue", () => {
     ["the API read of the earlier runs of the issue", {}, (t, gate) => {
       t.fake.runs.list.mockImplementation(() => gate.then(() => []));
       return () => expect(t.fake.runs.list).toHaveBeenCalled();
+    }],
+    ["git head of the branch of the earlier run", {}, (t, gate) => {
+      t.state.earlier = earlier();
+      t.github.head.mockImplementation(async (input) => (refIs(earlierBranch)(input) ? gate.then(() => null) : MAIN_SHA));
+      return () => expect(t.github.head).toHaveBeenCalledWith(expect.objectContaining({ ref: `refs/heads/${earlierBranch}` }));
+    }],
+    ["the remote branches for the branch of the earlier run", {}, (t, gate) => {
+      t.state.earlier = earlier();
+      t.github.head.mockResolvedValue(null);
+      t.github.remoteBranches.mockImplementation(() => gate.then(() => [earlierBranch]));
+      return () => expect(t.github.remoteBranches).toHaveBeenCalled();
+    }],
+    ["the time of the last sync for a held run", { heldBy: ["WT-9"], updatedAt: BEFORE_THE_HOLD }, (t, gate) => {
+      t.fake.issues.syncStatus.mockImplementation(() => gate.then(() => ({ lastSyncAt: AFTER_THE_HOLD })));
+      return () => expect(t.fake.issues.syncStatus).toHaveBeenCalled();
+    }],
+    ["the API copy of the issue", {}, (t, gate) => {
+      const get = t.fake.issues.get.getMockImplementation()!;
+      t.fake.issues.get.mockImplementation((key: string) => gate.then(() => get(key)));
+      return () => expect(t.fake.issues.get).toHaveBeenCalledWith("WT-12");
+    }],
+    ["the API read of the runs of an open blocker", {}, (t, gate) => {
+      const list = t.fake.runs.list.getMockImplementation()!;
+      t.fake.runs.list.mockImplementation((params: { issue?: string; status?: string } = {}) =>
+        params.issue === "WT-7" ? gate.then(() => list(params)) : list(params));
+      return () => expect(t.fake.runs.list).toHaveBeenCalledWith(expect.objectContaining({ issue: "WT-7" }));
     }],
   ])("rejects at once with the reason when the signal aborts during %s, and makes no call after the read", async (_read, over, hang) => {
     const t = setup({ queue: [], blockers: [blocker("WT-7")], branches: ["WT-7"] });
