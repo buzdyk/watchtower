@@ -16,7 +16,7 @@
 //   ackStart     onStart of resume(): the acks of the batch.
 //   dropAnswers  resume() after a 409 on a done watch: the runner acks each answer.
 //   markDone     markDone() in packages/api/src/routes/watches.ts.
-//   stop         POST /runs/:id/stop (packages/api/src/routes/runs.ts).
+//   stop         POST /runs/:id/stop (packages/api/src/routes/run-stops.ts).
 //   overseer     a Claude session that a person starts over SSH. It answers through the same api
 //                as the user and marks its answers (ADR 0040): the store records the actor overseer,
 //                or the actor user via the overseer for a pick of the user. It defers a question that

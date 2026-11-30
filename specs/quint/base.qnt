@@ -379,7 +379,7 @@ module base {
     runsOf(watch).exists(r => pendingAnswers(w, r).size() > 0),
   }
 
-  // The checks of POST /runs/:id/stop (packages/api/src/routes/runs.ts): a running, waiting or interrupted run
+  // The checks of POST /runs/:id/stop (packages/api/src/routes/run-stops.ts): a running, waiting or interrupted run
   // that is not an ops run, and no publish of its draft waits for the runner (a scoping-complete wakeup of the run).
   pure def canStop(w: World, r: int): bool = and {
     Set(Running, Waiting, Interrupted).contains(w.runs.get(r).status),
@@ -387,7 +387,7 @@ module base {
     ISSUES.forall(i => w.issues.get(i).publishing != r),
   }
 
-  // The checks of POST /runs/:id/cancel (packages/api/src/routes/runs.ts): a queued run that is not an ops run. The
+  // The checks of POST /runs/:id/cancel (packages/api/src/routes/run-stops.ts): a queued run that is not an ops run. The
   // cancel is a stop before the claim (stopRun). A claim that came first makes the run running, so the cancel is refused.
   pure def canCancel(w: World, r: int): bool = and {
     w.runs.get(r).status == Queued,
@@ -481,7 +481,7 @@ module base {
     if (back) giveBack(z, r) else z
   }
 
-  // closeRunQuestions in packages/api/src/routes/runs.ts (WT-704): each open question of r gets an answer from
+  // closeRunQuestions in packages/api/src/routes/run-status.ts (WT-704): each open question of r gets an answer from
   // watchtower, with no wakeup. The failed run reads no answer, so an open question would block Mark done and have no
   // run to resume.
   pure def closeQuestions(x: World, r: int): World =
