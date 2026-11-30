@@ -53,7 +53,15 @@ describe("interruptStale", () => {
       logs: [],
     },
     { name: "interrupts nothing after a stop before the interrupt", runs: [ops("r1", { claimedAt: stale })], stops: [false, true], interrupted: [], running: [] },
-    { name: "reads nothing after a stop in the list", runs: [ops("r1", { claimedAt: stale })], stops: [true], interrupted: [], running: [] },
+    {
+      name: "reads nothing after a stop in the list",
+      runs: [ops("r1", { lastHeartbeatAt: fresh })],
+      unreadable: [unreadable("u1", "ops")],
+      stops: [true],
+      interrupted: [],
+      running: [],
+      skipped: [],
+    },
     {
       name: "gives only the unreadable runs of its side to skipUnreadable",
       runs: [],
