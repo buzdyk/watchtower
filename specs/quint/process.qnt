@@ -41,7 +41,7 @@ module process {
   // WAITING in sightings.ts, DEV_STATUSES and SIGHTING_DEV_STATUSES in packages/contract/src/schemas/runs.ts.
   pure val WAITING = Set(Backlog, InScoping, Todo)
   pure val DEV_STATUSES = Set(Todo, InProgress)
-  pure val SIGHTING_DEV_STATUSES = Set(Backlog, Todo)
+  pure val SIGHTING_DEV_STATUSES = Set(Backlog, InScoping, Todo)
   // SIGHTING_DEV_RUN_STATUSES in packages/runner/src/claim.ts: the live statuses in which the claim takes the dev
   // run of Dev on a sighting.
   pure val SIGHTING_DEV_RUN_STATUSES = SIGHTING_DEV_STATUSES.union(DEV_STATUSES)
@@ -319,7 +319,7 @@ module process {
   // The live checks of work(): a dev run needs DEV_STATUSES in Linear. A scoping run on an issue, and a handoff, merge
   // or answer run (WT-717), need an issue that is not closed. A handoff, merge or answer run also needs an open PR of
   // the watch (watchPr), checked before the worktree (WT-970). A refused claim fails the run with no worktree and no turn.
-  // The dev run of Dev on a sighting (fromSighting) also takes Backlog: SIGHTING_DEV_RUN_STATUSES (ADR 0003).
+  // The dev run of Dev on a sighting (fromSighting) also takes Backlog and Scoping: SIGHTING_DEV_RUN_STATUSES (ADR 0003).
   def devStatusesOf(r: int): Set[IssueStatus] = if (at(r).fromSighting) SIGHTING_DEV_RUN_STATUSES else DEV_STATUSES
   def claimRefused(r: int): bool = {
     val i = issueOf(r)
@@ -717,7 +717,7 @@ module process {
   def canDecideSighting(d: Answerer, i: int, a: SightingAction): bool = and {
     iss(i).sighting == SightingOpen,
     a != NoSightingAction,
-    // Dev only in Backlog or Todo (SIGHTING_DEV_STATUSES, ADR 0003).
+    // Dev only in Backlog, Scoping or Todo (SIGHTING_DEV_STATUSES, ADR 0003).
     a == Dev implies SIGHTING_DEV_STATUSES.contains(iss(i).cache),
     a == Scope implies not(isClosed(iss(i).cache)),
     a != Dismiss implies openWatchesOf(i).size() == 0,

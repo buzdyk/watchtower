@@ -306,9 +306,9 @@ describe("sightings", () => {
     expect(watch.runs).toMatchObject([{ kind: "dev", prompt: "Keep it small.", status: "queued", fromSighting: true }]);
   });
 
-  it("starts a watch with a dev run on dev, for an issue in Backlog", async () => {
+  it.each(["Backlog", "Scoping"])("starts a watch with a dev run on dev, for an issue in %s", async (status) => {
     const { client } = await synced();
-    await client.issues.upsert([issueInput({ key: "WT-2", status: "Backlog", updatedAt: after() })]);
+    await client.issues.upsert([issueInput({ key: "WT-2", status, updatedAt: after() })]);
     const [sighting] = await client.sightings.list();
 
     const decided = await client.sightings.decide(sighting!.id, { action: "dev" });
@@ -317,14 +317,16 @@ describe("sightings", () => {
     expect(watch.runs).toMatchObject([{ kind: "dev", status: "queued", fromSighting: true }]);
   });
 
-  it("returns 409 on dev for an issue in Scoping, and starts no watch", async () => {
-    const { client, call } = await synced();
+  // A sync of In Progress does not open a sighting, so the test writes the store directly.
+  it("returns 409 on dev for an issue in In Progress, and starts no watch", async () => {
+    const { client, call, db } = await synced();
     await client.issues.upsert([issueInput({ key: "WT-2", status: "Scoping", updatedAt: after() })]);
     const [sighting] = await client.sightings.list();
+    await db.update(issues).set({ status: "In Progress" }).where(eq(issues.key, "WT-2"));
 
     const res = await call("POST", `/sightings/${sighting!.id}/decision`, { action: "dev" });
     expect(res.status).toBe(409);
-    expect(res.body).toEqual({ error: "issue WT-2 is Scoping: a dev run needs Backlog or Todo" });
+    expect(res.body).toEqual({ error: "issue WT-2 is In Progress: a dev run needs Backlog or Scoping or Todo" });
     expect(await client.watches.list()).toEqual([]);
     expect((await client.sightings.list()).map((s) => s.status)).toEqual(["open"]);
   });

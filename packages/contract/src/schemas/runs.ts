@@ -299,8 +299,8 @@ export const DEV_STATUSES: readonly string[] = [SCOPED_STATUS, "In Progress"];
 // The Linear statuses of an issue that waits for work. A new issue in one of them becomes a sighting (ADR 0003).
 export const WAITING_STATUSES: readonly string[] = ["Backlog", "Scoping", SCOPED_STATUS];
 
-// The statuses of a sighting on which Dev starts a dev run. An issue leaves Scoping only with a spec (ADR 0003).
-export const SIGHTING_DEV_STATUSES: readonly string[] = ["Backlog", SCOPED_STATUS];
+// The statuses of a sighting on which Dev starts a dev run. The user decides when an issue is ready for dev (ADR 0003).
+export const SIGHTING_DEV_STATUSES: readonly string[] = ["Backlog", "Scoping", SCOPED_STATUS];
 
 // The body of POST /watches/:id/pr: the pull request of the watch. It replaces the PR that the watch had.
 // Only a GitHub pull request URL: the runner compares PRs by their /pull/<n> part, and the open PR of a branch
