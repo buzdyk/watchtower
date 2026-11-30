@@ -3,7 +3,7 @@ import { eq, sql } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 import { type Client, EXTRACTION_PAGE_MAX, EXTRACTION_QUESTION, INTERRUPT_LIMIT, RunKind } from "@watchtower/contract";
 import { extractions, runs, sightings, wakeups, watches } from "../src/db/schema.ts";
-import { fixHereKindBlock, fixHereMessage } from "../src/routes/extractions.ts";
+import { fixHereKindBlock, fixHereMessage } from "../src/store/extractions.ts";
 import { giveBackMessage } from "../src/routes/messages.ts";
 import { agentRun, issueInput, setup } from "./helpers.ts";
 
