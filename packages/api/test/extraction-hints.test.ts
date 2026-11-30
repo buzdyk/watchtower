@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EXTRACTION_QUESTION } from "@watchtower/contract";
 import { extractionHints, runs, watches } from "../src/db/schema.ts";
-import { ISSUE_WAIT_MS } from "../src/routes/extractions.ts";
+import { ISSUE_WAIT_MS } from "../src/store/extractions.ts";
 import { agentRun, issueInput, setup } from "./helpers.ts";
 
 const T0 = "2026-10-28T10:00:00.000Z";

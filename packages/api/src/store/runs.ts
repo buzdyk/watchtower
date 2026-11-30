@@ -32,7 +32,7 @@ import {
 } from "../db/schema.ts";
 import { conflict, HttpError, issueHasActiveRun, notFound, now, watchHasActiveRun } from "../http.ts";
 import { endChecks } from "../routes/checks.ts";
-import { withdrawWaitingFixes } from "../routes/extractions.ts";
+import { withdrawWaitingFixes } from "./extractions.ts";
 import { giveBackMessage } from "../routes/messages.ts";
 import { byOwner, ownedByTeam, ownerOf } from "../routes/owner.ts";
 import { failRunningRelease } from "../routes/releases.ts";
