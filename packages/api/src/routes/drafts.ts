@@ -367,7 +367,7 @@ export function draftRoutes(db: Api) {
         const stale = await outdated(tx, draft);
         if (stale) throw conflict(`the draft is out of date: ${stale}`);
         const docs = await docRows(tx, root);
-        // An issue leaves Scoping only with a spec in its description (ADR 0003).
+        // A publish moves an issue out of Scoping only with a spec in its description (ADR 0003).
         if (!docs.some((d) => d.ref === root)) throw conflict(`ask the agent for the spec of ${root} first`);
         const withProblems = docs.filter((d) => d.problems.length > 0);
         if (withProblems.length) {
