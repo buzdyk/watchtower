@@ -314,11 +314,12 @@ describe("a team that is not in the teams of GET /teams", () => {
   });
 
   it("waits for the load of GET /teams before it says not found", async () => {
-    let load: (list: ReturnType<typeof runnerState>[]) => void = () => {};
-    renderAt("/ns/inbox/questions", { runners: () => new Promise((resolve) => (load = resolve)) });
+    // GET /runners has loaded NS: only the rows of GET /teams make a team known.
+    let load: (list: ReturnType<typeof teamRowsOf>) => void = () => {};
+    renderAt("/ns/inbox/questions", twoTeams({ teams: () => new Promise((resolve) => (load = resolve)) }));
     expect(await screen.findByText("Loading…")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Page not found" })).not.toBeInTheDocument();
-    load([runnerState("NS"), runnerState("WT")]);
+    load(teamRowsOf([{ team: "NS" }, { team: "WT" }]));
     expect(await screen.findByRole("heading", { level: 1, name: "Questions" })).toBeInTheDocument();
   });
 });
@@ -326,24 +327,29 @@ describe("a team that is not in the teams of GET /teams", () => {
 describe("a failed load of GET /teams", () => {
   it("a failed load of GET /teams keeps the last team", async () => {
     localStorage.setItem(LAST_TEAM_KEY, "NS");
-    const down = { runners: () => Promise.reject(new Error("the api is down")) };
+    // GET /runners has loaded: only GET /teams fails.
+    const down = twoTeams({ teams: () => Promise.reject(new Error("the api is down")) });
     const { at } = renderAt("/", down);
     await expectAt(at, "/ns/dashboard");
     const inbox = renderAt("/inbox/questions", down);
     await expectAt(inbox.at, "/ns/inbox/questions");
     // A page of WT shows, but it does not write the last team while the teams are not known.
-    renderAt("/wt/ops", down);
+    const ops = renderAt("/wt/ops", down);
     expect(await screen.findAllByRole("heading", { level: 1, name: "Ops" })).not.toHaveLength(0);
+    // After the load of GET /runners and the failed load of GET /teams.
+    await waitFor(() => expect(ops.client.teams.list).toHaveBeenCalled());
+    await act(async () => {});
     expect(localStorage.getItem(LAST_TEAM_KEY)).toBe("NS");
   });
 
   it("a failed load of GET /teams does not say not found", async () => {
-    let runners = (): Promise<ReturnType<typeof runnerState>[]> => Promise.reject(new Error("the api is down"));
-    renderAt("/ns/inbox/questions", { runners: () => runners() });
+    // GET /runners has loaded NS: only GET /teams fails.
+    let teams = (): Promise<ReturnType<typeof teamRowsOf>> => Promise.reject(new Error("the api is down"));
+    renderAt("/ns/inbox/questions", twoTeams({ teams: () => teams() }));
     expect(await within(screen.getByRole("main")).findByRole("alert")).toHaveTextContent("Could not load the teams: the api is down");
     expect(screen.queryByRole("heading", { name: "Page not found" })).not.toBeInTheDocument();
     expectTeam("NS");
-    runners = async () => [runnerState("NS"), runnerState("WT")];
+    teams = async () => teamRowsOf([{ team: "NS" }, { team: "WT" }]);
     await act(async () => changes.ready());
     expect(await screen.findByRole("heading", { level: 1, name: "Questions" })).toBeInTheDocument();
     await waitFor(() => expect(localStorage.getItem(LAST_TEAM_KEY)).toBe("NS"));
