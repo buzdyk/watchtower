@@ -41,12 +41,12 @@
 //   complete      Scoping complete, POST /drafts/:root/complete: a spec of the root, no publish that waits,
 //                 not out of date (outdated: the issue is closed in the store, or a dev run on the issue
 //                 started after the run of the draft), and no open question of the issue.
-//   publish       poll() in packages/runner/src/poll.ts, publish() in packages/runner/src/wakeup-actions.ts,
+//   publish       poll() in packages/runner/src/poll.ts, publish() in packages/runner/src/publish-actions.ts,
 //                 publishDraft() in packages/runner/src/publish.ts: no turn of the run at the same time
 //                 (exclusive in packages/runner/src/turns.ts). Another run took the draft, or an open question,
 //                 stops it. Else step 4 moves the issue to Todo from Backlog or Scoping, and step 5 ends the
 //                 run done and sets completedAt.
-//   queueDev      queueDevRuns() in wakeup-actions.ts after a publish that ends done, with dev_after_scoping auto
+//   queueDev      queueDevRuns() in publish-actions.ts after a publish that ends done, with dev_after_scoping auto
 //                 (ADR 0020): after a sync, a dev run in the watch of the scoping run for an issue in Todo. A
 //                 refused run (409) is dropped.
 //   endWaiting    the overseer ends a waiting run with no open question (PATCH /runs/:id), for example a
@@ -542,7 +542,7 @@ module issue {
     }
   }
 
-  // The queue of the dev run after a publish that ended the scoping run done (queueDevRuns in packages/runner/src/wakeup-actions.ts). With
+  // The queue of the dev run after a publish that ended the scoping run done (queueDevRuns in packages/runner/src/publish-actions.ts). With
   // dev_after_scoping auto, a dev run in the watch of the scoping run, when Linear has the issue in Todo and the
   // api takes the run: the copy has it in DEV_STATUSES, and the watch is open with no active run. Else, and with
   // manual, no run. The code waits for a sync first. The model leaves out the children of an epic.
