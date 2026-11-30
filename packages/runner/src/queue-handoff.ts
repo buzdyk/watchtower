@@ -5,7 +5,7 @@ import type { GitHubPort } from "./github.ts";
 import type { LinearPort } from "./linear.ts";
 import { afterRound } from "./review-range.ts";
 
-// The deps of the queue of a handoff after the end of a turn (createTurns).
+// The deps of the queue of a handoff after the end of a turn.
 export type QueueHandoffDeps = {
   client: Client;
   linear: LinearPort;

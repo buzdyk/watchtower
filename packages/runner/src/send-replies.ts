@@ -4,7 +4,7 @@ import { brief, message } from "./errors.ts";
 import type { GitHubPort } from "./github.ts";
 import { masked } from "./run-env.ts";
 
-// The send of the reply rounds of the send-replies wakeups (createWakeupActions).
+// The send of the reply rounds of the send-replies wakeups.
 export function createSendReplies({
   client,
   github,

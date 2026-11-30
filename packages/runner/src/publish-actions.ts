@@ -6,7 +6,7 @@ import { changedIssues, changedSection, epicMember, PublishError, publishDraft, 
 import { masked } from "./run-env.ts";
 
 // The publish of a draft with the queue of the dev runs after it (ADR 0020), and the changed issues that a publish
-// found for the next chat turn of the scoping run (createWakeupActions).
+// found for the next chat turn of the scoping run.
 export function createPublishActions({
   client,
   linear,
@@ -27,6 +27,7 @@ export function createPublishActions({
   stopped: () => boolean;
   log: (message: string) => void;
 }) {
+  // On success the run is done. A failed step or a drift is stored on the draft, and the run stays waiting.
   // When that report fails, the wakeup stays pending, and the next poll goes on from the step. When the API
   // completed the draft but the response of the ack did not come, the publish is done: the API acked the wakeup.
   async function publish(wakeup: Wakeup): Promise<Outcome> {

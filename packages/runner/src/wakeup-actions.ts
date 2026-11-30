@@ -51,6 +51,7 @@ export function createWakeupActions({
 }) {
   // Wakeup ID to the filing of its extraction. One filing for each wakeup at a time.
   const filing = new Map<string, Promise<void>>();
+  // Wakeup ID to the start of the give-up window of its filing: the first failed try, or the first failed try
   // after the clock stepped back.
   const fileFailures = new Map<string, number>();
   const sendReplies = createSendReplies({ client, github, queuedGithub, env, liveWorktree, log });

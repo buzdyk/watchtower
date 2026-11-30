@@ -4,9 +4,9 @@ import { isStopped, message, unreadableLine } from "./errors.ts";
 import type { GitHubPort } from "./github.ts";
 import type { LinearPort } from "./linear.ts";
 import { haltLine } from "./poll.ts";
-import { queueHandoff } from "./queue-handoff.ts";
 import { retryPost } from "./post.ts";
 import type { KillResult, ProcessPort } from "./processes.ts";
+import { queueHandoff } from "./queue-handoff.ts";
 import type { Slots } from "./slots.ts";
 
 export type StartInput = {
