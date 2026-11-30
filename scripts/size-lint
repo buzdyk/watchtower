@@ -107,13 +107,14 @@ case "${1:-}" in
       # Each edit replaces its old_string in the file on disk. An edit that the tool cannot apply is not checked:
       # the tool fails on it. split, not index: index of jq 1.6 counts bytes, and a slice counts characters.
       [ -f "$path" ] || exit 0
-      jq -n --rawfile c "$path" --argjson in "$input" '
-        reduce ([$in.tool_input | if .edits then .edits[] else . end][]) as $e ($c;
+      # The input goes on stdin: an argument of more than 128 KiB fails.
+      jq --rawfile c "$path" '
+        reduce ([.tool_input | if .edits then .edits[] else . end][]) as $e ($c;
           split($e.old_string) as $parts
           | if $e.old_string == "" or ($parts | length) < 2 then error("no match")
             elif $e.replace_all then $parts | join($e.new_string)
             else $parts[0] + $e.new_string + ($parts[1:] | join($e.old_string)) end)
-      ' -j >"$work/after/$rel" 2>/dev/null || exit 0
+      ' -j <<<"$input" >"$work/after/$rel" 2>/dev/null || exit 0
     fi
     before=""
     if [ -f "$root/$rel" ]; then before=$(cd "$root" && measure "$rel"); fi

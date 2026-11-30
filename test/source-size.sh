@@ -139,6 +139,13 @@ hook_ "hook: an Edit that does not grow a file already over its limit: pass" --h
   "$(edit "$h/$src/over.ts" "$(printf 'x();\nx();')" "x();")" 0 ""
 hook_ "hook: an Edit whose old text is not in the file: pass, the tool fails on it" --hook \
   "$(edit "$h/$src/listed.ts" "nowhere" "$(lines 400 "x();")")" 0 ""
+# An Edit of more than 128 KiB, the limit of one argument: 300 lines of 500 characters.
+lines 300 "  x($(printf '%0500d' 0));" >"$tmp/big-edit"
+jq -n --arg p "$h/$src/listed.ts" --rawfile n "$tmp/big-edit" \
+  '{tool_name: "Edit", tool_input: {file_path: $p, old_string: "  x();\n}", new_string: ($n + "}")}}' >"$tmp/big-edit.json"
+hook_ "hook: an Edit of more than 128 KiB that grows a function past its ceiling: refused" --hook \
+  "$(cat "$tmp/big-edit.json")" 2 \
+  "$(refused "$src/listed.ts" "$src/listed.ts: 949 lines, limit 700: $fix"$'\n'"$src/listed.ts:f: 604 lines, limit 310: $fix")"
 hook_ "hook: a test file of any size: pass" --hook "$(write "$h/$src/big.test.ts" "$(lines 700 "x();")")" 0 ""
 hook_ "hook: a file outside packages/*/src/: pass" --hook "$(write "$h/scripts/big.ts" "$(lines 700 "x();")")" 0 ""
 mkdir -p "$h/.worktrees/w/test"; printf '700 %s\n' "$src/big.ts" >"$h/.worktrees/w/test/source-size.allow"
