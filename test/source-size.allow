@@ -7,8 +7,8 @@
 309 packages/api/src/routes/run-status.ts:runStatusRoutes
 895 packages/contract/src/client.ts
 653 packages/contract/src/client.ts:createClient
-1003 packages/runner/src/agent-turn.ts
-816 packages/runner/src/agent-turn.ts:createAgentTurn
+1002 packages/runner/src/agent-turn.ts
+815 packages/runner/src/agent-turn.ts:createAgentTurn
 1052 packages/runner/src/claim.ts
 959 packages/runner/src/claim.ts:createClaim
 914 packages/runner/src/github.ts
@@ -26,8 +26,8 @@
 463 packages/runner/src/runner.ts:createRunner
 840 packages/runner/src/search.ts
 363 packages/runner/src/stacks.ts:createStackSweep
-1007 packages/runner/src/supervisor.ts
-758 packages/runner/src/supervisor.ts:createSupervisor
+1006 packages/runner/src/supervisor.ts
+757 packages/runner/src/supervisor.ts:createSupervisor
 679 packages/runner/src/tools.ts
 361 packages/runner/src/tools.ts:createToolset
 356 packages/runner/src/turns.ts:createTurns
