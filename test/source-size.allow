@@ -2,25 +2,21 @@
 # "<ceiling> <path>" or "<ceiling> <path>:<function>", sorted by path. An entry can shrink, but not grow past its
 # ceiling. Remove an entry when it is at or under the limit (600 lines for a file, 300 for a function). A raised
 # ceiling needs a reason in the PR body. See docs/ci.md.
-1365 packages/api/src/db/schema.ts
-831 packages/api/src/routes/extractions.ts
+654 packages/api/src/routes/extractions.ts
 354 packages/api/src/routes/issues.ts:issueRoutes
-1069 packages/api/src/routes/runs.ts
+707 packages/api/src/routes/runs.ts
 551 packages/api/src/routes/runs.ts:runRoutes
-824 packages/api/src/routes/watches.ts
 895 packages/contract/src/client.ts
 653 packages/contract/src/client.ts:createClient
-3895 packages/contract/src/schemas.ts
 1057 packages/runner/src/agent-turn.ts
 1052 packages/runner/src/claim.ts
 914 packages/runner/src/github.ts
 1138 packages/runner/src/linear.ts
 398 packages/runner/src/linear.ts:createLinear
 1567 packages/runner/src/ops-tools.ts
-1732 packages/runner/src/ops.ts
 1041 packages/runner/src/poll.ts
 651 packages/runner/src/pr-flow.ts
-802 packages/runner/src/prompts.ts
+803 packages/runner/src/prompts.ts
 678 packages/runner/src/runner.ts
 840 packages/runner/src/search.ts
 1037 packages/runner/src/supervisor.ts
@@ -32,6 +28,6 @@
 971 packages/web/src/pages/OpsPage.tsx
 820 packages/web/src/pages/RunCard.tsx
 921 packages/web/src/pages/Settings.tsx
-2032 packages/web/src/pages/WatchPage.tsx
+678 packages/web/src/pages/WatchPage.tsx
 548 packages/web/src/pages/WatchPage.tsx:WatchChat
 666 packages/web/src/test/fixtures.ts
