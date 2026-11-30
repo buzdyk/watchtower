@@ -478,9 +478,8 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
     // the runner creates the Linear issue and links it. The wakeup keeps then (Scope or Dev), so the
     // runner picks the Linear status from it, and the link starts the watch. A new filing has a new wakeup,
     // so a plain File after a failed Scope starts no watch. File on a dropped extraction undoes the drop.
-    // leftover: the runner files the extraction after the merge of the PR (ADR 0016), or the supervisor files the
-    // extraction of a test file that failed in the test phase of op_resolve (ADR 0041). Only an unfiled extraction
-    // that is not filing, so a drop since the list of the runner stays, and the action is of "watchtower".
+    // leftover: the runner after the merge of the PR (ADR 0016), or the supervisor for a failed test of op_resolve
+    // (ADR 0041). Only an unfiled extraction that is not filing: a later drop stays. The action is of "watchtower".
     .post("/:id/file", async (c) => {
       const input = await readBody(c, FileExtraction);
       const writer = writerOf(c);
