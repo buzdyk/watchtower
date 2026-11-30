@@ -58,6 +58,7 @@ op_resolve: {} => {
   files: string[];     // the conflicted files
   tests?: string[];    // the runs of the test phase of the supervisor, in order, each with its exit code or its timeout
   reason?: string;     // when failed
+  testFailures?: { package: string; file: string | null; extractionId: string | null }[]; // when resolved: each failed test file
 }
 ```
 
@@ -91,18 +92,22 @@ no Bash call of the session: a test of the session counts for nothing.
    that did not run counts as a pass.
 3. `pnpm typecheck`.
 
-Each command runs only after the command before it exits 0. The phase has one deadline of 20 minutes
+The install and the type check are a gate: a command after them runs only when they exit 0. A type error
+means that the resolution does not compile. A test command is not a gate: a failed test does not stop the
+release, and the commands after it run. A test can fail also on `origin/main`, for a cause that has no
+relation to the conflict, as on 2026-11-30. The phase has one deadline of 20 minutes
 (`TEST_PHASE_TIMEOUT_MS`). The supervisor kills a command at the deadline, and at a stop of the
 supervisor. The shell tests of a conflicted script or `Makefile`, and the tests of the files of the
 fix outside the conflicted files, are not in the phase: the prompt asks the session to run them.
 
 | Case | Result |
 | -- | -- |
-| The session commits a merge of HEAD and `origin/main`, with a clean tree, and each command of the test phase exits 0 | `resolved`. During the pause, `op_resolve` moves the checkout to `sha` with `git merge --ff-only`. Then `op_resolve` runs the push, `make install`, the drain of WT-818 and the follow-up, as `op_execute` does. |
+| The session commits a merge of HEAD and `origin/main`, with a clean tree, and the install and the type check of the test phase exit 0 | `resolved`. During the pause, `op_resolve` moves the checkout to `sha` with `git merge --ff-only`. Then `op_resolve` runs the push, `make install`, the drain of WT-818 and the follow-up, as `op_execute` does. |
+| A test command of the phase exits with a code other than 0 | The release goes on as `resolved`. For each failed test file in the output, the supervisor records an extraction on the ops watch, with the package, the file, the names of the failed tests and the end of the output, and files it. The runner creates the Linear issue (ADR 0016). The release record and the summary name the extractions, and the Ops page gives their issues. |
 | The user answers stop | `asked-stop`. The checkout does not move, and the release fails with the reason. |
 | The session ends with no commit | `failed`. The checkout does not move, and the release fails with the reason. |
 | The commit does not have the parents HEAD and `origin/main` of the check | `failed`. The checkout does not move. |
-| A command of the test phase exits with a code other than 0, or the deadline of the phase passes | `failed`. The commands after it do not run. The reason names the command, and the end of its output or the timeout. The checkout does not move. |
+| The install or the type check exits with a code other than 0, or the deadline of the phase passes | `failed`. The commands after it do not run. The reason names the command, and the end of its output or the timeout. The checkout does not move. |
 | HEAD, `MERGE_HEAD` or a tracked file of the checkout changed during the session | `failed`, and the checkout does not move to `sha`. The supervisor aborts nothing: it cannot tell whether a person or the session made the change. The summary names the changes for a person. |
 | `origin/main` moved during the session | The push fails. The merge commit stays unpushed, as in ADR 0035, and the next release goes on from it. |
 | Each end | The supervisor removes the scratch worktree and its branch. |
@@ -132,6 +137,10 @@ Rejected:
   checkout, so a half-resolved merge loads into them, as on 2026-11-27.
 - A merge run of the runner: a merge run needs a watch with an issue and the branch of an open PR,
   and a release has neither.
+- The tests as a gate: a test that fails also on `origin/main` stops each release until a person fixes
+  it, and the merged PRs do not go live.
+- One issue for the release with a line for each failed file: one issue for each file lets each fix
+  close its own issue.
 - A gate that reads the test calls of the session from its Bash lines: a Bash line can hide its exit
   code in many forms (a pipe, a chain, a background call, a `cd`), and the gate cannot check that the
   tests of each conflicted package ran.
@@ -149,14 +158,17 @@ Rejected:
   lists them as commits with no PR (ADR 0023).
 - A release with a conflict waits for the resolver session and for the test phase. A question of
   the session makes the release wait for the user.
+- A release can put a merge commit live whose tests fail. Each failed test file gets an issue, and a
+  person fixes it after the release.
 - A change to the tools of the resolver session needs a new ADR, as for the tools of the ops agent.
 
 ## Related
 
 - ADRs: [0007](0007-runner-implementation-runs-commit-and-push.md),
   [0013](0013-merge-runs-and-the-update-of-the-primary-checkout.md),
+  [0016](0016-the-merge-of-a-pr-files-the-leftover-extractions.md),
   [0017](0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md),
   [0023](0023-a-release-is-a-fourth-ops-action-that-records-the-sha-and-the-prs.md),
   [0035](0035-pull-and-release-merge-origin-main-into-local-commits-and-push-main.md).
 - Issues: WT-1031 (epic), WT-1034 (ADR), WT-1035 (the check and the abort), WT-1036 (the resolver
-  session), WT-1045 (the test phase).
+  session), WT-1045 (the test phase), WT-1154 (a failed test files an issue).
