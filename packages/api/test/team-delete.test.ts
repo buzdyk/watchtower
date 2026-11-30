@@ -1,4 +1,4 @@
-import { createTeamWriter, defaultTeamSettings, NO_SETTINGS_VERSION_ERROR, WRITER_HEADERS } from "@watchtower/contract";
+import { createTeamWriter, defaultTeamSettings, NO_SETTINGS_VERSION_ERROR, TEAM_DELETED, WRITER_HEADERS } from "@watchtower/contract";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import {
@@ -226,82 +226,68 @@ describe("DELETE /teams/:team", () => {
     for (const team of ["TA", "TB", "TC", "TD", "TE", "TF"]) expect([team, (await del(ctx, team)).status]).toEqual([team, 200]);
   });
 
-  it("gives 409 while the runner of the team holds its lease, and passes after the lease expires while WT holds its lease", async () => {
+  // A store of teamNs where NS and WT each have live work: a runner that holds its lease, an open watch with a running
+  // run, an open chat with a running run, and an unfiled extraction into the team (of a run of WT).
+  async function withLiveWork() {
     const ctx = await teamNs();
+    const { db, client } = ctx;
     const lease = { leaseRunner: "r", leasePid: 1, leaseExpiresAt: new Date(Date.now() + 60_000).toISOString() };
-    await ctx.db.update(runnerReport).set(lease).where(eq(runnerReport.team, "WT"));
-    await ctx.db.update(runnerReport).set(lease).where(eq(runnerReport.team, "NS"));
-    expect(await del(ctx)).toEqual({ status: 409, body: { error: "the runner of the team holds its lease" } });
-    await ctx.db.update(runnerReport).set({ leaseExpiresAt: new Date(Date.now() - 1000).toISOString() }).where(eq(runnerReport.team, "NS"));
-    expect((await del(ctx)).status).toBe(200);
-  });
-
-  it("gives 409 while the team has an open watch or an open chat, and removes nothing, and passes while WT has both", async () => {
-    const ctx = await teamNs();
-    const { db } = ctx;
-    await db.update(watches).set({ doneAt: null }).where(eq(watches.id, ctx.wtWatch.id));
-    const wtChat = await ctx.client.chats.start({ prompt: "Look", team: "WT" });
-    await db.update(runs).set({ status: "done" }).where(eq(runs.id, wtChat.run.id));
-    await db.update(watches).set({ doneAt: null }).where(eq(watches.id, ctx.watch.id));
-    const open = { status: 409, body: { error: "the team has open watches or chats" } };
-    expect(await del(ctx)).toEqual(open);
-    expect(await db.$count(teamTokens, eq(teamTokens.team, "NS"))).toBe(1);
-    expect(await db.$count(issues, eq(issues.team, "NS"))).toBe(2);
-    await db.update(watches).set({ doneAt: at() }).where(eq(watches.id, ctx.watch.id));
-
-    const { chat } = await ctx.client.chats.start({ prompt: "Look", team: "NS" });
-    await db.update(runs).set({ status: "done" }).where(eq(runs.chatId, chat.id));
-    expect(await del(ctx)).toEqual(open);
-    await db.update(chats).set({ closedAt: at() }).where(eq(chats.id, chat.id));
-    expect((await del(ctx)).status).toBe(200);
-  });
-
-  it("gives 409 while a run of a watch or a chat of the team is queued or running, and passes while WT has both", async () => {
-    const ctx = await teamNs();
-    const { db } = ctx;
-    await db.update(runs).set({ status: "running" }).where(eq(runs.id, ctx.wtRun.id));
-    const wtChat = await ctx.client.chats.start({ prompt: "Look", team: "WT" });
-    await db.update(chats).set({ closedAt: at() }).where(eq(chats.id, wtChat.chat.id));
-    await db.update(runs).set({ status: "running" }).where(eq(runs.id, wtChat.run.id));
-    const active = { status: 409, body: { error: "the team has active runs" } };
-    for (const status of ["queued", "running"] as const) {
-      await db.update(runs).set({ status }).where(eq(runs.id, ctx.run.id));
-      expect(await del(ctx)).toEqual(active);
-    }
-    await db.update(runs).set({ status: "done" }).where(eq(runs.id, ctx.run.id));
-
-    const { chat, run } = await ctx.client.chats.start({ prompt: "Look", team: "NS" });
-    await db.update(chats).set({ closedAt: at() }).where(eq(chats.id, chat.id));
-    await db.update(runs).set({ status: "running" }).where(eq(runs.id, run.id));
-    expect(await del(ctx)).toEqual(active);
-    await db.update(runs).set({ status: "done" }).where(eq(runs.id, run.id));
-    expect((await del(ctx)).status).toBe(200);
-  });
-
-  // A store of teamNs with an extraction into NS and an unfiled extraction into WT, both of a run of WT.
-  async function withExtraction() {
-    const ctx = await teamNs();
-    const { run } = await ctx.client.watches.create({ issue: "WT-1" }, { team: "WT" });
-    const e = await ctx.client.extractions.record({ runId: run.id, title: "Later", team: "NS" });
-    const wt = await ctx.client.extractions.record({ runId: run.id, title: "Later", team: "WT" });
-    await ctx.db.update(runs).set({ status: "done" }).where(eq(runs.id, run.id));
-    expect((await ctx.db.select({ status: extractions.status }).from(extractions).where(eq(extractions.id, wt.id)))[0]!.status).toBe("unfiled");
-    return { ...ctx, extractionId: e.id };
+    await db.update(runnerReport).set(lease);
+    const live = async (team: "NS" | "WT", watchId: string, runId: string) => {
+      await db.update(watches).set({ doneAt: null }).where(eq(watches.id, watchId));
+      await db.update(runs).set({ status: "running" }).where(eq(runs.id, runId));
+      const { chat, run } = await client.chats.start({ prompt: "Look", team });
+      await db.update(runs).set({ status: "running" }).where(eq(runs.id, run.id));
+      return { watchId, runId, chatId: chat.id, chatRunId: run.id };
+    };
+    const ns = await live("NS", ctx.watch.id, ctx.run.id);
+    const wt = await live("WT", ctx.wtWatch.id, ctx.wtRun.id);
+    const nsExtraction = await client.extractions.record({ runId: wt.runId, title: "Later", team: "NS" });
+    const wtExtraction = await client.extractions.record({ runId: wt.runId, title: "Later", team: "WT" });
+    return { ...ctx, ns, wt, nsExtraction: nsExtraction.id, wtExtraction: wtExtraction.id };
   }
 
-  it("gives 409 while an extraction waits to file into the team", async () => {
-    const ctx = await withExtraction();
-    const waits = { status: 409, body: { error: "extractions wait to file into the team" } };
-    for (const status of ["unfiled", "fixing"] as const) {
-      await ctx.db.update(extractions).set({ status }).where(eq(extractions.id, ctx.extractionId));
-      expect([status, await del(ctx)]).toEqual([status, waits]);
+  const runOf = async (ctx: Awaited<ReturnType<typeof teamNs>>, id: string) => (await ctx.db.select().from(runs).where(eq(runs.id, id)))[0]!;
+  const extractionOf = async (ctx: Awaited<ReturnType<typeof teamNs>>, id: string) => (await ctx.db.select().from(extractions).where(eq(extractions.id, id)))[0]!;
+
+  it("ends the live work of the team as Watch Tower and deletes it, and keeps the live work of WT", async () => {
+    const ctx = await withLiveWork();
+    const { db } = ctx;
+    expect((await del(ctx)).status).toBe(200);
+
+    const watch = (await db.select().from(watches).where(eq(watches.id, ctx.ns.watchId)))[0]!;
+    expect([watch.doneAt, watch.doneBy, watch.doneReason]).toEqual([expect.any(String), "watchtower", "left-team"]);
+    for (const id of [ctx.ns.runId, ctx.ns.chatRunId]) {
+      const run = await runOf(ctx, id);
+      expect([run.status, run.error, run.stoppedBy]).toEqual(["failed", TEAM_DELETED, "watchtower"]);
     }
+    const chat = (await db.select().from(chats).where(eq(chats.id, ctx.ns.chatId)))[0]!;
+    expect([chat.closedAt, chat.closedBy]).toEqual([expect.any(String), "watchtower"]);
+    const extraction = await extractionOf(ctx, ctx.nsExtraction);
+    expect([extraction.status, extraction.decidedBy]).toEqual(["dropped", "watchtower"]);
+
+    expect((await db.select().from(watches).where(eq(watches.id, ctx.wt.watchId)))[0]!.doneAt).toBeNull();
+    for (const id of [ctx.wt.runId, ctx.wt.chatRunId]) expect((await runOf(ctx, id)).status).toBe("running");
+    expect((await db.select().from(chats).where(eq(chats.id, ctx.wt.chatId)))[0]!.closedAt).toBeNull();
+    expect((await extractionOf(ctx, ctx.wtExtraction)).status).toBe("unfiled");
+    expect((await db.select().from(runnerReport).where(eq(runnerReport.team, "WT")))[0]!.leaseRunner).toBe("r");
   });
 
-  it.each(["filed", "dropped", "fixed"] as const)("passes with a %s extraction into the team while an extraction into WT waits", async (status) => {
-    const ctx = await withExtraction();
-    await ctx.db.update(extractions).set({ status }).where(eq(extractions.id, ctx.extractionId));
+  it.each(["queued", "running", "waiting", "interrupted"] as const)("stops a %s run of a done watch or a closed chat of the team", async (status) => {
+    const ctx = await teamNs();
+    const { db } = ctx;
+    const { chat, run } = await ctx.client.chats.start({ prompt: "Look", team: "NS" });
+    await db.update(chats).set({ closedAt: at() }).where(eq(chats.id, chat.id));
+    for (const id of [ctx.run.id, run.id]) await db.update(runs).set({ status }).where(eq(runs.id, id));
     expect((await del(ctx)).status).toBe(200);
+    for (const id of [ctx.run.id, run.id]) expect([(await runOf(ctx, id)).status, (await runOf(ctx, id)).error]).toEqual(["failed", TEAM_DELETED]);
+  });
+
+  it.each(["fixing", "filed", "dropped", "fixed"] as const)("keeps a %s extraction into the team as it is", async (status) => {
+    const ctx = await withLiveWork();
+    await ctx.db.update(extractions).set({ status }).where(eq(extractions.id, ctx.nsExtraction));
+    expect((await del(ctx)).status).toBe(200);
+    expect((await extractionOf(ctx, ctx.nsExtraction)).status).toBe(status);
   });
 
   it("has the client call in createTeamWriter", async () => {

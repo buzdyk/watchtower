@@ -1913,6 +1913,11 @@ export const ISSUE_LEFT_TEAM = "The issue left the team of the watch.";
 // The error of the publish failure of a draft whose publish waited for the runner when the issue of its watch left its
 // team (ADR 0033). The runner of the old team cannot write the issue, so the publish ends with this error.
 export const PUBLISH_ISSUE_LEFT_TEAM = "the issue left its team";
+// The error of each active run of a team that a person deleted (ADR 0033): the delete stops the run, and ends its watch
+// or closes its chat.
+export const TEAM_DELETED = "The team of the run was deleted.";
+// The error of the publish failure of a draft whose publish waited for the runner when a person deleted its team.
+export const PUBLISH_TEAM_DELETED = "the team was deleted";
 
 // --- Issues ----------------------------------------------------------------
 

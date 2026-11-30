@@ -183,7 +183,7 @@ const keptOnClose: WakeupReason[] = ["file-extraction"];
 
 // A queued, running or interrupted run has a turn to end, and the turn would end in a closed chat. A waiting run
 // waits for the user, who is in the chat. A message of an acked wakeup waits again: Open and a new message send it.
-async function closeChat(store: Store, id: string, by: { actor: Actor; via: Via }): Promise<Chat> {
+export async function closeChat(store: Store, id: string, by: { actor: Actor; via: Via }): Promise<Chat> {
   const chat = await requireChat(store, id);
   if (chat.closedAt) return chat;
   const busy = await first(

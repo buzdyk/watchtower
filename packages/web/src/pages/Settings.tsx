@@ -95,7 +95,7 @@ function SettingsPage({ team }: { team: string }) {
 }
 
 export const deleteConfirmText = (team: string) =>
-  `Delete team ${team}? Its tokens are revoked, and its issue rows, settings and runner reports are removed. Done watches and runs stay.`;
+  `Delete team ${team}? Its open watches end, its active runs stop, its open chats close, and its unfiled extractions are dropped. Its tokens are revoked, and its issue rows, settings and runner reports are removed. Its watches and runs stay as history.`;
 
 // The delete of a team that is not WT: the person types the team key, and the page sends DELETE /teams/:team. After the
 // delete, the page loads the teams of GET /runners again and goes to the Dashboard of the last team, or of WT when the
@@ -117,7 +117,7 @@ function DeleteTeam({ team }: { team: string }) {
     try {
       await client.teams.delete(team);
     } catch (err) {
-      // A 4xx tells why the api did not delete the team, for example a 409 for live work. A timeout, a 5xx or a body
+      // A 4xx tells why the api did not delete the team, for example a 404 for a team with no row. A timeout, a 5xx or a body
       // that does not parse leaves the page with no knowledge of the delete.
       if (err instanceof ApiRequestError && err.status < 500) setError(`Could not delete team ${team}: ${err.message}.`);
       else setError(`The page does not know if the API deleted team ${team}. Reload the page and check the teams.`);

@@ -840,7 +840,7 @@ describe("delete team", () => {
     const el = await section(v);
     expect(main(v).getByRole("heading", { level: 2, name: "Delete team" })).toBeInTheDocument();
     expect(el).toHaveTextContent(
-      "Delete team NS? Its tokens are revoked, and its issue rows, settings and runner reports are removed. Done watches and runs stay.",
+      "Delete team NS? Its open watches end, its active runs stop, its open chats close, and its unfiled extractions are dropped. Its tokens are revoked, and its issue rows, settings and runner reports are removed. Its watches and runs stay as history.",
     );
     expect(within(el).getByRole("textbox", { name: "Type NS to confirm" })).toHaveAccessibleDescription(expect.stringContaining("Delete team NS?"));
     expect(deleteButton(v)).toBeDisabled();
@@ -853,10 +853,10 @@ describe("delete team", () => {
     expect(client.teams.delete).not.toHaveBeenCalled();
   });
 
-  it("a 409 shows the message of the api under the button, and nothing else changes", async ({ signal }) => {
+  it("a 4xx shows the message of the api under the button, and nothing else changes", async ({ signal }) => {
     const user = setupUser(signal);
     const client = ns(async () => {
-      throw new ApiRequestError(409, { error: "the runner of the team holds its lease" });
+      throw new ApiRequestError(404, { error: "team NS not found" });
     });
     const { v, at } = viewAt(client, "/ns/settings");
     await typeKey(user, v, "NS");
@@ -864,7 +864,7 @@ describe("delete team", () => {
     const loads = client.runners.list.mock.calls.length;
     await user.click(deleteButton(v));
     const alert = await within(await section(v)).findByRole("alert");
-    expect(alert).toHaveTextContent("Could not delete team NS: the runner of the team holds its lease.");
+    expect(alert).toHaveTextContent("Could not delete team NS: team NS not found.");
     // The alert is under the button.
     expect(deleteButton(v).compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(client.teams.delete).toHaveBeenCalledWith("NS");

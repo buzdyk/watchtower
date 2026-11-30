@@ -87,12 +87,19 @@ async function endWatchesOf(tx: Store, keys: string[], team?: Team) {
     .select({ id: watches.id, prUrl: watches.prUrl })
     .from(watches)
     .where(and(inArray(watches.issue, keys), isNull(watches.doneAt), team ? eq(watches.team, team) : undefined));
+  await endWatches(tx, open, { runError: ISSUE_LEFT_TEAM, publishError: PUBLISH_ISSUE_LEFT_TEAM });
+}
+
+// Ends each open watch as Watch Tower: its publishes that wait for the runner fail with publishError, its active runs
+// stop with runError, its waits close, and a watch with no PR drops its waiting checks. doneReason left-team: the
+// issue left its team (endWatchesOf), or the team went (the delete of a team, ADR 0033).
+export async function endWatches(tx: Store, open: { id: string; prUrl: string | null }[], { runError, publishError }: { runError: string; publishError: string }) {
   for (const watch of open) {
     // A done or failed scoping run can have a publish that waits too: each run of the watch, not only the active ones.
     const all = await tx.select({ id: runs.id }).from(runs).where(eq(runs.watchId, watch.id));
-    for (const run of all) await failPublishesOf(tx, run.id, PUBLISH_ISSUE_LEFT_TEAM);
+    for (const run of all) await failPublishesOf(tx, run.id, publishError);
     const busy = await tx.select(fields(runs)).from(runs).where(and(eq(runs.watchId, watch.id), inArray(runs.status, active)));
-    for (const run of busy) await stopRun(tx, run, ISSUE_LEFT_TEAM, { actor: "watchtower", via: null });
+    for (const run of busy) await stopRun(tx, run, runError, { actor: "watchtower", via: null });
     await closeWaits(tx, watch.id);
     await dropChecks(tx, watch);
     await tx
