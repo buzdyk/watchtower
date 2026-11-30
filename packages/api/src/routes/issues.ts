@@ -27,7 +27,7 @@ import { failPublishesOf } from "./drafts.ts";
 import { dropChecks } from "./checks.ts";
 import { active, stopRun } from "../store/runs.ts";
 import { sight } from "./sightings.ts";
-import { closeWaits } from "./watches.ts";
+import { closeWaits } from "../store/watches.ts";
 
 // The millisecond precision of toISOString(), so a time that a route reads back is equal to the stored time.
 const iso = (at: string) => new Date(at).toISOString();

@@ -23,7 +23,7 @@ import { conflict, HttpError, notFound, now, readBody, validate } from "../http.
 import { requireRunTeam } from "../row-team.ts";
 import { active, requireNotStopped, requireRun } from "../store/runs.ts";
 import { addWakeup } from "./wakeups.ts";
-import { closePublishedParent } from "./watches.ts";
+import { closePublishedParent } from "../store/watches.ts";
 
 type DraftRow = typeof drafts.$inferSelect;
 type DocRow = Row<typeof draftDocs>;

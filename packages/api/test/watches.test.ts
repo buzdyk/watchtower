@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { BRANCH_NAME_MESSAGE, TEST_WATCH_FIRST_RUN } from "@watchtower/contract";
 import { runs, watchFields, watches } from "../src/db/schema.ts";
 import { requireNoActiveRun } from "../src/store/runs.ts";
-import { closedInStore, requireDevStatus } from "../src/routes/watches.ts";
+import { closedInStore, requireDevStatus } from "../src/store/watches.ts";
 import {
   END_RUNNER,
   agentRun,

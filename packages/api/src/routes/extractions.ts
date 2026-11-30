@@ -39,7 +39,7 @@ import { byOwner, ofWatch, type Owner, ownerOf } from "./owner.ts";
 import { active, requireRun } from "../store/runs.ts";
 import { requireRunnerTeam } from "./runner.ts";
 import { addWakeup } from "./wakeups.ts";
-import { closeAfterExtraction, closedInStore, requireNotDone, requireWatch, startWatch } from "./watches.ts";
+import { closeAfterExtraction, closedInStore, requireNotDone, requireWatch, startWatch } from "../store/watches.ts";
 
 type ExtractionRow = Row<typeof extractions>;
 

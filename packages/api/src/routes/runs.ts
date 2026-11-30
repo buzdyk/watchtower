@@ -78,7 +78,7 @@ import { dropPutBackExchange, fillExchangeHead, listExchanges, putStoppedCommits
 import { listLabels } from "./labels.ts";
 import { endTurn, startClaimTurn, startTurn } from "./turns.ts";
 import { addWakeup } from "./wakeups.ts";
-import { closePublishedParent, issueOf, requireDevStatus, requireNotDone, requireOpenIssue, requireWatch } from "./watches.ts";
+import { closePublishedParent, issueOf, requireDevStatus, requireNotDone, requireOpenIssue, requireWatch } from "../store/watches.ts";
 
 // The settings version with this id, or undefined.
 const findSettingsVersion = (store: Reader, id: string) =>
