@@ -30,11 +30,10 @@ import { contractReader } from "./contract-check.ts";
 import { digestSection, withDigest } from "./digest.ts";
 import { brief, isStopped, message, unparsed } from "./errors.ts";
 import { failUnfailed as failUnreadable, unreadableSkipper } from "./unreadable.ts";
-import type { GitHubPort, OpenPr } from "./github.ts";
+import type { OpenPr } from "./github.ts";
 import type { createHandoffShape } from "./handoff-shape.ts";
 import { type AfterRound, afterRound, checkRange, reviewRange, staleRound } from "./review-range.ts";
 import type { RunnerIdentity } from "./identity.ts";
-import type { LinearPort } from "./linear.ts";
 import type { MakeTargets } from "./makefile.ts";
 import { OpenWorkReadError, type createOrder } from "./order.ts";
 import {
@@ -53,7 +52,7 @@ import { masked } from "./run-env.ts";
 import { type Outcome, STOPPED } from "./agent-turn.ts";
 import type { StartInput } from "./turns.ts";
 import type { Place, Slots } from "./slots.ts";
-import type { TeamClient } from "./team.ts";
+import type { RunnerContext } from "./context.ts";
 
 // The longest wait before a claim after a stop.
 const CLAIM_RETRY_MAX_MS = 60 * 60_000;
@@ -91,112 +90,99 @@ const KIND_FOR_STATUS: Record<string, "scoping" | "dev"> = {
 
 // The claim of the runs: the claim, the hold check of the queue, the setup of a claimed run, the claim stop with
 // its retry, the pause at a usage limit and the unreadable runs. The setup starts the turn through startRun.
-export function createClaim({
-  client,
-  linear,
-  github,
-  order,
-  slots,
-  root,
-  prBase,
-  env,
-  runner,
-  team = "WT",
-  repo = () => null,
-  identity,
-  claimRetryMs,
-  leaseGone,
-  runnerStopped = () => false,
-  diskHeld,
-  updateCheckout,
-  fetchOrigin,
-  ensureWorktree,
-  targets,
-  targetRepo,
-  linearCheck,
-  watchPr,
-  mergeBaseError,
-  handoffShape,
-  handoffBundle,
-  maxHandoffRounds,
-  beat,
-  startRun,
-  prLimit,
-  now,
-  log,
-}: {
-  client: TeamClient;
-  linear: LinearPort;
-  github: GitHubPort;
-  order: ReturnType<typeof createOrder>;
-  slots: Slots;
-  // The primary checkout: a chat, a check run and a scoping run work there.
-  root: string;
-  prBase: string;
-  env: NodeJS.ProcessEnv;
-  // The ID of this runner process.
-  runner: string;
-  // The team of the runner (ADR 0033). It selects the reason of the contract stop.
-  team?: Team;
-  // The GitHub repo of WATCHTOWER_REPO for the runner report, read at each report: a pass can read a new name.
-  // Null when the runner cannot read it.
-  repo?: () => string | null;
-  // The host and the code version of the runner for the runner report. Without it, the report has neither.
-  identity?: RunnerIdentity;
-  claimRetryMs: number;
-  // True after the abort deadline of the lease, or after a lost lease: the runner claims no run.
-  leaseGone: () => boolean;
-  // True after stop() of the runner: a claim that ends after it makes no API call and claims no run.
-  runnerStopped?: () => boolean;
-  diskHeld: () => Promise<boolean>;
-  updateCheckout: (force?: boolean) => Promise<void>;
-  // signal: the stop of the setup. fetchOrigin and ensureWorktree reject after their git or make exits. onStep: called
-  // at the start of each wait and of each process of them.
-  fetchOrigin: (cwd: string, signal?: AbortSignal, onStep?: (step: SetupStep) => void) => Promise<void>;
-  ensureWorktree: (input: {
-    key: string;
-    branch: string;
-    base?: string;
-    runId?: string;
-    signal?: AbortSignal;
-    onStep?: (step: SetupStep) => void;
-  }) => Promise<string>;
-  // The make targets of the target repo. The prompt of a dev run names make install only for a repo that has it.
-  targets: () => Promise<MakeTargets>;
-  // The state of the target repo for the runner report, read again at each report (docs/target-repo.md). Without it,
-  // the report has none.
-  targetRepo?: () => Promise<TargetRepo>;
-  // The last check of the Linear team with LINEAR_TOKEN for the runner report (sync-job.ts). Null before the first
-  // answer of Linear. Without it, the report has none.
-  linearCheck?: () => LinearCheck | null;
-  watchPr: (watchId: string, cwd: string, branch: string, kind: RunKind) => Promise<OpenPr>;
-  mergeBaseError: (open: { url: string; base: string }) => string | null;
-  // Picks the shape of a handoff run (ADR 0031).
-  handoffShape: ReturnType<typeof createHandoffShape>;
-  // The current version of the bundle of the team, with its handoff files (ADR 0034): the pick of the shape and the
-  // first message of a handoff run read them, and the turn loads the same version. Without it, the default handoff
-  // files, and the turn reads the version.
-  handoffBundle?: () => Promise<{ version: BundleVersion; config: HandoffConfig }>;
-  // The maxHandoffRounds of the current settings of the team: the round cap of a run whose stored shape has no cap, a
-  // shape from before WT-921.
-  maxHandoffRounds: () => number;
-  // Starts the beats of the run, and returns their stop.
-  beat: (runId: string) => () => void;
-  // Starts the agent of a claimed run.
-  startRun: (claimed: Run, input: StartInput, stopBeats?: () => void) => Promise<Outcome>;
-  // The limit of the open PRs of the team (pr-limit.ts). Without it, the team has no limit.
-  prLimit?: {
-    // max_open_prs of the settings of the team, read at each claim. Null: no limit.
-    max: () => number | null;
-    // True when the merged check saw the PR of the watch closed with no merge.
-    closed: (watchId: string, prUrl: string) => boolean;
-    // The claim reads the open watches at most once each everyMs. The end of a dev run of this runner starts a read at
-    // the next claim.
-    everyMs: number;
-  };
-  now: () => number;
-  log: (message: string) => void;
-}) {
+export function createClaim(
+  {
+    client,
+    linear,
+    github,
+    root,
+    prBase,
+    env,
+    runner,
+    // It selects the reason of the contract stop.
+    team,
+    now,
+    log,
+    lifecycle: { leaseGone, stopped: runnerStopped },
+  }: Pick<RunnerContext, "client" | "linear" | "github" | "root" | "prBase" | "env" | "runner" | "team" | "now" | "log" | "lifecycle">,
+  {
+    order,
+    slots,
+    repo = () => null,
+    identity,
+    claimRetryMs,
+    diskHeld,
+    updateCheckout,
+    fetchOrigin,
+    ensureWorktree,
+    targets,
+    targetRepo,
+    linearCheck,
+    watchPr,
+    mergeBaseError,
+    handoffShape,
+    handoffBundle,
+    maxHandoffRounds,
+    beat,
+    startRun,
+    prLimit,
+  }: {
+    order: ReturnType<typeof createOrder>;
+    slots: Slots;
+    // The GitHub repo of WATCHTOWER_REPO for the runner report, read at each report: a pass can read a new name.
+    // Null when the runner cannot read it.
+    repo?: () => string | null;
+    // The host and the code version of the runner for the runner report. Without it, the report has neither.
+    identity?: RunnerIdentity;
+    claimRetryMs: number;
+    diskHeld: () => Promise<boolean>;
+    updateCheckout: (force?: boolean) => Promise<void>;
+    // signal: the stop of the setup. fetchOrigin and ensureWorktree reject after their git or make exits. onStep: called
+    // at the start of each wait and of each process of them.
+    fetchOrigin: (cwd: string, signal?: AbortSignal, onStep?: (step: SetupStep) => void) => Promise<void>;
+    ensureWorktree: (input: {
+      key: string;
+      branch: string;
+      base?: string;
+      runId?: string;
+      signal?: AbortSignal;
+      onStep?: (step: SetupStep) => void;
+    }) => Promise<string>;
+    // The make targets of the target repo. The prompt of a dev run names make install only for a repo that has it.
+    targets: () => Promise<MakeTargets>;
+    // The state of the target repo for the runner report, read again at each report (docs/target-repo.md). Without it,
+    // the report has none.
+    targetRepo?: () => Promise<TargetRepo>;
+    // The last check of the Linear team with LINEAR_TOKEN for the runner report (sync-job.ts). Null before the first
+    // answer of Linear. Without it, the report has none.
+    linearCheck?: () => LinearCheck | null;
+    watchPr: (watchId: string, cwd: string, branch: string, kind: RunKind) => Promise<OpenPr>;
+    mergeBaseError: (open: { url: string; base: string }) => string | null;
+    // Picks the shape of a handoff run (ADR 0031).
+    handoffShape: ReturnType<typeof createHandoffShape>;
+    // The current version of the bundle of the team, with its handoff files (ADR 0034): the pick of the shape and the
+    // first message of a handoff run read them, and the turn loads the same version. Without it, the default handoff
+    // files, and the turn reads the version.
+    handoffBundle?: () => Promise<{ version: BundleVersion; config: HandoffConfig }>;
+    // The maxHandoffRounds of the current settings of the team: the round cap of a run whose stored shape has no cap, a
+    // shape from before WT-921.
+    maxHandoffRounds: () => number;
+    // Starts the beats of the run, and returns their stop.
+    beat: (runId: string) => () => void;
+    // Starts the agent of a claimed run.
+    startRun: (claimed: Run, input: StartInput, stopBeats?: () => void) => Promise<Outcome>;
+    // The limit of the open PRs of the team (pr-limit.ts). Without it, the team has no limit.
+    prLimit?: {
+      // max_open_prs of the settings of the team, read at each claim. Null: no limit.
+      max: () => number | null;
+      // True when the merged check saw the PR of the watch closed with no merge.
+      closed: (watchId: string, prUrl: string) => boolean;
+      // The claim reads the open watches at most once each everyMs. The end of a dev run of this runner starts a read at
+      // the next claim.
+      everyMs: number;
+    };
+  },
+) {
   // The last line of the hold check of each queued dev run. The same line logs once.
   const holdLines = new Map<string, string>();
   // Run ID to the count of the claims in a row of the run whose read of the open work failed. A read that succeeds

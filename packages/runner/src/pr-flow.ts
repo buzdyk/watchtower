@@ -1,19 +1,16 @@
 import {
   ApiRequestError,
-  type Client,
   type InProgressWatch,
   isClosed,
   isUnfiledBlock,
   type PrStateKind,
   type ReplyRound,
   type ReplyRoundStatus,
-  type Team,
   type TeamSettings,
   type WaitingChecks,
 } from "@watchtower/contract";
 import type { FetchQueue } from "./fetch-queue.ts";
-import type { GitHubPort, PrState } from "./github.ts";
-import type { LinearPort } from "./linear.ts";
+import type { PrState } from "./github.ts";
 import { createMergeCheck } from "./merge-check.ts";
 import { ACTIVE } from "./order.ts";
 import { periodic } from "./periodic.ts";
@@ -21,6 +18,7 @@ import { createPublishCheck } from "./publish-check.ts";
 import { prRepo, type RunnerRepos, staleReason, type TargetPass, targetPrRepo, withPrRepo } from "./repos.ts";
 import type { SamePrOfRepo } from "./same-pr.ts";
 import { isChecksTeam } from "./team.ts";
+import type { RunnerContext } from "./context.ts";
 
 // The most base PRs that the merged check follows from the base of a stacked PR.
 const MAX_BASE_LEVELS = 5;
@@ -39,52 +37,42 @@ function unsent(round: ReplyRound): boolean {
 
 // The PR flow of the runner in the background: the merge queue, the merged PRs, the waiting checks, the leftover
 // extractions, the merge check (merge-check.ts) and the publish check (publish-check.ts).
-export function createPrFlow({
-  client,
-  team,
-  github,
-  linear,
-  root,
-  queue,
-  prBase,
-  repos,
-  samePrOfRepo,
-  mergeMs,
-  maxMergeRuns,
-  settings,
-  publishCwd,
-  stopped,
-  leaseGone,
-  now,
-  log,
-}: {
-  client: Client;
-  // The team of the runner: the PR flow acts only on the watches of the team. Only the WT runner polls the waiting
-  // checks (ADR 0033).
-  team: Team;
-  github: GitHubPort;
-  linear: LinearPort;
-  // The primary checkout: git and gh of the merge queue, the merged check and the merge check run there.
-  root: string;
-  // The merge queue fetches origin in the queue of the fetches.
-  queue: FetchQueue;
-  prBase: string;
-  repos: RunnerRepos | undefined;
-  // True when the open PR of a branch is the PR of the watch, by the current repo name and the number (same-pr.ts).
-  samePrOfRepo: SamePrOfRepo;
-  mergeMs: number;
-  maxMergeRuns: number;
-  // The settings of the team: merge_main, auto_merge and merge_hold_paths. Each check reads them.
-  settings: () => TeamSettings;
-  // Without it, the runner publishes no release.
-  publishCwd: string | undefined;
-  // True after stop() of the runner.
-  stopped: () => boolean;
-  // True after the abort deadline of the lease, or after a lost lease.
-  leaseGone: () => boolean;
-  now: () => number;
-  log: (message: string) => void;
-}) {
+export function createPrFlow(
+  {
+    client,
+    // The PR flow acts only on the watches of the team. Only the WT runner polls the waiting checks (ADR 0033).
+    team,
+    github,
+    linear,
+    // git and gh of the merge queue, the merged check and the merge check run in the primary checkout.
+    root,
+    prBase,
+    now,
+    log,
+    lifecycle: { stopped, leaseGone },
+  }: Pick<RunnerContext, "client" | "team" | "github" | "linear" | "root" | "prBase" | "now" | "log" | "lifecycle">,
+  {
+    queue,
+    repos,
+    samePrOfRepo,
+    mergeMs,
+    maxMergeRuns,
+    settings,
+    publishCwd,
+  }: {
+    // The merge queue fetches origin in the queue of the fetches.
+    queue: FetchQueue;
+    repos: RunnerRepos | undefined;
+    // True when the open PR of a branch is the PR of the watch, by the current repo name and the number (same-pr.ts).
+    samePrOfRepo: SamePrOfRepo;
+    mergeMs: number;
+    maxMergeRuns: number;
+    // The settings of the team: merge_main, auto_merge and merge_hold_paths. Each check reads them.
+    settings: () => TeamSettings;
+    // Without it, the runner publishes no release.
+    publishCwd: string | undefined;
+  },
+) {
   // True when the runner polls the waiting checks: only the WT runner (ADR 0033).
   const checks = isChecksTeam(team);
   // The open watches of the team of the runner. The runner of another team owns the others.

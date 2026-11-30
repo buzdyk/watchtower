@@ -1,11 +1,12 @@
-import { ApiRequestError, type Client, type DevAfterScoping, type Run, SCOPED_STATUS, type Wakeup } from "@watchtower/contract";
+import { ApiRequestError, type DevAfterScoping, type Run, SCOPED_STATUS, type Wakeup } from "@watchtower/contract";
 import { brief, message } from "./errors.ts";
 import type { GitHubPort } from "./github.ts";
-import { LinearLastingError, type LinearPort } from "./linear.ts";
+import { LinearLastingError } from "./linear.ts";
 import { createPublishActions } from "./publish-actions.ts";
 import { masked } from "./run-env.ts";
 import { createSendReplies } from "./send-replies.ts";
 import { waited } from "./waited.ts";
+import type { RunnerContext } from "./context.ts";
 
 // The Linear status of the issue of a filed extraction, from the then of its file-extraction wakeup.
 export function filingStatus(then: Wakeup["then"]): string {
@@ -17,38 +18,34 @@ export function filingStatus(then: Wakeup["then"]): string {
 // The wakeups that the runner works on with no agent turn: the filing of an extraction, the send of a reply round
 // (ADR 0025), and the publish of a draft with the queue of the dev runs after it (ADR 0020). It also gives a chat turn
 // of a scoping run the issues that a publish found changed.
-export function createWakeupActions({
-  client,
-  linear,
-  github,
-  queuedGithub,
-  env,
-  fileGiveUpMs,
-  devAfterScoping,
-  liveWorktree,
-  syncIssues,
-  stopped,
-  now,
-  log,
-}: {
-  client: Client;
-  linear: LinearPort;
-  github: GitHubPort;
-  // The GitHub port whose pushes wait in the queue of the fetches.
-  queuedGithub: GitHubPort;
-  env: NodeJS.ProcessEnv;
-  fileGiveUpMs: number;
-  // dev_after_scoping of the settings of the team, at each publish.
-  devAfterScoping: () => DevAfterScoping;
-  // The worktree of the run, made again when the sweep removed it.
-  liveWorktree: (r: Run, worktree: string) => Promise<{ path: string; made: boolean }>;
-  // A sync of the Linear issues. False when it failed or the runner stopped during it.
-  syncIssues: (force?: boolean) => Promise<boolean>;
-  // True after stop().
-  stopped: () => boolean;
-  now: () => number;
-  log: (message: string) => void;
-}) {
+export function createWakeupActions(
+  {
+    client,
+    linear,
+    github,
+    env,
+    now,
+    log,
+    lifecycle: { stopped },
+  }: Pick<RunnerContext, "client" | "linear" | "github" | "env" | "now" | "log" | "lifecycle">,
+  {
+    queuedGithub,
+    fileGiveUpMs,
+    devAfterScoping,
+    liveWorktree,
+    syncIssues,
+  }: {
+    // The GitHub port whose pushes wait in the queue of the fetches.
+    queuedGithub: GitHubPort;
+    fileGiveUpMs: number;
+    // dev_after_scoping of the settings of the team, at each publish.
+    devAfterScoping: () => DevAfterScoping;
+    // The worktree of the run, made again when the sweep removed it.
+    liveWorktree: (r: Run, worktree: string) => Promise<{ path: string; made: boolean }>;
+    // A sync of the Linear issues. False when it failed or the runner stopped during it.
+    syncIssues: (force?: boolean) => Promise<boolean>;
+  },
+) {
   // Wakeup ID to the filing of its extraction. One filing for each wakeup at a time.
   const filing = new Map<string, Promise<void>>();
   // Wakeup ID to the start of the give-up window of its filing: the first failed try, or the first failed try

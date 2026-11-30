@@ -1,28 +1,30 @@
 import { periodic } from "./periodic.ts";
 import type { StackReportPort } from "./stack-report.ts";
 import type { StackSweepPort } from "./stacks.ts";
+import type { RunnerContext } from "./context.ts";
 
 // The sweep and the report of the stacks in the background.
-export function createStacksJob({
-  stacks,
-  stackSweepMs,
-  stacksReport,
-  stackReportMs,
-  leaseGone,
-  now,
-  log,
-}: {
-  // Without it, nothing sweeps the stacks.
-  stacks: StackSweepPort | undefined;
-  stackSweepMs: number;
-  // Without it, nothing reports the stacks.
-  stacksReport: StackReportPort | undefined;
-  stackReportMs: number;
-  // True when the runner has no held renew of the lease: then the report sends no PUT.
-  leaseGone: () => boolean;
-  now: () => number;
-  log: (message: string) => void;
-}) {
+export function createStacksJob(
+  {
+    now,
+    log,
+    // When the lease is gone, the report sends no PUT.
+    lifecycle: { leaseGone },
+  }: Pick<RunnerContext, "now" | "log" | "lifecycle">,
+  {
+    stacks,
+    stackSweepMs,
+    stacksReport,
+    stackReportMs,
+  }: {
+    // Without it, nothing sweeps the stacks.
+    stacks: StackSweepPort | undefined;
+    stackSweepMs: number;
+    // Without it, nothing reports the stacks.
+    stacksReport: StackReportPort | undefined;
+    stackReportMs: number;
+  },
+) {
   // Sweeps the stacks in the background, at most once each stackSweepMs.
   const stackSweeping = stacks && periodic({ name: "stacks", every: stackSweepMs, run: () => stacks.sweep(), now, log });
   // Reports the stacks in the background, at most once each stackReportMs. A stop aborts the pass.

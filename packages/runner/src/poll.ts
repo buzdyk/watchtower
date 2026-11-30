@@ -17,8 +17,7 @@ import { answerComment } from "./activity.ts";
 import { NO_TURN, type Outcome, STOPPED } from "./agent-turn.ts";
 import type { createClaim } from "./claim.ts";
 import { isStopped, message } from "./errors.ts";
-import type { GitHubPort } from "./github.ts";
-import { LinearLastingError, type LinearPort, LinearWorkspaceError } from "./linear.ts";
+import { LinearLastingError, LinearWorkspaceError } from "./linear.ts";
 import { type Notes, ownerMessages, ownerState } from "./notes.ts";
 import type { KillResult, ProcessPort } from "./processes.ts";
 import { answersPrompt, chatReplyPrompt, resumePrompt } from "./prompts.ts";
@@ -27,8 +26,8 @@ import { interruptStale as sweep } from "./stale-sweep.ts";
 import type { Slots } from "./slots.ts";
 import type { Turns } from "./turns.ts";
 import type { createWakeupActions } from "./wakeup-actions.ts";
-import type { TeamClient } from "./team.ts";
 import { waited } from "./waited.ts";
+import type { RunnerContext } from "./context.ts";
 
 const NO_HEARTBEAT = "No heartbeat. The runner stopped without a clean shutdown.";
 
@@ -70,71 +69,60 @@ export function haltLine(runId: string, { killed, left }: KillResult): string {
 
 // The poll of the pending wakeups: the resume of a run with its lock and its blocks, the wakeups with no turn, the
 // acks of the delivered wakeups, the interrupt of the stale runs, and the stop of a run by the user.
-export function createPoll({
-  client,
-  linear,
-  github,
-  root,
-  runner,
-  env,
-  pollMs,
-  heartbeatMs,
-  processes,
-  slots,
-  turns,
-  actions,
-  acks,
-  notes,
-  claiming,
-  liveWorktree,
-  inFetchQueue,
-  diskHeld,
-  leaseGone,
-  runnerStopped,
-  runsSeen,
-  wake,
-  now,
-  log,
-}: {
-  client: TeamClient;
-  linear: LinearPort;
-  github: GitHubPort;
-  // The primary checkout.
-  root: string;
-  // The ID of this runner process.
-  runner: string;
-  env: NodeJS.ProcessEnv;
-  pollMs: number;
-  heartbeatMs: number;
-  processes: ProcessPort;
-  slots: Slots;
-  turns: Turns;
-  actions: Pick<ReturnType<typeof createWakeupActions>, "sendReplies" | "publish" | "file" | "prune" | "withChangedIssues">;
-  acks: Acks;
-  notes: Notes;
-  claiming: Pick<
-    ReturnType<typeof createClaim>,
-    "readPause" | "usagePaused" | "readDrain" | "drained" | "skipUnreadable" | "unfailed" | "devRunResumed" | "devRunEnded"
-  >;
-  // The worktree of the run, made again when the sweep removed it.
-  // signal: the stop of the run. The call rejects after make worktree exits. made: true when make worktree made it again.
-  liveWorktree: (r: Run, worktree: string, signal?: AbortSignal) => Promise<{ path: string; made: boolean }>;
-  // Runs the task in the queue of the fetches and pushes of the runner. An abort of the signal while the task waits
-  // rejects at once, and the task does not start.
-  inFetchQueue: <T>(task: () => Promise<T>, signal?: AbortSignal) => Promise<T>;
-  // True when a disk has less free space than the limit.
-  diskHeld: () => Promise<boolean>;
-  // True after the abort deadline of the lease, or after a lost lease.
-  leaseGone: () => boolean;
-  // True after stop().
-  runnerStopped: () => boolean;
-  // The count of the "runs" changes of the stream of serve, or null when serve reads no stream now.
-  runsSeen: () => number | null;
-  // Starts a tick of serve at once.
-  wake: () => void;
-  now: () => number;
-  log: (message: string) => void;
-}) {
+export function createPoll(
+  {
+    client,
+    linear,
+    github,
+    root,
+    runner,
+    env,
+    now,
+    log,
+    lifecycle: { leaseGone, stopped: runnerStopped },
+  }: Pick<RunnerContext, "client" | "linear" | "github" | "root" | "runner" | "env" | "now" | "log" | "lifecycle">,
+  {
+    pollMs,
+    heartbeatMs,
+    processes,
+    slots,
+    turns,
+    actions,
+    acks,
+    notes,
+    claiming,
+    liveWorktree,
+    inFetchQueue,
+    diskHeld,
+    runsSeen,
+    wake,
+  }: {
+    pollMs: number;
+    heartbeatMs: number;
+    processes: ProcessPort;
+    slots: Slots;
+    turns: Turns;
+    actions: Pick<ReturnType<typeof createWakeupActions>, "sendReplies" | "publish" | "file" | "prune" | "withChangedIssues">;
+    acks: Acks;
+    notes: Notes;
+    claiming: Pick<
+      ReturnType<typeof createClaim>,
+      "readPause" | "usagePaused" | "readDrain" | "drained" | "skipUnreadable" | "unfailed" | "devRunResumed" | "devRunEnded"
+    >;
+    // The worktree of the run, made again when the sweep removed it.
+    // signal: the stop of the run. The call rejects after make worktree exits. made: true when make worktree made it again.
+    liveWorktree: (r: Run, worktree: string, signal?: AbortSignal) => Promise<{ path: string; made: boolean }>;
+    // Runs the task in the queue of the fetches and pushes of the runner. An abort of the signal while the task waits
+    // rejects at once, and the task does not start.
+    inFetchQueue: <T>(task: () => Promise<T>, signal?: AbortSignal) => Promise<T>;
+    // True when a disk has less free space than the limit.
+    diskHeld: () => Promise<boolean>;
+    // The count of the "runs" changes of the stream of serve, or null when serve reads no stream now.
+    runsSeen: () => number | null;
+    // Starts a tick of serve at once.
+    wake: () => void;
+  },
+) {
   // The answer and chat-reply wakeups whose run cannot run now, by wakeup ID: the run is running, or another
   // run is active. The runner logged them. A poll skips such a wakeup until the block can be gone. See stillBlocked.
   const blocked = new Map<string, Block>();

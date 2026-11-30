@@ -86,6 +86,7 @@ import type {
 } from "../src/linear.ts";
 import type { BundleFs } from "../src/bundle.ts";
 import type { CheckoutPort } from "../src/checkout.ts";
+import type { Lifecycle, RunnerContext } from "../src/context.ts";
 import type { MakeTargets } from "../src/makefile.ts";
 import type { KillResult } from "../src/processes.ts";
 import { epicMember } from "../src/publish.ts";
@@ -1291,6 +1292,33 @@ export function deferred() {
 // immediate. A test awaits it before it asserts that something did not happen, with no wait on a clock.
 export function settled(): Promise<void> {
   return new Promise((r) => setImmediate(r));
+}
+
+// The runner context of a factory test: the team WT in /repo on main, an empty env, a lifecycle whose checks stay false,
+// Date.now and no log. A test gives the parts that it checks. The client and the ports take the fake of the test as it is.
+export function fakeContext(
+  over: Partial<Omit<RunnerContext, "client" | "linear" | "github" | "lifecycle">> & {
+    client?: unknown;
+    linear?: unknown;
+    github?: unknown;
+    lifecycle?: Partial<Lifecycle>;
+  } = {},
+): RunnerContext {
+  const { client = {}, linear = fakeLinear(), github = fakeGitHub(), lifecycle, ...rest } = over;
+  return {
+    team: "WT",
+    root: "/repo",
+    prBase: "main",
+    env: {},
+    runner: RUNNER_ID,
+    now: Date.now,
+    log: () => {},
+    ...rest,
+    client: client as TeamClient,
+    linear: linear as RunnerContext["linear"],
+    github: github as RunnerContext["github"],
+    lifecycle: { stopped: () => false, leaseGone: () => false, leaseLapsed: () => false, ...lifecycle },
+  };
 }
 
 // A stand-in for the /proc port. Each killRun finds no process of the run, unless a test sets its result.

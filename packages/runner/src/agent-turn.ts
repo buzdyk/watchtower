@@ -10,7 +10,6 @@ import { handoffSkills } from "./handoff/blocks.ts";
 import type { GitHubPort, OpenPr } from "./github.ts";
 import { HAND_BACK, SAVE_ISSUE_DOCUMENT } from "./issue-tools.ts";
 import { LEASE_LAPSED } from "./lease.ts";
-import type { LinearPort } from "./linear.ts";
 import { type createLinearMcp, linearProxy } from "./linear-mcp.ts";
 import { runServer, runToolNames, SERVER } from "./mcp-servers.ts";
 import type { Notes } from "./notes.ts";
@@ -24,8 +23,8 @@ import type { WebSearch } from "./search.ts";
 import type { Slots } from "./slots.ts";
 import { activityLog } from "./tool-activity.ts";
 import { ASK_QUESTION, DRAIN_STOP, type createToolset, type Toolset } from "./tools.ts";
-import type { TeamClient } from "./team.ts";
 import type { TestPrResult } from "./test-pr.ts";
+import type { RunnerContext } from "./context.ts";
 
 // A run as the runner works on it. A handoff, merge or answer run that the runner just started has the PR that
 // the start checked. A resumed run has none: the turn checks the PR of the watch again. bundle: the bundle version
@@ -170,82 +169,70 @@ export function drainHook(draining: () => boolean, kind: RunKind | null): HookCa
 
 // The agent turn of a run: the toolset and the options of the SDK, the query, and the end of the turn as a TurnEnd.
 // It owns the controllers of the turns, and the documents that each run created.
-export function createAgentTurn({
-  client,
-  team,
-  query,
-  linear,
-  github,
-  queued,
-  samePrOfRepo,
-  root,
-  prBase,
-  env,
-  order,
-  linearRemote,
-  toolset,
-  checks,
-  testPr,
-  settings,
-  search,
-  bundles,
-  runner,
-  checkout,
-  slots,
-  notes,
-  delivered,
-  leaseLapsed,
-  runnerStopped,
-  draining = () => false,
-  now,
-  log,
-}: {
-  client: TeamClient;
-  // The team of the runner. record_extraction takes it also when GET /runners fails.
-  team: Team;
-  query: (params: { prompt: string; options: Options }) => AsyncIterable<SDKMessage>;
-  linear: LinearPort;
-  github: GitHubPort;
-  // The port with its pushes in the queue of the fetches, and with the check of the signal of the turn (fetch-queue.ts).
-  queued: (port: GitHubPort, signal?: AbortSignal) => GitHubPort;
-  // True when the open PR of a branch is the PR of the watch, by the current repo name and the number (same-pr.ts).
-  samePrOfRepo: SamePrOfRepo;
-  // The primary checkout.
-  root: string;
-  prBase: string;
-  env: NodeJS.ProcessEnv;
-  order: ReturnType<typeof createOrder>;
-  // The connection to the Linear MCP server, or undefined without a Linear token.
-  linearRemote: ReturnType<typeof createLinearMcp> | undefined;
-  toolset: typeof createToolset;
-  // True when the runs get record_check (ADR 0024).
-  checks: boolean;
-  // The test PR of the check runs (ADR 0027): found or opened, the error of the step that failed, or null when the check
-  // runs only read. Each turn of a check run calls it, after releaseCheckWrites of the settings.
-  testPr: () => Promise<TestPrResult | null>;
-  // The runner settings of the team (ADR 0036). Each turn reads run_models and the id of the settings version.
-  settings: Pick<RunnerSettings, "current" | "versionId">;
-  search: WebSearch;
-  // The bundle of the team of the runner: each turn loads it (ADR 0034).
-  bundles: Bundles;
-  // The ID of this runner process: the turn records its bundle version as the runner of the turn.
-  runner: string;
-  // The turns in the primary checkout and the update of the checkout (checkout-job.ts).
-  checkout: { enter: (runId: string) => void; leave: (runId: string) => void; running: () => Promise<void> | undefined };
-  slots: Slots;
-  notes: Notes;
-  // True when the turn of the wakeup started, and its ack failed (acks.ts).
-  delivered: (wakeupId: string) => boolean;
-  // True after the abort deadline of the lease.
-  leaseLapsed: () => boolean;
-  // True after stop().
-  runnerStopped: () => boolean;
-  // True while a drain record names this runner (claim.ts drained). The turns get the drain request and
-  // drain_stop.
-  draining?: () => boolean;
-  now: () => number;
-  log: (message: string) => void;
-}) {
+export function createAgentTurn(
+  {
+    client,
+    // record_extraction takes the team also when GET /runners fails.
+    team,
+    linear,
+    github,
+    root,
+    prBase,
+    env,
+    // The turn records its bundle version with the ID of this runner as the runner of the turn.
+    runner,
+    now,
+    log,
+    lifecycle: { leaseLapsed, stopped: runnerStopped },
+  }: Pick<RunnerContext, "client" | "team" | "linear" | "github" | "root" | "prBase" | "env" | "runner" | "now" | "log" | "lifecycle">,
+  {
+    query,
+    queued,
+    samePrOfRepo,
+    order,
+    linearRemote,
+    toolset,
+    checks,
+    testPr,
+    settings,
+    search,
+    bundles,
+    checkout,
+    slots,
+    notes,
+    delivered,
+    draining = () => false,
+  }: {
+    query: (params: { prompt: string; options: Options }) => AsyncIterable<SDKMessage>;
+    // The port with its pushes in the queue of the fetches, and with the check of the signal of the turn (fetch-queue.ts).
+    queued: (port: GitHubPort, signal?: AbortSignal) => GitHubPort;
+    // True when the open PR of a branch is the PR of the watch, by the current repo name and the number (same-pr.ts).
+    samePrOfRepo: SamePrOfRepo;
+    order: ReturnType<typeof createOrder>;
+    // The connection to the Linear MCP server, or undefined without a Linear token.
+    linearRemote: ReturnType<typeof createLinearMcp> | undefined;
+    toolset: typeof createToolset;
+    // True when the runs get record_check (ADR 0024).
+    checks: boolean;
+    // The test PR of the check runs (ADR 0027): found or opened, the error of the step that failed, or null when the check
+    // runs only read. Each turn of a check run calls it, after releaseCheckWrites of the settings.
+    testPr: () => Promise<TestPrResult | null>;
+    // The runner settings of the team (ADR 0036). Each turn reads run_models and the id of the settings version.
+    settings: Pick<RunnerSettings, "current" | "versionId">;
+    search: WebSearch;
+    // The bundle of the team of the runner: each turn loads it (ADR 0034).
+    bundles: Bundles;
+    // The turns in the primary checkout and the update of the checkout (checkout-job.ts).
+    checkout: { enter: (runId: string) => void; leave: (runId: string) => void; running: () => Promise<void> | undefined };
+    slots: Slots;
+    notes: Notes;
+    // True when the turn of the wakeup started, and its ack failed (acks.ts).
+    delivered: (wakeupId: string) => boolean;
+    // True while a drain record names this runner (claim.ts drained). The turns get the drain request and
+    // drain_stop.
+    draining?: () => boolean;
+  },
+) {
   const controllers = new Set<AbortController>();
   // Run ID to the documents that save_issue_document created in the run. Each turn gets a new toolset, so the set
   // lives here: a save with the id in a later turn, after a record that failed, still records "created". The end

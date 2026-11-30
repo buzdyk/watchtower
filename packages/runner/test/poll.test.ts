@@ -2,13 +2,11 @@ import type { TeamClient } from "../src/team.ts";
 import { describe, expect, it, vi } from "vitest";
 import { ApiRequestError, type Client, RUN_IS_RUNNING, type Run, type Wakeup } from "@watchtower/contract";
 import { createAcks } from "../src/acks.ts";
-import type { GitHubPort } from "../src/github.ts";
-import type { LinearPort } from "../src/linear.ts";
 import { createNotes } from "../src/notes.ts";
 import { createPoll, haltLine } from "../src/poll.ts";
 import { createSlots } from "../src/slots.ts";
 import type { Turns } from "../src/turns.ts";
-import { deferred, fakeGitHub, fakeLinear, fakeProcesses, message, run, settled, wakeup } from "./fakes.ts";
+import { fakeContext, deferred, fakeProcesses, message, run, settled, wakeup } from "./fakes.ts";
 
 // lease.gone: the runner has no held renew of the lease (a lapse). slotWake: the wake of the slots, when a turn frees a
 // slot while a wakeup waits for one. disk: a full disk holds the agent turns.
@@ -53,13 +51,7 @@ function pollOf(
     devRunResumed: vi.fn((_r: Run) => {}),
     devRunEnded: vi.fn((_runId: string) => {}),
   };
-  const polling = createPoll({
-    client: client as unknown as TeamClient,
-    linear: fakeLinear() as unknown as LinearPort,
-    github: fakeGitHub() as unknown as GitHubPort,
-    root: "/repo",
-    runner: "runner-1",
-    env: {},
+  const polling = createPoll(fakeContext({ client, runner: "runner-1", log, lifecycle: { leaseGone: () => lease.gone } }), {
     pollMs: 5_000,
     heartbeatMs: 30_000,
     processes,
@@ -72,12 +64,8 @@ function pollOf(
     liveWorktree: async (_r, worktree) => ({ path: worktree, made: false }),
     inFetchQueue: (task) => task(),
     diskHeld: async () => disk,
-    leaseGone: () => lease.gone,
-    runnerStopped: () => false,
     runsSeen: () => null,
     wake: () => {},
-    now: Date.now,
-    log,
   });
   return { polling, client, processes, actions, turns, drain, lines, slots, acks, lease, claiming };
 }

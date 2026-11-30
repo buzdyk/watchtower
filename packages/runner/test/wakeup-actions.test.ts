@@ -1,9 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Client } from "@watchtower/contract";
 import type { GitHubPort } from "../src/github.ts";
-import { LinearLastingError, type LinearPort } from "../src/linear.ts";
+import { LinearLastingError } from "../src/linear.ts";
 import { createWakeupActions, filingStatus } from "../src/wakeup-actions.ts";
-import { deferred, extraction, fakeGitHub, fakeLinear, wakeup } from "./fakes.ts";
+import { fakeContext, deferred, extraction, fakeGitHub, fakeLinear, wakeup } from "./fakes.ts";
 
 function actionsOf(linear = fakeLinear()) {
   const client = {
@@ -16,19 +15,12 @@ function actionsOf(linear = fakeLinear()) {
   };
   const lines: string[] = [];
   let at = 0;
-  const actions = createWakeupActions({
-    client: client as unknown as Client,
-    linear: linear as unknown as LinearPort,
-    github: fakeGitHub() as unknown as GitHubPort,
+  const actions = createWakeupActions(fakeContext({ client, linear, now: () => at, log: (line) => lines.push(line) }), {
     queuedGithub: fakeGitHub() as unknown as GitHubPort,
-    env: {},
     fileGiveUpMs: 60_000,
     devAfterScoping: () => "manual",
     liveWorktree: async (_r, worktree) => ({ path: worktree, made: false }),
     syncIssues: async () => true,
-    stopped: () => false,
-    now: () => at,
-    log: (line) => lines.push(line),
   });
   return { actions, client, linear, lines, tick: (ms: number) => (at += ms) };
 }

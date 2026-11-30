@@ -2,15 +2,13 @@ import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiRequestError, type Client, RUN_IS_STOPPED, STOPPED_BY_USER } from "@watchtower/contract";
+import { ApiRequestError, RUN_IS_STOPPED, STOPPED_BY_USER } from "@watchtower/contract";
 import type { createAgentTurn, TurnEnd, TurnOptions } from "../src/agent-turn.ts";
-import type { GitHubPort } from "../src/github.ts";
 import { LEASE_LAPSED } from "../src/lease.ts";
-import type { LinearPort } from "../src/linear.ts";
 import { createProcessPort, type ProcessPort, RUN_ID_ENV } from "../src/processes.ts";
 import { createSlots } from "../src/slots.ts";
 import { createTurns } from "../src/turns.ts";
-import { deferred, fakeGitHub, fakeLinear, fakeProcesses, run, settled } from "./fakes.ts";
+import { fakeContext, deferred, fakeGitHub, fakeProcesses, run, settled } from "./fakes.ts";
 
 function turnsOf({
   heartbeat = async () => {},
@@ -32,12 +30,7 @@ function turnsOf({
   const halt = vi.fn(async () => ({ killed: [1], left: [], children: [] }));
   const lines: string[] = [];
   const github = fakeGitHub();
-  const turns = createTurns({
-    client: client as unknown as Client,
-    linear: fakeLinear() as unknown as LinearPort,
-    github: github as unknown as GitHubPort,
-    root: "/repo",
-    runner: "runner-1",
+  const turns = createTurns(fakeContext({ client, github, runner: "runner-1", log: (line) => lines.push(line) }), {
     handoffAfterDev: () => "manual",
     heartbeatMs: 1,
     slots: createSlots({ maxRuns: 2, wake: () => {} }),
@@ -45,7 +38,6 @@ function turnsOf({
     holdUsage: () => {},
     halt,
     processes,
-    log: (line) => lines.push(line),
   });
   return { turns, client, agentTurn, github, halt, processes, lines };
 }
