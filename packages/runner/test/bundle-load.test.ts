@@ -120,11 +120,14 @@ const KINDS: { name: string; run: () => Run; found?: ReturnType<typeof issue>; s
   { name: "check", run: checkRun, skills: WT_SKILLS, prepare: withChecks },
 ];
 
+const agentsFile = (content: string) => ({ path: "AGENTS.md", content, executable: false });
+
 describe("the bundle of each turn", () => {
   for (const kind of KINDS) {
     it(`a ${kind.name} run loads the plugin directory of its turn, records the version before the query, and lists only wt: skills`, async () => {
       const { fake, runner, calls, fs, seen } = setup({ queue: [kind.run()], ...(kind.found && { found: kind.found }) });
       kind.prepare?.(fake);
+      fake.teams.bundle.mockResolvedValue(bundleVersion({ files: [...BUNDLE_FILES, agentsFile("# Rules\n\nUse tabs.\n")] }));
       await runner.claim();
       await runner.idle();
       expect(fake.teams.bundle).toHaveBeenCalledWith("WT");
@@ -147,6 +150,11 @@ describe("the bundle of each turn", () => {
       const subagents = kind.name === "handoff" || kind.name === "answer" ? 1 : 0;
       expect(lines).toHaveLength(1 + subagents);
       expect(lines.filter((l) => l.startsWith("Tell each subagent that runs a skill:"))).toHaveLength(subagents);
+      // The AGENTS.md of the team ends the system prompt (WT-1165). The turn also writes it to the plugin directory, and
+      // the main agent of a run with subagents gives each subagent its path.
+      expect(append(options).endsWith(`\n${TEAM_AGENTS_HEADING}\n# Rules\n\nUse tabs.`)).toBe(true);
+      expect(files.get(`${dir}/AGENTS.md`)).toEqual({ content: "# Rules\n\nUse tabs.\n", mode: 0o644 });
+      expect(append(options).split("\n").filter((l) => l.includes(`${dir}/AGENTS.md`))).toHaveLength(subagents);
       // The turn ended: its directory is gone.
       expect(fs.dirs(ROOT)).toEqual([]);
     });
@@ -168,23 +176,10 @@ describe("the bundle of each turn", () => {
     expect(fs.dirs(ROOT)).toEqual([]);
   });
 
-  // The AGENTS.md of the bundle of the team ends the system prompt of each turn (WT-1165).
-  const agentsFile = (content: string) => ({ path: "AGENTS.md", content, executable: false });
-  for (const kind of KINDS) {
-    it(`the system prompt of a ${kind.name} run ends with the AGENTS.md of the team, and the file is not in the plugin directory`, async () => {
-      const { fake, runner, calls, seen } = setup({ queue: [kind.run()], ...(kind.found && { found: kind.found }) });
-      kind.prepare?.(fake);
-      fake.teams.bundle.mockResolvedValue(bundleVersion({ files: [...BUNDLE_FILES, agentsFile("# Rules\n\nUse tabs.\n")] }));
-      await runner.claim();
-      await runner.idle();
-      const { options } = calls[0]!;
-      expect(append(options).endsWith(`\n${TEAM_AGENTS_HEADING}\n# Rules\n\nUse tabs.`)).toBe(true);
-      expect([...seen[0]!.files.keys()].some((path) => path.endsWith("/AGENTS.md"))).toBe(false);
-    });
-  }
-
-  it("each turn has the AGENTS.md of the version that it loads: a resume turn gets the changed file, and a version with none or with only whitespace gets no section", async () => {
-    const { fake, runner, calls } = setup({ queue: [run({ kind: "scoping" })] });
+  // The runner builds the append on each turn. Where the CLI records the system prompt of a session, a resumed session
+  // can keep the append of its first turn (docs/runner.md): this checks only the options that the runner passes.
+  it("the runner passes each turn, also a resume turn, the AGENTS.md of the version that it loads: a version with none or with only whitespace gives no section and no file", async () => {
+    const { fake, runner, calls, seen } = setup({ queue: [run({ kind: "scoping" })] });
     fake.teams.bundle.mockResolvedValueOnce(bundleVersion({ files: [...BUNDLE_FILES, agentsFile("Old rule.")] }));
     await runner.claim();
     await runner.idle();
@@ -202,6 +197,8 @@ describe("the bundle of each turn", () => {
     expect(appends[0]!.endsWith(`\n${TEAM_AGENTS_HEADING}\nOld rule.`)).toBe(true);
     expect(appends[1]!.endsWith(`\n${TEAM_AGENTS_HEADING}\nNew rule.`)).toBe(true);
     for (const a of appends.slice(2)) expect(a).not.toContain(TEAM_AGENTS_HEADING);
+    const written = seen.map(({ files }) => [...files].filter(([path]) => path.endsWith("/AGENTS.md")).map(([, f]) => f.content));
+    expect(written).toEqual([["Old rule."], ["New rule."], [], []]);
   });
 
   it("loads the bundle of the team of the runner", async () => {
@@ -529,7 +526,7 @@ describe("a turn with no bundle", () => {
 });
 
 describe("the end of the turn and the start of the runner", () => {
-  it("writes only the files of docs/skills/, docs/agents/ and scripts/, and logs each other file", async () => {
+  it("writes only the files of docs/skills/, docs/agents/ and scripts/ and the root AGENTS.md, and logs each other file", async () => {
     const { fake, client } = fakeClient();
     const fs = memoryBundleFs();
     const logs: string[] = [];
@@ -543,13 +540,15 @@ describe("the end of the turn and the start of the runner", () => {
     const bundles = createBundles({ client, team: "WT", root: ROOT, fs, log: (line) => logs.push(line) });
     const turn = await bundles.load("run1");
     const written = [...fs.files.keys()].map((path) => path.slice(turn.dir.length + 1)).sort();
-    expect(written).toEqual([...BUNDLE_FILES.map((f) => f.path), ".claude-plugin/plugin.json"].sort());
-    // The root AGENTS.md: kept on the turn, not written and not logged.
+    expect(written).toEqual([...BUNDLE_FILES.map((f) => f.path), ".claude-plugin/plugin.json", "AGENTS.md"].sort());
+    // The root AGENTS.md: kept on the turn, written for the subagents, and not logged.
     expect(logs).toEqual(
       parts.map((path) => `bundle: version 4 of team WT: skipped ${path}, which is not in docs/skills/, docs/agents/, scripts/`),
     );
     expect(turn.agents).toBe("Team rules.");
-    expect((await bundles.load("run2")).agents).toBeNull();
+    const none = await bundles.load("run2");
+    expect(none.agents).toBeNull();
+    expect(fs.files.has(`${none.dir}/AGENTS.md`)).toBe(false);
   });
 
   // The claim of a handoff run reads the version for its shape and its first message, and the turn loads it (WT-949).

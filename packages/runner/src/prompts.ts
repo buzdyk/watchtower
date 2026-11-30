@@ -6,7 +6,7 @@ import { handoffMessage, type CappedShape, type Shape } from "./handoff/blocks.t
 import type { LinearIssue } from "./linear.ts";
 import { PROJECT_RUNNER_COMMAND } from "./ops.ts";
 import { RESOLVE_STOP, STOPPED_SUMMARY } from "./ops-tools.ts";
-import { teamAgentsLines } from "./team-agents.ts";
+import { subagentTeamAgentsLines, teamAgentsLines } from "./team-agents.ts";
 
 // record_decision does not stop the run. It logs a choice that the agent took without asking.
 const RECORD_BAR =
@@ -123,18 +123,15 @@ export function bundleLine(bundle: string): string {
 }
 
 // The system prompt goes only to the main agent. A subagent of a handoff or an answer run that runs a skill gets the
-// plugin directory from the main agent.
-function subagentBundleLines(bundle: string | null): string[] {
-  if (!bundle) return [];
-  return [
-    `Tell each subagent that runs a skill: the skills, the bindings and the scripts of this run are in the plugin directory ${bundle}. In the files of that directory, the paths docs/skills/, docs/agents/ and scripts/ are relative to that directory, not to the checkout, and /<name> is /${PLUGIN}:<name>. A file that is not in that directory is in the checkout.`,
-  ];
+// plugin directory from the main agent, and each subagent the AGENTS.md of the team (subagentTeamAgentsLines).
+function subagentBundleLines(bundle: string | null, agents: string | null): string[] {
+  return bundle ? [`Tell each subagent that runs a skill: the skills, the bindings and the scripts of this run are in the plugin directory ${bundle}. In the files of that directory, the paths docs/skills/, docs/agents/ and scripts/ are relative to that directory, not to the checkout, and /<name> is /${PLUGIN}:<name>. A file that is not in that directory is in the checkout.`, ...subagentTeamAgentsLines(bundle, agents)] : [];
 }
 
 // The lines of a handoff run on the PR with this number (ADR 0009). A run with a stored shape follows the steps of its
 // first message. A run with no shape started with /handoff-pr before the runner picked shapes, and keeps its lines on
-// each resume (ADR 0031). bundle: the plugin directory of the turn.
-function handoffLines(pr: number, shape: Shape | null, bundle: string | null): string[] {
+// each resume (ADR 0031). bundle: the plugin directory of the turn. agents: the AGENTS.md of the team.
+function handoffLines(pr: number, shape: Shape | null, bundle: string | null, agents: string | null): string[] {
   const steps = shape ? "the steps say" : `/${PLUGIN}:handoff-pr says`;
   // A skim review has no subagent: the main agent holds both seats (ADR 0031). It gets no line about a subagent. The
   // ENOSPC line of the main agent is in each run that asks.
@@ -156,7 +153,7 @@ function handoffLines(pr: number, shape: Shape | null, bundle: string | null): s
           `Only you, the main agent, ask the user, with ask_question. A subagent cannot ask: tell each subagent to stop with \`QUESTIONS — PR #${pr} <step>\` and its questions.`,
           `Tell each subagent that builds, installs, tests or starts the stack: on ENOSPC, stop with \`QUESTIONS — PR #${pr} <step>\` and put the output of \`${DF_COMMAND}\` in its report. Do not copy files from other runs, worktrees or /tmp.`,
           subagentLoadLine(pr),
-          ...subagentBundleLines(bundle),
+          ...subagentBundleLines(bundle, agents),
           "Call ask_question only when no subagent still runs. The call ends the turn and stops each subagent that still runs.",
           "After the answer, start a new subagent for that step. Give it the report of the earlier subagent and the answers.",
         ]),
@@ -181,7 +178,7 @@ function mergeLines(pr: number): string[] {
 }
 
 // The lines of an answer run on the PR with this number (ADR 0025). bundle: the plugin directory of the turn.
-function answerLines(pr: number, bundle: string | null): string[] {
+function answerLines(pr: number, bundle: string | null, agents: string | null): string[] {
   return [
     `This is an answer run on PR #${pr}. It works the open review threads with /${PLUGIN}:answer-pr, and drafts one reply for each thread.`,
     "This run does not push and does not post. Commit each fix with its pinning test on the current branch. git push, gh pr comment, gh pr review and each gh api write are blocked.",
@@ -192,7 +189,7 @@ function answerLines(pr: number, bundle: string | null): string[] {
     `Only you, the main agent, ask the user with ask_question and call save_replies. A subagent cannot: tell each subagent to stop with \`QUESTIONS — PR #${pr} <step>\` and its questions, and to put its draft replies in its report.`,
     `Tell each subagent that builds, installs, tests or starts the stack: on ENOSPC, stop with \`QUESTIONS — PR #${pr} <step>\` and put the output of \`${DF_COMMAND}\` in its report. Do not copy files from other runs, worktrees or /tmp.`,
     subagentLoadLine(pr),
-    ...subagentBundleLines(bundle),
+    ...subagentBundleLines(bundle, agents),
     "Call ask_question only when no subagent still runs. The call ends the turn and stops each subagent that still runs.",
     "This run has no hand_back, and the issue keeps its status. Put a gap in the spec in a question with ask_question or in record_extraction.",
   ];
@@ -231,7 +228,7 @@ export function systemAppend(
     ...(chat ? CHAT_LINES : []),
     ...(bash && !chat ? LOAD_LINES : []),
     ...(bundle ? [bundleLine(bundle)] : []),
-    ...(handoff ? onPrLines(handoff, bundle) : []),
+    ...(handoff ? onPrLines(handoff, bundle, agents) : []),
     ...(search ? SEARCH_LINES : []),
     ...read,
     ...teamAgentsLines(agents),
@@ -292,9 +289,9 @@ export function checkPrompt(sha: string | null, checks: CheckOfRun[]): string {
 // The PR of a run on a PR, and the stored shape of a handoff run.
 type OnPr = { pr: number; merge?: boolean; answer?: boolean; shape?: Shape | null };
 
-function onPrLines({ pr, merge, answer, shape }: OnPr, bundle: string | null): string[] {
+function onPrLines({ pr, merge, answer, shape }: OnPr, bundle: string | null, agents: string | null): string[] {
   if (merge) return mergeLines(pr);
-  return answer ? answerLines(pr, bundle) : handoffLines(pr, shape ?? null, bundle);
+  return answer ? answerLines(pr, bundle, agents) : handoffLines(pr, shape ?? null, bundle, agents);
 }
 
 // The first message of an answer run runs the skill of the bundle on the PR.

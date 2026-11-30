@@ -18,8 +18,9 @@ const SKILLS_DIR = "docs/skills/";
 // turn skips each other file.
 const LOADED_DIRS: readonly string[] = BUNDLE_LOADED_DIRS;
 const MANIFEST = ".claude-plugin/plugin.json";
-// The AGENTS.md of the team at the root of a bundle. The turn keeps its content for the system prompt, and does not
-// write it to the plugin directory.
+// The AGENTS.md of the team at the root of a bundle. The turn keeps its content for the system prompt. A subagent does
+// not get the system prompt, so the turn also writes the file to the root of the plugin directory, where Claude Code
+// does not load it as a part of the plugin, and the main agent tells each subagent its path.
 export const TEAM_AGENTS = "AGENTS.md";
 const MANIFEST_JSON = `${JSON.stringify({ name: PLUGIN, skills: `./${SKILLS_DIR}` })}\n`;
 
@@ -138,10 +139,15 @@ export function createBundles({
     };
     try {
       for (const file of version.files) {
+        // No file for content with only whitespace: it gives no section either (teamAgentsLines).
+        if (file.path === TEAM_AGENTS) {
+          if (file.content.trim()) await fs.write(join(dir, TEAM_AGENTS), file.content, 0o644);
+          continue;
+        }
         if (!LOADED_DIRS.some((d) => file.path.startsWith(d))) {
-          // The manifest of the runner goes at its path below. The handoff files and the AGENTS.md of the team are not
-          // part of the plugin: the claim and the turn read them from the version.
-          if (file.path !== MANIFEST && file.path !== TEAM_AGENTS && !file.path.startsWith(HANDOFF_DIR)) log(`bundle: version ${version.number} of team ${team}: skipped ${file.path}, which is not in ${LOADED_DIRS.join(", ")}`);
+          // The manifest of the runner goes at its path below. The handoff files are not part of the plugin: the claim
+          // and the turn read them from the version.
+          if (file.path !== MANIFEST && !file.path.startsWith(HANDOFF_DIR)) log(`bundle: version ${version.number} of team ${team}: skipped ${file.path}, which is not in ${LOADED_DIRS.join(", ")}`);
           continue;
         }
         const path = join(dir, file.path);
