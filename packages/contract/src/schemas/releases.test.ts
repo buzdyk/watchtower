@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { RELEASE_IS, releaseIs } from "./chats.ts";
-import { PutPublish, PutRelease, Release } from "./releases.ts";
+import { PutPublish, PutRelease, Release, ReleaseTestFailure } from "./releases.ts";
 
 describe("releases", () => {
   const ok = { status: "done", sha: "a".repeat(40), failedStep: null, prs: [{ number: 3, title: "t", url: "https://github.com/o/r/pull/3" }] };
@@ -20,7 +20,19 @@ describe("releases", () => {
     expect(PutRelease.parse({ ...ok, testFailures: [failure] }).testFailures).toEqual([failure]);
     expect(PutRelease.parse({ ...ok, testFailures: [{ ...failure, file: null, extractionId: null }] }).testFailures).toHaveLength(1);
     expect(PutRelease.safeParse({ ...ok, testFailures: [{ ...failure, issue: "WT-1" }] }).success).toBe(false);
+    expect(PutRelease.safeParse({ ...ok, testFailures: [{ ...failure, extraction: null }] }).success).toBe(false);
     expect(PutRelease.safeParse({ ...ok, testFailures: [{ ...failure, package: "" }] }).success).toBe(false);
+  });
+
+  // The API fills the issue and the state of the extraction, so that the Ops page tells a filing from a filing that
+  // failed, a dropped extraction and no extraction.
+  it("gives the failed test files with the issue and the state of the extraction", () => {
+    const failure = { package: "api", file: null, extractionId: "e1", issue: null };
+    const extraction = { status: "unfiled", filing: false, error: "Linear is down" };
+    expect(ReleaseTestFailure.parse({ ...failure, extraction })).toEqual({ ...failure, extraction });
+    expect(ReleaseTestFailure.parse({ ...failure, extractionId: null, extraction: null }).extraction).toBeNull();
+    expect(ReleaseTestFailure.safeParse(failure).success).toBe(false);
+    expect(ReleaseTestFailure.safeParse({ ...failure, extraction: { ...extraction, status: "lost" } }).success).toBe(false);
   });
 
   it("needs the GitHub PR URL of the number of each PR", () => {

@@ -7,6 +7,7 @@ import {
   type Release,
   type ReleaseListItem,
   ReleaseListQuery,
+  type PutTestFailure,
   type ReleasePr,
   type ReleaseTestFailure,
   releaseIs,
@@ -17,6 +18,7 @@ import { extractions, fields, releases, runs, watches } from "../db/schema.ts";
 import { conflict, notFound, now, readBody, teamQuery, validate } from "../http.ts";
 import { startChecks } from "./checks.ts";
 import { ownedByTeam } from "./owner.ts";
+import { pendingFiles } from "../store/extractions.ts";
 import { isEnded, requireRun } from "../store/runs.ts";
 
 // The API leaves seq out of its responses.
@@ -32,16 +34,28 @@ const selectWithSummary = (store: Reader) =>
 // The releases of the runs of the team: a release is of the team of its run (docs/team-tokens.md).
 const ofTeam = (team: Team) => sql`exists (select 1 from ${runs} where ${runs.id} = ${releases.runId} and ${ownedByTeam(runs, team)})`;
 
-// The issue of the extraction of each failed test file of the rows (WT-1154): null until the runner filed it.
-async function withTestIssues<T extends { testFailures: Omit<ReleaseTestFailure, "issue">[] }>(store: Reader, rows: T[]): Promise<(T & { testFailures: ReleaseTestFailure[] })[]> {
+// The issue and the state of the extraction of each failed test file of the rows (WT-1154). issue: null until the
+// runner filed it. extraction: null with no extractionId, or when the API has no extraction with the ID.
+async function withTestIssues<T extends { testFailures: PutTestFailure[] }>(store: Reader, rows: T[]): Promise<(T & { testFailures: ReleaseTestFailure[] })[]> {
   const ids = rows.flatMap((row) => row.testFailures.flatMap((f) => f.extractionId ?? []));
-  const found = ids.length ? await store.select({ id: extractions.id, issue: extractions.issue }).from(extractions).where(inArray(extractions.id, ids)) : [];
-  const issueOf = new Map(found.map((e) => [e.id, e.issue]));
-  return rows.map((row) => ({ ...row, testFailures: row.testFailures.map((f) => ({ ...f, issue: f.extractionId ? (issueOf.get(f.extractionId) ?? null) : null })) }));
+  const found = ids.length
+    ? await store.select({ id: extractions.id, issue: extractions.issue, status: extractions.status, error: extractions.error }).from(extractions).where(inArray(extractions.id, ids))
+    : [];
+  const filing = await pendingFiles(store, ids);
+  const byId = new Map(found.map((e) => [e.id, e]));
+  return rows.map((row) => ({
+    ...row,
+    testFailures: row.testFailures.map((f) => {
+      const e = f.extractionId ? byId.get(f.extractionId) : undefined;
+      // As toExtractions: a linked extraction is filed, also before the runner acks its wakeup.
+      const extraction = e ? { status: e.status, filing: e.status === "unfiled" && filing.has(e.id), error: e.error } : null;
+      return { ...f, issue: e?.issue ?? null, extraction };
+    }),
+  }));
 }
 
 // One row with the issues of its failed test files.
-const withIssuesOf = async <T extends { testFailures: Omit<ReleaseTestFailure, "issue">[] }>(store: Reader, row: T) => (await withTestIssues(store, [row]))[0]!;
+const withIssuesOf = async <T extends { testFailures: PutTestFailure[] }>(store: Reader, row: T) => (await withTestIssues(store, [row]))[0]!;
 
 async function requireRelease(store: Reader, id: string): Promise<Release> {
   const row = await first(select(store).where(eq(releases.id, id)).limit(1));

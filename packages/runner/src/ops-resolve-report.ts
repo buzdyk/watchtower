@@ -1,4 +1,4 @@
-import { ApiRequestError, type Client, type ReleaseTestFailure, type Team } from "@watchtower/contract";
+import { ApiRequestError, type Client, type PutTestFailure, type Team } from "@watchtower/contract";
 import { tail } from "./ops-exec.ts";
 import { sentenceOf } from "./ops-parse.ts";
 import { type TestCommand, testPackageOf } from "./ops-resolve.ts";
@@ -13,7 +13,7 @@ export const TEST_FAILURE_TAIL = 2000;
 // A test file that failed in the test phase, with the extraction that the supervisor filed for it. file: the path in
 // the repo, null when the output names no test file. tests: the names of the failed tests, "describe > test".
 // extractionId: null when the record failed. error: why the record or the file of the extraction failed.
-export type TestFailure = Omit<ReleaseTestFailure, "issue"> & { tests: string[]; error?: string };
+export type TestFailure = PutTestFailure & { tests: string[]; error?: string };
 
 // The line of the summary about op_resolve, with the data of its result.
 export type ResolveReport = {
@@ -95,7 +95,7 @@ export function failedTestsOf(command: TestCommand, output: string, mask: (text:
 
 // The failed test files of the report of the release (PUT /runs/:id/release), as its field: the API fills the issues.
 // None with no failed test.
-export function releaseTestFailures(r: ResolveReport | undefined): { testFailures?: Omit<ReleaseTestFailure, "issue">[] } {
+export function releaseTestFailures(r: ResolveReport | undefined): { testFailures?: PutTestFailure[] } {
   const failures = r?.testFailures ?? [];
   return failures.length ? { testFailures: failures.map((f) => ({ package: f.package, file: f.file, extractionId: f.extractionId })) } : {};
 }

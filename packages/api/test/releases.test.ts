@@ -138,23 +138,25 @@ describe("releases", () => {
   });
 
   // WT-1154: the supervisor files an extraction for each test file that failed in the test phase of op_resolve.
-  it("stores the failed test files, and fills the issue of each extraction once the runner linked it", async () => {
+  it("stores the failed test files, and fills the issue and the state of each extraction", async () => {
     const { client } = await setup();
     const { run, release } = await startRelease(client);
     const filed = await client.extractions.record({ runId: run.id, title: "Test fails: packages/api/test/a.test.ts", team: "WT" });
-    const unfiled = await client.extractions.record({ runId: run.id, title: "Test fails: packages/api", team: "WT" });
+    const dropped = await client.extractions.record({ runId: run.id, title: "Test fails: packages/api", team: "WT" });
     await client.extractions.file(filed.id, { leftover: true });
-    await client.extractions.file(unfiled.id, { leftover: true });
+    await client.extractions.drop(dropped.id);
     const testFailures = [
       { package: "api", file: "packages/api/test/a.test.ts", extractionId: filed.id },
-      { package: "api", file: null, extractionId: unfiled.id },
+      { package: "api", file: null, extractionId: dropped.id },
       { package: "web", file: "packages/web/src/b.test.tsx", extractionId: null },
     ];
     const body: PutRelease = { status: "done", sha: SHA1, failedStep: null, prs: [], testFailures };
     const done = await client.releases.finish(run.id, body);
-    expect(done.testFailures).toEqual(testFailures.map((f) => ({ ...f, issue: null })));
+    // The web app tells a filing from a dropped extraction and no extraction.
+    const states = [{ status: "unfiled", filing: true, error: null }, { status: "dropped", filing: false, error: null }, null];
+    expect(done.testFailures).toEqual(testFailures.map((f, i) => ({ ...f, issue: null, extraction: states[i] })));
     await client.extractions.link(filed.id, { issue: "WT-77" });
-    const linked = testFailures.map((f, i) => ({ ...f, issue: i === 0 ? "WT-77" : null }));
+    const linked = testFailures.map((f, i) => ({ ...f, issue: i === 0 ? "WT-77" : null, extraction: i === 0 ? { status: "filed", filing: false, error: null } : states[i] }));
     expect((await client.releases.get(release.id)).testFailures).toEqual(linked);
     expect((await client.releases.list()).find((r) => r.id === release.id)!.testFailures).toEqual(linked);
     // A retry with the same failed test files gets the stored release, and other files get 409.

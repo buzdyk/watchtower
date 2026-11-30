@@ -1031,7 +1031,7 @@ export function fakeClient() {
       finish: vi.fn(async (runId: string, input: PutRelease): Promise<Release> => {
         const f = PutRelease.parse(input);
         const number = f.status === "done" ? ++highest : null;
-        const testFailures = f.testFailures.map((t) => ({ ...t, issue: null }));
+        const testFailures = f.testFailures.map((t) => ({ ...t, issue: null, extraction: null }));
         return release({ runId, ...f, prs: f.prs.map((pr) => ({ ...pr, issue: null })), testFailures, finishedAt: now, number });
       }),
       get: vi.fn(async (id: string): Promise<Release> => ({

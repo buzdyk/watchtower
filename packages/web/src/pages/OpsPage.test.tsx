@@ -799,14 +799,27 @@ describe("ops page", () => {
 
   // WT-1154: a failed test of the test phase of op_resolve does not stop the release, and the row names its issue.
   it("shows the failed test files of a done release with the issue of each, and loads them again on a change of the extractions", async () => {
+    const unfiled = { status: "unfiled" as const, filing: false, error: null };
     const failures = (issue: string | null) => [
-      { package: "api", file: "packages/api/test/a.test.ts", extractionId: "e1", issue },
-      { package: "web", file: null, extractionId: null, issue: null },
+      { package: "api", file: "packages/api/test/a.test.ts", extractionId: "e1", issue, extraction: issue ? { ...unfiled, status: "filed" as const } : { ...unfiled, filing: true } },
+      { package: "web", file: null, extractionId: null, issue: null, extraction: null },
+      { package: "web", file: "packages/web/src/b.test.tsx", extractionId: "e2", issue: null, extraction: { ...unfiled, status: "dropped" as const } },
+      { package: "web", file: "packages/web/src/c.test.tsx", extractionId: "e3", issue: null, extraction: { ...unfiled, error: "Linear is down" } },
+      { package: "web", file: "packages/web/src/d.test.tsx", extractionId: "e4", issue: null, extraction: unfiled },
+      { package: "web", file: "packages/web/src/e.test.tsx", extractionId: "e5", issue: null, extraction: null },
     ];
     let releases = [release({ prevSha: "f".repeat(40), testFailures: failures(null) })];
     const v = view(fakeClient({ ops: async () => ops(), releases: async () => releases }), "/ops");
     const list = await within(await releaseList(v)).findByRole("list", { name: "Failed tests, filed as issues" });
-    expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["packages/api/test/a.test.ts No issue yet", "packages/web No issue yet"]);
+    // "No issue yet" only while the runner files the extraction.
+    expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "packages/api/test/a.test.ts No issue yet",
+      "packages/web No extraction",
+      "packages/web/src/b.test.tsx Dropped",
+      "packages/web/src/c.test.tsx Not filed: Linear is down",
+      "packages/web/src/d.test.tsx Not filed",
+      "packages/web/src/e.test.tsx No extraction",
+    ]);
     releases = [release({ prevSha: "f".repeat(40), testFailures: failures("WT-77") })];
     await act(async () => changes.change("extractions"));
     expect(await within(await releaseList(v)).findByRole("link", { name: /WT-77/ })).toBeInTheDocument();

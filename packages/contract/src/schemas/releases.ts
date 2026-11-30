@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { Id, IssueKey, TeamFilter, Timestamp } from "./base.ts";
 import { Sha } from "./activity.ts";
+import { ExtractionStatus } from "./reviews.ts";
 import { SetWatchPr } from "./runs.ts";
 
 // --- Releases ----------------------------------------------------------------
@@ -22,15 +23,22 @@ export const ReleaseCommit = z.object({
   url: z.string().url(),
 });
 
-// A test file that failed in the test phase of op_resolve of the release (ADR 0041, WT-1154): the release went on, and
-// the supervisor filed an extraction for the file. package: the package of the test command. file: the path in the
-// repo, null when the output of the command names no test file. extractionId: null when the supervisor cannot record
-// the extraction. issue: the Linear issue of the extraction, after the runner filed it.
-export const ReleaseTestFailure = z.object({
+// A test file that failed in the test phase of op_resolve of the release (ADR 0041, WT-1154), as the supervisor sends
+// it: the release went on, and the supervisor filed an extraction for the file. package: the package of the test
+// command. file: the path in the repo, null when the output of the command names no test file. extractionId: null
+// when the supervisor cannot record the extraction.
+export const PutTestFailure = z.object({
   package: z.string().min(1),
   file: z.string().min(1).nullable(),
   extractionId: Id.nullable(),
+});
+
+// The API fills these fields from the extraction. issue: the Linear issue of the extraction, after the runner filed it.
+// extraction: the status of the extraction, true for filing while the runner files it, and the error of a filing that
+// failed for good. Null when extractionId is null, or when the API has no extraction with the ID.
+export const ReleaseTestFailure = PutTestFailure.extend({
   issue: IssueKey.nullable(),
+  extraction: z.object({ status: ExtractionStatus, filing: z.boolean(), error: z.string().nullable() }).nullable(),
 });
 
 export const ReleaseStatus = z.enum(["running", "done", "failed"]);
@@ -103,7 +111,7 @@ export const PutRelease = z
     commits: z.array(ReleaseCommit.strict()).default([]),
     prsError: z.string().min(1).nullable().default(null),
     // The API fills the issue of each extraction. A body with no testFailures has none.
-    testFailures: z.array(ReleaseTestFailure.omit({ issue: true }).strict()).default([]),
+    testFailures: z.array(PutTestFailure.strict()).default([]),
   })
   .strict()
   .refine((r) => r.status !== "done" || r.failedStep === null, { message: "a done release has no failed step", path: ["failedStep"] })
@@ -143,6 +151,7 @@ export const PutPublish = z
 
 export type ReleasePr = z.infer<typeof ReleasePr>;
 export type ReleaseCommit = z.infer<typeof ReleaseCommit>;
+export type PutTestFailure = z.infer<typeof PutTestFailure>;
 export type ReleaseTestFailure = z.infer<typeof ReleaseTestFailure>;
 export type ReleaseStatus = z.infer<typeof ReleaseStatus>;
 export type Release = z.infer<typeof Release>;

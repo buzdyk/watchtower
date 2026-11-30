@@ -16,9 +16,18 @@ export function ReleaseSummary({ summary }: { summary: string | null }) {
   );
 }
 
+// The state of the extraction of a failed test file with no issue. "No issue yet" only while the runner files it.
+export function failureState({ extraction }: ReleaseTestFailure): string {
+  if (!extraction) return "No extraction";
+  if (extraction.status === "dropped") return "Dropped";
+  if (extraction.status !== "unfiled") return extraction.status === "fixing" ? "Fixing" : extraction.status === "fixed" ? "Fixed" : "Filed";
+  if (extraction.filing) return "No issue yet";
+  return extraction.error ? `Not filed: ${extraction.error}` : "Not filed";
+}
+
 // The test files that failed in the test phase of op_resolve of a release (WT-1154). The release went on, and the
-// supervisor filed an extraction for each file: the row gives its Linear issue once the runner filed it. The run
-// summary names an extraction that the supervisor could not record or file. The visible label separates them from the
+// supervisor filed an extraction for each file: the row gives its Linear issue once the runner filed it, else the state
+// of the extraction. The run summary gives the error of an extraction that the supervisor could not record or file. The visible label separates them from the
 // PRs.
 export function ReleaseTestFailures({ failures }: { failures: ReleaseTestFailure[] }) {
   const id = useId();
@@ -32,7 +41,7 @@ export function ReleaseTestFailures({ failures }: { failures: ReleaseTestFailure
         {failures.map((f, i) => (
           <li key={`${f.extractionId ?? "none"}-${i}`}>
             <code>{f.file ?? `packages/${f.package}`}</code>{" "}
-            {f.issue ? <IssueLink issue={f.issue} /> : <span className="issue">No issue yet</span>}
+            {f.issue ? <IssueLink issue={f.issue} /> : <span className="issue">{failureState(f)}</span>}
           </li>
         ))}
       </ul>
