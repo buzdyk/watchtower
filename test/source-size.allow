@@ -4,8 +4,7 @@
 # ceiling needs a reason in the PR body. See docs/ci.md.
 654 packages/api/src/routes/extractions.ts
 354 packages/api/src/routes/issues.ts:issueRoutes
-707 packages/api/src/routes/runs.ts
-551 packages/api/src/routes/runs.ts:runRoutes
+309 packages/api/src/routes/run-status.ts:runStatusRoutes
 895 packages/contract/src/client.ts
 653 packages/contract/src/client.ts:createClient
 1057 packages/runner/src/agent-turn.ts
