@@ -36,6 +36,23 @@ TERM to the process group of each running test. Then the script prints the block
 test, with its output so far. `test/test-shell.sh` checks the script and the test script of
 `package.json`.
 
+The shell test `test/source-size.sh` fails when a source file in `packages/*/src` is over 600
+lines, or a top-level function in it is over 300 lines. Test files (`*.test.ts`, `*.test.tsx`)
+have no limit. `test/source-size.allow` lists each file and function that is still over its limit,
+with a ceiling. The list is a ratchet: an entry can shrink, but it cannot grow past its ceiling.
+An entry at or under the limit fails until a PR removes it from the list. A raised ceiling needs a
+reason in the PR body. `scripts/size-lint` holds the check, and its header tells how it finds a
+function. Each line of a file or a function over its limit ends with the fix: move the new code to
+its own module.
+
+The same check runs in Claude Code as two hooks of `.claude/settings.json`. `scripts/size-lint
+--hook`, before a Write, an Edit or a MultiEdit, refuses a write that takes a file or a function
+past its limit or its ceiling. `scripts/size-lint --stop`, at the end of a turn, checks the files
+of `git status`: the edits that are not committed, also the edits made through Bash. It checks the
+repo of the working directory and the repo of the project of Claude Code. When the
+allowlist is in `git status`, the Stop hook shows all the failures of the check. The Stop hook does
+not check an edit that a commit of the same turn includes: CI finds it.
+
 The CI job sets no `VITEST_MAX_WORKERS` and no `SHELL_TEST_JOBS`: it keeps 2 workers and a cap
 of 4.
 
