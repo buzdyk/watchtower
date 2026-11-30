@@ -63,6 +63,26 @@ describe("layout", () => {
     expect(rule(".chat-actions")).toMatch(/align-items:\s*flex-start;/);
   });
 
+  it("puts the side menu above the content and below the backdrop of a dialog, so the dialog of the teams is on top", () => {
+    // jsdom does not paint, so the test checks the z-index of each rule. The dialog of the teams is in the side menu,
+    // which is a stacking context. The skip link is above all.
+    const { css } = stylesheet();
+    const layers = new Map<string, number>();
+    for (const m of css.matchAll(/z-index:\s*(\d+);/g)) {
+      const open = css.lastIndexOf("{", m.index);
+      const start = Math.max(css.lastIndexOf("}", open), css.lastIndexOf("{", open - 1));
+      layers.set(css.slice(start + 1, open).trim(), Number(m[1]));
+    }
+    const sidebar = layers.get(".sidebar");
+    const backdrop = layers.get(".modal-backdrop")!;
+    expect(sidebar).toBeDefined();
+    expect(sidebar).toBeLessThan(backdrop);
+    expect(backdrop).toBeLessThan(layers.get(".skip-link")!);
+    for (const [selector, z] of layers) {
+      if (![".sidebar", ".modal-backdrop", ".skip-link"].includes(selector)) expect(z, selector).toBeLessThan(sidebar!);
+    }
+  });
+
   it("has no title line with a start button, and spaces the runner rows under the title only", () => {
     // jsdom has no layout, so the test checks the rules.
     const { css } = stylesheet();
