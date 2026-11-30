@@ -163,6 +163,19 @@ echo "x();" >>"$g/$src/old.ts"; rm "$g/$src/new.ts"
 hook_ "stop: a changed file over its limit: blocked" --stop "$(stop "$g")" 2 \
   "$(printf 'size-lint: the changed files fail the size check of test/source-size.sh. Fix them before you stop.\n%s' \
     "$src/old.ts: 602 lines, limit 600: $fix")"
+# A change of the allowlist alone can fail an entry of a file that did not change.
+printf '602 %s\n' "$src/old.ts" >"$g/test/source-size.allow"; git -C "$g" add -A && git -C "$g" commit -qm list
+blocked() { printf 'size-lint: the changed files fail the size check of test/source-size.sh. Fix them before you stop.\n%s' "$1"; }
+printf '601 %s\n' "$src/old.ts" >"$g/test/source-size.allow"
+hook_ "stop: the allowlist alone lowers a ceiling under the count of an unchanged file: blocked" --stop "$(stop "$g")" 2 \
+  "$(blocked "$src/old.ts: 602 lines, limit 601: $fix")"
+printf '602 %s\n700 %s\n' "$src/old.ts" "$src/zgone.ts" >"$g/test/source-size.allow"
+hook_ "stop: the allowlist alone gets an entry for a missing file: blocked" --stop "$(stop "$g")" 2 \
+  "$(blocked "$src/zgone.ts: not found: remove it from the list")"
+printf '602 %s\nx %s\n' "$src/old.ts" "$src/f.ts" >"$g/test/source-size.allow"
+hook_ "stop: a bad line in the changed allowlist: blocked" --stop "$(stop "$g")" 2 \
+  "$(blocked "test/source-size.allow:2: not \"<ceiling> <path>[:<function>]\": x $src/f.ts")"
+git -C "$g" checkout -q -- test/source-size.allow
 
 echo "=== the checkout"
 if scripts/size-lint .; then echo "ok   the checkout"; else fails=$((fails + 1)); fi

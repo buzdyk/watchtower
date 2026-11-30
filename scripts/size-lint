@@ -18,7 +18,8 @@
 # ROOT/test/source-size.allow lists each file and function that is still over its limit, with a ceiling:
 # "<ceiling> <path>" or "<ceiling> <path>:<function>", sorted by path. An entry passes while its count is at most
 # its ceiling. An entry at or under the limit, or with no such file or function, fails: remove it from the list.
-# The Stop hook does not block a stop twice in a row (stop_hook_active). See docs/ci.md.
+# The Stop hook shows all failures when the allowlist is in git status. It does not block a stop twice in a row
+# (stop_hook_active). See docs/ci.md.
 set -uo pipefail
 
 FILE_LIMIT=600
@@ -134,13 +135,14 @@ case "${1:-}" in
     [ "$(jq -r '.stop_hook_active // false' <<<"$input")" = true ] && exit 0
     root=$(jq -r '.cwd // ""' <<<"$input"); [ -n "$root" ] || root=$PWD
     root=$(git -C "$root" rev-parse --show-toplevel 2>/dev/null) || exit 0
-    # The paths of git status: of a rename, both paths. The allowlist counts as a path of each of its lines.
+    # The paths of git status: of a rename, both paths. A change to the allowlist can fail an entry of a file that
+    # did not change (a lower ceiling, an entry of a gone file), so when the allowlist changed, all failures show.
     changed=$(git -C "$root" status --porcelain=v1 -z --untracked-files=all | tr '\0' '\n' | sed -E 's/^.. //')
     [ -n "$changed" ] || exit 0
     fails=$(check "$root" | awk -v allow_changed="$(grep -qx 'test/source-size.allow' <<<"$changed" && echo 1)" '
       NR == FNR { changed[$0]; next }
       { path = $1; sub(/:$/, "", path); file = path; sub(/:[^:]*$/, "", file)
-        if (path in changed || file in changed || (allow_changed && path ~ /^test\/source-size.allow/)) print }
+        if (allow_changed || path in changed || file in changed) print }
     ' <(printf '%s\n' "$changed") -)
     [ -z "$fails" ] && exit 0
     printf 'size-lint: the changed files fail the size check of test/source-size.sh. Fix them before you stop.\n%s\n' \
