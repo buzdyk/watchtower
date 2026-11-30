@@ -7,8 +7,7 @@ import type { ActivityLog } from "./tool-activity.ts";
 import { addSubagents, assistantText, resultError, subagentOf } from "./turn-messages.ts";
 
 // One Agent SDK session of a turn: the hooks of the activity log merged with the hooks of the kind, the query, and its
-// messages. The agent turn of the runner and the ops turn of the supervisor both use it. The caller holds the
-// controller of the turn, its beats, its tools and the end of its run.
+// messages. The caller holds the controller of the turn, its beats, its tools and the end of its run.
 
 // The longest time that the end of a turn waits for the activity posts. An API that does not answer does
 // not hold the status of the run.
@@ -113,12 +112,10 @@ export async function runSession({
   let error: string | null = null;
   let queried = false;
   let replied = false;
-  // The last rate_limit_event of the query when it rejected a request, and whether the last assistant message
-  // of the agent had the rate_limit error. With an error at the end, the turn stopped at a usage limit. A later
-  // event that does not reject clears the rejected event. A later message of the agent with no error clears
-  // both: the API accepted a request after the event. A rejected event on overage does not stop the query,
-  // so it is not a hit, but it is a hit when the overage is also rejected. The rate_limit error of a
-  // subagent message does not stop the agent, so it is not a hit.
+  // The last rate_limit_event that rejected a request, and whether the last message of the main agent had the
+  // rate_limit error. A later event that does not reject clears the event. A later message of the agent with no error
+  // clears both. A rejected event on overage is a hit only when the overage is also rejected. The rate_limit error of a
+  // subagent is not a hit: it does not stop the agent.
   let rejected: SDKRateLimitInfo | null = null;
   let rateLimited = false;
   const end = (stopped: boolean): SessionEnd => ({
@@ -178,12 +175,10 @@ export async function runSession({
   return end(false);
 }
 
-// The end of the activity of a turn. The SDK fires no Stop or StopFailure hook for a turn that a PostToolUse hook ends
-// with continue: false (StopAfter), for an aborted query, or for a query that throws, so the session posts the stop of
-// a turn whose query started. stop() posts nothing when the last activity of the run is a stop of the agent. Then the
-// wait for the activity posts, so that the last activity of the turn is in the store before the run gets its status.
-// The wait ends after ACTIVITY_FLUSH_MS. False when it timed out. The caller removes the controller of the turn first,
-// so that a stop during the wait does not abort the ended turn.
+// Posts the stop of a turn whose query started: the SDK fires no Stop hook after continue: false, an abort or a throw.
+// stop() posts nothing when the last activity of the run is a stop of the agent. Then waits for the activity posts, at
+// most ACTIVITY_FLUSH_MS, and gives false on a timeout. The caller removes the controller of the turn first, so that a
+// stop during the wait does not abort the ended turn.
 export async function endSession({
   activity,
   queried,

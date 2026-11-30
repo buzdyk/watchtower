@@ -641,7 +641,6 @@ export function createAgentTurn({
       // The turn ended: done, failed, waiting, interrupted or stopped.
       await bundle?.remove();
     }
-    // The stop activity of a turn whose query started, and the wait for the activity posts (endSession).
     const flushed = await endSession({ activity, queried, runId: r.id, log });
     // Each end of the turn says when the lease lapse aborted it, or when the lease is lapsed at the end. The controller
     // of the turn left controllers before the wait for the activity posts, so a lapse during that wait does not abort

@@ -701,7 +701,6 @@ export function createSupervisor({
       beats.abort();
       controllers.delete(abortController);
     }
-    // The stop activity of a turn whose query started, and the wait for the activity posts, as in the runner.
     await endSession({ activity, queried, runId: r.id, log });
     // A query that throws can leave op_execute or op_resolve running, and their steps can still change the supervisor.
     // op_finish refuses while they run, and they refuse after op_finish.
