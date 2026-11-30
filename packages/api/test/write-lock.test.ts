@@ -115,6 +115,15 @@ describe("uniqueConflict", () => {
     expect(uniqueConflict(bundle)).toMatchObject({ status: 409, body: { error: "bundle wt exists" } });
   });
 
+  it("gives 409 for a second row of a team", async () => {
+    const { db } = await setup();
+    // The migration wrote the row of WT. A write that skips the check of the route: a second row of WT.
+    const team = await api(db)
+      .write((tx) => tx.execute(sql`INSERT INTO teams (team, created_at) VALUES ('WT', now())`))
+      .catch((e: unknown) => e);
+    expect(uniqueConflict(team)).toMatchObject({ status: 409, body: { error: "team WT exists" } });
+  });
+
   it("gives 409 for a second settings version of a team with the same number", async () => {
     const { db } = await setup();
     // The seed migration wrote WT version 1. A write that skips the check of the base: a second version 1.
