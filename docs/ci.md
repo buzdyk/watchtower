@@ -36,6 +36,13 @@ TERM to the process group of each running test. Then the script prints the block
 test, with its output so far. `test/test-shell.sh` checks the script and the test script of
 `package.json`.
 
+The shell test `test/source-size.sh` fails when a source file in `packages/*/src` is over 600
+lines, or a top-level function in it is over 300 lines. Test files (`*.test.ts`, `*.test.tsx`)
+have no limit. `test/source-size.allow` lists each file and function that is still over its limit,
+with a ceiling. The list is a ratchet: an entry can shrink, but it cannot grow past its ceiling.
+An entry at or under the limit fails until a PR removes it from the list. A raised ceiling needs a
+reason in the PR body. The header of the script tells how it finds a function.
+
 The CI job sets no `VITEST_MAX_WORKERS` and no `SHELL_TEST_JOBS`: it keeps 2 workers and a cap
 of 4.
 
