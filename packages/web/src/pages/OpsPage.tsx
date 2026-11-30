@@ -29,7 +29,7 @@ import { STACK_REPORT_LIMIT_MS } from "./RunCard.tsx";
 import { ownerPath, runPath, watchPath } from "../owner.ts";
 import { formatDuration } from "../time.ts";
 import { teamPath, useTeam } from "../team.tsx";
-
+import { ReleaseSummary, ReleaseTestFailures } from "./ReleaseParts.tsx";
 
 // The label of the button of each action.
 export const OPS_ACTIONS: Record<OpsAction, string> = {
@@ -710,9 +710,9 @@ function Releases({
 // A release with no data is one line: a done release with a PR list and no PRs or commits, and a failed release with
 // no PRs or commits. A release with PRs or commits keeps its full row, so that they show. A release with an error of
 // the PR list or of the publish keeps its full row, so that the error shows. A done release with no SHA or no
-// previous SHA keeps its full row, which says why it has no PR list.
+// previous SHA keeps its full row, which says why it has no PR list. A release with failed test files keeps it too.
 const compact = (release: Release) =>
-  release.prsError === null &&
+  release.prsError === null && release.testFailures.length === 0 &&
   release.publishError === null &&
   release.prs.length === 0 &&
   release.commits.length === 0 &&
@@ -828,6 +828,7 @@ function ReleaseRow({ release, op }: { release: ReleaseListItem; op: Run | null 
           </ul>
         </>
       )}
+      <ReleaseTestFailures failures={release.testFailures} />
       {/* A failed release shows its line, not its summary: the watch shows the whole summary. */}
       {release.status !== "failed" && <ReleaseSummary summary={release.summary} />}
     </article>
@@ -841,18 +842,6 @@ function failedLine({ failedStep, summary }: Pick<ReleaseListItem, "failedStep" 
   const read = readFailedReleaseLine(summary);
   if (read) return read.line;
   return `${failedReleasePrefix(failedStep)}no cause recorded. Open the watch for the cause.`;
-}
-
-// The summary of the run of a release, closed at first. A release with no summary has no toggle: its run runs, or
-// ended with no summary.
-function ReleaseSummary({ summary }: { summary: string | null }) {
-  if (!summary) return null;
-  return (
-    <details className="release-summary">
-      <summary>Summary</summary>
-      <p className="run-summary">{summary}</p>
-    </details>
-  );
 }
 
 // The publish check tries a failed publish again by itself, so the row has no button to publish again.

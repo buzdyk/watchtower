@@ -1,5 +1,7 @@
 # 0016. The merge of a PR files the leftover extractions
 
+[ADR 0041](0041-a-release-resolves-a-conflict-of-local-commits-in-a-scratch-worktree.md) adds a third exception: the supervisor files the extraction of each test file that failed in the test phase of `op_resolve`, with `leftover`.
+
 Status: accepted
 Date: 2026-10-28
 

@@ -68,6 +68,7 @@ const release = (overrides: Partial<ReleaseListItem>): ReleaseListItem => ({
   prs: [],
   commits: [],
   prsError: null,
+  testFailures: [],
   startedAt: "2026-11-01T10:00:00.000Z",
   finishedAt: "2026-11-01T10:05:00.000Z",
   number: (overrides.status ?? "done") === "done" ? 1 : null,
@@ -794,6 +795,79 @@ describe("ops page", () => {
     releases = [release({ summary: "Released a1b2c3d." })];
     await act(async () => changes.change("runs"));
     expect(await within(await releaseList(v)).findByText("Summary")).toBeInTheDocument();
+  });
+
+  // WT-1154: a failed test of the test phase of op_resolve does not stop the release, and the row names its issue.
+  it("shows the failed test files of a done release with the issue of each, and loads them again on a change of the extractions", async () => {
+    const unfiled = { status: "unfiled" as const, filing: false, error: null };
+    const failures = (issue: string | null) => [
+      { package: "api", file: "packages/api/test/a.test.ts", extractionId: "e1", issue, extraction: issue ? { ...unfiled, status: "filed" as const } : { ...unfiled, filing: true } },
+      { package: "web", file: null, extractionId: null, issue: null, extraction: null },
+      { package: "web", file: "packages/web/src/b.test.tsx", extractionId: "e2", issue: null, extraction: { ...unfiled, status: "dropped" as const } },
+      { package: "web", file: "packages/web/src/c.test.tsx", extractionId: "e3", issue: null, extraction: { ...unfiled, error: "Linear is down" } },
+      { package: "web", file: "packages/web/src/d.test.tsx", extractionId: "e4", issue: null, extraction: unfiled },
+      { package: "web", file: "packages/web/src/e.test.tsx", extractionId: "e5", issue: null, extraction: null },
+    ];
+    let releases = [release({ prevSha: "f".repeat(40), testFailures: failures(null) })];
+    const v = view(fakeClient({ ops: async () => ops(), releases: async () => releases }), "/ops");
+    const list = await within(await releaseList(v)).findByRole("list", { name: "Failed tests" });
+    // "No issue yet" only while the runner files the extraction.
+    expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "packages/api/test/a.test.ts No issue yet",
+      "packages/web No extraction",
+      "packages/web/src/b.test.tsx Dropped",
+      "packages/web/src/c.test.tsx Not filed: Linear is down",
+      "packages/web/src/d.test.tsx Not filed",
+      "packages/web/src/e.test.tsx No extraction",
+    ]);
+    releases = [release({ prevSha: "f".repeat(40), testFailures: failures("WT-77") })];
+    await act(async () => changes.change("extractions"));
+    expect(await within(await releaseList(v)).findByRole("link", { name: /WT-77/ })).toBeInTheDocument();
+  });
+
+  // A package whose test command did not run is no failed test file: the row and the label say so.
+  it("shows a package whose tests did not run, under a label that names them", async () => {
+    const releases = [
+      release({
+        prevSha: "f".repeat(40),
+        testFailures: [
+          { package: "api", file: "packages/api/test/a.test.ts", extractionId: "e1", issue: "WT-77", extraction: { status: "filed", filing: false, error: null } },
+          { package: "runner", file: null, extractionId: "e2", notRun: true, issue: null, extraction: { status: "unfiled", filing: true, error: null } },
+        ],
+      }),
+    ];
+    const v = view(fakeClient({ ops: async () => ops(), releases: async () => releases }), "/ops");
+    const list = await within(await releaseList(v)).findByRole("list", { name: "Failed tests and tests that did not run" });
+    expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["packages/api/test/a.test.ts WT-77", "packages/runner: tests did not run No issue yet"]);
+    // The label does not say that each row is filed.
+    expect(within(await releaseList(v)).queryByText(/filed as issues/)).not.toBeInTheDocument();
+  });
+
+  // At phone width the issue key or the state of a failed test does not break ("WT-" / "1200"): only the path wraps.
+  it("keeps the issue or the state of a failed test on one line, and lets the path wrap", async () => {
+    const releases = [
+      release({
+        prevSha: "f".repeat(40),
+        testFailures: [
+          { package: "api", file: "packages/api/test/a.test.ts", extractionId: "e1", issue: "WT-1200", extraction: { status: "filed", filing: false, error: null } },
+          { package: "web", file: null, extractionId: null, issue: null, extraction: null },
+          { package: "web", file: "packages/web/src/b.test.tsx", extractionId: "e2", issue: null, extraction: { status: "unfiled", filing: false, error: `Linear answered 503: ${"the service is not available, try again later. ".repeat(4)}` } },
+        ],
+      }),
+    ];
+    const v = view(fakeClient({ ops: async () => ops(), releases: async () => releases }), "/ops");
+    const list = await within(await releaseList(v)).findByRole("list", { name: "Failed tests" });
+    expect(within(list).getByRole("link", { name: "WT-1200" }).parentElement).toHaveClass("release-test-state");
+    expect(within(list).getByText("No extraction").parentElement).toHaveClass("release-test-state");
+    expect(within(list).getByText("packages/api/test/a.test.ts")).toHaveClass("release-test-path");
+    // The error of a filing that failed wraps: it is outside the span that does not wrap.
+    const error = within(list).getByText(/Linear answered 503/);
+    expect(error).toHaveClass("release-test-error");
+    expect(error.closest(".release-test-state")).toBeNull();
+    expect(within(list).getByText("Not filed").parentElement).toHaveClass("release-test-state");
+    const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
+    expect(css).toMatch(/\.release-test-state \{[^}]*white-space: nowrap;/);
+    expect(css).toMatch(/\.release-test-path,\s*\.release-test-error \{[^}]*overflow-wrap: anywhere;/);
   });
 
   it("a failed release with no failed step and no line of the supervisor says that no cause is recorded", async () => {

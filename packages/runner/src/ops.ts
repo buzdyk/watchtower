@@ -31,7 +31,7 @@ import { type OriginRead, readOrigin } from "./repos.ts";
 export * from "./ops-exec.ts";
 export * from "./ops-parse.ts";
 export * from "./ops-steps.ts";
-export { conflictedPackages, type TestCommand, type TestPhaseRun, testPhaseCommands } from "./ops-resolve.ts";
+export { conflictedPackages, type TestCommand, type TestPhaseRun, testPackageOf, testPhaseCommands, testTimeout } from "./ops-resolve.ts";
 export { runnerPidOf } from "./ops-stack.ts";
 
 export type OpsPort = ReturnType<typeof createOps>;

@@ -370,7 +370,8 @@ export function metricsRoutes(db: Api) {
             eq(extractions.team, query.team),
             inArray(extractions.status, ["filed", "dropped", "fixed"]),
             // Only the decisions of the user: not an action of Jev (WATCHTOWER_EXTRACTION_AUTO) or of the overseer, and
-            // not a leftover that the merge filed (ADR 0016).
+            // not a leftover that the runner filed after the merge (ADR 0016) or that the supervisor filed for a
+            // failed test file of op_resolve (ADR 0041).
             eq(extractions.decidedBy, "user"),
             gte(extractions.decidedAt, from),
             lte(extractions.decidedAt, to),

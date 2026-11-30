@@ -51,6 +51,7 @@ describe("releases", () => {
         prs: [],
         commits: [],
         prsError: null,
+        testFailures: [],
         startedAt: run.createdAt,
         finishedAt: null,
         number: null,
@@ -134,6 +135,51 @@ describe("releases", () => {
     });
     expect(release.startedAt).toBe("2026-11-01T10:00:00.000Z");
     expect(await client.releases.get(release.id)).toEqual(done);
+  });
+
+  // WT-1154: the supervisor files an extraction for each test file that failed in the test phase of op_resolve.
+  it("stores the failed test files, and fills the issue and the state of each extraction", async () => {
+    const { client } = await setup();
+    const { run, release } = await startRelease(client);
+    const filed = await client.extractions.record({ runId: run.id, title: "Test fails: packages/api/test/a.test.ts", team: "WT" });
+    const dropped = await client.extractions.record({ runId: run.id, title: "Test fails: packages/api", team: "WT" });
+    await client.extractions.file(filed.id, { leftover: true });
+    await client.extractions.drop(dropped.id);
+    const testFailures = [
+      { package: "api", file: "packages/api/test/a.test.ts", extractionId: filed.id },
+      { package: "api", file: null, extractionId: dropped.id },
+      { package: "web", file: "packages/web/src/b.test.tsx", extractionId: null },
+      // A package whose test command did not run keeps notRun.
+      { package: "runner", file: null, extractionId: null, notRun: true as const },
+    ];
+    const body: PutRelease = { status: "done", sha: SHA1, failedStep: null, prs: [], testFailures };
+    const done = await client.releases.finish(run.id, body);
+    // The web app tells a filing from a dropped extraction and no extraction.
+    const states = [{ status: "unfiled", filing: true, error: null }, { status: "dropped", filing: false, error: null }, null, null];
+    expect(done.testFailures).toEqual(testFailures.map((f, i) => ({ ...f, issue: null, extraction: states[i] })));
+    await client.extractions.link(filed.id, { issue: "WT-77" });
+    const linked = testFailures.map((f, i) => ({ ...f, issue: i === 0 ? "WT-77" : null, extraction: i === 0 ? { status: "filed", filing: false, error: null } : states[i] }));
+    expect((await client.releases.get(release.id)).testFailures).toEqual(linked);
+    expect((await client.releases.list()).find((r) => r.id === release.id)!.testFailures).toEqual(linked);
+    // A retry with the same failed test files gets the stored release, and other files get 409.
+    expect((await client.releases.finish(run.id, body)).testFailures).toEqual(linked);
+    await expect(client.releases.finish(run.id, { ...body, testFailures: testFailures.slice(1) })).rejects.toMatchObject({ status: 409 });
+    // A retry without the notRun of a package is another end.
+    await expect(client.releases.finish(run.id, { ...body, testFailures: testFailures.map(({ package: p, file, extractionId }) => ({ package: p, file, extractionId })) })).rejects.toMatchObject({ status: 409 });
+  });
+
+  // The release row names only the extractions that the supervisor recorded on the ops run of the release.
+  it("refuses with 400 a failed test file whose extraction is not of the run, and keeps the release running", async () => {
+    const { client } = await setup();
+    const first = await startRelease(client);
+    const other = await client.extractions.record({ runId: first.run.id, title: "Test fails: packages/api", team: "WT" });
+    await endRelease(client, first.run.id, "done", SHA1);
+    const { run, release } = await startRelease(client);
+    for (const extractionId of [other.id, "00000000-0000-4000-8000-000000000000"]) {
+      const body: PutRelease = { status: "done", sha: SHA2, failedStep: null, prs: [], testFailures: [{ package: "api", file: null, extractionId }] };
+      await expect(client.releases.finish(run.id, body)).rejects.toMatchObject({ status: 400 });
+    }
+    expect((await client.releases.get(release.id)).status).toBe("running");
   });
 
   it("stores the commits with no PR in their order, and none when the body has no field", async () => {

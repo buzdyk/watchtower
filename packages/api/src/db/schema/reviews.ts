@@ -2,6 +2,7 @@ import { type AnyPgColumn, boolean, index, integer, jsonb, pgTable, text, unique
 import type {
   Finding,
   FindingStatus,
+  PutTestFailure,
   ReleaseCommit,
   ReleasePr,
   ReleaseStatus,
@@ -136,6 +137,8 @@ export const releases = pgTable(
     prs: jsonb("prs").$type<ReleasePr[]>().notNull(),
     commits: jsonb("commits").$type<ReleaseCommit[]>().notNull().default([]),
     prsError: text("prs_error"),
+    // The failed test files of the test phase of op_resolve (WT-1154). The API reads the issue and the state from the extraction.
+    testFailures: jsonb("test_failures").$type<PutTestFailure[]>().notNull().default([]),
     startedAt: timestamptz("started_at").notNull(),
     finishedAt: timestamptz("finished_at"),
     // The publish of the release (ADR 0026). number: the highest number + 1 when the release becomes done, not a

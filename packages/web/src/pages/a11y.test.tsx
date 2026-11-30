@@ -91,6 +91,7 @@ const release = (): ReleaseListItem => ({
   prs: [],
   commits: [],
   prsError: null,
+  testFailures: [],
   startedAt: "2026-11-01T10:00:00.000Z",
   finishedAt: "2026-11-01T10:05:00.000Z",
   number: 1,

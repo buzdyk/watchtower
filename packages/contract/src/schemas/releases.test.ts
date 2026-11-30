@@ -1,17 +1,42 @@
 import { describe, expect, it } from "vitest";
 import { RELEASE_IS, releaseIs } from "./chats.ts";
-import { PutPublish, PutRelease, Release } from "./releases.ts";
+import { PutPublish, PutRelease, Release, ReleaseTestFailure } from "./releases.ts";
 
 describe("releases", () => {
   const ok = { status: "done", sha: "a".repeat(40), failedStep: null, prs: [{ number: 3, title: "t", url: "https://github.com/o/r/pull/3" }] };
   const commit = { sha: "d".repeat(40), subject: "docs: a typo", url: `https://github.com/o/r/commit/${"d".repeat(40)}` };
 
   it("takes the end of a release, and no other field in it or in a PR", () => {
-    expect(PutRelease.parse(ok)).toEqual({ ...ok, commits: [], prsError: null });
+    expect(PutRelease.parse(ok)).toEqual({ ...ok, commits: [], prsError: null, testFailures: [] });
     expect(PutRelease.safeParse({ ...ok, finishedAt: "2026-11-01T00:00:00.000Z" }).success).toBe(false);
     expect(PutRelease.safeParse({ ...ok, prs: [{ ...ok.prs[0], issue: "WT-1" }] }).success).toBe(false);
     expect(PutRelease.safeParse({ ...ok, status: "running" }).success).toBe(false);
     expect(PutRelease.safeParse({ ...ok, prs: [{ ...ok.prs[0], number: 0 }] }).success).toBe(false);
+  });
+
+  // WT-1154: the API fills the issue of each extraction, so the supervisor sends none.
+  it("takes the failed test files of the test phase, with no issue", () => {
+    const failure = { package: "api", file: "packages/api/test/a.test.ts", extractionId: "e1" };
+    expect(PutRelease.parse({ ...ok, testFailures: [failure] }).testFailures).toEqual([failure]);
+    expect(PutRelease.parse({ ...ok, testFailures: [{ ...failure, file: null, extractionId: null }] }).testFailures).toHaveLength(1);
+    expect(PutRelease.safeParse({ ...ok, testFailures: [{ ...failure, issue: "WT-1" }] }).success).toBe(false);
+    expect(PutRelease.safeParse({ ...ok, testFailures: [{ ...failure, extraction: null }] }).success).toBe(false);
+    expect(PutRelease.safeParse({ ...ok, testFailures: [{ ...failure, package: "" }] }).success).toBe(false);
+    // A package whose test command did not run keeps notRun: the Ops page tells it from a failed test.
+    const notRun = { package: "runner", file: null, extractionId: "e2", notRun: true };
+    expect(PutRelease.parse({ ...ok, testFailures: [notRun] }).testFailures).toEqual([notRun]);
+    expect(PutRelease.safeParse({ ...ok, testFailures: [{ ...notRun, notRun: false }] }).success).toBe(false);
+  });
+
+  // The API fills the issue and the state of the extraction, so that the Ops page tells a filing from a filing that
+  // failed, a dropped extraction and no extraction.
+  it("gives the failed test files with the issue and the state of the extraction", () => {
+    const failure = { package: "api", file: null, extractionId: "e1", issue: null };
+    const extraction = { status: "unfiled", filing: false, error: "Linear is down" };
+    expect(ReleaseTestFailure.parse({ ...failure, extraction })).toEqual({ ...failure, extraction });
+    expect(ReleaseTestFailure.parse({ ...failure, extractionId: null, extraction: null }).extraction).toBeNull();
+    expect(ReleaseTestFailure.safeParse(failure).success).toBe(false);
+    expect(ReleaseTestFailure.safeParse({ ...failure, extraction: { ...extraction, status: "lost" } }).success).toBe(false);
   });
 
   it("needs the GitHub PR URL of the number of each PR", () => {

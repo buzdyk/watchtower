@@ -117,6 +117,12 @@ export const SCRATCH_GIT_TIMEOUT_MS = 30_000;
 // The most time of the test phase of op_resolve (ADR 0041): the install, the tests of each conflicted package and the
 // type check, from the start of the first command to the end of the last.
 export const TEST_PHASE_TIMEOUT_MS = 20 * 60_000;
+// The end of the test phase that the tests of the packages do not get: the time of the type check after them. Each test
+// command ends at the latest this time before the deadline of the phase (WT-1154).
+export const TYPECHECK_RESERVE_MS = 5 * 60_000;
+// The least time of a test command over TYPECHECK_RESERVE_MS. With less, the command does not start: a test that the
+// supervisor kills at once tells nothing about the tests (WT-1154).
+export const TEST_MIN_MS = 60_000;
 // The install of the dependencies of a scratch worktree, when the repo has it: one install at a time.
 export const INSTALL_DEPS = "scripts/install-deps";
 // The most time that make install of a pull runs, and watchtower install of runner in a project.

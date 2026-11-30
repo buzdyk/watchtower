@@ -7,15 +7,18 @@ import {
   type Release,
   type ReleaseListItem,
   ReleaseListQuery,
+  type PutTestFailure,
   type ReleasePr,
+  type ReleaseTestFailure,
   releaseIs,
   type Team,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
-import { fields, releases, runs, watches } from "../db/schema.ts";
-import { conflict, notFound, now, readBody, teamQuery, validate } from "../http.ts";
+import { extractions, fields, releases, runs, watches } from "../db/schema.ts";
+import { conflict, HttpError, notFound, now, readBody, teamQuery, validate } from "../http.ts";
 import { startChecks } from "./checks.ts";
 import { ownedByTeam } from "./owner.ts";
+import { pendingFiles } from "../store/extractions.ts";
 import { isEnded, requireRun } from "../store/runs.ts";
 
 // The API leaves seq out of its responses.
@@ -31,10 +34,46 @@ const selectWithSummary = (store: Reader) =>
 // The releases of the runs of the team: a release is of the team of its run (docs/team-tokens.md).
 const ofTeam = (team: Team) => sql`exists (select 1 from ${runs} where ${runs.id} = ${releases.runId} and ${ownedByTeam(runs, team)})`;
 
+// The issue and the state of the extraction of each failed test file of the rows (WT-1154). issue: null until the
+// runner filed it. extraction: null with no extractionId, or when the API has no extraction with the ID.
+async function withTestIssues<T extends { testFailures: PutTestFailure[] }>(store: Reader, rows: T[]): Promise<(T & { testFailures: ReleaseTestFailure[] })[]> {
+  const ids = rows.flatMap((row) => row.testFailures.flatMap((f) => f.extractionId ?? []));
+  const found = ids.length
+    ? await store.select({ id: extractions.id, issue: extractions.issue, status: extractions.status, error: extractions.error }).from(extractions).where(inArray(extractions.id, ids))
+    : [];
+  const filing = await pendingFiles(store, ids);
+  const byId = new Map(found.map((e) => [e.id, e]));
+  return rows.map((row) => ({
+    ...row,
+    testFailures: row.testFailures.map((f) => {
+      const e = f.extractionId ? byId.get(f.extractionId) : undefined;
+      // As toExtractions: a linked extraction is filed, also before the runner acks its wakeup.
+      const extraction = e ? { status: e.status, filing: e.status === "unfiled" && filing.has(e.id), error: e.error } : null;
+      return { ...f, issue: e?.issue ?? null, extraction };
+    }),
+  }));
+}
+
+// One row with the issues of its failed test files.
+const withIssuesOf = async <T extends { testFailures: PutTestFailure[] }>(store: Reader, row: T) => (await withTestIssues(store, [row]))[0]!;
+
+// Throws 400 when an extractionId of the failed test files is not an extraction of the run: the release row names only
+// the extractions that the supervisor recorded on the ops run.
+async function requireRunExtractions(store: Reader, runId: string, failures: PutTestFailure[]) {
+  const ids = [...new Set(failures.flatMap((f) => f.extractionId ?? []))];
+  if (!ids.length) return;
+  const found = await store.select({ id: extractions.id }).from(extractions).where(and(inArray(extractions.id, ids), eq(extractions.runId, runId)));
+  const known = new Set(found.map((e) => e.id));
+  const unknown = ids.filter((id) => !known.has(id));
+  if (unknown.length) {
+    throw new HttpError(400, { error: "validation failed", issues: [{ path: "testFailures", message: `no extraction of the run: ${unknown.join(", ")}` }] });
+  }
+}
+
 async function requireRelease(store: Reader, id: string): Promise<Release> {
   const row = await first(select(store).where(eq(releases.id, id)).limit(1));
   if (!row) throw notFound("release");
-  return row;
+  return withIssuesOf(store, row);
 }
 
 // The release of a new release ops run (ADR 0023). prevSha: the sha of the newest done release, null for the first
@@ -87,10 +126,10 @@ export function releaseRoutes(db: Api) {
       const { unpublished, team } = validate(ReleaseListQuery, teamQuery(c));
       const byTeam = team ? ofTeam(team) : undefined;
       const rows = unpublished
-        ? await select(db)
+        ? await withTestIssues(db, await select(db)
             .where(and(eq(releases.status, "done"), isNotNull(releases.number), isNull(releases.publishedAt), byTeam))
-            .orderBy(asc(releases.number))
-        : await selectWithSummary(db).where(byTeam).orderBy(desc(releases.startedAt), desc(releases.seq));
+            .orderBy(asc(releases.number)))
+        : await withTestIssues(db, await selectWithSummary(db).where(byTeam).orderBy(desc(releases.startedAt), desc(releases.seq)));
       return c.json(rows satisfies Release[] | ReleaseListItem[]);
     })
     .get("/:id", async (c) => c.json((await requireRelease(db, c.req.param("id"))) satisfies Release))
@@ -143,7 +182,7 @@ async function publishRelease(tx: Store, id: string, input: PutPublish): Promise
     .returning(fields(releases));
   // The WHERE is a second protection.
   if (!row) throw conflict(releaseIs("published"));
-  return row;
+  return withIssuesOf(tx, row);
 }
 
 // The number of the next done release: the highest number + 1, 1 for the first (ADR 0026).
@@ -161,10 +200,11 @@ export async function failRunningRelease(tx: Store, runId: string, at: string): 
     .where(and(eq(releases.runId, runId), eq(releases.status, "running")));
 }
 
-// True when the release ended with the body of the PUT: the same status, sha, failedStep, prsError, PRs and commits,
-// in the same order. A body with no commits has none.
+// True when the release ended with the body of the PUT: the same status, sha, failedStep, prsError, PRs, commits and
+// failed test files with their notRun, in the same order. A body with no commits or no testFailures has none.
 function isSameEnd(release: Release, input: PutRelease): boolean {
   const commits = input.commits ?? [];
+  const failures = input.testFailures ?? [];
   return (
     release.status === input.status &&
     release.sha === input.sha &&
@@ -179,24 +219,32 @@ function isSameEnd(release: Release, input: PutRelease): boolean {
     release.commits.every((commit, i) => {
       const other = commits[i]!;
       return commit.sha === other.sha && commit.subject === other.subject && commit.url === other.url;
+    }) &&
+    release.testFailures.length === failures.length &&
+    release.testFailures.every((f, i) => {
+      const other = failures[i]!;
+      return f.package === other.package && f.file === other.file && f.extractionId === other.extractionId && f.notRun === other.notRun;
     })
   );
 }
 
 // PUT /runs/:id/release: the supervisor reports the end of the release of the run, once (ADR 0023). 404 when the
 // run is not a release ops run. A retry with the body of the stored end gets the stored release, also after the
-// run ended. Else 409 when the run is done or failed, and when the release already ended done or failed. A late PUT
+// run ended. Else 409 when the run is done or failed, and when the release already ended done or failed. 400 when an
+// extractionId of testFailures is not an extraction of the run. A late PUT
 // on an ended run does not change its release, so the prevSha of the next release stays.
 // A done release is live: it starts the check run of the waiting checks whose PR it brings, or whose PR merged
 // before it started, in the same write (ADR 0024). A retry starts no check again.
 export async function finishRelease(tx: Store, runId: string, input: PutRelease): Promise<Release> {
   const run = await requireRun(tx, runId);
   const isRelease = run.kind === "ops" && run.opsAction === "release";
-  const release = isRelease ? await first(select(tx).where(eq(releases.runId, run.id)).limit(1)) : undefined;
-  if (!release) throw notFound("release of the run");
+  const stored = isRelease ? await first(select(tx).where(eq(releases.runId, run.id)).limit(1)) : undefined;
+  if (!stored) throw notFound("release of the run");
+  const release = await withIssuesOf(tx, stored);
   if (release.status !== "running" && isSameEnd(release, input)) return release;
   if (isEnded(run.status)) throw conflict(`the run is ${run.status}`);
   if (release.status !== "running") throw conflict(releaseIs(release.status));
+  await requireRunExtractions(tx, run.id, input.testFailures ?? []);
   // One ops run at a time, so two releases do not become done at the same time. The unique index is a second
   // protection.
   const number = input.status === "done" ? await nextNumber(tx) : null;
@@ -207,6 +255,7 @@ export async function finishRelease(tx: Store, runId: string, input: PutRelease)
     .returning(fields(releases));
   // The WHERE is a second protection.
   if (!row) throw conflict(releaseIs("not running"));
-  if (row.status === "done") await startChecks(tx, row);
-  return row;
+  const ended = await withIssuesOf(tx, row);
+  if (ended.status === "done") await startChecks(tx, ended);
+  return ended;
 }

@@ -53,8 +53,8 @@ export const READS = {
   // The slots and the failures read the runs, and the slots the report. The restarts and the gaps read the lease log.
   health: ["runs", "runner_report", "runner_lease_log"],
   ops: ["runs", "run_usage", "supervisor_report"],
-  // The list gives each release the summary of its run.
-  releases: ["releases", "runs"],
+  // The list gives each release the summary of its run, and the issue of the extraction of each failed test file.
+  releases: ["releases", "runs", "extractions"],
   feed: ["runs", "watches", "chats", "issues", "questions", "extractions", "messages", "releases"],
   bundles: ["bundles", "bundle_versions", "team_bundles"],
   // A version does not change, so the files of a version need no topic: only the list of the versions changes.

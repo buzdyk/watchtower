@@ -349,7 +349,7 @@ export function resolverPrompt({ head, origin, files, branch }: { head: string; 
     "3. Run the tests of each package that has a conflicted file or a file of the fix, plus the type check of the repo. AGENTS.md of the repo names the commands.",
     "   When a conflict is in a shell script or the `Makefile`, also run the shell test of that script.",
     `   ${NO_FULL_SUITE}`,
-    "   After your commit, the supervisor runs the tests of each conflicted package and the type check in this worktree. Only its runs decide: when one fails, the release fails.",
+    "   After your commit, the supervisor runs the tests of each conflicted package and the type check in this worktree. Only its runs decide: a failed type check fails the release, and a failed test becomes an issue to fix after the release. So fix each test that your resolution breaks before you commit.",
     "   When a test fails, fix the merge and run the test again. When you cannot fix it, run `git merge --abort` and end your turn with the reason.",
     `4. Commit the merge, with the fixes in the merge commit: \`git commit --no-edit\`. Its parents are ${head} and ${origin}, in this order. Make no other commit, and do not amend, rebase or reset.`,
     "   Check that `git status` shows no changes and no untracked files after the commit.",
