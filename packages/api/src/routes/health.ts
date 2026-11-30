@@ -4,7 +4,7 @@ import { HEARTBEAT_GAP_MS, type Health, HealthQuery, RunKind } from "@watchtower
 import { type Api, first } from "../db/index.ts";
 import { runnerLeaseLog, runnerReport, runs } from "../db/schema.ts";
 import { pathTeamOf, validate } from "../http.ts";
-import { activeCheckRun, ofTeam } from "./runs.ts";
+import { activeCheckRun, ofTeam } from "../store/runs.ts";
 
 const HOUR_MS = 60 * 60_000;
 // The window of the restarts and the heartbeat gaps when the query gives no since.

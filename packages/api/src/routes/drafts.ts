@@ -21,7 +21,7 @@ import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { draftDocs, drafts, fields, issues, questions, type Row, runs, wakeups } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
 import { requireRunTeam } from "../row-team.ts";
-import { active, requireNotStopped, requireRun } from "./runs.ts";
+import { active, requireNotStopped, requireRun } from "../store/runs.ts";
 import { addWakeup } from "./wakeups.ts";
 import { closePublishedParent } from "./watches.ts";
 

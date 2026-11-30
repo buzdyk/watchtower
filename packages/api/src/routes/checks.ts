@@ -17,7 +17,7 @@ import { asks, checks, extractions, fields, releases, type Row, runs, watchField
 import { conflict, notFound, now, readBody, teamQuery, validate } from "../http.ts";
 import { requireRowTeam, requireRunTeam } from "../row-team.ts";
 import { hasRunnerReport } from "./runner.ts";
-import { requireRun } from "./runs.ts";
+import { requireRun } from "../store/runs.ts";
 import { requireNotDone, requireWatch } from "./watches.ts";
 import { requireWatchRun } from "./owner.ts";
 

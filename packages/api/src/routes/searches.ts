@@ -7,7 +7,7 @@ import { fields, type Row, searches } from "../db/schema.ts";
 import { conflict, now, readBody } from "../http.ts";
 import { requireRowTeam, requireRunTeam } from "../row-team.ts";
 import { byOwner, type Owner, ownerOf } from "./owner.ts";
-import { isEnded, requireRun } from "./runs.ts";
+import { isEnded, requireRun } from "../store/runs.ts";
 
 type SearchRow = Row<typeof searches>;
 

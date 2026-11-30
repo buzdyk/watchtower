@@ -25,7 +25,7 @@ import { notFound, now, parseJson, readBody, teamOf, teamQuery, tokenTeamOf, val
 import { blockersOf, byKey } from "./blockers.ts";
 import { failPublishesOf } from "./drafts.ts";
 import { dropChecks } from "./checks.ts";
-import { active, stopRun } from "./runs.ts";
+import { active, stopRun } from "../store/runs.ts";
 import { sight } from "./sightings.ts";
 import { closeWaits } from "./watches.ts";
 
