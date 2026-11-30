@@ -170,8 +170,9 @@ export const FileExtraction = z
     body: z.string(),
     team: Team,
     then: FileThen,
-    // Only the runner sends it, when it files a leftover extraction after the merge of the PR (ADR 0016). The
-    // API then files only an unfiled extraction that is not filing, and records the action as "watchtower".
+    // Only Watch Tower sends it: the runner for a leftover extraction after the merge of the PR (ADR 0016), and the
+    // supervisor for a test file that failed in the test phase of op_resolve (ADR 0041). The API then files only an
+    // unfiled extraction that is not filing, and records the action as "watchtower".
     // Without it, File also undoes a drop, and the action is of the user.
     leftover: z.literal(true),
   })
