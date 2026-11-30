@@ -39,8 +39,9 @@ the watchtower devcontainer.
   starts again on the package of the api.
 - **Tokens.** A team token acts only for its team. Only a person, through the web app, makes a
   team, makes or revokes a team token, or deletes a team ([ADR 0040](0040-the-overseer-marks-its-writes.md)).
-- **Delete of a team.** A person can delete a team other than `WT` when it has no live work. After
-  the delete, the same key can start again.
+- **Delete of a team.** A person can delete a team other than `WT` at any time. The delete first
+  ends the live work of the team as Watch Tower, so live work never blocks it. After the delete,
+  the same key can start again.
 - **Target repo.** Each target repo has `make worktree`, and `make up` and `make down` both or
   neither. See [docs/target-repo.md](../target-repo.md).
 

@@ -64,7 +64,7 @@ The settings of a team (`/:team/settings`), a version of them (`/:team/settings/
 
 The settings page of each team has a New team section. The person types the key of a new team, and the page sends `POST /teams`. After the 201, the row goes into the teams, and the page goes to the settings of the new team (`/:team/settings`). Then the person writes its settings, makes its token on the Tokens tab, and sets its bundle. A 409 (a key with a row) or a 400 (a key that is not a team key) shows the message of the API under the form. The Team field of the Tokens tab picks from the teams of `GET /teams`, and has no free text.
 
-The settings page of a team that is not `WT` has a Delete team section. The person types the team key, and the page sends `DELETE /teams/:team`. After the delete, the page loads the teams of `GET /teams` again and goes to the Dashboard of the last team in `localStorage`, or of `WT` when the last team is the deleted team. A 409 shows the message of the API under the button.
+The settings page of a team that is not `WT` has a Delete team section. The person types the team key, and the page sends `DELETE /teams/:team`. After the delete, the page loads the teams of `GET /teams` again and goes to the Dashboard of the last team in `localStorage`, or of `WT` when the last team is the deleted team. The delete first ends the live work of the team: its open watches end, its active runs stop, its open chats close, and its unfiled extractions are dropped ([ADR 0033](adrs/0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md)). A 4xx shows the message of the API under the button.
 
 ## The old URLs
 

@@ -43,6 +43,7 @@ Work from the root of the checkout, on `main`. Do not edit code here. Code chang
 | The PR conflicts with `main` | `wt POST /watches/:id/runs '{"kind":"merge"}'`. Do not merge when the merge run ends done: it pushed a head that no round covers. When the merge run made commits with changes of their own after the newest round (a conflict fix), the runner queues a handoff after it, which reviews only those commits. Merge only after that handoff ends done, by the row above. When the merge verdict at the head (see below) has the reason "pushed after review", the watch has no active run and no queued handoff, and the PR has no hand back (see below), start the handoff. When the merge was clean, the verdict has no such reason, and the runner queues no handoff: start none. The merge check of the runner merges the head. |
 | A push came after the review (the newest round covers an older head) | Do not merge. Read the merge verdict at the head (see below). When it has no "pushed after review" reason, the commits after the round are only a clean merge of `main`: start no handoff, and the merge check of the runner merges the head. Else, when the PR has no hand back (see below), start a handoff, so that a review round covers the head. |
 | A PR is stacked on another PR | Wait for the base PR. Then `gh pr edit N --base main` and start a merge run, or a handoff when the PR has no hand back (see below). |
+| A PR must wait for other PRs | `gh pr ready N --undo`, else the runner merges it. |
 | A watch has no PR and no more work | `wt POST /watches/:id/done`. |
 | A run waits with no open question and no more work | A scoping run: end it with `wt PATCH /runs/:id '{"status":"done"}'`. A dev run: do not end it done. The api refuses the done of a dev run with no PR (409). Stop it with `wt POST /runs/:id/stop`, or send it a message. |
 
@@ -114,7 +115,7 @@ it. Do not answer it. Send the answer only when the user gives the pick in chat,
 
 ## 4. Extractions
 
-Read the extraction and its Jev hint, then settle it:
+Read the extraction, its Jev hint and the last answer of its run, then settle it:
 
 | Action | When | Call |
 |---|---|---|
@@ -123,7 +124,8 @@ Read the extraction and its Jev hint, then settle it:
 | Drop | A duplicate, a stacked-branch "bring up to date" item, or no value. | `wt POST /extractions/:id/drop` |
 
 A Fix here on a PR that merged before the fix landed: `wt POST /extractions/:id/unfix`, then file it.
-A duplicate of a filed issue: drop it and append the new facts to that issue in Linear.
+A duplicate (the same work, at the same size): drop it and append the new facts to the issue in Linear.
+A part of a larger issue is not a duplicate: file it and link it.
 
 ## 5. Asks
 

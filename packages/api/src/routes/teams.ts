@@ -1,13 +1,14 @@
 import { Hono } from "hono";
-import { and, asc, eq, gt, inArray, isNull, notInArray, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, or, type SQL, sql } from "drizzle-orm";
 import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
-import { Team, TeamCreate, type TeamDeleted, type TeamRow } from "@watchtower/contract";
+import { PUBLISH_TEAM_DELETED, Team, TEAM_DELETED, TeamCreate, type TeamDeleted, type TeamRow } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import {
   chats,
   checkoutReport,
   diskReport,
   extractions,
+  fields,
   issueBlockers,
   issues,
   issueStatusSpans,
@@ -26,6 +27,10 @@ import {
   watches,
 } from "../db/schema.ts";
 import { conflict, forbidden, HttpError, notFound, now, readBody, validate } from "../http.ts";
+import { active, stopRun } from "../store/runs.ts";
+import { closeAfterExtraction } from "../store/watches.ts";
+import { closeChat } from "./chats.ts";
+import { endWatches } from "./issues.ts";
 import { writerOf } from "../writer.ts";
 
 // Throws 400 on path when the team has no row in the teams table: a person makes the team first (POST /teams).
@@ -65,32 +70,36 @@ async function hasTeam(tx: Store, team: Team): Promise<boolean> {
   return false;
 }
 
-// 409 while the team has live work. The checks run in the transaction of the delete, so no work starts between them
-// and the delete.
-async function requireNoLiveWork(tx: Store, team: Team) {
-  if (await exists(tx, runnerReport, and(eq(runnerReport.team, team), gt(runnerReport.leaseExpiresAt, now())))) {
-    throw conflict("the runner of the team holds its lease");
-  }
-  const openWatch = await exists(tx, watches, and(eq(watches.team, team), isNull(watches.doneAt)));
-  if (openWatch || (await exists(tx, chats, and(eq(chats.team, team), isNull(chats.closedAt))))) {
-    throw conflict("the team has open watches or chats");
-  }
+// Ends the live work of the team, so a delete never waits for it. The open watches end (endWatches) and the
+// remaining active runs of its watches and chats stop with TEAM_DELETED, the open chats close, and each unfiled
+// extraction into the team is dropped. The lease of its runner goes with its runner report: a runner of a team token
+// gets 401 after the revoke. All by Watch Tower, in the transaction of the delete.
+async function endLiveWork(tx: Store, team: Team) {
+  const by = { actor: "watchtower", via: null } as const;
+  const open = await tx.select({ id: watches.id, prUrl: watches.prUrl }).from(watches).where(and(eq(watches.team, team), isNull(watches.doneAt)));
+  await endWatches(tx, open, { runError: TEAM_DELETED, publishError: PUBLISH_TEAM_DELETED });
   const ofTeam = or(
     inArray(runs.watchId, tx.select({ id: watches.id }).from(watches).where(eq(watches.team, team))),
     inArray(runs.chatId, tx.select({ id: chats.id }).from(chats).where(eq(chats.team, team))),
   );
-  if (await exists(tx, runs, and(inArray(runs.status, ["queued", "running"]), ofTeam))) throw conflict("the team has active runs");
-  // A fixed extraction does not file, as a filed or a dropped one.
-  if (await exists(tx, extractions, and(eq(extractions.team, team), notInArray(extractions.status, ["filed", "dropped", "fixed"])))) {
-    throw conflict("extractions wait to file into the team");
-  }
+  const busy = await tx.select(fields(runs)).from(runs).where(and(inArray(runs.status, active), ofTeam));
+  for (const run of busy) await stopRun(tx, run, TEAM_DELETED, by);
+  const openChats = await tx.select({ id: chats.id }).from(chats).where(and(eq(chats.team, team), isNull(chats.closedAt)));
+  for (const chat of openChats) await closeChat(tx, chat.id, by);
+  const dropped = await tx
+    .update(extractions)
+    .set({ status: "dropped", error: null, decidedBy: "watchtower", decidedVia: null, decidedAt: now() })
+    .where(and(eq(extractions.team, team), eq(extractions.status, "unfiled")))
+    .returning({ watchId: extractions.watchId });
+  for (const { watchId } of dropped) await closeAfterExtraction(tx, watchId);
 }
 
-// Revokes the tokens of the team and removes its rows, its row of the teams table too, in one write. The done watches, the runs, the closed chats and
-// their rows stay as history: the runs of the team lose only their settings version (ADR 0036).
+// Ends the live work of the team (endLiveWork), revokes its tokens and removes its rows, its row of the teams table
+// too, in one write. The watches, the runs, the chats and their rows stay as history: the runs of the team lose only
+// their settings version (ADR 0036).
 async function deleteTeam(tx: Store, team: Team): Promise<TeamDeleted> {
   if (!(await hasTeam(tx, team))) throw notFound(`team ${team}`);
-  await requireNoLiveWork(tx, team);
+  await endLiveWork(tx, team);
   const revoked = await tx
     .update(teamTokens)
     .set({ revokedAt: now() })
