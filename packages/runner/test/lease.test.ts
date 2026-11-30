@@ -1524,7 +1524,7 @@ describe("the runner lease", () => {
     });
 
     // The runner sends its runner in the claim and the end of a turn. The change to running and the heartbeat
-    // check have their tests in runner.test.ts.
+    // check have their tests in test/runner/.
     it("sends the runner of its lease in the claim and in the end of a turn", async () => {
       const { fake, client } = fakeClient();
       fake.runs.claim.mockResolvedValueOnce(run());
