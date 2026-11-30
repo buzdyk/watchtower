@@ -621,8 +621,8 @@ module base_machine {
   }
 
   // The claim starts the turn, and the agent gets a session. The first session of the latest run of the watch wakes
-  // a message that waits (wakeForWaitingMessages in packages/api/src/routes/runs.ts): the run gets a chat-reply
-  // wakeup, and the message does not wait.
+  // a message that waits (wakeForWaitingMessages in packages/api/src/routes/messages.ts, from PATCH /runs/:id in
+  // packages/api/src/routes/run-status.ts): the run gets a chat-reply wakeup, and the message does not wait.
   action claim(r: int): bool = {
     val watch = runWatch.get(r)
     val y = setRun(w, r, x => { ...x, status: Running, inTurn: true, session: true })
