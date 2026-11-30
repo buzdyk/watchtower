@@ -170,6 +170,8 @@ export function questionRoutes(db: Api) {
       const row = await db.write(async (tx) => {
         const question = await requireQuestion(tx, c.req.param("id"));
         if (question.status === "answered") throw conflict("question is already answered");
+        // A question of the user takes the answer of the user: from the web, or from the overseer on behalf of the user.
+        if (question.owner === "user" && writer.actor === "overseer") throw conflict("the question is of the user");
         if (input.optionKey !== null && !question.options.some((o) => o.key === input.optionKey)) {
           throw new HttpError(400, {
             error: "validation failed",
