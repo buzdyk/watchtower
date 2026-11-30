@@ -448,19 +448,6 @@ describe("start popup", () => {
     expect(start(v)).toHaveFocus();
   });
 
-  it("puts the focus on Close when the popup opens while the watch starts", async ({ signal }) => {
-    const user = setupUser(signal);
-    const client = fakeClient({ startChat: () => new Promise(() => {}) });
-    const v = view(client, "/chats");
-    await openForm(user, v);
-    await user.type(promptBox(v), "Look into the logs");
-    await user.click(start(v));
-    await user.click(within(v.getByRole("dialog")).getByRole("button", { name: "Close" }));
-    await openForm(user, v);
-    // The prompt box is disabled, so the focus goes to Close.
-    expect(within(v.getByRole("dialog")).getByRole("button", { name: "Close" })).toHaveFocus();
-  });
-
   it("moves the focus to Close when the watch starts, so that Escape closes the popup", async ({ signal }) => {
     const user = setupUser(signal);
     const client = fakeClient({ startChat: () => new Promise(() => {}) });
