@@ -40,7 +40,7 @@ export type RunReportOptions = {
 };
 
 // What the runner reports on a run (its stack, documents, messages, release, reply rounds, activity, usage and the
-// commits of a stopped turn), and the reads of the records of the run. runRoutes mounts them.
+// commits of a stopped turn), and the reads of the records of the run.
 export function runReportRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_DAYS }: RunReportOptions = {}) {
   return new Hono()
     // The runner reports the stack of the worktree of the run (ADR 0010). The report replaces the last one.

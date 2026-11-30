@@ -108,7 +108,6 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
       return c.json(run satisfies Run);
     })
     .get("/:id", async (c) => c.json((await withStack(db, await requireRun(db, c.req.param("id")))) satisfies Run))
-    // The writes of the status, the stops and the reports of the runner are route groups in their own files.
     .route("/", runStatusRoutes(db))
     .route("/", runStopRoutes(db))
     .route("/", runReportRoutes(db, { activityRetentionDays }));

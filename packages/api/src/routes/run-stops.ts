@@ -10,7 +10,7 @@ import { writerOf } from "../writer.ts";
 // The statuses of a run that the user can stop.
 const stoppable: ReadonlySet<RunRow["status"]> = new Set(["running", "waiting", "interrupted"]);
 
-// The stop, the cancel and the start now of a run, by the user or the overseer. runRoutes mounts them.
+// The stop, the cancel and the start now of a run, by the user or the overseer.
 export function runStopRoutes(db: Api) {
   return new Hono()
     // The user or the overseer (writerOf) stops the run. The error is STOPPED_BY_OVERSEER for a stop of the overseer,

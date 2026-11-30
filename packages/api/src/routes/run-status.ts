@@ -106,7 +106,7 @@ async function interruptsInARow(store: Reader, runId: string): Promise<number> {
 }
 
 // The status writes of a run: the change of status and of the other keys of the run, the interrupt of a turn, and
-// the heartbeat. runRoutes mounts them.
+// the heartbeat.
 export function runStatusRoutes(db: Api) {
   return new Hono()
     .patch("/:id", async (c) => {
