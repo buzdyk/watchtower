@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { type Exec, type ExecOptions, stdoutOf, tail } from "./ops-exec.ts";
 import type { GitReads } from "./ops-git.ts";
 import { parseStatus, sentenceOf } from "./ops-parse.ts";
-import { CLEAN_READ, type ConflictRefs, HEAD_READ, INSTALL_DEPS, MERGE_HEAD_READ, PARENTS_READ, SCRATCH_GIT_TIMEOUT_MS, STATUS_READ, scratchName, TYPECHECK_RESERVE_MS } from "./ops-steps.ts";
+import { CLEAN_READ, type ConflictRefs, HEAD_READ, INSTALL_DEPS, MERGE_HEAD_READ, PARENTS_READ, SCRATCH_GIT_TIMEOUT_MS, STATUS_READ, scratchName, TEST_MIN_MS, TYPECHECK_RESERVE_MS } from "./ops-steps.ts";
 import { sessionEnv } from "./run-env.ts";
 
 // One command of the test phase of op_resolve, as its file and arguments.
@@ -35,12 +35,12 @@ export function testPackageOf(command: TestCommand): string | null {
 }
 
 // The timeout of a command of the test phase, with left the milliseconds to the deadline of the phase. A test command
-// gets the time left less TYPECHECK_RESERVE_MS, so that a test that hangs leaves that time to the type check. With no
-// time left over the reserve, a test command gets null: it does not run. The install and the type check get the time
-// left. A timeout of 0 is no timeout: an install or a type check after the deadline gets 1 ms.
+// gets the time left less TYPECHECK_RESERVE_MS, so that a test that hangs leaves that time to the type check. With
+// less than TEST_MIN_MS over the reserve, a test command gets null: it does not run. The install and the type check get
+// the time left. A timeout of 0 is no timeout: an install or a type check after the deadline gets 1 ms.
 export function testTimeout(command: TestCommand, left: number): number | null {
   if (testPackageOf(command) === null) return Math.max(1, left);
-  return left > TYPECHECK_RESERVE_MS ? left - TYPECHECK_RESERVE_MS : null;
+  return left - TYPECHECK_RESERVE_MS >= TEST_MIN_MS ? left - TYPECHECK_RESERVE_MS : null;
 }
 
 // The scratch worktree of op_resolve (ADR 0041) for the checkout at cwd: its add and its removal, the check of the

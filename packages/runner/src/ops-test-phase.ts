@@ -1,7 +1,7 @@
 import type { OpsPort } from "./ops.ts";
 import { type FailedTest, failedTestsOf, failureTail, minutesOf, notRunFailure } from "./ops-resolve-report.ts";
 import { testTimeout } from "./ops-resolve.ts";
-import { TEST_PHASE_TIMEOUT_MS } from "./ops-steps.ts";
+import { TEST_MIN_MS, TEST_PHASE_TIMEOUT_MS } from "./ops-steps.ts";
 
 // What the test phase needs from op_resolve: the ops port, the clock, the stop signal of the supervisor and the mask
 // of the secrets in an output.
@@ -26,9 +26,10 @@ export async function runTestPhase(
     // No command starts after a stop of the supervisor.
     if (signal.aborted) return { reason: `The supervisor stopped before \`${line}\` of the test phase, so it did not run. The checkout did not move.` };
     const timeout = testTimeout(command, deadline - now());
-    // A test command with no time left before the time of the type check does not run: its package gets a failure.
+    // A test command with less than TEST_MIN_MS left before the time of the type check does not run: its package gets
+    // a failure.
     if (timeout === null) {
-      tests.push(`${line} (did not run: no time left before the type check)`);
+      tests.push(`${line} (did not run: less than ${minutesOf(TEST_MIN_MS)} min left before the type check)`);
       failed.push(notRunFailure(command));
       continue;
     }

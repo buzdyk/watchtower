@@ -2,7 +2,7 @@ import { ApiRequestError, type Client, type PutTestFailure, type Team } from "@w
 import { tail } from "./ops-exec.ts";
 import { sentenceOf } from "./ops-parse.ts";
 import { type TestCommand, testPackageOf } from "./ops-resolve.ts";
-import { TYPECHECK_RESERVE_MS } from "./ops-steps.ts";
+import { TEST_MIN_MS, TYPECHECK_RESERVE_MS } from "./ops-steps.ts";
 
 // The report of op_resolve (ADR 0041): the lines of the summary, and the test files that failed in the test phase.
 // A failed test does not stop the release: the supervisor files an extraction for each failed file (WT-1154).
@@ -14,7 +14,9 @@ export const TEST_FAILURE_TAIL = 2000;
 // A test file that failed in the test phase, with the extraction that the supervisor filed for it. file: the path in
 // the repo, null when the output names no test file. tests: the names of the failed tests, "describe > test".
 // extractionId: null when the record failed. error: why the record or the file of the extraction failed.
-export type TestFailure = PutTestFailure & { tests: string[]; error?: string };
+// notRun: the test command of the package did not run (notRunFailure), so the failure is of no test file. The release
+// record does not keep it.
+export type TestFailure = PutTestFailure & { tests: string[]; error?: string; notRun?: true };
 
 // The result of op_resolve (ADR 0041), and the data of its line of the summary. sha: the merge commit, when resolved.
 // files: the files with a conflict. tests: the runs of the test phase of the supervisor, in order: "<command> (exit
@@ -59,12 +61,14 @@ export function failedTestFiles(output: string): { file: string; tests: string[]
 // stopped: a person stopped the drain, so stoppedStep and each step after it did not run (WT-997).
 export type StepsOutcome = { failedStep: string | null; headMoved?: boolean; stopped?: true; stoppedStep?: string };
 
-// The sentence of the body of an extraction about the steps after the test phase.
-function stepsSentence({ failedStep, headMoved, stopped, stoppedStep }: StepsOutcome): string {
-  if (stopped) return `A failed test does not stop a release (ADR 0041). The checkout moved to the merge commit, then a person stopped the drain, so \`${stoppedStep ?? "the restart step"}\` did not run.`;
-  if (failedStep === null) return "The release went on: a failed test does not stop a release (ADR 0041).";
-  if (headMoved === true) return `A failed test does not stop a release (ADR 0041). The checkout moved to the merge commit, then \`${failedStep}\` of the release failed.`;
-  return `A failed test does not stop a release (ADR 0041), but \`${failedStep}\` of the release failed.`;
+// The sentence of the body of an extraction about the steps after the test phase. rule: false when the body already
+// says why the supervisor did not stop the release, so the sentence does not give the rule of a failed test.
+function stepsSentence({ failedStep, headMoved, stopped, stoppedStep }: StepsOutcome, rule = true): string {
+  const failed = "A failed test does not stop a release (ADR 0041).";
+  if (stopped) return `${rule ? `${failed} ` : ""}The checkout moved to the merge commit, then a person stopped the drain, so \`${stoppedStep ?? "the restart step"}\` did not run.`;
+  if (failedStep === null) return rule ? "The release went on: a failed test does not stop a release (ADR 0041)." : "The release went on.";
+  if (headMoved === true) return `${rule ? `${failed} ` : ""}The checkout moved to the merge commit, then \`${failedStep}\` of the release failed.`;
+  return rule ? `A failed test does not stop a release (ADR 0041), but \`${failedStep}\` of the release failed.` : `\`${failedStep}\` of the release failed.`;
 }
 
 // The title and the body of the extraction of a failed test file of pkg. command: the command of the test phase.
@@ -78,8 +82,8 @@ export function failureExtraction(
   const where = f.file ?? `packages/${f.package}`;
   const at = `in the test phase of op_resolve of the release of ops run ${ctx.runId}, on the merge commit ${ctx.sha}`;
   if (ctx.notRun) {
-    const why = `\`${ctx.command}\` did not run ${at}: the phase had no time left before the ${minutesOf(TYPECHECK_RESERVE_MS)} min that it keeps for the type check. No test of the package ran.`;
-    return { title: `Tests did not run after a release resolve: ${where}`, body: [`${why} ${stepsSentence(ctx.steps)}`, `Package: ${f.package}\nFile: ${where}`].join("\n\n") };
+    const why = `\`${ctx.command}\` did not run ${at}: the phase had less than ${minutesOf(TEST_MIN_MS)} min left before the ${minutesOf(TYPECHECK_RESERVE_MS)} min that it keeps for the type check. No test of the package ran, and the supervisor did not stop the release for it.`;
+    return { title: `Tests did not run after a release resolve: ${where}`, body: [`${why} ${stepsSentence(ctx.steps, false)}`, `Package: ${f.package}\nFile: ${where}`].join("\n\n") };
   }
   const tests = f.tests.length ? f.tests.map((t) => `- ${t}`).join("\n") : "- The output names no failed test.";
   const what = ctx.timedOut === undefined ? "failed" : `timed out after ${minutesOf(ctx.timedOut)} min, so the supervisor killed it,`;
@@ -142,7 +146,7 @@ export async function fileTestFailures(
     const toolCallId = `release-test:${ctx.runId}:${f.package}:${f.file ?? ""}`;
     const recorded = await client.extractions.record({ runId: ctx.runId, title, body, team: ctx.team, toolCallId }).catch((err: Error) => err);
     if (recorded instanceof Error) {
-      out.push({ ...f, extractionId: null, error: sentenceOf(`The supervisor cannot record the extraction: ${recorded.message}`) });
+      out.push({ ...f, ...(notRun ? { notRun } : {}), extractionId: null, error: sentenceOf(`The supervisor cannot record the extraction: ${recorded.message}`) });
       continue;
     }
     // A 409 of a repeat whose first request filed the extraction: it is filed.
@@ -150,7 +154,7 @@ export async function fileTestFailures(
       () => null,
       (err: Error) => (alreadyFiled(err) ? null : err),
     );
-    out.push({ ...f, extractionId: recorded.id, ...(fileError ? { error: sentenceOf(`The extraction stays unfiled: ${fileError.message}`) } : {}) });
+    out.push({ ...f, ...(notRun ? { notRun } : {}), extractionId: recorded.id, ...(fileError ? { error: sentenceOf(`The extraction stays unfiled: ${fileError.message}`) } : {}) });
   }
   return out;
 }
@@ -159,16 +163,18 @@ export async function fileTestFailures(
 const alreadyFiled = (err: Error) =>
   err instanceof ApiRequestError && err.status === 409 && (err.message === "extraction is already being filed" || err.message === "extraction is already filed");
 
-// The line of the summary about the test files that failed in the test phase of a resolved release.
+// The line of the summary about the test files that failed in the test phase of a resolved release, and the packages
+// whose test command did not run.
 export function testFailuresLine(failures: TestFailure[]): string {
   const items = failures.map((f) => {
-    const where = f.file ?? `the tests of packages/${f.package}`;
+    const where = f.notRun ? `the tests of packages/${f.package} did not run` : (f.file ?? `the tests of packages/${f.package}`);
     // The error is a sentence, and the line ends with its own period.
     const error = f.error?.replace(/\.$/, "");
     if (f.extractionId === null) return `${where}: no extraction. ${error}`;
     return `${where}: extraction ${f.extractionId}${error ? `. ${error}` : ", filed"}`;
   });
-  return `Tests failed in the test phase, and the supervisor did not stop the release for them. The supervisor filed an extraction for each failed test file, and the runner creates its Linear issue: ${items.join("; ")}.`;
+  const what = failures.some((f) => f.notRun) ? ["failed or did not run", "failed test file and for each package whose tests did not run"] : ["failed", "failed test file"];
+  return `Tests ${what[0]} in the test phase, and the supervisor did not stop the release for them. The supervisor filed an extraction for each ${what[1]}, and the runner creates its Linear issue: ${items.join("; ")}.`;
 }
 
 // The line of the summary about op_resolve (ADR 0041). moved: the fast-forward to the merge commit exited 0.

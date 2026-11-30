@@ -740,15 +740,15 @@ describe("the test phase of op_resolve (WT-1045)", () => {
     expect(res.json).toMatchObject({
       status: "resolved",
       exitCode: 0,
-      tests: [`${INSTALL} (exit 0)`, `${api} (timed out after 15 min)`, `${runner} (did not run: no time left before the type check)`, `${TYPECHECK} (exit 0)`],
+      tests: [`${INSTALL} (exit 0)`, `${api} (timed out after 15 min)`, `${runner} (did not run: less than 1 min left before the type check)`, `${TYPECHECK} (exit 0)`],
     });
     expect(res.json.testFailures).toEqual([
       { package: "api", file: null, tests: [], extractionId: expect.any(String) },
-      { package: "runner", file: null, tests: [], extractionId: expect.any(String) },
+      { package: "runner", file: null, tests: [], notRun: true, extractionId: expect.any(String) },
     ]);
     const bodies = s.fake.extractions.record.mock.calls.map(([input]) => (input as { body: string }).body);
     expect(bodies[1]).toContain(`\`${runner}\` did not run in the test phase of op_resolve`);
-    expect(bodies[1]).toContain("the phase had no time left before the 5 min that it keeps for the type check.");
+    expect(bodies[1]).toContain("the phase had less than 1 min left before the 5 min that it keeps for the type check.");
     for (const body of bodies) expect(body).not.toContain("timed out after 0 min");
   });
 

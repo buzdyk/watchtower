@@ -2,7 +2,7 @@ import { ApiRequestError, type Client } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { type FailedTest, failedTestFiles, failedTestsOf, failureExtraction, fileTestFailures, notRunFailure, testFailuresLine } from "../src/ops-resolve-report.ts";
 import { fakeClient } from "./fakes.ts";
-import { TYPECHECK_RESERVE_MS, testPackageOf, testPhaseCommands, testTimeout } from "../src/ops.ts";
+import { TEST_MIN_MS, TYPECHECK_RESERVE_MS, testPackageOf, testPhaseCommands, testTimeout } from "../src/ops.ts";
 
 // The failed test files of the test phase of op_resolve (WT-1154), from the output of vitest.
 describe("failedTestFiles", () => {
@@ -45,13 +45,14 @@ describe("failedTestsOf", () => {
 });
 
 // A test command ends TYPECHECK_RESERVE_MS before the deadline of the phase, so that a test that hangs leaves the
-// type check its time (WT-1154). A test command with no time over the reserve does not run. The install and the type
+// type check its time (WT-1154). A test command with less than TEST_MIN_MS over the reserve does not run. The install and the type
 // check get the time left, at least 1 ms.
 describe("testTimeout", () => {
   const [install, api, typecheck] = testPhaseCommands(["api"], false);
   it.each([
     ["a test command, with the reserve left", api!, TYPECHECK_RESERVE_MS + 60_000, 60_000],
-    ["a test command, with 1 ms over the reserve", api!, TYPECHECK_RESERVE_MS + 1, 1],
+    ["a test command, with the least time over the reserve", api!, TYPECHECK_RESERVE_MS + TEST_MIN_MS, TEST_MIN_MS],
+    ["a test command, with 1 ms over the reserve: it does not run", api!, TYPECHECK_RESERVE_MS + 1, null],
     ["a test command, with no time over the reserve: it does not run", api!, TYPECHECK_RESERVE_MS, null],
     ["the install", install!, 20 * 60_000, 20 * 60_000],
     ["the type check", typecheck!, TYPECHECK_RESERVE_MS, TYPECHECK_RESERVE_MS],
@@ -117,8 +118,12 @@ describe("a test command that did not run", () => {
     const { title, body } = failureExtraction(failure, { runId: "ops1", sha: "abc", command: failure.command, output: "", steps: { failedStep: null, headMoved: true }, notRun: true });
     expect(title).toBe("Tests did not run after a release resolve: packages/api");
     expect(body).toBe(
-      `\`${api!.join(" ")}\` did not run in the test phase of op_resolve of the release of ops run ops1, on the merge commit abc: the phase had no time left before the 5 min that it keeps for the type check. No test of the package ran. The release went on: a failed test does not stop a release (ADR 0041).\n\nPackage: api\nFile: packages/api`,
+      `\`${api!.join(" ")}\` did not run in the test phase of op_resolve of the release of ops run ops1, on the merge commit abc: the phase had less than 1 min left before the 5 min that it keeps for the type check. No test of the package ran, and the supervisor did not stop the release for it. The release went on.\n\nPackage: api\nFile: packages/api`,
     );
+    // The sentence of the steps does not give the rule of a failed test: no test of the package failed.
+    const failedStep = failureExtraction(failure, { runId: "ops1", sha: "abc", command: failure.command, output: "", steps: { failedStep: "make install", headMoved: true }, notRun: true }).body;
+    expect(failedStep).toContain("the supervisor did not stop the release for it. The checkout moved to the merge commit, then `make install` of the release failed.");
+    expect(failedStep).not.toContain("A failed test");
   });
 });
 
@@ -131,6 +136,17 @@ describe("testFailuresLine", () => {
   ])("%s", (_name, failure, item) => {
     expect(testFailuresLine([failure])).toBe(
       `Tests failed in the test phase, and the supervisor did not stop the release for them. The supervisor filed an extraction for each failed test file, and the runner creates its Linear issue: ${item}.`,
+    );
+  });
+
+  // A package whose test command did not run is no failed test file (WT-1154).
+  it("a package whose tests did not run", () => {
+    const failures = [
+      { ...at, file: "packages/api/test/a.test.ts", extractionId: "e1" },
+      { package: "runner", tests: [], file: null, extractionId: "e2", notRun: true as const },
+    ];
+    expect(testFailuresLine(failures)).toBe(
+      "Tests failed or did not run in the test phase, and the supervisor did not stop the release for them. The supervisor filed an extraction for each failed test file and for each package whose tests did not run, and the runner creates its Linear issue: packages/api/test/a.test.ts: extraction e1, filed; the tests of packages/runner did not run: extraction e2, filed.",
     );
   });
 });
