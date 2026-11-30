@@ -1,4 +1,4 @@
-import type { Client, ReleaseTestFailure, Team } from "@watchtower/contract";
+import { ApiRequestError, type Client, type ReleaseTestFailure, type Team } from "@watchtower/contract";
 import { tail } from "./ops-exec.ts";
 import { sentenceOf } from "./ops-parse.ts";
 import { type TestCommand, testPackageOf } from "./ops-resolve.ts";
@@ -112,16 +112,27 @@ export async function fileTestFailures(
   const out: TestFailure[] = [];
   for (const { command, output, ...f } of failures) {
     const { title, body } = failureExtraction(f, { runId: ctx.runId, sha: ctx.sha, command, output, steps: ctx.steps });
-    const recorded = await client.extractions.record({ runId: ctx.runId, title, body, team: ctx.team }).catch((err: Error) => err);
+    // The client sends a request again after a timeout or a 502 to 504: the API gives the stored row for the same
+    // toolCallId, so a repeat makes no second extraction.
+    const toolCallId = `release-test:${ctx.runId}:${f.package}:${f.file ?? ""}`;
+    const recorded = await client.extractions.record({ runId: ctx.runId, title, body, team: ctx.team, toolCallId }).catch((err: Error) => err);
     if (recorded instanceof Error) {
       out.push({ ...f, extractionId: null, error: sentenceOf(`The supervisor cannot record the extraction: ${recorded.message}`) });
       continue;
     }
-    const filed = await client.extractions.file(recorded.id, { leftover: true }).catch((err: Error) => err);
-    out.push({ ...f, extractionId: recorded.id, ...(filed instanceof Error ? { error: sentenceOf(`The extraction stays unfiled: ${filed.message}`) } : {}) });
+    // A 409 of a repeat whose first request filed the extraction: it is filed.
+    const fileError = await client.extractions.file(recorded.id, { leftover: true }).then(
+      () => null,
+      (err: Error) => (alreadyFiled(err) ? null : err),
+    );
+    out.push({ ...f, extractionId: recorded.id, ...(fileError ? { error: sentenceOf(`The extraction stays unfiled: ${fileError.message}`) } : {}) });
   }
   return out;
 }
+
+// The 409 of File with leftover when the extraction is filing or filed (requireUnfiled of the API).
+const alreadyFiled = (err: Error) =>
+  err instanceof ApiRequestError && err.status === 409 && (err.message === "extraction is already being filed" || err.message === "extraction is already filed");
 
 // The line of the summary about the test files that failed in the test phase of a resolved release.
 export function testFailuresLine(failures: TestFailure[]): string {

@@ -1,5 +1,7 @@
+import { ApiRequestError, type Client } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
-import { failedTestFiles, failedTestsOf } from "../src/ops-resolve-report.ts";
+import { type FailedTest, failedTestFiles, failedTestsOf, fileTestFailures } from "../src/ops-resolve-report.ts";
+import { fakeClient } from "./fakes.ts";
 import { testPackageOf, testPhaseCommands } from "../src/ops.ts";
 
 // The failed test files of the test phase of op_resolve (WT-1154), from the output of vitest.
@@ -37,5 +39,32 @@ describe("failedTestsOf", () => {
       expect(testPackageOf(command)).toBeNull();
       expect(failedTestsOf(command, " FAIL  test/a.test.ts > a\n", mask)).toBeNull();
     }
+  });
+});
+
+// The client of the supervisor sends a request again after a timeout or a 502 to 504 (WT-1154).
+describe("fileTestFailures", () => {
+  const failure: FailedTest = { package: "api", file: "packages/api/test/a.test.ts", tests: ["a"], command: "pnpm test", output: "FAIL" };
+  const ctx = { runId: "ops1", sha: "abc", team: "WT" as const, steps: { failedStep: null, moved: true } };
+  const conflict = (error: string) => new ApiRequestError(409, { error });
+
+  it("records with a toolCallId of the run, the package and the file, so that the API gives the stored row to a repeat", async () => {
+    const { fake, client } = fakeClient();
+    await fileTestFailures(client as unknown as Pick<Client, "extractions">, [failure, { ...failure, file: null }], ctx);
+    expect(fake.extractions.record.mock.calls.map(([input]) => (input as { toolCallId: string }).toolCallId)).toEqual([
+      "release-test:ops1:api:packages/api/test/a.test.ts",
+      "release-test:ops1:api:",
+    ]);
+  });
+
+  it.each([
+    ["being filed: filed", "extraction is already being filed", undefined],
+    ["filed: filed", "extraction is already filed", undefined],
+    ["dropped: an error", "extraction is already dropped", "The extraction stays unfiled: extraction is already dropped."],
+  ])("a 409 of File for an extraction already %s", async (_name, error, want) => {
+    const { fake, client } = fakeClient();
+    fake.extractions.file.mockRejectedValueOnce(conflict(error));
+    const [out] = await fileTestFailures(client as unknown as Pick<Client, "extractions">, [failure], ctx);
+    expect(out!.error).toBe(want);
   });
 });
