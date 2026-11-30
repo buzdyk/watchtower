@@ -18,7 +18,7 @@ import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { fields, issues, sightingHints, sightings, watches } from "../db/schema.ts";
 import { conflict, notFound, now, readBody, teamQuery, validate } from "../http.ts";
 import { blockersOf } from "./blockers.ts";
-import { startWatch } from "./watches.ts";
+import { startWatch } from "../store/watches.ts";
 
 // The precision of toISOString(), as issues.updated_at has, so that a hint matches its issue.
 const iso = (at: string) => new Date(at).toISOString();

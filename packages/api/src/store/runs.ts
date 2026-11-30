@@ -40,7 +40,7 @@ import { clearDrain } from "../routes/runner.ts";
 import { runUsageSums, runUsageTotals, toUsage } from "../routes/usage.ts";
 import { endTurn } from "../routes/turns.ts";
 import { addWakeup } from "../routes/wakeups.ts";
-import { closeIfNoBlocker, closePublishedParent, isCheck, isOps, requireNotDone } from "../routes/watches.ts";
+import { closeIfNoBlocker, closePublishedParent, isCheck, isOps, requireNotDone } from "./watches.ts";
 
 // The statuses of an active run. See activeRunStatuses.
 export const active = activeRunStatuses;
