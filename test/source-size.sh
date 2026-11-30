@@ -2,75 +2,14 @@
 # test/source-size.sh: fails when a source file of packages/*/src is over 600 lines, or a top-level function in it
 # is over 300 lines.
 #
-# Usage: bash test/source-size.sh [ROOT]. ROOT is the repo root. With ROOT, the script checks ROOT only. Without
-# ROOT, it first checks the cases of the check with fixture files in temporary roots, then checks the checkout.
-# The files are the *.ts and *.tsx files under ROOT/packages/*/src/, except *.test.ts and *.test.tsx. A top-level
-# function starts on a line at column 0 that declares a function, or a const bound to an arrow or a function
-# expression. It ends at the next line that starts with "}", and its count includes both lines. A declaration
-# whose first line ends with ";", such as an overload signature, is not a function.
-#
-# ROOT/test/source-size.allow lists each file and function that is still over its limit, with a ceiling:
-# "<ceiling> <path>" or "<ceiling> <path>:<function>", sorted by path. An entry passes while its count is at most
-# its ceiling. An entry at or under the limit, or with no such file or function, fails: remove it from the list.
-# Exit 0 when all pass, else exit 1 with one line for each failure. See docs/ci.md.
+# Usage: bash test/source-size.sh [ROOT]. ROOT is the repo root. With ROOT, the script runs scripts/size-lint ROOT,
+# which holds the check, its limits and the format of test/source-size.allow. Without ROOT, it first checks the cases
+# of the check and of the hooks of scripts/size-lint with fixture files in temporary roots, then checks the checkout.
+# Exit 0 when all pass, else exit 1. See docs/ci.md.
 set -u
 
-FILE_LIMIT=600
-FUNCTION_LIMIT=300
-
-# sizes ROOT prints "<lines> <path>" for each file and "<lines> <path>:<function>" for each top-level function.
-sizes() {
-  [ -d "$1/packages" ] || return 0
-  cd "$1" || return 1
-  local files=()
-  mapfile -d '' files < <(find packages -path 'packages/*/src/*' -type f \( -name '*.ts' -o -name '*.tsx' \) \
-    ! -name '*.test.ts' ! -name '*.test.tsx' -print0 | sort -z)
-  [ "${#files[@]}" -gt 0 ] || return 0
-  wc -l "${files[@]}" | awk '$2 != "total" { print $1, $2 }'
-  awk '
-    FNR == 1 { name = "" }
-    /^(export )?(default )?(async )?function[ *]/ ||
-    /^(export )?const [A-Za-z0-9_$]+(: [^=]+)? = (async )?(function[ *(]|\(.*=>|\($|[A-Za-z0-9_$]+ =>|<)/ {
-      if (name != "") print FNR - start, FILENAME ":" name
-      line = $0
-      sub(/^(export )?(default )?(async )?(function[ *]*|const )/, "", line)
-      name = match(line, /^[A-Za-z0-9_$]+/) ? substr(line, 1, RLENGTH) : "default"
-      start = FNR
-      if ($0 ~ /;[ \t]*$/) name = ""
-      next
-    }
-    /^}/ && name != "" { print FNR - start + 1, FILENAME ":" name; name = "" }
-  ' "${files[@]}"
-}
-
-# check ROOT prints one line for each failure of ROOT, and returns 1 when one failed.
-check() {
-  local root=$1 allow=$1/test/source-size.allow
-  [ -f "$allow" ] || allow=/dev/null
-  awk -v file_limit="$FILE_LIMIT" -v function_limit="$FUNCTION_LIMIT" -v allow_name="test/source-size.allow" '
-    FILENAME == ARGV[1] {
-      if ($0 ~ /^[ \t]*(#|$)/) next
-      if (NF != 2 || $1 !~ /^[1-9][0-9]*$/) { print allow_name ":" FNR ": not \"<ceiling> <path>[:<function>]\": " $0; bad = 1; next }
-      ceiling[$2] = $1; order[++n] = $2; next
-    }
-    {
-      key = $2; lines = $1; seen[key] = 1
-      limit = key ~ /:/ ? function_limit : file_limit
-      if (key in ceiling) {
-        if (lines <= limit) { print key ": " lines " lines, limit " limit ": remove it from the list"; bad = 1 }
-        else if (lines > ceiling[key]) { print key ": " lines " lines, limit " ceiling[key]; bad = 1 }
-      } else if (lines > limit) { print key ": " lines " lines, limit " limit; bad = 1 }
-    }
-    END {
-      for (i = 1; i <= n; i++) if (!(order[i] in seen)) { print order[i] ": not found: remove it from the list"; bad = 1 }
-      exit bad
-    }
-  ' "$allow" <(sizes "$root")
-}
-
 if [ $# -gt 0 ]; then
-  check "$1"
-  exit
+  exec "$(dirname "$0")/../scripts/size-lint" "$1"
 fi
 
 cd "$(dirname "$0")/.."
@@ -98,21 +37,23 @@ case_() {
 put() { mkdir -p "$(dirname "$tmp/files/$1")"; cat >"$tmp/files/$1"; }
 mkdir -p "$tmp/files"
 src=packages/a/src
+# The fix-it text at the end of each line of a file or a function over its limit.
+fix="move the new code to its own module next to it, with a narrow deps type (the method of WT-1127), and import it"
 
 lines 600 "x();" | put $src/big.ts
 case_ "a file not listed, at most 600 lines: pass" "" 0 ""
 lines 601 "x();" | put $src/big.ts
-case_ "a file not listed, over 600 lines: fail, limit 600" "" 1 "$src/big.ts: 601 lines, limit 600"
+case_ "a file not listed, over 600 lines: fail, limit 600" "" 1 "$src/big.ts: 601 lines, limit 600: $fix"
 fn f 300 | put $src/f.ts
 case_ "a function not listed, at most 300 lines: pass" "" 0 ""
 fn f 301 | put $src/f.ts
-case_ "a function not listed, over 300 lines: fail, limit 300" "" 1 "$src/f.ts:f: 301 lines, limit 300"
+case_ "a function not listed, over 300 lines: fail, limit 300" "" 1 "$src/f.ts:f: 301 lines, limit 300: $fix"
 { fn f 301; lines 400 "x();"; } | put $src/both.ts
 case_ "a listed file and a listed function, at most their ceilings: pass" \
   "702 $src/both.ts"$'\n'"301 $src/both.ts:f"$'\n' 0 ""
 { fn f 302; lines 400 "x();"; } | put $src/both.ts
 case_ "a listed file and a listed function, over their ceilings: fail, limit the ceiling" \
-  "650 $src/both.ts"$'\n'"301 $src/both.ts:f"$'\n' 1 "$src/both.ts: 702 lines, limit 650"$'\n'"$src/both.ts:f: 302 lines, limit 301"
+  "650 $src/both.ts"$'\n'"301 $src/both.ts:f"$'\n' 1 "$src/both.ts: 702 lines, limit 650: $fix"$'\n'"$src/both.ts:f: 302 lines, limit 301: $fix"
 lines 600 "x();" | put $src/big.ts
 fn f 300 | put $src/f.ts
 case_ "listed entries at the limit: fail, remove it from the list" \
@@ -132,7 +73,7 @@ lines 700 "x();" | put scripts/big.ts
 lines 700 "x();" | put $src/big.js
 case_ "files outside packages/*/src/, and files that are not .ts or .tsx: skipped" "" 0 ""
 lines 601 "x();" | put $src/deep/dir/big.tsx
-case_ "a .tsx file in a subdirectory of src: checked" "" 1 "$src/deep/dir/big.tsx: 601 lines, limit 600"
+case_ "a .tsx file in a subdirectory of src: checked" "" 1 "$src/deep/dir/big.tsx: 601 lines, limit 600: $fix"
 
 # The kinds of top-level declarations, each of 301 lines.
 for decl in "function f() {" "export function f() {" "export default function f() {" "async function f() {" \
@@ -140,10 +81,10 @@ for decl in "function f() {" "export function f() {" "export default function f(
   "export const f: Handler = (req) => {" "export const f = function () {" "export const f = async function () {" \
   "export const f = (" "export const f = <T>(a: T) => {" "const f = a => {"; do
   { echo "$decl"; lines 299 "  x();"; echo "}"; } | put $src/f.ts
-  case_ "\"$decl\" starts a function" "" 1 "$src/f.ts:f: 301 lines, limit 300"
+  case_ "\"$decl\" starts a function" "" 1 "$src/f.ts:f: 301 lines, limit 300: $fix"
 done
 { echo "export default function () {"; lines 299 "  x();"; echo "}"; } | put $src/f.ts
-case_ "an anonymous default function has the name default" "" 1 "$src/f.ts:default: 301 lines, limit 300"
+case_ "an anonymous default function has the name default" "" 1 "$src/f.ts:default: 301 lines, limit 300: $fix"
 
 # Lines that do not start a function: a const of a value, an indented function, a one-line declaration.
 { echo "export const f = {"; lines 299 "  x: 1,"; echo "};"; } | put $src/f.ts
@@ -151,14 +92,78 @@ case_ "a const bound to an object is not a function" "" 0 ""
 { echo "export class C {"; echo "  m() {"; lines 299 "    x();"; echo "  }"; echo "}"; } | put $src/f.ts
 case_ "an indented method is not a top-level function" "" 0 ""
 { echo "export const f = (a: number) => a + 1;"; echo "function g() {"; lines 299 "  x();"; echo "}"; } | put $src/f.ts
-case_ "a one-line declaration ends on its line" "" 1 "$src/f.ts:g: 301 lines, limit 300"
+case_ "a one-line declaration ends on its line" "" 1 "$src/f.ts:g: 301 lines, limit 300: $fix"
 { echo "export function f(a: string): void;"; echo "export function f(a: unknown) {"; lines 299 "  x();"; echo "}"; } \
   | put $src/f.ts
-case_ "an overload signature ends on its line" "" 1 "$src/f.ts:f: 301 lines, limit 300"
+case_ "an overload signature ends on its line" "" 1 "$src/f.ts:f: 301 lines, limit 300: $fix"
 { echo "export function f(a: string): void;"; echo "export function f(a: unknown) {"; lines 299 "  x();"; echo "}"; } \
   | put $src/f.ts
 case_ "a listed function with an overload signature, at its ceiling: pass" "301 $src/f.ts:f"$'\n' 0 ""
 
+# hook_ NAME MODE JSON WANT_EXIT WANT_STDERR: runs scripts/size-lint MODE with JSON on stdin, and checks its exit code
+# and its stderr.
+hook_() {
+  local err rc
+  err=$(scripts/size-lint "$2" <<<"$3" 2>&1 >/dev/null); rc=$?
+  if [ "$rc" = "$4" ] && [ "$err" = "$5" ]; then echo "ok   $1"
+  else echo "FAIL $1: exit $rc, stderr:"; printf '%s\n' "$err" | sed 's/^/     /'; fails=$((fails + 1)); fi
+}
+# write PATH TEXT and edit PATH OLD NEW print the JSON of a Write and of an Edit.
+write() { jq -n --arg p "$1" --arg t "$2" '{tool_name: "Write", tool_input: {file_path: $p, content: $t}}'; }
+edit() { jq -n --arg p "$1" --arg o "$2" --arg n "$3" '{tool_name: "Edit", tool_input: {file_path: $p, old_string: $o, new_string: $n}}'; }
+refused() { printf 'size-lint: the write takes %s past its limit.\n%s' "$1" "$2"; }
+
+# The PreToolUse hook, on the root $h with a listed file and a listed function.
+h=$tmp/h; mkdir -p "$h/test" "$h/$src"
+printf '700 %s\n310 %s\n' "$src/listed.ts" "$src/listed.ts:f" >"$h/test/source-size.allow"
+{ fn f 305; lines 345 "x();"; } >"$h/$src/listed.ts"
+{ lines 650 "x();"; } >"$h/$src/over.ts"
+hook_ "hook: a Write of a new file of 600 lines: pass" --hook "$(write "$h/$src/new.ts" "$(lines 600 "x();")")" 0 ""
+hook_ "hook: a Write of a new file of 601 lines: refused, limit 600" --hook "$(write "$h/$src/new.ts" "$(lines 601 "x();")"$'\n')" 2 \
+  "$(refused "$src/new.ts" "$src/new.ts: 601 lines, limit 600: $fix")"
+hook_ "hook: an Edit that grows a listed file within its ceiling: pass" --hook \
+  "$(edit "$h/$src/listed.ts" "$(printf 'x();\nx();')" "$(printf 'x();\nx();\nx();')")" 0 ""
+hook_ "hook: an Edit that grows a listed function past its ceiling: refused, limit the ceiling" --hook \
+  "$(edit "$h/$src/listed.ts" "  x();" "$(lines 7 "  x();")")" 2 \
+  "$(refused "$src/listed.ts" "$src/listed.ts:f: 311 lines, limit 310: $fix")"
+# Each of the two edits adds 3 lines to f: 305 + 6 = 311.
+jq '.tool_name = "MultiEdit" | .tool_input.edits = [{old_string: "  x();", new_string: "  x();\n  x();\n  x();\n  x();"},
+  {old_string: "  x();\n}", new_string: "  x();\n  x();\n  x();\n  x();\n}"}]' <<<"$(edit "$h/$src/listed.ts" a b)" >"$tmp/multi.json"
+hook_ "hook: a MultiEdit applies each edit: refused" --hook "$(cat "$tmp/multi.json")" 2 \
+  "$(refused "$src/listed.ts" "$src/listed.ts:f: 311 lines, limit 310: $fix")"
+{ echo "// é — ü"; fn f 305; } >"$h/$src/wide.ts"
+hook_ "hook: an Edit after characters of more than one byte applies at its text" --hook \
+  "$(edit "$h/$src/wide.ts" "export function f() {" "$(printf 'export function f() {\n  x();')")" 2 \
+  "$(refused "$src/wide.ts" "$src/wide.ts:f: 306 lines, limit 300: $fix")"
+hook_ "hook: an Edit that does not grow a file already over its limit: pass" --hook \
+  "$(edit "$h/$src/over.ts" "$(printf 'x();\nx();')" "x();")" 0 ""
+hook_ "hook: an Edit whose old text is not in the file: pass, the tool fails on it" --hook \
+  "$(edit "$h/$src/listed.ts" "nowhere" "$(lines 400 "x();")")" 0 ""
+hook_ "hook: a test file of any size: pass" --hook "$(write "$h/$src/big.test.ts" "$(lines 700 "x();")")" 0 ""
+hook_ "hook: a file outside packages/*/src/: pass" --hook "$(write "$h/scripts/big.ts" "$(lines 700 "x();")")" 0 ""
+mkdir -p "$h/.worktrees/w/test"; printf '700 %s\n' "$src/big.ts" >"$h/.worktrees/w/test/source-size.allow"
+hook_ "hook: a file of a worktree uses the allowlist of the worktree" --hook \
+  "$(write "$h/.worktrees/w/$src/big.ts" "$(lines 650 "x();")")" 0 ""
+hook_ "hook: a Read: pass" --hook '{"tool_name": "Read", "tool_input": {"file_path": "x"}}' 0 ""
+
+# The Stop hook reads git status: a repo of the test, with its own git config.
+g=$tmp/g; mkdir -p "$g/test" "$g/$src"
+export GIT_CONFIG_GLOBAL="$tmp/gitconfig" GIT_CONFIG_NOSYSTEM=1
+git config -f "$GIT_CONFIG_GLOBAL" user.name test; git config -f "$GIT_CONFIG_GLOBAL" user.email test@example.com
+lines 601 "x();" >"$g/$src/old.ts"; : >"$g/test/source-size.allow"
+git -C "$g" init -q && git -C "$g" add -A && git -C "$g" commit -qm init
+stop() { jq -n --arg c "$1" --argjson a "${2:-false}" '{cwd: $c, stop_hook_active: $a}'; }
+hook_ "stop: a failure only in a file that git status does not show: pass" --stop "$(stop "$g")" 0 ""
+lines 610 "x();" >"$g/$src/new.ts"
+hook_ "stop: a new file over its limit: blocked, with the failure line" --stop "$(stop "$g/$src")" 2 \
+  "$(printf 'size-lint: the changed files fail the size check of test/source-size.sh. Fix them before you stop.\n%s' \
+    "$src/new.ts: 610 lines, limit 600: $fix")"
+hook_ "stop: a second stop in a row: pass" --stop "$(stop "$g" true)" 0 ""
+echo "x();" >>"$g/$src/old.ts"; rm "$g/$src/new.ts"
+hook_ "stop: a changed file over its limit: blocked" --stop "$(stop "$g")" 2 \
+  "$(printf 'size-lint: the changed files fail the size check of test/source-size.sh. Fix them before you stop.\n%s' \
+    "$src/old.ts: 602 lines, limit 600: $fix")"
+
 echo "=== the checkout"
-if check .; then echo "ok   the checkout"; else fails=$((fails + 1)); fi
+if scripts/size-lint .; then echo "ok   the checkout"; else fails=$((fails + 1)); fi
 [ "$fails" = 0 ]
