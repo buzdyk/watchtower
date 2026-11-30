@@ -9,7 +9,7 @@ import { requireRowTeam, requireRunTeam } from "../row-team.ts";
 import { writerOf } from "../writer.ts";
 import { ownedByTeam, requireWatchRun } from "./owner.ts";
 import { questionWaits } from "./question-waits.ts";
-import { requireNotStopped, requireRun } from "./runs.ts";
+import { requireNotStopped, requireRun } from "../store/runs.ts";
 import { addWakeup } from "./wakeups.ts";
 import { reopenForRun, requireWatch } from "./watches.ts";
 

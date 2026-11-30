@@ -75,7 +75,7 @@ import { ofWatch } from "./owner.ts";
 import { watchPath } from "./path.ts";
 import { listReplyRounds } from "./reply-rounds.ts";
 import { listWatchDocuments } from "./run-documents.ts";
-import { active, insertRun, requireRun, requireRunFits, selectRuns, stopRun, toRuns, withStack } from "./runs.ts";
+import { active, insertRun, requireRun, requireRunFits, selectRuns, stopRun, toRuns, withStack } from "../store/runs.ts";
 import { watchUsageTotals } from "./usage.ts";
 import { listSearches } from "./searches.ts";
 import { requireRunnerTeam } from "./runner.ts";

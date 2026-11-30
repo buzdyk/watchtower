@@ -36,7 +36,7 @@ import { writerOf } from "../writer.ts";
 import { chatAbout } from "./chats.ts";
 import { addUserMessage, giveBackMessage, laterReader, latestRun } from "./messages.ts";
 import { byOwner, ofWatch, type Owner, ownerOf } from "./owner.ts";
-import { active, requireRun } from "./runs.ts";
+import { active, requireRun } from "../store/runs.ts";
 import { requireRunnerTeam } from "./runner.ts";
 import { addWakeup } from "./wakeups.ts";
 import { closeAfterExtraction, closedInStore, requireNotDone, requireWatch, startWatch } from "./watches.ts";

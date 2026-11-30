@@ -37,7 +37,7 @@ import { listExtractions } from "./extractions.ts";
 import { addUserMessage, latestRunUnstarted, listMessages, messageWaits } from "./messages.ts";
 import { ofChat } from "./owner.ts";
 import { requireRunnerTeam } from "./runner.ts";
-import { requireNoActiveRun, selectRuns, toRun, toRuns } from "./runs.ts";
+import { requireNoActiveRun, selectRuns, toRun, toRuns } from "../store/runs.ts";
 import { listSearches } from "./searches.ts";
 import { addSuggestion, listSuggestions } from "./suggestions.ts";
 

@@ -16,7 +16,7 @@ import { fields, releases, runs, watches } from "../db/schema.ts";
 import { conflict, notFound, now, readBody, teamQuery, validate } from "../http.ts";
 import { startChecks } from "./checks.ts";
 import { ownedByTeam } from "./owner.ts";
-import { isEnded, requireRun } from "./runs.ts";
+import { isEnded, requireRun } from "../store/runs.ts";
 
 // The API leaves seq out of its responses.
 const select = (store: Reader) => store.select(fields(releases)).from(releases);

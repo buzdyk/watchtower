@@ -5,7 +5,7 @@ import { first, type Reader, type Store } from "../db/index.ts";
 import { fields, type Row, suggestions } from "../db/schema.ts";
 import { HttpError, now } from "../http.ts";
 import { byOwner, type Owner } from "./owner.ts";
-import { requireRun } from "./runs.ts";
+import { requireRun } from "../store/runs.ts";
 
 type SuggestionRow = Row<typeof suggestions>;
 

@@ -9,7 +9,7 @@ import { requireRowTeam, requireRunTeam } from "../row-team.ts";
 import { writerOf } from "../writer.ts";
 import { chatAbout, ownerTeam } from "./chats.ts";
 import { ownedByTeam, requireWatchRun } from "./owner.ts";
-import { requireRun } from "./runs.ts";
+import { requireRun } from "../store/runs.ts";
 import { requireNotDone, requireWatch } from "./watches.ts";
 
 // Each read of an ask names the watch that asked: the issue of the watch, its title from the synced issues and the

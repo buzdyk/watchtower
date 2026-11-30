@@ -7,7 +7,7 @@ import { teamQuery, validate } from "../http.ts";
 import { messageWaits } from "./messages.ts";
 import { questionWaits } from "./question-waits.ts";
 import { ofWatch } from "./owner.ts";
-import { withStack } from "./runs.ts";
+import { withStack } from "../store/runs.ts";
 
 export function inProgressRoutes(db: Api) {
   // The watches that are not done, newest first. Each row tells what the watch is: the title of its

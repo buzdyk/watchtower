@@ -21,7 +21,7 @@ import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { runnerLeaseLog, runnerReport } from "../db/schema.ts";
 import { HttpError, readBody, teamOf, teamQuery, validate } from "../http.ts";
 import { ACTIVITY_RETENTION_DAYS, cutoff } from "./activity.ts";
-import { activeOpsRun } from "./runs.ts";
+import { activeOpsRun } from "../store/runs.ts";
 
 type LeaseRow = { leaseRunner: string | null; leasePid: number | null; leaseExpiresAt: string | null };
 const leaseOf = (row: LeaseRow): RunnerLease => ({

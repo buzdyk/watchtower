@@ -8,7 +8,7 @@ import { conflict, notFound, now, parseJson, teamQuery, validate } from "../http
 import { dropGivenBackExchange } from "./exchanges.ts";
 import { refuseMessage } from "./extractions.ts";
 import { giveBackMessage } from "./messages.ts";
-import { closeWatchAfterAck, ofClaimer } from "./runs.ts";
+import { closeWatchAfterAck, ofClaimer } from "../store/runs.ts";
 
 const columns = {
   id: wakeups.id,

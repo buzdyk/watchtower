@@ -8,7 +8,7 @@ import { conflict, forbidden, notFound, now, readBody, teamQuery, validate } fro
 import { requireRunTeam } from "../row-team.ts";
 import { loadFindings, reopenReview, toFinding } from "./findings.ts";
 import { ownedByTeam, requireWatchRun } from "./owner.ts";
-import { requireNotStopped, requireRun } from "./runs.ts";
+import { requireNotStopped, requireRun } from "../store/runs.ts";
 
 // team: only the rounds whose reviewer run is of a watch or a chat of the team, and the rounds on the PR of a watch of
 // the team. A round that a run of another team opened on that PR stays in the list: the merge check (newestRound) and
