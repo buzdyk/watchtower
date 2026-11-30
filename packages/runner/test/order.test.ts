@@ -889,8 +889,7 @@ describe("an abort of the check of the queue", () => {
     expect(calls(t)).toBe(0);
   });
 
-  // The read that hangs until gate resolves, and the run whose check makes it: each await of the check that another
-  // read follows.
+  // The read that hangs, and the run whose check makes it: a row for each read of the check.
   const earlierBranch = "greg/wt-12-earlier";
   const earlier = () => [run({ id: "run-old", kind: "dev", status: "done", branch: earlierBranch })];
   const refIs = (branch: string) => ({ ref }: { ref: string }) => ref === `refs/heads/${branch}`;
