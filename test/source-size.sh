@@ -87,6 +87,16 @@ for decl in "function f() {" "export function f() {" "export default function f(
   { echo "$decl"; lines 299 "  x();"; echo "}"; } | put $src/f.ts
   case_ "\"$decl\" starts a function" "" 1 "$src/f.ts:f: 301 lines, limit 300: $fix"
 done
+# A closing line of the parameters does not end the function: it ends at a "}" alone, with an optional ";" or ")".
+for close in "}: {" "}: Deps) {"; do
+  { echo "export function f({"; echo "  a,"; echo "$close"; lines 297 "  x();"; echo "}"; } | put $src/f.ts
+  case_ "a function with destructured parameters on many lines ends at its last }, not at \"$close\"" "" 1 \
+    "$src/f.ts:f: 301 lines, limit 300: $fix"
+done
+for end in "};" "});" "})"; do
+  { echo "export const f = () => {"; lines 299 "  x();"; echo "$end"; echo "x();"; } | put $src/f.ts
+  case_ "\"$end\" ends a function" "" 1 "$src/f.ts:f: 301 lines, limit 300: $fix"
+done
 { echo "export default function () {"; lines 299 "  x();"; echo "}"; } | put $src/f.ts
 case_ "an anonymous default function has the name default" "" 1 "$src/f.ts:default: 301 lines, limit 300: $fix"
 
