@@ -36,6 +36,7 @@ tests=(
   "bash test/prose-lint.sh"
   "bash test/skills.sh"
   "bash test/vitest-cap.sh"
+  "bash test/source-size.sh"
   "bash test/test-shell.sh"
 )
 [ $# -gt 0 ] && tests=("$@")
