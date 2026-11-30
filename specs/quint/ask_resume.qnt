@@ -16,11 +16,12 @@
 //   ackStart     onStart of resume(): the acks of the batch.
 //   dropAnswers  resume() after a 409 on a done watch: the runner acks each answer.
 //   markDone     markDone() in packages/api/src/routes/watches.ts.
-//   stop         POST /runs/:id/stop (packages/api/src/routes/runs.ts).
+//   stop         POST /runs/:id/stop (packages/api/src/routes/run-stops.ts).
 //   overseer     a Claude session that a person starts over SSH. It answers through the same api
 //                as the user and marks its answers (ADR 0040): the store records the actor overseer,
-//                or the actor user via the overseer for a pick of the user. It defers a question that
-//                needs a person (packages/runner/src has no such flag: the overseer reads the text).
+//                or the actor user via the overseer for a pick of the user. It escalates a question
+//                that needs a person to the user: Question.owner user, set by the ask of the run or by
+//                POST /questions/:id/escalate.
 //   endWaiting   the overseer ends a waiting run with PATCH /runs/:id {"status":"done"}, for
 //                example a scoping run that closed its issue with no spec.
 module ask_resume {

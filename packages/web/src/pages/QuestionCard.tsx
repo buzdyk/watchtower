@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ApiRequestError, type AnswerQuestion, type Question } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { BoxToggle, useBoxOpen, type Box } from "../components/ChatBox.tsx";
@@ -7,6 +7,10 @@ import { Time } from "../components/Time.tsx";
 import type { Focus } from "./SightingCard.tsx";
 
 type Choice = { kind: "option"; key: string } | { kind: "text" } | null;
+
+// The answers in progress of a page, by question ID. A row that moves to another list mounts again: it takes its
+// choice and its text from here, and gets the focus again when the focus was in it.
+export type Drafts = Map<string, { choice: Choice; text: string; focused?: boolean }>;
 
 // The row gives its element with the answer and with a 409, so that the page knows if the focus
 // is in the row.
@@ -27,6 +31,7 @@ type Props = {
   // The text in place of the answer form, for an open question that does not wait (Question.waits). With this prop,
   // the row can get the focus.
   noWait?: string;
+  drafts?: Drafts;
 };
 
 export function QuestionCard(props: Props) {
@@ -50,6 +55,7 @@ function Card({
   onToggle,
   onShow,
   noWait,
+  drafts,
 }: Props & { open: boolean; onToggle?: () => void; onShow?: () => void }) {
   const Heading = `h${headingLevel}` as const;
   const client = useClient();
@@ -74,8 +80,34 @@ function Card({
     formHadFocus.current = false;
     if (document.activeElement === null || document.activeElement === document.body) ref.current?.focus();
   }, [noWait]);
-  const [choice, setChoice] = useState<Choice>(null);
-  const [text, setText] = useState("");
+  const [choice, setChoice] = useState<Choice>(() => drafts?.get(question.id)?.choice ?? null);
+  const [text, setText] = useState(() => drafts?.get(question.id)?.text ?? "");
+  useEffect(() => {
+    drafts?.set(question.id, { choice, text });
+  }, [drafts, question.id, choice, text]);
+  // The cleanup runs before React removes the row, so the row still holds the focus.
+  useLayoutEffect(() => {
+    const card = ref.current;
+    if (!drafts || !card) return;
+    const draft = drafts.get(question.id);
+    if (draft?.focused) {
+      drafts.set(question.id, { ...draft, focused: false });
+      if (document.activeElement === null || document.activeElement === document.body) {
+        (card.querySelector<HTMLElement>("textarea, input:checked") ?? card).focus();
+      }
+    }
+    return () => {
+      const left = drafts.get(question.id);
+      if (left && card.contains(document.activeElement)) drafts.set(question.id, { ...left, focused: true });
+    };
+  }, [drafts, question.id]);
+  // Only a click on "Write my own answer" moves the focus to the text box. A row that mounts again with the text
+  // choice does not take the focus from another row.
+  const focusText = useRef(false);
+  const textRef = useCallback((box: HTMLTextAreaElement | null) => {
+    if (box && focusText.current) box.focus();
+    focusText.current = false;
+  }, []);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -133,6 +165,12 @@ function Card({
           {question.question}
         </Heading>
         {question.context && <p className="context">{question.context}</p>}
+        {/* Only a person settles a question of the user: the reason says why. */}
+        {question.owner === "user" && (
+          <p className="owner-reason">
+            <span className="badge badge-accent">For you</span> {question.ownerReason}
+          </p>
+        )}
         {noWait !== undefined ? (
           <p className="state">{noWait}</p>
         ) : (
@@ -172,7 +210,10 @@ function Card({
                   type="radio"
                   name={id}
                   checked={choice?.kind === "text"}
-                  onChange={() => setChoice({ kind: "text" })}
+                  onChange={() => {
+                    focusText.current = true;
+                    setChoice({ kind: "text" });
+                  }}
                 />
                 <span className="option-body">
                   <span className="option-label">Write my own answer</span>
@@ -181,7 +222,7 @@ function Card({
               {choice?.kind === "text" && (
                 <label className="free-text">
                   <span className="visually-hidden">Free-text answer</span>
-                  <textarea value={text} rows={3} onChange={(e) => setText(e.target.value)} autoFocus />
+                  <textarea ref={textRef} value={text} rows={3} onChange={(e) => setText(e.target.value)} />
                 </label>
               )}
             </fieldset>

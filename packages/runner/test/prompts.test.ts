@@ -72,7 +72,7 @@ describe("the paths of a spec in the scoping prompt", () => {
     const prompt = issuePrompt("scoping", issue());
     const scope = prompt.slice(prompt.indexOf("## Scope"), prompt.indexOf("## Done when"));
     expect(scope).toMatch(/^Then a line that starts with "Paths:": the files and the directories \(with a trailing \/\) that the change rewrites in large parts, for example docs, routes and their tests/m);
-    expect(scope).toContain("Do not list a shared file where the change only adds an entry, for example packages/contract/src/schemas.ts.");
+    expect(scope).toContain("Do not list a shared file where the change only adds an entry, for example a file in packages/contract/src/schemas/.");
     expect(scope).toContain("Do not put an ADR in the Scope or in the Paths: line, unless the change alters the rule that the ADR states.");
     expect(scope.indexOf('"Paths:"')).toBeLessThan(scope.indexOf('"Out:"'));
   });

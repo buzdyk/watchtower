@@ -2162,7 +2162,7 @@ describe("the Runners tab and the runner warning line", () => {
 
   it("names the team of the page in the line, and the link stays under the team", async () => {
     const v = view(healthy({ runners: async () => [runnerState("WT", { lease, report: runnerReport() }), runnerState("NS", { report: runnerReport() })] }), "/ns/ops");
-    // The route of the team waits for the teams of GET /runners before the page shows.
+    // The route of the team waits for the teams of GET /teams before the page shows.
     const region = await v.findByRole("region", { name: "Ops" });
     expect(await within(region).findByText("Runner of NS: offline.")).toBeInTheDocument();
     expect(within(page(v)).getByRole("link", { name: "See Runners" })).toHaveAttribute("href", "/ns/ops?tab=runners");

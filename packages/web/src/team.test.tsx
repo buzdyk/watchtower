@@ -10,7 +10,8 @@ import { ChangesProvider } from "./changes.tsx";
 import { ClientProvider } from "./client.tsx";
 import { LAST_TEAM_KEY, switchPath, teamPath } from "./team.tsx";
 import { chatWithRuns, extraction, inProgressWatch, issue, question, run, runnerState, settingsVersion, watch } from "./test/fixtures.ts";
-import { changes, fakeClient, setupUser } from "./test/render.tsx";
+import { axeViolations } from "./test/a11y.ts";
+import { changes, fakeClient, setupUser, teamRowsOf } from "./test/render.tsx";
 
 type Overrides = Parameters<typeof fakeClient>[0];
 
@@ -28,7 +29,7 @@ const watchOf = (team: string, id = "w1") => ({
   runs: [],
 });
 
-// Two teams by default: NS and WT, in the order of GET /runners.
+// Two teams by default: NS and WT, in the order of GET /runners. fakeClient gives GET /teams a row of each.
 const twoTeams = (over: Overrides = {}): Overrides => ({ runners: async () => [runnerState("NS"), runnerState("WT")], ...over });
 
 // The app at the path, and the path of the router after each change.
@@ -59,13 +60,13 @@ const SWITCHER = /^Team [A-Z]+(\.|$)/;
 const switcher = () => side().getByRole("button", { name: SWITCHER });
 // The team that the switcher shows: the start of the name of its button.
 const expectTeam = (team: string) => expect(switcher().getAttribute("aria-label")).toMatch(new RegExp(`^Team ${team}(\\.|$)`));
-// The links of the teams in the open list of the switcher.
-const teamLinks = (scope = side()) => within(scope.getByRole("list", { name: "Teams" })).getAllByRole("link");
-// The link of a team in the list of the switcher, by the start of its name: the team, then its signals. The list opens
-// first when it is closed.
+// The links of the teams in the open dialog of the switcher.
+const teamLinks = (scope = side()) => within(scope.getByRole("dialog", { name: "Teams" })).getAllByRole("link");
+// The link of a team in the dialog of the switcher, by the start of its name: the team, then its signals. The dialog
+// opens first when it is closed.
 const teamLink = (team: string) => {
-  if (side().queryByRole("list", { name: "Teams" }) === null) fireEvent.click(switcher());
-  return within(side().getByRole("list", { name: "Teams" })).getByRole("link", { name: new RegExp(`^${team},`) });
+  if (side().queryByRole("dialog", { name: "Teams" }) === null) fireEvent.click(switcher());
+  return within(side().getByRole("dialog", { name: "Teams" })).getByRole("link", { name: new RegExp(`^${team},`) });
 };
 const expectAt = (at: { path: string }, path: string) => waitFor(() => expect(at.path).toBe(path));
 
@@ -110,7 +111,7 @@ describe("an old URL of a list, with no team", () => {
     await expectAt(ops.at, "/ns/ops?tab=stacks");
   });
 
-  it("goes to /wt when the last team is not in the teams of GET /runners", async () => {
+  it("goes to /wt when the last team is not in the teams of GET /teams", async () => {
     localStorage.setItem(LAST_TEAM_KEY, "AB");
     const { at } = renderAt("/watches/scoping");
     await expectAt(at, "/wt/watches/scoping");
@@ -258,73 +259,98 @@ describe("the page of an item under another team", () => {
   });
 });
 
-describe("a team that is not in the teams of GET /runners", () => {
+describe("a team that is not in the teams of GET /teams", () => {
   it("shows the not found page after the load", async () => {
     renderAt("/xx/inbox/questions");
     expect(await screen.findByRole("heading", { level: 1, name: "Page not found" })).toBeInTheDocument();
     expect(within(screen.getByRole("main")).getByRole("link", { name: "Go to Dashboard" })).toHaveAttribute("href", "/wt/dashboard");
   });
 
-  it("/xy/settings shows the settings form of XY, a team with no runner report, and keeps the last team", async () => {
+  it("/xy/settings and /xy/settings/versions/1 of a key with no row in GET /teams show the not found page", async () => {
+    renderAt("/xy/settings");
+    expect(await screen.findByRole("heading", { level: 1, name: "Page not found" })).toBeInTheDocument();
+    cleanup();
+    renderAt("/xy/settings/versions/1");
+    expect(await screen.findByRole("heading", { level: 1, name: "Page not found" })).toBeInTheDocument();
+  });
+
+  it("/xy/settings shows the settings form of XY, a team of GET /teams with no runner report, and writes the last team", async () => {
     localStorage.setItem(LAST_TEAM_KEY, "NS");
-    const { at } = renderAt("/xy/settings");
+    const { at } = renderAt("/xy/settings", twoTeams({ teams: async () => teamRowsOf([{ team: "NS" }, { team: "WT" }, { team: "XY" }]) }));
     const main = within(screen.getByRole("main"));
     expect(await main.findByRole("form", { name: "Settings of team XY" })).toBeInTheDocument();
     expect(main.queryByRole("combobox", { name: "Team" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Page not found" })).not.toBeInTheDocument();
     expect(at.path).toBe("/xy/settings");
-    expect(localStorage.getItem(LAST_TEAM_KEY)).toBe("NS");
+    await waitFor(() => expect(localStorage.getItem(LAST_TEAM_KEY)).toBe("XY"));
   });
 
-  it("/xy/settings/versions/1 shows the version page of XY, a team with no runner report", async () => {
+  it("/xy/settings/versions/1 shows the version page of XY, a team of GET /teams with no runner report", async () => {
     const v1 = settingsVersion({ team: "XY", number: 1 });
-    renderAt("/xy/settings/versions/1", twoTeams({ settingsVersion: async () => v1, settingsVersions: async () => [v1] }));
+    const teams = async () => teamRowsOf([{ team: "WT" }, { team: "XY" }]);
+    renderAt("/xy/settings/versions/1", twoTeams({ teams, settingsVersion: async () => v1, settingsVersions: async () => [v1] }));
     expect(await screen.findByRole("heading", { level: 1, name: "Settings of XY v1" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Page not found" })).not.toBeInTheDocument();
   });
 
-  it("/xy/settings/tokens of a team with no runner report shows the not found page", async () => {
+  it("/xy/settings/tokens and /xy/settings/bundles of a team of GET /teams with no runner report show their pages", async () => {
+    const teams = async () => teamRowsOf([{ team: "WT" }, { team: "XY" }]);
+    renderAt("/xy/settings/tokens", twoTeams({ teams }));
+    expect(await screen.findByRole("form", { name: "New token" })).toBeInTheDocument();
+    cleanup();
+    renderAt("/xy/settings/bundles", twoTeams({ teams }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Settings" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Page not found" })).not.toBeInTheDocument();
+  });
+
+  it("/xy/settings/tokens of a team with no row in GET /teams shows the not found page", async () => {
     renderAt("/xy/settings/tokens");
     expect(await screen.findByRole("heading", { level: 1, name: "Page not found" })).toBeInTheDocument();
   });
 
-  it("shows the page of a team of GET /runners", async () => {
+  it("shows the page of a team of GET /teams", async () => {
     renderAt("/ns/inbox/questions");
     expect(await screen.findByRole("heading", { level: 1, name: "Questions" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Page not found" })).not.toBeInTheDocument();
   });
 
-  it("waits for the load of GET /runners before it says not found", async () => {
-    let load: (list: ReturnType<typeof runnerState>[]) => void = () => {};
-    renderAt("/ns/inbox/questions", { runners: () => new Promise((resolve) => (load = resolve)) });
+  it("waits for the load of GET /teams before it says not found", async () => {
+    // GET /runners has loaded NS: only the rows of GET /teams make a team known.
+    let load: (list: ReturnType<typeof teamRowsOf>) => void = () => {};
+    renderAt("/ns/inbox/questions", twoTeams({ teams: () => new Promise((resolve) => (load = resolve)) }));
     expect(await screen.findByText("Loading…")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Page not found" })).not.toBeInTheDocument();
-    load([runnerState("NS"), runnerState("WT")]);
+    load(teamRowsOf([{ team: "NS" }, { team: "WT" }]));
     expect(await screen.findByRole("heading", { level: 1, name: "Questions" })).toBeInTheDocument();
   });
 });
 
-describe("a failed load of GET /runners", () => {
-  it("a failed load of GET /runners keeps the last team", async () => {
+describe("a failed load of GET /teams", () => {
+  it("a failed load of GET /teams keeps the last team", async () => {
     localStorage.setItem(LAST_TEAM_KEY, "NS");
-    const down = { runners: () => Promise.reject(new Error("the api is down")) };
+    // GET /runners has loaded: only GET /teams fails.
+    const down = twoTeams({ teams: () => Promise.reject(new Error("the api is down")) });
     const { at } = renderAt("/", down);
     await expectAt(at, "/ns/dashboard");
     const inbox = renderAt("/inbox/questions", down);
     await expectAt(inbox.at, "/ns/inbox/questions");
     // A page of WT shows, but it does not write the last team while the teams are not known.
-    renderAt("/wt/ops", down);
+    const ops = renderAt("/wt/ops", down);
     expect(await screen.findAllByRole("heading", { level: 1, name: "Ops" })).not.toHaveLength(0);
+    // After the load of GET /runners and the failed load of GET /teams.
+    await waitFor(() => expect(ops.client.teams.list).toHaveBeenCalled());
+    await act(async () => {});
     expect(localStorage.getItem(LAST_TEAM_KEY)).toBe("NS");
   });
 
-  it("a failed load of GET /runners does not say not found", async () => {
-    let runners = (): Promise<ReturnType<typeof runnerState>[]> => Promise.reject(new Error("the api is down"));
-    renderAt("/ns/inbox/questions", { runners: () => runners() });
+  it("a failed load of GET /teams does not say not found", async () => {
+    // GET /runners has loaded NS: only GET /teams fails.
+    let teams = (): Promise<ReturnType<typeof teamRowsOf>> => Promise.reject(new Error("the api is down"));
+    renderAt("/ns/inbox/questions", twoTeams({ teams: () => teams() }));
     expect(await within(screen.getByRole("main")).findByRole("alert")).toHaveTextContent("Could not load the teams: the api is down");
     expect(screen.queryByRole("heading", { name: "Page not found" })).not.toBeInTheDocument();
     expectTeam("NS");
-    runners = async () => [runnerState("NS"), runnerState("WT")];
+    teams = async () => teamRowsOf([{ team: "NS" }, { team: "WT" }]);
     await act(async () => changes.ready());
     expect(await screen.findByRole("heading", { level: 1, name: "Questions" })).toBeInTheDocument();
     await waitFor(() => expect(localStorage.getItem(LAST_TEAM_KEY)).toBe("NS"));
@@ -390,31 +416,59 @@ describe("a link to an item", () => {
 });
 
 describe("the switcher", () => {
+  const dialog = () => side().getByRole("dialog", { name: "Teams" });
+
   it("is closed when the page loads, and its button shows the team of the page", async () => {
     renderAt("/ns/ops");
     await waitFor(() => expectTeam("NS"));
+    expect(switcher()).toHaveAttribute("aria-haspopup", "dialog");
     expect(switcher()).toHaveAttribute("aria-expanded", "false");
-    expect(side().queryByRole("list", { name: "Teams" })).not.toBeInTheDocument();
+    expect(side().queryByRole("dialog")).not.toBeInTheDocument();
   });
 
-  it("opens and closes on a click or on Enter, and aria-expanded follows", async ({ signal }) => {
+  it.for([
+    ["a click", "click"],
+    ["Enter", "enter"],
+  ])("opens a modal dialog of the teams on %s, with the focus on the link of the team of the pages", async ([, how], { signal }) => {
     const user = setupUser(signal);
-    renderAt("/ns/ops");
-    await user.click(switcher());
+    renderAt("/wt/ops");
+    if (how === "click") await user.click(switcher());
+    else {
+      switcher().focus();
+      await user.keyboard("{Enter}");
+    }
     expect(switcher()).toHaveAttribute("aria-expanded", "true");
-    expect(side().getByRole("list", { name: "Teams" })).toHaveAttribute("id", switcher().getAttribute("aria-controls"));
-    await user.click(switcher());
-    expect(switcher()).toHaveAttribute("aria-expanded", "false");
-    expect(side().queryByRole("list", { name: "Teams" })).not.toBeInTheDocument();
-    switcher().focus();
-    await user.keyboard("{Enter}");
-    expect(switcher()).toHaveAttribute("aria-expanded", "true");
-    expect(side().getByRole("list", { name: "Teams" })).toBeInTheDocument();
-    await user.keyboard("{Enter}");
-    expect(switcher()).toHaveAttribute("aria-expanded", "false");
+    expect(dialog()).toHaveAttribute("aria-modal", "true");
+    expect(within(dialog()).getByRole("heading", { name: "Teams" })).toBeInTheDocument();
+    await waitFor(() => expect(teamLinks()).toHaveLength(2));
+    expect(teamLink("WT")).toHaveFocus();
   });
 
-  it("lists the teams of GET /runners with the link of the page under each team, and marks the team of the page", async ({ signal }) => {
+  it("has no axe violations while the dialog is open", async ({ signal }) => {
+    const user = setupUser(signal);
+    renderAt("/wt/ops");
+    await user.click(switcher());
+    await waitFor(() => expect(teamLinks()).toHaveLength(2));
+    expect(await axeViolations(dialog())).toEqual([]);
+  });
+
+  it.for([
+    ["Escape", async (user: ReturnType<typeof setupUser>) => user.keyboard("{Escape}")],
+    ["Close", async (user: ReturnType<typeof setupUser>) => user.click(within(dialog()).getByRole("button", { name: "Close" }))],
+    ["a click on the backdrop", async (user: ReturnType<typeof setupUser>) => user.click(dialog().parentElement!)],
+  ] as const)("closes on %s, and gives the focus back to the switcher button", async ([, shut], { signal }) => {
+    const user = setupUser(signal);
+    const { at } = renderAt("/wt/ops");
+    await user.click(switcher());
+    await waitFor(() => expect(teamLinks()).toHaveLength(2));
+    await shut(user);
+    expect(side().queryByRole("dialog")).not.toBeInTheDocument();
+    expect(switcher()).toHaveAttribute("aria-expanded", "false");
+    expect(switcher()).toHaveFocus();
+    expect(at.path).toBe("/wt/ops");
+  });
+
+  it("lists the teams of GET /teams with the link of the page under each team, and marks the team of the page", async ({ signal }) => {
     const user = setupUser(signal);
     renderAt("/ns/ops");
     await user.click(switcher());
@@ -436,20 +490,17 @@ describe("the switcher", () => {
     await user.keyboard("{Enter}");
     await waitFor(() => expect(teamLinks()).toHaveLength(2));
     const [ns, wt] = teamLinks();
-    await user.tab();
-    expect(ns).toHaveFocus();
-    await user.keyboard("{ArrowDown}{ArrowRight}");
-    await user.tab();
     expect(wt).toHaveFocus();
-    await user.keyboard("{ArrowUp}{ArrowLeft}");
+    await user.keyboard("{ArrowDown}{ArrowRight}");
     await user.tab({ shift: true });
     expect(ns).toHaveFocus();
+    await user.keyboard("{ArrowUp}{ArrowLeft}");
     expect(at.path).toBe("/wt/inbox/questions");
     await user.keyboard("{Enter}");
     await expectAt(at, "/ns/inbox/questions");
   });
 
-  it("on a list page, a click on a team goes to the same path under that team and closes the list", async ({ signal }) => {
+  it("on a list page, a click on a team goes to the same path under that team and closes the dialog", async ({ signal }) => {
     const user = setupUser(signal);
     const { at } = renderAt("/wt/inbox/questions");
     await user.click(switcher());
@@ -458,20 +509,21 @@ describe("the switcher", () => {
     await expectAt(at, "/ns/inbox/questions");
     expectTeam("NS");
     expect(switcher()).toHaveAttribute("aria-expanded", "false");
-    expect(side().queryByRole("list", { name: "Teams" })).not.toBeInTheDocument();
+    expect(side().queryByRole("dialog")).not.toBeInTheDocument();
     expect(side().getByRole("link", { name: /^Questions/ })).toHaveAttribute("href", "/ns/inbox/questions");
   });
 
-  it("in the side menu, Enter on a team link gives the focus back to the switcher button", async ({ signal }) => {
+  it("in the side menu, Enter on a team link closes the dialog and gives the focus back to the switcher button", async ({ signal }) => {
     const user = setupUser(signal);
     const { at } = renderAt("/wt/inbox/questions");
     switcher().focus();
     await user.keyboard("{Enter}");
     await waitFor(() => expect(teamLinks()).toHaveLength(2));
-    await user.tab();
+    await user.tab({ shift: true });
     expect(teamLinks()[0]).toHaveFocus();
     await user.keyboard("{Enter}");
     await expectAt(at, "/ns/inbox/questions");
+    expect(side().queryByRole("dialog")).not.toBeInTheDocument();
     expect(switcher()).toHaveFocus();
   });
 
@@ -497,7 +549,7 @@ describe("the switcher", () => {
     await expectAt(at, "/ns/dashboard");
   });
 
-  it("the link of the team of the pages stays on the page and keeps its query", async ({ signal }) => {
+  it("the link of the team of the pages stays on the page, keeps its query, and closes the dialog", async ({ signal }) => {
     const user = setupUser(signal);
     const { at } = renderAt("/wt/watches/w1?tab=runs", twoTeams({ getWatch: async () => watchOf("WT") }));
     await screen.findByRole("heading", { level: 1, name: /WT-3/ });
@@ -506,9 +558,10 @@ describe("the switcher", () => {
     await user.click(teamLink("WT"));
     await act(async () => {});
     expect(at.path).toBe("/wt/watches/w1?tab=runs");
+    expect(side().queryByRole("dialog")).not.toBeInTheDocument();
   });
 
-  it("is in the mobile menu too, and a pick closes the list and the menu", async ({ signal }) => {
+  it("is in the mobile menu too, and a pick closes the dialog and the menu", async ({ signal }) => {
     const user = setupUser(signal);
     const { at } = renderAt("/wt/ops");
     await user.click(screen.getByRole("button", { name: "Menu" }));
@@ -520,10 +573,10 @@ describe("the switcher", () => {
     await user.click(popup.getByRole("link", { name: /^NS,/ }));
     await expectAt(at, "/ns/ops");
     expect(screen.getByRole("button", { name: "Menu" })).toHaveAttribute("aria-expanded", "false");
-    expect(popup.queryByRole("list", { name: "Teams" })).not.toBeInTheDocument();
+    expect(popup.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
-  it("in the mobile menu, is closed again each time the menu opens", async ({ signal }) => {
+  it("in the mobile menu, Escape closes only the dialog, and the dialog is closed again each time the menu opens", async ({ signal }) => {
     const user = setupUser(signal);
     renderAt("/wt/ops");
     const menu = screen.getByRole("button", { name: "Menu" });
@@ -532,10 +585,16 @@ describe("the switcher", () => {
     await user.click(popup.getByRole("button", { name: SWITCHER }));
     await waitFor(() => expect(teamLinks(popup)).toHaveLength(2));
     await user.keyboard("{Escape}");
+    expect(popup.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(menu).toHaveAttribute("aria-expanded", "true");
+    expect(popup.getByRole("button", { name: SWITCHER })).toHaveFocus();
+    await user.click(popup.getByRole("button", { name: SWITCHER }));
+    await waitFor(() => expect(teamLinks(popup)).toHaveLength(2));
+    await user.click(menu);
     expect(menu).toHaveAttribute("aria-expanded", "false");
     await user.click(menu);
     expect(popup.getByRole("button", { name: SWITCHER })).toHaveAttribute("aria-expanded", "false");
-    expect(popup.queryByRole("list", { name: "Teams" })).not.toBeInTheDocument();
+    expect(popup.queryByRole("dialog")).not.toBeInTheDocument();
   });
 });
 
@@ -618,10 +677,35 @@ describe("the signals of the switcher", () => {
     expect(dotOf("WT")).toHaveClass("runner-dot-online");
   });
 
-  it("shows stopped for the team of the page with no runner report", async () => {
-    renderAt("/xy/settings", withSignals());
+  it("shows stopped for the team of the page with no row in GET /teams and no runner report", async () => {
+    renderAt("/xy/watches/w1", withSignals({ getWatch: async () => watchOf("XY") }));
     await waitFor(() => expect(dotOf("XY")).toHaveClass("runner-dot-stopped"));
     expect(await nameOf("XY")).toBe("XY, runner stopped");
+  });
+
+  // A team of GET /teams before the first report of its runner.
+  it("lists each row of GET /teams, and shows no runner yet for a team with no runner report, not a stopped runner", async () => {
+    const teams = async () => teamRowsOf([{ team: "AB" }, { team: "NS" }, { team: "WT" }]);
+    renderAt("/wt", withSignals({ teams }));
+    await waitFor(() => expect(teamLink("AB")).toHaveTextContent("ABno runner yet"));
+    expect(teamLinks().map((l) => l.textContent?.slice(0, 2))).toEqual(["AB", "NS", "WT"]);
+    expect(await nameOf("AB")).toBe("AB, no runner yet");
+    expect(dotOf("AB")).not.toHaveAttribute("data-shape");
+    expect(within(teamLink("AB")).getByText("no runner yet")).toHaveAttribute("aria-hidden", "true");
+    // The summary of the closed button counts no stopped runner for AB.
+    fireEvent.click(within(side().getByRole("dialog")).getByRole("button", { name: "Close" }));
+    expect(switcher()).toHaveAccessibleName("Team WT");
+  });
+
+  it("puts WT first when GET /teams has no row of WT, and lists a new row on a change of teams", async () => {
+    let rows = [{ team: "NS" }];
+    renderAt("/wt", withSignals({ teams: async () => teamRowsOf(rows) }));
+    await waitFor(() => teamLink("NS"));
+    expect(teamLinks()).toHaveLength(2);
+    expect(teamLinks().map((l) => l.textContent?.slice(0, 2))).toEqual(["WT", "NS"]);
+    rows = [{ team: "CD" }, { team: "NS" }];
+    await act(async () => changes.change("teams"));
+    await waitFor(() => expect(teamLinks().map((l) => l.textContent?.slice(0, 2))).toEqual(["WT", "CD", "NS"]));
   });
 
   it.each([
@@ -711,7 +795,7 @@ describe("the signals of the switcher", () => {
     renderAt("/wt/inbox/questions", withSignals({ open }));
     await waitFor(() => expect(button()).toHaveAccessibleName("Team WT. 2 open questions in other teams"));
     expect(button()).toHaveAttribute("aria-expanded", "false");
-    expect(side().queryByRole("list", { name: "Teams" })).toBeNull();
+    expect(side().queryByRole("dialog", { name: "Teams" })).toBeNull();
     expect(button().querySelector(".count")).toHaveTextContent("2");
     expect(button().querySelector(".count")).toHaveAttribute("aria-hidden", "true");
     expect(button().querySelector(".runner-dot")).toBeNull();

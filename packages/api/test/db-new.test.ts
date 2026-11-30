@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
@@ -18,8 +18,7 @@ afterEach(() => {
 function copy(): { script: string; migrations: string } {
   const dir = mkdtempSync(join(api, "test", ".db new-"));
   dirs.push(dir);
-  mkdirSync(join(dir, "src", "db"), { recursive: true });
-  for (const f of readdirSync(join(api, "src", "db"))) writeFileSync(join(dir, "src", "db", f), readFileSync(join(api, "src", "db", f)));
+  cpSync(join(api, "src", "db"), join(dir, "src", "db"), { recursive: true });
   mkdirSync(join(dir, "migrations"));
   return { script: join(dir, "src", "db", "new.ts"), migrations: join(dir, "migrations") };
 }

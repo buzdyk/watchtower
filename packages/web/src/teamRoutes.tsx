@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { IssueKey, Team as TeamSchema, type Team } from "@watchtower/contract";
 import { matchPath, matchRoutes, Navigate, Outlet, type RouteObject, useLocation, useParams } from "react-router";
 import { useClient } from "./client.tsx";
+import { errorText } from "./errorText.ts";
 import { Layout } from "./components/Layout.tsx";
 import { OpenAsksProvider } from "./openAsks.tsx";
 import { OpenChatsProvider } from "./openChats.tsx";
@@ -9,32 +10,28 @@ import { OpenQuestionsProvider } from "./openQuestions.tsx";
 import { OpenSightingsProvider } from "./openSightings.tsx";
 import { OpenWatchesProvider } from "./openWatches.tsx";
 import { NotFoundPage } from "./pages/NotFoundPage.tsx";
-import { MAIN_TEAM, useRunners, useTeams, useTeamsFailed } from "./runners.tsx";
+import { MAIN_TEAM, useRunners, useTeams, useTeamsFailed, useTeamsPending } from "./runners.tsx";
 import { isItemPath, TeamContext, teamPath, useLastTeam, useTeam, writeLastTeam } from "./team.tsx";
 import { UnfiledExtractionsProvider } from "./unfiledExtractions.tsx";
 import { useLive } from "./useLive.ts";
 
-// The settings of a team: the form and a version. A lowercase key of a team with no runner report also shows them, so
-// the user can write the settings of a new team before its first runner report.
-const SETTINGS_PATTERNS = ["/:team/settings", "/:team/settings/versions/:number"];
-
-// The team of the first segment of the path, the lowercase key: a team of GET /runners, or any team on the page of an
-// item or of the settings (a watch of a team with no runner report has no other page), else null. For a team that is
-// not WT, unknown is true after a failed first load of GET /runners, and pending is true before the first load. Then
+// The team of the first segment of the path, the lowercase key: a team of GET /teams, or any team on the page of an
+// item (a watch of a deleted team has no other page), else null. For a team that is not WT, unknown is true after a
+// failed first load of GET /teams, and pending is true before the first load. Then
 // team is that team too, so the nav and its counts are of the team of the path. The values apply only when the :team
 // route has the path: the first segment of an old URL (/issues/-1, /watches/w1) is not a team.
 function useTeamOfPath(): { team: Team | null; known: boolean; unknown: boolean; pending: boolean } {
   const { pathname } = useLocation();
   const teams = useTeams();
   const failed = useTeamsFailed();
-  const { live } = useRunners();
+  const teamsPending = useTeamsPending();
   const segment = matchPath("/:team/*", pathname)?.params.team ?? "";
   const team = segment.toUpperCase();
   const lower = segment === segment.toLowerCase() && TeamSchema.safeParse(team).success;
   const known = lower && teams.includes(team);
-  const item = lower && (isItemPath(pathname) || SETTINGS_PATTERNS.some((p) => matchPath(p, pathname)));
+  const item = lower && isItemPath(pathname);
   const unknown = lower && !known && !item && failed;
-  const pending = lower && !known && !item && !failed && !live.data;
+  const pending = lower && !known && !item && teamsPending;
   return { team: known || item || unknown || pending ? team : null, known, unknown, pending };
 }
 
@@ -66,19 +63,19 @@ export function TeamShell({ routes }: { routes: RouteObject[] }) {
   );
 }
 
-// The routes under /:team. A team that is not in the teams after the load of GET /runners shows the not found page,
-// but the page of an item and the settings of a team show under each valid lowercase key.
+// The routes under /:team. A team that is not in the teams after the load of GET /teams shows the not found page, but
+// the page of an item shows under each valid lowercase key.
 // Before the load, the web app knows only WT, so the page of another team waits for the load. After a failed first
 // load, the page of another team shows the error, and shows the page after a later load that has the team. Each page
-// of a team of GET /runners writes the team to the last team of the browser after a load of the teams, not before it
+// of a team of GET /teams writes the team to the last team of the browser after a load of the teams, not before it
 // and not after a failed first load.
 export function TeamRoute() {
   const { team, known, unknown, pending } = useTeamOfPath();
-  const { live } = useRunners();
+  const { teams: rows } = useRunners();
   const teams = useTeams();
-  const failed = useTeamsFailed();
+  const teamsPending = useTeamsPending();
   const { pathname, search, hash } = useLocation();
-  const loaded = live.data !== undefined;
+  const loaded = rows.data !== undefined;
   const asked = new URLSearchParams(search).get("team");
   useEffect(() => {
     if (asked === null && known && loaded && team) writeLastTeam(team);
@@ -87,7 +84,7 @@ export function TeamRoute() {
   // the query. A team that is not in the teams after the load, or after a failed first load, drops the query only.
   if (asked !== null) {
     const to = asked.toUpperCase();
-    if (!teams.includes(to) && !loaded && !failed) return <Loading />;
+    if (!teams.includes(to) && teamsPending) return <Loading />;
     const params = new URLSearchParams(search);
     params.delete("team");
     const query = params.toString();
@@ -99,7 +96,7 @@ export function TeamRoute() {
       <section className="page">
         <h1>{team}</h1>
         <p className="state state-error" role="alert">
-          Could not load the teams: {live.error?.message}
+          Could not load the teams: {errorText(rows.error)}
         </p>
       </section>
     );

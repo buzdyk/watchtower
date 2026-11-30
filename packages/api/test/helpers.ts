@@ -6,7 +6,7 @@ import { createClient, type Client, type Run, type UpsertIssue } from "@watchtow
 import { createApp } from "../src/app.ts";
 import { ChangeFeed, CHANGES_CHANNEL, type Listen } from "../src/changes.ts";
 import type { Store } from "../src/db/index.ts";
-import { runs } from "../src/db/schema.ts";
+import { runs, teams as teamRows } from "../src/db/schema.ts";
 import { pgliteDb } from "./pglite.ts";
 
 export const TOKEN = "test-token";
@@ -127,6 +127,7 @@ export async function setup({
   // A directory that does not exist: the tests do not read the packages of the checkout.
   runnerPackageDir = "/nonexistent/runner-package",
   isolated,
+  teams = ["NS"],
 }: {
   token?: string;
   activityRetentionDays?: number;
@@ -136,8 +137,12 @@ export async function setup({
   runnerPackageDir?: string;
   // A fresh store, not the shared store of the file: see freshDb.
   isolated?: boolean;
+  // The teams with a row of the teams table, next to WT of the migration: a token, a settings version, a bundle and a
+  // runner report of a team with no row get 400.
+  teams?: string[];
 } = {}) {
   const db = await freshDb(logger, { isolated });
+  await addTeams(db, ...teams);
   const listener = pgliteListen(db.$client);
   const changes = new ChangeFeed(listener.listen, { retryMs: 10, log: () => {} });
   feeds.push(changes);
@@ -163,6 +168,11 @@ export async function setup({
   });
 
   return { app, db, call, client, changes, listener };
+}
+
+// Rows of the teams table, as POST /teams makes them.
+export async function addTeams(db: Store, ...teams: string[]) {
+  if (teams.length > 0) await db.insert(teamRows).values(teams.map((team) => ({ team, createdAt: new Date().toISOString() })));
 }
 
 // The team of the prefix of the key: the team of a watch on an issue with no row in a test (WT-1076).

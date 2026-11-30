@@ -471,7 +471,7 @@ describe("the team of the Ops page", () => {
     await v.findByRole("list", { name: "Ops actions" });
     const aside = within(v.getByRole("complementary"));
     await user.click(aside.getByRole("button", { name: /^Team [A-Z]+(\.|$)/ }));
-    await user.click(await within(aside.getByRole("list", { name: "Teams" })).findByRole("link", { name: /^NS,/ }));
+    await user.click(await within(aside.getByRole("dialog", { name: "Teams" })).findByRole("link", { name: /^NS,/ }));
     const list = await v.findByRole("list", { name: "Ops actions" });
     // The active op of NS disables its button. The active-op check reads that team only.
     expect(await within(list).findByText("running")).toBeInTheDocument();
@@ -579,7 +579,7 @@ describe("the team of a chat", () => {
 describe("the team of a sighting and of a watch", () => {
   const meta = (el: HTMLElement) => el.querySelector(".card-meta")!;
 
-  // A team with no runner report has no list pages, so its sightings show on no page.
+  // A team with no row in GET /teams has no list pages, so its sightings show on no page.
   it("shows the team of the sighting and the repo of its runner on a sighting, and only the sightings of the team of the context", async () => {
     const v = view(
       fakeClient(twoTeams({ runners: async () => [runner("NS")], sightings: async () => [sighting({ id: "s1", issue: "NS-4" }), sighting({ id: "s2", issue: "AB2-7" })] })),
@@ -645,7 +645,7 @@ describe("the team of a sighting and of a watch", () => {
 const switchTo = async (v: View, user: ReturnType<typeof setupUser>, team: string) => {
   const aside = within(v.getByRole("complementary"));
   await user.click(aside.getByRole("button", { name: /^Team [A-Z]+(\.|$)/ }));
-  await user.click(await within(aside.getByRole("list", { name: "Teams" })).findByRole("link", { name: new RegExp(`^${team},`) }));
+  await user.click(await within(aside.getByRole("dialog", { name: "Teams" })).findByRole("link", { name: new RegExp(`^${team},`) }));
 };
 // A promise that the test settles.
 const deferred = <T,>() => {

@@ -33,7 +33,7 @@ import { runnerRoutes, runnersRoutes } from "./routes/runner.ts";
 import { packageDigest, RUNNER_PACKAGE_DIR, runnerBinRoutes, runnerPackageRoutes } from "./routes/runner-package.ts";
 import { searchRoutes } from "./routes/searches.ts";
 import { teamTokenRoutes, tokenRoutes } from "./routes/team-tokens.ts";
-import { teamDeleteRoutes } from "./routes/teams.ts";
+import { teamsRoutes } from "./routes/teams.ts";
 import { sightingRoutes } from "./routes/sightings.ts";
 import { usageRoutes } from "./routes/usage.ts";
 import { metricsRoutes } from "./routes/metrics.ts";
@@ -126,7 +126,7 @@ export function createApp({ db: store, changes, token, activityRetentionDays, ev
   app.route("/teams", teamRoutes(db));
   app.route("/teams", settingsRoutes(db));
   app.route("/teams", healthRoutes(db));
-  app.route("/teams", teamDeleteRoutes(db));
+  app.route("/teams", teamsRoutes(db));
   app.route("/team-tokens", teamTokenRoutes(db));
   app.route("/token", tokenRoutes());
 

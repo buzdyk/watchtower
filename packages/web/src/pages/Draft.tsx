@@ -159,7 +159,7 @@ function Publish({
   const [error, setError] = useState<string | null>(null);
   const withProblems = draft.docs.filter((d) => d.problems.length > 0).map((d) => d.ref);
   const reasons = [
-    // An issue leaves Scoping only with a spec in its description (ADR 0003).
+    // A publish moves an issue out of Scoping only with a spec in its description (ADR 0003).
     !draft.docs.some((d) => d.ref === draft.root) && `ask the agent for the spec of ${draft.root}`,
     withProblems.length > 0 && `fix the problems of ${list(withProblems)}`,
     questions.length > 0 &&

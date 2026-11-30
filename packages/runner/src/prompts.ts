@@ -428,7 +428,7 @@ const SPEC_TEMPLATE = [
   "",
   "## Scope",
   "One line for each surface that changes. The implementer finds the files.",
-  "Then a line that starts with \"Paths:\": the files and the directories (with a trailing /) that the change rewrites in large parts, for example docs, routes and their tests, each in backticks and separated by commas. Do not list a shared file where the change only adds an entry, for example packages/contract/src/schemas.ts. Do not put an ADR in the Scope or in the Paths: line, unless the change alters the rule that the ADR states.",
+  "Then a line that starts with \"Paths:\": the files and the directories (with a trailing /) that the change rewrites in large parts, for example docs, routes and their tests, each in backticks and separated by commas. Do not list a shared file where the change only adds an entry, for example a file in packages/contract/src/schemas/. Do not put an ADR in the Scope or in the Paths: line, unless the change alters the rule that the ADR states.",
   "Then a line that starts with \"Out:\".",
   "",
   "## Done when",
@@ -711,7 +711,8 @@ const CONFLICT_STEPS = [
   "   When conflictCheck has error, say that the check failed and that the conflict is not known. Do not say that the merge has a conflict.",
 ];
 
-// A merge that fails with "unable to unlink": most likely the race of the watchers of the stack (WATCHERS of ops.ts).
+// A merge that fails with "unable to unlink": most likely the race of the watchers of the stack (WATCHERS of
+// ops-steps.ts).
 const UNLINK_STEP =
   "   When the merge failed with `unable to unlink`, do not tell the user to fix the file permissions unless root owns the file: most likely a process had the file open during the merge. The supervisor adds the facts.";
 

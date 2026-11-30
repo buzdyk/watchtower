@@ -7,6 +7,7 @@ import { CopyButton } from "../components/CopyButton.tsx";
 import { PageState } from "../components/PageBody.tsx";
 import { SettingsTabs } from "../components/SettingsTabs.tsx";
 import { Time } from "../components/Time.tsx";
+import { useRunners, useTeams, useTeamsFailed, useTeamsPending } from "../runners.tsx";
 import { topicsOf } from "../topics.ts";
 import { useLive } from "../useLive.ts";
 
@@ -75,21 +76,28 @@ const sentenceEnd = (text: string) => (/[.!?]$/.test(text) ? "" : ".");
 export const unseenHint = ({ team }: { team: string }) =>
   `The api can still have made the token. If the list has a new token of ${team}, revoke it, then make the token again.`;
 
-// POST /team-tokens. The api checks the team: its 400 shows under the form. The token carries only the team: the runner
-// reads the repo from the origin of the checkout of the project that it starts in.
+// POST /team-tokens. The Team field picks from the rows of GET /teams: a person makes the team first, on the settings
+// page. The api checks the team: its 400 shows under the form, for example for a team that another tab deleted. The
+// token carries only the team: the runner reads the repo from the origin of the checkout of the project that it starts
+// in. Before the first load of GET /teams the field is disabled, and after a failed first load an alert tells why.
 function NewToken({ onMade }: { onMade: (created: TeamTokenCreated) => void }) {
   const client = useClient();
+  const teams = useTeams();
+  const { teams: rows } = useRunners();
+  const teamsPending = useTeamsPending();
+  const teamsFailed = useTeamsFailed();
+  const noTeams = teamsPending || teamsFailed;
   const id = useId();
   const [team, setTeam] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const teamInput = useRef<HTMLInputElement>(null);
+  const teamInput = useRef<HTMLSelectElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setSending(true);
     setError(null);
-    const input = { team: team.trim() };
+    const input = { team };
     try {
       onMade(await client.teamTokens.create(input));
       setTeam("");
@@ -101,7 +109,7 @@ function NewToken({ onMade }: { onMade: (created: TeamTokenCreated) => void }) {
         setError(`Could not make the token: ${errorText(err)}${refused(err) ? "" : `${sentenceEnd(errorText(err))} ${unseenHint(input)}`}`);
         setSending(false);
       });
-      // The Team key field gets the focus: it is the only field.
+      // The Team field gets the focus: it is the only field.
       if (focused) teamInput.current?.focus();
     } finally {
       setSending(false);
@@ -114,18 +122,20 @@ function NewToken({ onMade }: { onMade: (created: TeamTokenCreated) => void }) {
       </h2>
       <form className="watch-fields" aria-labelledby="token-new" onSubmit={submit} noValidate>
         <div className="field">
-          <label htmlFor={`${id}-team`}>Team key</label>
-          <input
-            id={`${id}-team`}
-            ref={teamInput}
-            className="mono"
-            value={team}
-            onChange={(e) => setTeam(e.target.value)}
-            placeholder="NS"
-            autoComplete="off"
-            spellCheck={false}
-            disabled={sending}
-          />
+          <label htmlFor={`${id}-team`}>Team</label>
+          <select id={`${id}-team`} ref={teamInput} className="mono" value={team} onChange={(e) => setTeam(e.target.value)} disabled={sending || noTeams}>
+            <option value="">{teamsPending ? "Loading the teams…" : "Pick a team"}</option>
+            {teams.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </select>
+          {teamsFailed && (
+            <p className="state-error" role="alert">
+              Could not load the teams: {errorText(rows.error)}
+            </p>
+          )}
         </div>
         {error && (
           <p className="state-error" role="alert">
@@ -133,7 +143,7 @@ function NewToken({ onMade }: { onMade: (created: TeamTokenCreated) => void }) {
           </p>
         )}
         <div className="actions">
-          <button ref={button} type="submit" className="primary" disabled={sending || team.trim() === ""}>
+          <button ref={button} type="submit" className="primary" disabled={sending || team === ""}>
             {sending ? "Making…" : "Make token"}
           </button>
         </div>

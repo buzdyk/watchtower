@@ -147,6 +147,8 @@ export function question(over: Partial<Question> = {}): Question {
     context: "",
     status: "answered",
     waits: false,
+    owner: "overseer",
+    ownerReason: null,
     answer: { optionKey: "a", text: "Keep it local.", answeredBy: "greg", answeredAt: now, via: null },
     adr: null,
     createdAt: now,

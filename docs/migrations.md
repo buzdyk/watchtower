@@ -2,11 +2,11 @@
 
 ## Write a migration
 
-The schema is in `packages/api/src/db/schema.ts`, and the migrations are in `packages/api/migrations/`. A migration is one SQL file that you write by hand (ADR 0029). The name of the file is the UTC time and a slug, for example `20261025012231_watch_flags.sql`. The first migration is the baseline of ADR 0014: it makes the schema in an empty database. A table that a route orders by has a `seq` identity column. The API leaves `seq` out of its responses.
+The schema is in `packages/api/src/db/schema/`: one file for each group of tables, for example `runs.ts` or `reviews.ts`, and `columns.ts` for the shared columns. `packages/api/src/db/schema.ts` is the barrel: it exports all the group files, and the code imports the schema from it. The migrations are in `packages/api/migrations/`. A migration is one SQL file that you write by hand (ADR 0029). The name of the file is the UTC time and a slug, for example `20261025012231_watch_flags.sql`. The first migration is the baseline of ADR 0014: it makes the schema in an empty database. A table that a route orders by has a `seq` identity column. The API leaves `seq` out of its responses.
 
 To change the schema:
 
-1. Change `schema.ts`.
+1. Change the group file in `db/schema/` that holds the table. A new group file needs an `export *` line in `schema.ts`.
 2. Run `pnpm --filter @watchtower/api db:new <slug>`. It writes an empty migration and prints its path. The slug is lower-case words with `_` between them.
 3. Write the SQL in the file. Put `--> statement-breakpoint` on a line between two statements.
 4. Run `pnpm --filter @watchtower/api test`. When the drift test fails, it prints the SQL that makes the store equal to `schema.ts`. See [The drift test](#the-drift-test).
@@ -22,9 +22,9 @@ A store that drizzle-orm migrated has `drizzle.__drizzle_migrations`. The first 
 
 ## The drift test
 
-The drift test migrates an empty PGlite. Then it runs `pushSchema` of `drizzle-kit/api` with `schema.ts`. When the result has statements, the migrations and `schema.ts` differ, and the test fails with the SQL. To fix it:
+The drift test migrates an empty PGlite. Then it runs `pushSchema` of `drizzle-kit/api` with the exports of the barrel `schema.ts`. When the result has statements, the migrations and `schema.ts` differ, and the test fails with the SQL. To fix it:
 
-1. Read the SQL. Make sure that it is the change that you want. When it is not, change `schema.ts`.
+1. Read the SQL. Make sure that it is the change that you want. When it is not, change the group file in `db/schema/`.
 2. Copy the SQL into your migration, and add the data changes that it needs.
 3. Run the tests again.
 

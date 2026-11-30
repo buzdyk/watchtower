@@ -34,7 +34,7 @@ import { Markdown } from "../components/Markdown.tsx";
 import { PageState } from "../components/PageBody.tsx";
 import { Time } from "../components/Time.tsx";
 import { floorPercent } from "../percent.ts";
-import { pickerTeams, useTeams, useTeamsFailed } from "../runners.tsx";
+import { pickerTeams, useRunnerTeams, useRunnerTeamsFailed } from "../runners.tsx";
 import { topicsOf } from "../topics.ts";
 import { useTeam } from "../team.tsx";
 import { useUnfiledExtractions, withChange } from "../unfiledExtractions.tsx";
@@ -828,11 +828,11 @@ function FileForm({ extraction, action, draft, autoFocus, onDraft, sending, onCa
     team: draft?.team ?? extraction.team,
   }));
   const { title, body, team } = fields;
-  // The teams of GET /runners, WT first (ADR 0033). The team of the extraction stays in the list after its runner
-  // report is gone, so the select still shows it.
-  const runners = pickerTeams(useTeams());
+  // The teams of GET /runners, WT first (ADR 0033), not of GET /teams: a file to a team with no runner gets 400. The team
+  // of the extraction stays in the list after its runner report is gone, so the select still shows it.
+  const runners = pickerTeams(useRunnerTeams());
   const teams = runners.includes(team) ? runners : [...runners, team];
-  const failed = useTeamsFailed();
+  const failed = useRunnerTeamsFailed();
   const edit = (change: Partial<typeof fields>) => {
     const next = { ...fields, ...change };
     setFields(next);

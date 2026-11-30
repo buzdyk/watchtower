@@ -96,7 +96,7 @@ const main = (v: View) => within(v.getByRole("main"));
 // Each sidebar count, with the word after its number for a count of 1 and of more.
 const COUNTS: [name: string, one: string, more: string][] = [
   ["Routing", "open", "open"],
-  ["Questions", "that waits", "that wait"],
+  ["Questions", "that waits for the overseer", "that wait for the overseer"],
   ["Extractions", "open", "open"],
   ["Asks", "open", "open"],
   ["Scoping", "open", "open"],
@@ -165,7 +165,7 @@ describe("the nav counts", () => {
     }
     const aside = within(v.getByRole("complementary"));
     await user.click(aside.getByRole("button", { name: /^Team [A-Z]+(\.|$)/ }));
-    await user.click(await within(aside.getByRole("list", { name: "Teams" })).findByRole("link", { name: /^NS,/ }));
+    await user.click(await within(aside.getByRole("dialog", { name: "Teams" })).findByRole("link", { name: /^NS,/ }));
     await waitFor(() => expect(client.chats.list).toHaveBeenCalledWith({ closed: false, team: "NS" }));
     // Routing shows only with open sightings or on its page, so before the release it has no link.
     expect(side.queryByRole("link", { name: /^Routing/ })).not.toBeInTheDocument();

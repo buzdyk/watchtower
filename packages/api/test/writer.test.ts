@@ -57,13 +57,24 @@ const OVERSEER = { [WRITER_HEADERS.actor]: "overseer" };
 const ON_BEHALF = { [WRITER_HEADERS.actor]: "overseer", [WRITER_HEADERS.onBehalf]: "user" };
 
 // Contract table 1: the headers, and the actor and the via of the write.
-const WRITERS: { name: string; headers: Record<string, string>; actor: "user" | "overseer"; via: Via }[] = [
-  { name: "no header (the web, a script)", headers: {}, actor: "user", via: null },
-  { name: "X-Watchtower-Actor: overseer", headers: OVERSEER, actor: "overseer", via: "overseer" },
-  { name: "X-Watchtower-Actor: overseer and X-Watchtower-On-Behalf: user", headers: ON_BEHALF, actor: "user", via: "overseer" },
+// userAnswer: the status of an answer to a question of the user (Question.owner).
+const WRITERS: { name: string; headers: Record<string, string>; actor: "user" | "overseer"; via: Via; userAnswer: 200 | 409 }[] = [
+  { name: "no header (the web, a script)", headers: {}, actor: "user", via: null, userAnswer: 200 },
+  { name: "X-Watchtower-Actor: overseer", headers: OVERSEER, actor: "overseer", via: "overseer", userAnswer: 409 },
+  { name: "X-Watchtower-Actor: overseer and X-Watchtower-On-Behalf: user", headers: ON_BEHALF, actor: "user", via: "overseer", userAnswer: 200 },
 ];
 
-describe.each(WRITERS)("the writes of table 2 with $name", ({ headers, actor, via }) => {
+describe.each(WRITERS)("the writes of table 2 with $name", ({ headers, actor, via, userAnswer }) => {
+  it("POST /questions/:id/answer on a question of the user: only the answer of the user, and a wakeup only then", async () => {
+    const { app, call, client } = await setup();
+    const run = await agentRun(client, "WT-1");
+    const question = await client.questions.create({ ...questionInput(run.id), owner: "user", ownerReason: "needs a GitHub token" });
+    const res = await callWith(app, "POST", `/questions/${question.id}/answer`, headers, { optionKey: "a", text: null });
+    expect(res.status).toBe(userAnswer);
+    expect((await client.questions.get(question.id)).status).toBe(userAnswer === 200 ? "answered" : "open");
+    expect((await call("GET", "/wakeups?team=WT")).body).toHaveLength(userAnswer === 200 ? 1 : 0);
+  });
+
   it("POST /questions/:id/answer: answer.answeredBy and answer.via, and question-answered", async () => {
     const { app, client } = await setup();
     const writer = clientWith(app, headers);

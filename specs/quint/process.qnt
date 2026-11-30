@@ -22,8 +22,8 @@
 // Maps to the code: each action names the action of the segment that it composes. The checks that cross segments are
 // the claim (work() in packages/runner/src/claim.ts: the live status for a scoping and a dev run, watchPr in
 // agent-turn.ts for a handoff, merge or answer run), the resume (resume() in poll.ts: the live issue of a scoping and a
-// dev run, the change to running with requireNoActiveRun), insertRun (packages/api/src/routes/runs.ts), and Mark done
-// (doneBlocker in packages/api/src/routes/watches.ts).
+// dev run, the change to running with requireNoActiveRun), insertRun (packages/api/src/store/runs.ts), and Mark done
+// (doneBlocker in packages/api/src/store/watches.ts).
 module process {
   import base.* from "./base"
 
@@ -38,10 +38,10 @@ module process {
   pure val OPS_RUN = 4
   // The kinds that a person starts in a watch.
   pure val USER_KINDS = Set(Scoping, DevRun, Answer)
-  // WAITING in sightings.ts, DEV_STATUSES and SIGHTING_DEV_STATUSES in packages/contract/src/schemas.ts.
+  // WAITING in sightings.ts, DEV_STATUSES and SIGHTING_DEV_STATUSES in packages/contract/src/schemas/runs.ts.
   pure val WAITING = Set(Backlog, InScoping, Todo)
   pure val DEV_STATUSES = Set(Todo, InProgress)
-  pure val SIGHTING_DEV_STATUSES = Set(Backlog, Todo)
+  pure val SIGHTING_DEV_STATUSES = Set(Backlog, InScoping, Todo)
   // SIGHTING_DEV_RUN_STATUSES in packages/runner/src/claim.ts: the live statuses in which the claim takes the dev
   // run of Dev on a sighting.
   pure val SIGHTING_DEV_RUN_STATUSES = SIGHTING_DEV_STATUSES.union(DEV_STATUSES)
@@ -319,7 +319,7 @@ module process {
   // The live checks of work(): a dev run needs DEV_STATUSES in Linear. A scoping run on an issue, and a handoff, merge
   // or answer run (WT-717), need an issue that is not closed. A handoff, merge or answer run also needs an open PR of
   // the watch (watchPr), checked before the worktree (WT-970). A refused claim fails the run with no worktree and no turn.
-  // The dev run of Dev on a sighting (fromSighting) also takes Backlog: SIGHTING_DEV_RUN_STATUSES (ADR 0003).
+  // The dev run of Dev on a sighting (fromSighting) also takes Backlog and Scoping: SIGHTING_DEV_RUN_STATUSES (ADR 0003).
   def devStatusesOf(r: int): Set[IssueStatus] = if (at(r).fromSighting) SIGHTING_DEV_RUN_STATUSES else DEV_STATUSES
   def claimRefused(r: int): bool = {
     val i = issueOf(r)
@@ -717,7 +717,7 @@ module process {
   def canDecideSighting(d: Answerer, i: int, a: SightingAction): bool = and {
     iss(i).sighting == SightingOpen,
     a != NoSightingAction,
-    // Dev only in Backlog or Todo (SIGHTING_DEV_STATUSES, ADR 0003).
+    // Dev only in Backlog, Scoping or Todo (SIGHTING_DEV_STATUSES, ADR 0003).
     a == Dev implies SIGHTING_DEV_STATUSES.contains(iss(i).cache),
     a == Scope implies not(isClosed(iss(i).cache)),
     a != Dismiss implies openWatchesOf(i).size() == 0,
@@ -1165,16 +1165,20 @@ module process {
       .then(stop(2))
       .expect(and { inv, at(2).stopped, draftOpen(1), iss(1).spec, not(canComplete(1)), iss(1).linear == InScoping })
 
-  // Dev on a sighting of an issue in Backlog (ADR 0003): the dev run has fromSighting, and the claim takes it and
-  // moves the issue to In Progress.
-  run devFromBacklogSightingTest =
+  // Dev on a sighting of an issue in Backlog or Scoping (ADR 0003): the dev run has fromSighting, and the claim takes
+  // it and moves the issue to In Progress.
+  run devFromSighting(s: IssueStatus): bool =
     init
-      .then(createIssue(1, Backlog)).then(sync(1))
+      .then(createIssue(1, s)).then(sync(1))
       .expect(canDecideSighting(ByUser, 1, Dev))
       .then(decideSighting(ByUser, 1, Dev, 2, 2))
       .expect(and { at(2).kind == DevRun, at(2).fromSighting })
       .then(claim(1, 2))
       .expect(and { inv, at(2).status == Running, at(2).inTurn, iss(1).linear == InProgress })
+
+  run devFromBacklogSightingTest = devFromSighting(Backlog)
+
+  run devFromScopingSightingTest = devFromSighting(InScoping)
 
   // The watch of a scoping run on an issue in Backlog takes no dev run from the user: a run that the user starts is not
   // from a sighting, and insertRun refuses a dev run while the store has the issue in Backlog (requireDevStatus). The

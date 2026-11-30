@@ -494,7 +494,7 @@ export function createClaim({
         return;
       }
       // The API gates a dev run on its issue store, which can be up to one sync old. The live status decides.
-      // fromSighting picks the statuses: only the dev run of Dev on a sighting also accepts Backlog.
+      // fromSighting picks the statuses: only the dev run of Dev on a sighting also accepts Backlog and Scoping.
       // Each other dev run needs DEV_STATUSES (ADR 0003).
       const devStatuses = r.fromSighting ? SIGHTING_DEV_RUN_STATUSES : DEV_STATUSES;
       if (kind === "dev" && !devStatuses.includes(issue.status)) {

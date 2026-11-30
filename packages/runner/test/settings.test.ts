@@ -10,7 +10,7 @@ describe("the team settings in the runner", () => {
   it("the runner client has only reads under teams: each of them sends a GET", async () => {
     const fetch = vi.fn(async () => new Response(JSON.stringify({}), { status: 200, headers: { "content-type": "application/json" } }));
     const client = createClient({ baseUrl: "http://api.test", fetch: fetch as unknown as typeof globalThis.fetch });
-    expect(Object.keys(client.teams).sort()).toEqual(["bundle", "health", "settings", "settingsVersion", "settingsVersions"]);
+    expect(Object.keys(client.teams).sort()).toEqual(["bundle", "health", "list", "settings", "settingsVersion", "settingsVersions"]);
     // @ts-expect-error The runner client has no settings write.
     expect(client.teams.writeSettings).toBeUndefined();
     // No method of the runner client writes the settings: the write is only in createSettingsWriter.

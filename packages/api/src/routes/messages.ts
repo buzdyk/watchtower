@@ -6,7 +6,7 @@ import { fields, messages, type Row, runs, wakeups, watches } from "../db/schema
 import { now } from "../http.ts";
 import { byOwner, type Owner, ownerOf } from "./owner.ts";
 import { addWakeup } from "./wakeups.ts";
-import { closedInStore, isOps } from "./watches.ts";
+import { closedInStore, isOps } from "../store/watches.ts";
 
 // The messages of the watch or the chat, oldest first.
 export async function listMessages(store: Reader, owner: Owner): Promise<Message[]> {

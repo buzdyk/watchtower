@@ -112,12 +112,14 @@ describe("the shared store of the file", () => {
   });
 
   it("empties the shared store to the seed, and resets the session settings, after each test", async () => {
-    const { db, client } = await setup();
+    // No team row of setup(): the store keeps only the seed of the migrations, the row of WT.
+    const { db, client } = await setup({ teams: [] });
     const fresh = await freshDb(undefined, { isolated: true });
     expect(db.$client).toBe(shared);
     expect(await client.watches.list()).toEqual([]);
     expect(await contents(db.$client)).toEqual(await contents(fresh.$client));
     expect((await contents(db.$client)).rows.team_settings_versions).not.toEqual([]);
+    expect((await contents(db.$client)).rows.teams).toEqual([{ team: "WT", created_at: expect.anything() }]);
     expect(await timezone(db.$client)).toBe(await timezone(fresh.$client));
   });
 });

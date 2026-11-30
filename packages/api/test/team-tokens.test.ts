@@ -253,7 +253,7 @@ describe("team tokens", () => {
   });
 
   it("gives a team token the whole runner of its team on GET /runners, and only the team key of the others", async () => {
-    const { app, call, client, token } = await withToken();
+    const { app, call, client, token } = await withToken({ teams: ["NS", "AB"] });
     await client.runner.report(report, { team: "WT" });
     await client.runner.report(report, { team: "NS" });
     await client.runner.report(report, { team: "AB" });
@@ -709,7 +709,7 @@ describe("team tokens on the routes by ID", () => {
   });
 
   it("gives a file-extraction wakeup to the team of its extraction: its runner lists it and acks it, a third team gets 403", async () => {
-    const ctx = await withToken();
+    const ctx = await withToken({ teams: ["NS", "XY"] });
     const { call, client, token } = ctx;
     const { run } = await rowsOfWt(ctx);
     const extraction = await client.extractions.record({ runId: run.id, title: "Later", team: "NS" });
@@ -724,7 +724,7 @@ describe("team tokens on the routes by ID", () => {
   });
 
   it("passes an extraction of an NS run with target WT for an NS token and a WT token, and gives 403 for a third team", async () => {
-    const ctx = await withToken();
+    const ctx = await withToken({ teams: ["NS", "XY"] });
     const { call, client } = ctx;
     const { nsRun } = await rowsOfWt(ctx);
     const extraction = await client.extractions.record({ runId: nsRun.id, title: "Later", team: "WT" });

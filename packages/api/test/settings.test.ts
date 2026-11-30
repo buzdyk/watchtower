@@ -161,7 +161,7 @@ describe("team settings", () => {
   });
 
   it("a write with another base gives 409 that names the current number", async () => {
-    const { call } = await setup();
+    const { call } = await setup({ teams: ["NS", "AB"] });
     await twoVersions(call);
     for (const base of [null, 1, 3]) {
       const res = await call("POST", "/teams/NS/settings/versions", { base, note: "", settings: DEFAULT_TEAM_SETTINGS });
@@ -172,6 +172,14 @@ describe("team settings", () => {
     expect(res.status).toBe(409);
     expect(res.body.error).toBe("team AB has no settings version");
     expect((await call("GET", "/teams/NS/settings/versions")).body).toHaveLength(2);
+  });
+
+  it("a write of a team with no row gives 400 no team, and writes no version", async () => {
+    const { call } = await setup();
+    const res = await call("POST", "/teams/ZZ/settings/versions", { base: null, note: "", settings });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe("no team ZZ");
+    expect((await call("GET", "/teams/ZZ/settings/versions")).body).toEqual([]);
   });
 
   it("a write with settings equal to the current version gives 409 and no new version", async () => {

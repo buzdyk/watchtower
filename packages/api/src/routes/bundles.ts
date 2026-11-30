@@ -22,6 +22,7 @@ import {
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { bundleFiles, bundles, bundleVersions, teamBundles } from "../db/schema.ts";
 import { conflict, forbidden, HttpError, notFound, now, pathTeamOf, readBody, readExactBody, validate } from "../http.ts";
+import { requireTeamRow } from "./teams.ts";
 
 // The instructions of the runs (ADR 0034). A person writes a bundle through the web app or bundle:seed. The
 // runner client and the MCP tools of a run have only the reads, so a run cannot write a bundle or set the bundle
@@ -259,7 +260,11 @@ export function teamRoutes(db: Api) {
     .put("/:team/bundle", async (c) => {
       const team = pathTeamOf(c);
       const { bundle } = await readBody(c, SetTeamBundle);
-      return c.json((await db.write((tx) => setTeamBundle(tx, team, bundle))) satisfies Bundle);
+      const set = await db.write(async (tx) => {
+        await requireTeamRow(tx, team);
+        return setTeamBundle(tx, team, bundle);
+      });
+      return c.json(set satisfies Bundle);
     });
 }
 

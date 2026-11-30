@@ -71,7 +71,7 @@ describe("cli run", () => {
     expect(await cli(["run", "WT-1"])).toEqual([{ issue: "WT-1", prompt: "", kind: "scoping", startedBy: "user" }]);
   }, 60_000);
 
-  // The kinds of --kind are the kinds of CreateWatch (schemas.test.ts of the contract).
+  // The kinds of --kind are the kinds of CreateWatch (schemas/runs.test.ts of the contract).
   it("starts the kind of --kind", async () => {
     expect(await cli(["run", "WT-1", "--kind", "handoff"])).toEqual([
       { issue: "WT-1", prompt: "", kind: "handoff", startedBy: "user" },

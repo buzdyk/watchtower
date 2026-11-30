@@ -169,7 +169,7 @@ export function toolCallId(extra: unknown): string | undefined {
 export function askQuestionTool(client: Client, runId: string, onAsked: () => void): SdkMcpToolDefinition<any> {
   return tool(
     ASK_QUESTION,
-    "Ask the user a decision question with options and your recommendation. The run pauses after this call. It resumes when each of its questions has an answer, with all the answers in one message.",
+    "Ask the user a decision question with options and your recommendation. The run pauses after this call. It resumes when each of its questions has an answer, with all the answers in one message. The overseer answers a question when it can. For a question that only a person can settle (a human action such as a token or a GitHub setting, a team setting), give owner \"user\" and the reason in ownerReason: the overseer then does not answer it.",
     questionShape,
     (args, extra) =>
       call(CreateQuestion, { ...args, runId, toolCallId: toolCallId(extra) }, async (input) => {

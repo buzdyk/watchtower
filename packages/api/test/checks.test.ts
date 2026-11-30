@@ -2,7 +2,7 @@ import { eq, sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { Check, type Client } from "@watchtower/contract";
 import { runs } from "../src/db/schema.ts";
-import { selectRuns, toRuns, withStack } from "../src/routes/runs.ts";
+import { selectRuns, toRuns, withStack } from "../src/store/runs.ts";
 import { agentRun, setup, startRun } from "./helpers.ts";
 
 const SHA = "a".repeat(40);
@@ -285,7 +285,7 @@ describe("release checks", () => {
   });
 
   it("the extraction of a failed check has the team of the issue of any team with a runner report", async () => {
-    const { client } = await setup();
+    const { client } = await setup({ teams: ["OPS"] });
     await client.runner.report({ claimStop: null, usageLimit: null }, { team: "OPS" });
     const source = await runWithPr(client, "OPS-4", 7);
     const recorded = await client.checks.record({ runId: source.id, ...check });

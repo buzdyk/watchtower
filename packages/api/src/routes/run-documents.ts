@@ -4,7 +4,7 @@ import type { Reader, Store } from "../db/index.ts";
 import { fields, runDocuments } from "../db/schema.ts";
 import { now } from "../http.ts";
 import { requireWatchRun } from "./owner.ts";
-import { requireRun } from "./runs.ts";
+import { requireRun } from "../store/runs.ts";
 
 // The run saved the Linear document. The first save makes the row with the action of the body. A later save
 // changes title, url and updatedAt, and keeps the action, the issue and createdAt. 404 when the run does not exist.

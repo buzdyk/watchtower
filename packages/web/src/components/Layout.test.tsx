@@ -22,6 +22,19 @@ function stylesheet() {
   return { css, rule };
 }
 
+// The selector and the z-index of each rule that has a z-index, in the order of the file. A value that is not a plain
+// integer, such as one with !important or a var(), makes it throw: the test cannot compare that value.
+function zLayers(css: string): [string, number][] {
+  return [...css.matchAll(/z-index:\s*([^;}]+)/g)].map((m) => {
+    const value = m[1]!.trim();
+    const open = css.lastIndexOf("{", m.index);
+    const start = Math.max(css.lastIndexOf("}", open), css.lastIndexOf("{", open - 1));
+    const selector = css.slice(start + 1, open).trim();
+    if (!/^\d+$/.test(value)) throw new Error(`The z-index of ${selector} is not a plain integer: ${value}`);
+    return [selector, Number(value)];
+  });
+}
+
 describe("layout", () => {
   it("shows the minor nav links in gray 11, with no opacity that takes the contrast below what axe asks for", () => {
     // Vitest gives an empty string for a CSS import, so the test reads the file. jsdom has no layout, so it
@@ -61,6 +74,35 @@ describe("layout", () => {
     expect(rule("button.icon-button")).toMatch(/min-width:\s*24px;[^}]*min-height:\s*24px;/);
     // The Close or Open button of a chat page keeps its height when the error line beside it wraps.
     expect(rule(".chat-actions")).toMatch(/align-items:\s*flex-start;/);
+  });
+
+  it.each([
+    ["keeps a plain value, also with no ; before the }", ".a { z-index: 1; } .b { z-index: 2 }", [[".a", 1], [".b", 2]]],
+    ["keeps each rule of a selector", ".a { z-index: 1; } .a { z-index: 3; }", [[".a", 1], [".a", 3]]],
+    ["throws on a value with !important", ".a { z-index: 50 !important; }", "throws"],
+    ["throws on a value from a var()", ".a { z-index: var(--z); }", "throws"],
+    ["throws on a negative value", ".a { z-index: -1; }", "throws"],
+  ] as const)("reads the z-index of the rules: %s", (_, css, layers) => {
+    if (layers === "throws") expect(() => zLayers(css)).toThrow(/z-index/);
+    else expect(zLayers(css)).toEqual(layers);
+  });
+
+  it("puts the side menu above the content and below the backdrop of a dialog, so the dialog of the teams is on top", () => {
+    // jsdom does not paint, so the test checks the z-index of each rule. The dialog of the teams is in the side menu,
+    // which is a stacking context. The skip link is above all.
+    const layers = zLayers(stylesheet().css);
+    const only = (selector: string) => {
+      const found = layers.filter(([s]) => s === selector).map(([, z]) => z);
+      expect(found, selector).toHaveLength(1);
+      return found[0]!;
+    };
+    const sidebar = only(".sidebar");
+    const backdrop = only(".modal-backdrop");
+    expect(sidebar).toBeLessThan(backdrop);
+    expect(backdrop).toBeLessThan(only(".skip-link"));
+    for (const [selector, z] of layers) {
+      if (![".sidebar", ".modal-backdrop", ".skip-link"].includes(selector)) expect(z, selector).toBeLessThan(sidebar);
+    }
   });
 
   it("has no title line with a start button, and spaces the runner rows under the title only", () => {
@@ -258,8 +300,21 @@ describe("layout", () => {
     );
     const side = v.getByRole("navigation", { name: "Main" });
     expect(await within(side).findByRole("link", { name: /^Routing\s*3\s*open$/ })).toBeInTheDocument();
-    expect(await within(side).findByRole("link", { name: /^Questions\s*2\s*that wait$/ })).toBeInTheDocument();
+    expect(await within(side).findByRole("link", { name: /^Questions\s*2\s*that wait for the overseer$/ })).toBeInTheDocument();
     expect(within(side).getByRole("link", { name: "Ops" })).toBeInTheDocument();
+  });
+
+  // The questions of the user show apart from the questions of the overseer, both plain, with no bubble (WT-855).
+  it("shows the questions that wait for the user apart from the questions of the overseer on Questions", async () => {
+    const v = view(
+      fakeClient({
+        open: async () => [question(), question({ id: "q2", owner: "user", ownerReason: "a team setting" })],
+      }),
+    );
+    const side = v.getByRole("navigation", { name: "Main" });
+    const link = await within(side).findByRole("link", { name: /^Questions\s*1\s*that waits for you\s*1\s*that waits for the overseer$/ });
+    expect(link.querySelector(".count-accent")).toHaveTextContent("1 that waits for you");
+    expect(link.querySelector(".count")).toBeNull();
   });
 
   it("shows the unfiled extraction count on Extractions", async () => {
@@ -290,7 +345,7 @@ describe("layout", () => {
     const side = v.getByRole("navigation", { name: "Main" });
     for (const [name, count, word] of [
       ["Routing", 3, "open"],
-      ["Questions", 2, "that wait"],
+      ["Questions", 2, "that wait for the overseer"],
       ["Extractions", 2, "open"],
       ["Asks", 4, "open"],
       ["Scoping", 1, "open"],
@@ -409,13 +464,13 @@ describe("layout", () => {
     const v = view(fakeClient({ sightings: () => sightings(), open: () => open() }));
     const side = v.getByRole("navigation", { name: "Main" });
     expect(await within(side).findByRole("link", { name: /^Routing\s*1\s*open$/ })).toBeInTheDocument();
-    expect(await within(side).findByRole("link", { name: /^Questions\s*1\s*that waits$/ })).toBeInTheDocument();
+    expect(await within(side).findByRole("link", { name: /^Questions\s*1\s*that waits for the overseer$/ })).toBeInTheDocument();
 
     sightings = down;
     open = down;
     await reload();
     expect(within(side).getByRole("link", { name: /^Routing\s*1\s*open\s*could not load$/ })).toBeInTheDocument();
-    expect(within(side).getByRole("link", { name: /^Questions\s*1\s*that waits\s*could not load$/ })).toBeInTheDocument();
+    expect(within(side).getByRole("link", { name: /^Questions\s*1\s*that waits for the overseer\s*could not load$/ })).toBeInTheDocument();
   });
 
   it("takes a decided sighting out of the Routing count at once", async ({ signal }) => {
@@ -552,7 +607,7 @@ describe("layout", () => {
       "/inbox/questions",
     );
     const side = v.getByRole("navigation", { name: "Main" });
-    expect(await within(side).findByRole("link", { name: /^Questions\s*1\s*that waits$/ })).toBeInTheDocument();
+    expect(await within(side).findByRole("link", { name: /^Questions\s*1\s*that waits for the overseer$/ })).toBeInTheDocument();
     const card = await v.findByRole("article", { name: "Which store holds agent messages?" });
     await user.click(within(card).getByRole("radio", { name: "Linear agent sessions" }));
     await user.click(within(card).getByRole("button", { name: "Confirm answer" }));

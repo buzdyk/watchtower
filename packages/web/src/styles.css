@@ -163,6 +163,7 @@ table,
 .spec,
 .sighting-description,
 .context,
+.owner-reason,
 .summary,
 .run-summary,
 .run-error,
@@ -344,10 +345,13 @@ a {
     display: none;
   }
 
-  /* The side menu scrolls on a short screen, so the minor links stay in reach when Routing shows. */
+  /* The side menu scrolls on a short screen, so the minor links stay in reach when Routing shows. The side menu is a
+     stacking context, and the dialog of the teams is in it. So the z-index of the side menu is above each z-index of
+     the content, else the content shows on the dialog. It is below the backdrop of a dialog of the content. */
   .sidebar {
     position: sticky;
     top: 0;
+    z-index: 15;
     display: flex;
     flex-direction: column;
     gap: var(--space-5);
@@ -386,8 +390,8 @@ a {
 
 /* Nav */
 
-/* The team of the pages, above the links of the nav: a button in the look of the nav links, with a mark that turns,
-   and the links of the teams below it. */
+/* The team of the pages, above the links of the nav: a button in the look of the nav links, with a mark that turns
+   while the dialog of the teams is open. */
 .team-switcher {
   display: grid;
   gap: var(--space-1);
@@ -428,7 +432,7 @@ a {
 
 /* The link of a team: the runner dot at the left of the name, and the count of the questions that wait at the right
    edge. */
-.team-switcher .nav-sub a {
+.team-dialog .nav-links a {
   gap: var(--space-2);
   justify-content: flex-start;
 }
@@ -490,8 +494,14 @@ a {
   }
 }
 
+/* A team with no runner report: the words in place of the state of the dot. The dot keeps its place, with no shape. */
+.team-switcher-none {
+  font-size: var(--text-xs);
+  color: var(--neutral-fg);
+}
+
 /* The team of the page, in the look of the link of the current page. */
-.team-switcher .nav-links > li > a[aria-current="true"] {
+.team-dialog .nav-links > li > a[aria-current="true"] {
   font-weight: 600;
   color: var(--accent-fg);
   background: var(--accent-muted);
@@ -683,13 +693,20 @@ a {
   font-variant-numeric: tabular-nums;
 }
 
+/* A plain count apart from the plain count next to it. No bubble (WT-855). */
+.count-accent {
+  font-weight: 600;
+  color: var(--accent-fg);
+}
+
 /* The count and the mark of a nav link stay together at the right edge. */
 .nav-links .count,
 .nav-links .count-plain {
   margin-left: auto;
 }
 
-.nav-links .count-plain + .count {
+.nav-links .count-plain + .count,
+.nav-links .count-plain + .count-plain {
   margin-left: var(--space-1);
 }
 
@@ -1268,6 +1285,11 @@ button.icon-button:disabled {
   min-width: 0;
   color: var(--gray-12);
   overflow-wrap: anywhere;
+}
+
+/* Why only a person settles the question (Question.ownerReason). */
+.owner-reason {
+  margin: 0 0 var(--space-4);
 }
 
 .context,

@@ -8,7 +8,7 @@ import { conflict, forbidden, HttpError, notFound, now, readBody } from "../http
 import { requireRunTeam } from "../row-team.ts";
 import { addFindingLabel } from "./labels.ts";
 import { requireWatchRun } from "./owner.ts";
-import { requireRun } from "./runs.ts";
+import { requireRun } from "../store/runs.ts";
 import { addWakeup } from "./wakeups.ts";
 
 type Row = StoredRow<typeof findings>;

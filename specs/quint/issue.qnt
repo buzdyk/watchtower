@@ -20,7 +20,7 @@
 //   hint          createHints() in packages/runner/src/hints.ts, POST /sightings/:id/hints: only an open
 //                 sighting, one hint for each version of the issue.
 //   decide        POST /sightings/:id/decision: only an open sighting. Dismiss changes only the sighting. Dev
-//                 needs SIGHTING_DEV_STATUSES (Backlog or Todo) in the store. Scope and dev call startWatch(). The
+//                 needs SIGHTING_DEV_STATUSES (Backlog, Scoping or Todo) in the store. Scope and dev call startWatch(). The
 //                 dev run of Dev has fromSighting.
 //   createWatch   POST /watches (watches.ts): a dev run needs DEV_STATUSES (Todo or In Progress) in the store
 //                 (requireDevStatus). startWatch(): a scoping run needs an issue that is not closed in the
@@ -30,7 +30,7 @@
 //                 (requireOpenIssue).
 //   claim         claim() and work() in packages/runner/src/claim.ts. A dev run reads the live status: not in
 //                 DEV_STATUSES fails the run, else the runner moves the issue to In Progress. The dev run of Dev
-//                 on a sighting (fromSighting) also takes Backlog (SIGHTING_DEV_RUN_STATUSES). A scoping run
+//                 on a sighting (fromSighting) also takes Backlog and Scoping (SIGHTING_DEV_RUN_STATUSES). A scoping run
 //                 reads the live issue: closed (isClosed) fails the run, else it opens the draft
 //                 (POST /drafts/:root).
 //   saveSpec      save_draft of the root (PUT /drafts/:root/docs/:ref, requireOpenDraft).
@@ -98,9 +98,9 @@ module issue {
   pure val ISSUE_WATCHES = Set(2, 3, 4)
   // The statuses of an issue that waits for work (WAITING in sightings.ts).
   pure val WAITING = Set(Backlog, InScoping, Todo)
-  // DEV_STATUSES and SIGHTING_DEV_STATUSES in packages/contract/src/schemas.ts.
+  // DEV_STATUSES and SIGHTING_DEV_STATUSES in packages/contract/src/schemas/runs.ts.
   pure val DEV_STATUSES = Set(Todo, InProgress)
-  pure val SIGHTING_DEV_STATUSES = Set(Backlog, Todo)
+  pure val SIGHTING_DEV_STATUSES = Set(Backlog, InScoping, Todo)
   // SIGHTING_DEV_RUN_STATUSES in packages/runner/src/claim.ts: the live statuses in which the claim takes the dev
   // run of Dev on a sighting.
   pure val SIGHTING_DEV_RUN_STATUSES = SIGHTING_DEV_STATUSES.union(DEV_STATUSES)
@@ -715,28 +715,20 @@ module issue {
       .then(decide(ByOverseer, 1, Dev, 2, 2)).then(claim(2))
       .expect(and { inv, w.runs.get(2).status == Running, w.runs.get(2).kind == DevRun, iss(1).linear == InProgress })
 
-  // A dev decision needs Backlog or Todo in the store. The store has the issue in Scoping, so Dev is refused until the
-  // sync of Todo.
-  run devRefusedInScopingTest =
+  // The user decides when an issue is ready for dev (ADR 0003): Dev on a sighting takes an issue in Backlog or Scoping
+  // also. The dev run has fromSighting, and the claim moves the issue to In Progress.
+  run devFromSighting(s: IssueStatus): bool =
     init
-      .then(createIssue(1, InScoping)).then(sync(1))
-      .expect(and { not(canDecide(ByUser, 1, Dev)), canDecide(ByUser, 1, Scope) })
-      .then(moveIssue(1, Todo))
-      // The store has the old status until the sync.
-      .expect(not(canDecide(ByUser, 1, Dev)))
-      .then(sync(1))
-      .expect(canDecide(ByUser, 1, Dev))
-
-  // Dev on a sighting also takes an issue in Backlog (ADR 0003). The dev run has fromSighting, and the claim moves
-  // the issue to In Progress.
-  run devFromBacklogSightingTest =
-    init
-      .then(createIssue(1, Backlog)).then(sync(1))
-      .expect(canDecide(ByUser, 1, Dev))
+      .then(createIssue(1, s)).then(sync(1))
+      .expect(and { canDecide(ByUser, 1, Dev), canDecide(ByUser, 1, Scope) })
       .then(decide(ByUser, 1, Dev, 2, 2))
       .expect(and { w.runs.get(2).kind == DevRun, w.runs.get(2).fromSighting })
       .then(claim(2))
       .expect(and { inv, w.runs.get(2).status == Running, iss(1).linear == InProgress })
+
+  run devInScopingTest = devFromSighting(InScoping)
+
+  run devFromBacklogSightingTest = devFromSighting(Backlog)
 
   // A dev run that is not from a sighting needs DEV_STATUSES. The api refuses it while the store has the issue in
   // Backlog. When Linear has the issue in Backlog at the claim, the claim fails the run.

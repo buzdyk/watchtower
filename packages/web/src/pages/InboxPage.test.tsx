@@ -63,7 +63,7 @@ describe("events", () => {
     const v = view(fakeClient({ open: async () => [question({ id: "q1" })], feed: async () => ({ events, next: null }) }), "/events");
     const card = await v.findByRole("article", { name: "Store the runs: Asked: Which store?" });
     // The nav shows the question that waits, so the page had the questions that wait.
-    expect((await v.findAllByRole("link", { name: /^Questions\s*1\s*that waits$/ })).length).toBeGreaterThan(0);
+    expect((await v.findAllByRole("link", { name: /^Questions\s*1\s*that waits for the overseer$/ })).length).toBeGreaterThan(0);
     expect(within(card).queryByText("needs answer")).not.toBeInTheDocument();
     expect(within(card).queryByRole("link", { name: "Answer in the watch" })).not.toBeInTheDocument();
   });
@@ -319,6 +319,25 @@ describe("questions", () => {
     );
   });
 
+  it("shows the questions of the user with their reason apart from the questions of the overseer, the user first", async () => {
+    const client = fakeClient({
+      runs: async () => runs,
+      open: async () => [
+        question({ id: "q2", question: "Which port?", createdAt: "2026-10-20T10:30:00.000Z" }),
+        question({ owner: "user", ownerReason: "needs a GitHub token" }),
+      ],
+    });
+    const v = view(client, "/inbox/questions");
+
+    const mine = await v.findByRole("region", { name: "For you 1" });
+    const card = within(mine).getByRole("article", { name: "Which store holds agent messages?" });
+    expect(within(card).getByText("needs a GitHub token")).toBeInTheDocument();
+    const overseer = v.getByRole("region", { name: "For the overseer 1" });
+    expect(within(overseer).getByRole("article", { name: "Which port?" })).toBeInTheDocument();
+    expect(within(overseer).queryByText("For you")).not.toBeInTheDocument();
+    expect(v.getAllByRole("region").map((r) => r.getAttribute("aria-labelledby"))).toEqual(["page-title", "questions-user", "questions-overseer"]);
+  });
+
   // Team NS syncs the issues of Linear team DEV: the links are under the team of the rows, not the prefix of the key.
   it("links the watch and the issue of a question under the team of its rows", async () => {
     const client = fakeClient({
@@ -426,6 +445,7 @@ describe("questions", () => {
     const v = view(client, "/inbox/questions");
     const open = await card(v);
     await user.click(within(open).getByRole("radio", { name: "Write my own answer" }));
+    expect(within(open).getByRole("textbox", { name: "Free-text answer" })).toHaveFocus();
     await user.type(within(open).getByRole("textbox", { name: "Free-text answer" }), "  Postgres ");
     await user.click(within(open).getByRole("button", { name: "Confirm answer" }));
     expect(client.questions.answer).toHaveBeenCalledWith("q1", { optionKey: null, text: "Postgres" });
@@ -472,7 +492,7 @@ describe("questions", () => {
     const v = view(fakeClient({ runs: async () => runs, open: async () => [question()], answer: reply }), "/inbox/questions");
     const side = v.getByRole("navigation", { name: "Main" });
     const count = within(side).getByRole("link", { name: /^Questions/ });
-    await waitFor(() => expect(count).toHaveTextContent("1 that waits"));
+    await waitFor(() => expect(count).toHaveTextContent("1 that waits for the overseer"));
     const open = await card(v);
     await user.click(within(open).getByRole("radio", { name: "Linear agent sessions" }));
     await user.click(within(open).getByRole("button", { name: "Confirm answer" }));
@@ -496,6 +516,39 @@ describe("questions", () => {
     await user.click(v.getByRole("radio", { name: "Linear agent sessions" }));
     await user.click(v.getByRole("button", { name: "Confirm answer" }));
     await waitFor(() => expect(v.getByRole("heading", { level: 1, name: "Questions" })).toHaveFocus());
+  });
+
+  it("keeps the choice and the focus of a card that an escalate moves to the part of the user", async ({ signal }) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = setupUser(signal);
+    let open = [question()];
+    const v = view(fakeClient({ runs: async () => runs, open: async () => open }), "/inbox/questions");
+    const overseer = await card(v);
+    await user.click(within(overseer).getByRole("radio", { name: "Linear agent sessions" }));
+    open = [question({ owner: "user", ownerReason: "the options are evenly balanced" })];
+    await reload();
+    const mine = await v.findByRole("region", { name: "For you 1" });
+    const radio = within(mine).getByRole("radio", { name: "Linear agent sessions" });
+    expect(radio).toBeChecked();
+    expect(radio).toHaveFocus();
+  });
+
+  it("does not take the focus from another card when a card with a text answer moves to the part of the user", async ({ signal }) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = setupUser(signal);
+    const other = question({ id: "q2", question: "Which port?", createdAt: "2026-10-20T09:00:00.000Z" });
+    let open = [question(), other];
+    const v = view(fakeClient({ runs: async () => runs, open: async () => open }), "/inbox/questions");
+    const first = await card(v);
+    await user.click(within(first).getByRole("radio", { name: "Write my own answer" }));
+    await user.type(within(first).getByRole("textbox", { name: "Free-text answer" }), "Postgres");
+    const radio = within(v.getByRole("article", { name: "Which port?" })).getByRole("radio", { name: "Linear agent sessions" });
+    await user.click(radio);
+    open = [question({ owner: "user", ownerReason: "the options are evenly balanced" }), other];
+    await reload();
+    const mine = await v.findByRole("region", { name: "For you 1" });
+    expect(within(mine).getByRole("textbox", { name: "Free-text answer" })).toHaveValue("Postgres");
+    expect(radio).toHaveFocus();
   });
 
   it("takes out a card on the next load when the user answered it on the watch page", async () => {
@@ -760,8 +813,8 @@ describe("routing", () => {
   // The label of an action button, without the percent of the Jev hint.
   const label = (button: HTMLElement) => button.firstChild?.textContent;
 
-  it("offers Dev for an issue in Backlog, primary with a dev hint", async () => {
-    const v = view(fakeClient({ sightings: async () => [sighting({ issueStatus: "Backlog", hint: sightingHint() })] }), "/inbox/routing");
+  it.each(["Backlog", "Scoping"])("offers Dev for an issue in %s, primary with a dev hint", async (issueStatus) => {
+    const v = view(fakeClient({ sightings: async () => [sighting({ issueStatus, hint: sightingHint() })] }), "/inbox/routing");
 
     const card = await v.findByRole("article", { name: "WT-30 New issue" });
     expect(within(card).getAllByRole("button").map(label)).toEqual(["Dismiss", "Scope", "Dev"]);
@@ -769,8 +822,8 @@ describe("routing", () => {
   });
 
   it.each([
-    ["Scoping", "WT-30 is in Scoping: it needs a spec first"],
-    [null, "WT-30 is in no known status: it needs a spec first"],
+    ["In Review", "WT-30 is in In Review: Dev needs Backlog or Scoping or Todo"],
+    [null, "WT-30 is in no known status: Dev needs Backlog or Scoping or Todo"],
   ])("shows Dev off with its Jev hint and the reason for an issue in %s, also with a dev hint", async (issueStatus, reason) => {
     const v = view(fakeClient({ sightings: async () => [sighting({ issueStatus, hint: sightingHint() })] }), "/inbox/routing");
 

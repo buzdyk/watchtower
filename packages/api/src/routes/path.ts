@@ -2,7 +2,7 @@ import { and, asc, eq, gt, inArray, isNull, lt, or } from "drizzle-orm";
 import type { PathSpan, RunStatus, WatchPath } from "@watchtower/contract";
 import { first, type Reader } from "../db/index.ts";
 import { issues, issueStatusSpans, runs, runTurns, watchPrs } from "../db/schema.ts";
-import { requireWatch } from "./watches.ts";
+import { requireWatch } from "../store/watches.ts";
 
 // The Path of a watch (WT-1051): a lane for its issue, each PR of its PR log and each of its runs, with the time in
 // each state. The PR and the run states have the names of the spec (processMap.json in the web app), so the Path and
