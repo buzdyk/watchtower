@@ -1,16 +1,17 @@
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { migrationName } from "../src/db/new.ts";
+import { copyTree, removeTree } from "./copy-tree.ts";
 
 const api = fileURLToPath(new URL("..", import.meta.url));
 const tsx = join(api, "node_modules", ".bin", "tsx");
 
 const dirs: string[] = [];
 afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const dir of dirs.splice(0)) removeTree(dir);
 });
 
 // A copy of src/db in a folder whose path has a space, next to an empty migrations folder: new.ts writes to
@@ -18,7 +19,7 @@ afterEach(() => {
 function copy(): { script: string; migrations: string } {
   const dir = mkdtempSync(join(api, "test", ".db new-"));
   dirs.push(dir);
-  cpSync(join(api, "src", "db"), join(dir, "src", "db"), { recursive: true });
+  copyTree(join(api, "src", "db"), join(dir, "src", "db"));
   mkdirSync(join(dir, "migrations"));
   return { script: join(dir, "src", "db", "new.ts"), migrations: join(dir, "migrations") };
 }
