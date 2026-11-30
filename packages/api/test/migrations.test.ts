@@ -14,7 +14,7 @@ import {
   PgTable,
 } from "drizzle-orm/pg-core";
 import { readFile } from "node:fs/promises";
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,6 +24,7 @@ import { migrate, readMigrations } from "../src/db/migrate.ts";
 import { migrationName } from "../src/db/new.ts";
 import * as schema from "../src/db/schema.ts";
 import { activeRunStatuses } from "../src/db/schema.ts";
+import { copyTree, removeTree } from "./copy-tree.ts";
 import { pgliteDb } from "./pglite.ts";
 
 const hashesFolder = fileURLToPath(new URL("./migration-hashes", import.meta.url));
@@ -61,7 +62,7 @@ function withMigrations(extra: Extra[]): string {
 const dirs: string[] = [];
 const clients: PGlite[] = [];
 afterEach(async () => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const dir of dirs.splice(0)) removeTree(dir);
   await Promise.all(clients.splice(0).map((client) => client.close()));
 });
 
@@ -187,12 +188,12 @@ async function drift(db: Db, of: Schema = schema): Promise<string[]> {
 }
 
 // A copy of schema.ts and its group files in schema/, with `edit` applied to the group file `group`, in a folder next to
-// this file so that its imports resolve.
+// this file so that its imports resolve. Each call has its own folder.
 async function schemaCopy(group: string, edit: (source: string) => string): Promise<Schema> {
   const dir = mkdtempSync(join(fileURLToPath(new URL(".", import.meta.url)), ".schema-copy-"));
   dirs.push(dir);
   cpSync(fileURLToPath(new URL("../src/db/schema.ts", import.meta.url)), join(dir, "schema.ts"));
-  cpSync(fileURLToPath(new URL("../src/db/schema", import.meta.url)), join(dir, "schema"), { recursive: true });
+  copyTree(fileURLToPath(new URL("../src/db/schema", import.meta.url)), join(dir, "schema"));
   const file = join(dir, "schema", group);
   const source = readFileSync(file, "utf8");
   const edited = edit(source);
