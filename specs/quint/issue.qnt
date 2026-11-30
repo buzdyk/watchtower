@@ -98,7 +98,7 @@ module issue {
   pure val ISSUE_WATCHES = Set(2, 3, 4)
   // The statuses of an issue that waits for work (WAITING in sightings.ts).
   pure val WAITING = Set(Backlog, InScoping, Todo)
-  // DEV_STATUSES and SIGHTING_DEV_STATUSES in packages/contract/src/schemas.ts.
+  // DEV_STATUSES and SIGHTING_DEV_STATUSES in packages/contract/src/schemas/runs.ts.
   pure val DEV_STATUSES = Set(Todo, InProgress)
   pure val SIGHTING_DEV_STATUSES = Set(Backlog, Todo)
   // SIGHTING_DEV_RUN_STATUSES in packages/runner/src/claim.ts: the live statuses in which the claim takes the dev

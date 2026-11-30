@@ -19,8 +19,8 @@
 // Maps to the code (packages/runner/src unless named):
 //   startDev     POST /watches/:id/runs {"kind":"dev"} (startRun in packages/api/src/routes/watches.ts),
 //                and POST /runs (packages/api/src/routes/runs.ts). requireDevStatus: the issue store has the
-//                issue in DEV_STATUSES (Todo or In Progress, packages/contract/src/schemas.ts). insertRun:
-//                requireRunFits, and requireNoActiveRun on the issue and on the watch.
+//                issue in DEV_STATUSES (Todo or In Progress, packages/contract/src/schemas/runs.ts).
+//                insertRun: requireRunFits, and requireNoActiveRun on the issue and on the watch.
 //   startOther   insertRun of a scoping run on the issue: the same run checks, and no status check.
 //   claim        POST /runs/claim (runs.ts): a queued run with an empty heldBy. The model leaves out the
 //                order of the claim (the oldest first).
@@ -62,7 +62,7 @@ module implementation {
   // The "blocked by" relations in Linear. Blocker 3 is in another team.
   pure val blockedBy: int -> Set[int] = Map(1 -> Set(1), 2 -> Set(1, 2, 3))
   pure val OTHER_TEAM = Set(3)
-  // DEV_STATUSES in packages/contract/src/schemas.ts.
+  // DEV_STATUSES in packages/contract/src/schemas/runs.ts.
   pure val DEV_STATUSES = Set(Todo, InProgress)
   // The branch main. Each other branch has the id of its issue or of its blocker.
   pure val MAIN = 0

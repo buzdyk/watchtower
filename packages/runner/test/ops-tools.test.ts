@@ -1307,6 +1307,7 @@ describe("the follow-up of a pull", () => {
     expect(pullFollowUp(["packages/runner/package.json", "packages/runner/src/ops.ts"])).toBe("runner");
     expect(pullFollowUp(["packages/runner/test/ops-tools.test.ts", "docs/runner.md"])).toBe("runner");
     expect(pullFollowUp(["packages/contract/src/schemas.ts"])).toBe("runner");
+    expect(pullFollowUp(["packages/contract/src/schemas/runs.ts"])).toBe("runner");
   });
 
   // The runner settings are in the store (ADR 0036): a settings file at the root of the checkout is no runner file.
@@ -1345,7 +1346,7 @@ describe("the follow-up of a pull", () => {
 
 describe("changesSupervisor", () => {
   it("is true for the files that the supervisor loads: its code, the contract, its dependencies, the tsconfig files of tsx and its loop", () => {
-    for (const f of ["packages/runner/src/ops.ts", "packages/contract/src/schemas.ts", "packages/runner/package.json", "packages/runner/tsconfig.json", "tsconfig.base.json", "pnpm-lock.yaml"]) {
+    for (const f of ["packages/runner/src/ops.ts", "packages/contract/src/schemas.ts", "packages/contract/src/schemas/runs.ts", "packages/runner/package.json", "packages/runner/tsconfig.json", "tsconfig.base.json", "pnpm-lock.yaml"]) {
       expect(changesSupervisor([f]), f).toBe(true);
     }
     // The loop runs scripts/supervisor-loop again before it starts the supervisor again.
@@ -1368,7 +1369,7 @@ describe("a pull that changes the supervisor", () => {
     "packages/runner/src/runner.ts",
     "packages/runner/src/contract-check.ts",
     "packages/runner/src/disk.ts",
-    "packages/contract/src/schemas.ts",
+    "packages/contract/src/schemas/runs.ts",
     "packages/runner/package.json",
     "packages/runner/tsconfig.json",
   ])("says in the summary that the supervisor starts again, for each file of the code of the runner package, its dependencies and the contract: %s", async (f) => {
@@ -1580,7 +1581,7 @@ describe("a release", () => {
     expect(tools.finished()!.summary).not.toContain("make supervisor");
   });
 
-  for (const file of ["packages/runner/src/ops.ts", "packages/contract/src/schemas.ts"]) {
+  for (const file of ["packages/runner/src/ops.ts", "packages/contract/src/schemas/runs.ts"]) {
     it(`runs make runner and says that the supervisor starts again when the files since the previous release change ${file}, also after a no-op fast-forward`, async () => {
       const { call, exec, tools, lease, clock } = await since([file], { behind: 0 });
       expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, headMoved: false, followUp: "runner" });
@@ -1906,7 +1907,7 @@ describe("a release", () => {
   it("says in the summary that the supervisor starts again when the steps change packages/runner/src, packages/contract or the dependencies of the runner", async () => {
     for (const [files, says] of [
       [["packages/runner/src/supervisor.ts"], true],
-      [["packages/contract/src/schemas.ts"], true],
+      [["packages/contract/src/schemas/runs.ts"], true],
       [["packages/runner/package.json"], true],
       [["packages/runner/test/supervisor.test.ts", "packages/api/src/app.ts"], false],
     ] as const) {
