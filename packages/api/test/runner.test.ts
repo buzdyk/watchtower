@@ -534,7 +534,7 @@ describe("the runner of each team", () => {
   });
 
   it("lists each team with a runner report in GET /runners, in the order of team, and not a team with only a lease or a drain record", async () => {
-    const { client } = await setup();
+    const { client } = await setup({ teams: ["NS", "OPS"] });
     expect(await client.runner.list()).toEqual([]);
     const wt = await client.runner.report(stopped, { team: "WT" });
     const ns = await client.runner.report({ ...paused, repo, contract }, { team: "NS" });
@@ -556,11 +556,22 @@ describe("the runner of each team", () => {
   });
 
   it("keeps the state of a team whose key has a digit", async () => {
-    const { client } = await setup();
+    const { client } = await setup({ teams: ["AB2"] });
     const ab2 = await client.runner.report(stopped, { team: "AB2" });
     expect(ab2).toMatchObject({ team: "AB2" });
     const { lease } = await client.runner.lease(A, { team: "AB2" });
     expect(await client.runner.get({ team: "AB2" })).toEqual({ ...ab2, lease, heartbeatAt: expect.any(String) });
+  });
+
+  // The runner does not make the row of its team: a person makes it with POST /teams.
+  it("answers 400 no team to a report and a lease take of a team with no row, and writes no row", async () => {
+    const { call, client } = await setup();
+    for (const [path, body] of [["/runner?team=ZZ", stopped], ["/runner/lease?team=ZZ", A]] as const) {
+      const res = await call("PUT", path, body);
+      expect(res.status).toBe(400);
+      expect(res.body).toMatchObject({ error: "no team ZZ", issues: [{ path: "team", message: "no team ZZ" }] });
+    }
+    expect(await client.runner.get({ team: "ZZ" })).toEqual({ team: "ZZ", report: null, lease: null, drain: null, heartbeatAt: null });
   });
 
   it("needs the token for GET /runners", async () => {

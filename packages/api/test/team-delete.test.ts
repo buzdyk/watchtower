@@ -20,15 +20,16 @@ import {
   stacksReport,
   supervisorReport,
   teamBundles,
+  teams,
   teamSettingsVersions,
   teamTokens,
   watches,
 } from "../src/db/schema.ts";
-import { issueInput, setup, TOKEN } from "./helpers.ts";
+import { addTeams, issueInput, setup, TOKEN } from "./helpers.ts";
 
 const at = () => new Date().toISOString();
 
-// A store with team NS: a token, a runner report with no lease, the other reports, a lease log row, a bundle link, two
+// A store with team NS: its row of the teams table, a token, a runner report with no lease, the other reports, a lease log row, a bundle link, two
 // settings versions, the issue rows NS-1 and WT-50 (a key of another prefix under NS, WT-1075) with a blocker and a
 // status span, a sighting of NS-1 with a hint, a dismissed sighting of NS-9 with no issue row, the issue sync rows, and
 // a done watch whose run loaded settings version 2. WT has the same rows: a row in each team table, the issue WT-1 with
@@ -124,6 +125,8 @@ describe("DELETE /teams/:team", () => {
     }
     expect(await db.$count(sightingHints)).toBe(0);
     expect((await call("GET", "/sightings?team=NS")).body).toEqual([]);
+    // The row of the team goes in the same write. The row of WT stays.
+    expect((await call("GET", "/teams")).body.map((t: { team: string }) => t.team)).toEqual(["WT"]);
 
     // The rows of WT stay.
     const wtAfter = [];
@@ -171,9 +174,11 @@ describe("DELETE /teams/:team", () => {
     expect(await del(ctx)).toEqual({ status: 404, body: { error: "team NS not found" } });
   });
 
-  it("lets the same key start again after the delete", async () => {
+  it("lets the same key start again after the delete, from a new row of the team", async () => {
     const ctx = await teamNs();
     expect((await del(ctx)).status).toBe(200);
+    expect((await ctx.call("POST", "/team-tokens", { team: "NS" })).status).toBe(400);
+    expect((await ctx.call("POST", "/teams", { team: "NS" })).status).toBe(201);
     const made = await ctx.call("POST", "/team-tokens", { team: "NS" });
     expect(made.status).toBe(201);
     expect((await ctx.call("GET", "/token", undefined, made.body.token)).body).toEqual({ team: "NS" });
@@ -208,22 +213,24 @@ describe("DELETE /teams/:team", () => {
   it("gives 404 for a team with no row, and for a team with only revoked tokens", async () => {
     const ctx = await setup();
     expect(await del(ctx, "XY")).toEqual({ status: 404, body: { error: "team XY not found" } });
-    const made = await ctx.call("POST", "/team-tokens", { team: "XY" });
-    expect((await ctx.call("DELETE", `/team-tokens/${made.body.id}`)).status).toBe(200);
+    await ctx.db.insert(teamTokens).values({ id: crypto.randomUUID(), team: "XY", repo: null, tokenHash: "h", createdAt: at(), revokedAt: at() });
     expect((await del(ctx, "XY")).status).toBe(404);
   });
 
-  it("finds a team by each kind of row", async () => {
+  // The rows of the teams from before the teams table have no row in it: the delete still finds them.
+  it("finds a team by each kind of row, also a team with only its row of the teams table", async () => {
     const ctx = await setup();
-    const { db, client, call } = ctx;
-    await call("POST", "/team-tokens", { team: "TA" });
-    await call("POST", "/teams/TB/settings/versions", { base: null, note: "n", settings: defaultTeamSettings("TB") });
+    const { db, client } = ctx;
+    await db.insert(teamTokens).values({ id: crypto.randomUUID(), team: "TA", repo: null, tokenHash: "h", createdAt: at(), revokedAt: null });
+    await db.insert(teamSettingsVersions).values({ id: crypto.randomUUID(), team: "TB", number: 1, note: "n", settings: defaultTeamSettings("TB"), createdAt: at() });
     await db.insert(bundles).values({ name: "light", createdAt: at() });
-    await call("PUT", "/teams/TC/bundle", { bundle: "light" });
+    await db.insert(teamBundles).values({ team: "TC", bundle: "light" });
+    await addTeams(db, "TG");
     await db.insert(diskReport).values({ team: "TD", minFree: 1, disks: [], held: false, reportedAt: at() });
     await client.issues.upsert([issueInput({ key: "TE-1", team: "TE" })]);
     await db.insert(sightings).values({ id: crypto.randomUUID(), issue: "TF-1", team: "TF", status: "dismissed", createdAt: at(), decidedAt: at() });
-    for (const team of ["TA", "TB", "TC", "TD", "TE", "TF"]) expect([team, (await del(ctx, team)).status]).toEqual([team, 200]);
+    for (const team of ["TA", "TB", "TC", "TD", "TE", "TF", "TG"]) expect([team, (await del(ctx, team)).status]).toEqual([team, 200]);
+    expect(await db.$count(teams, eq(teams.team, "TG"))).toBe(0);
   });
 
   it("gives 409 while the runner of the team holds its lease, and passes after the lease expires while WT holds its lease", async () => {
@@ -304,7 +311,7 @@ describe("DELETE /teams/:team", () => {
     expect((await del(ctx)).status).toBe(200);
   });
 
-  it("has the client call in createTeamWriter", async () => {
+  it("has the client call of the delete in createTeamWriter", async () => {
     const ctx = await teamNs();
     const writer = createTeamWriter({
       baseUrl: "http://watchtower.test",

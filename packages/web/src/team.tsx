@@ -1,7 +1,7 @@
 import { createContext, useContext } from "react";
 import { Team as TeamSchema, type Team } from "@watchtower/contract";
 import { matchPath } from "react-router";
-import { MAIN_TEAM, useRunners, useTeams } from "./runners.tsx";
+import { MAIN_TEAM, useRunners, useTeams, useTeamsPending } from "./runners.tsx";
 
 // The team of the pages: the first segment of the path, the lowercase key of the Watch Tower team (/wt/inbox/questions).
 // It is not the Linear key: team NS can sync the issues of Linear team DEV.
@@ -63,14 +63,15 @@ export function switchPath(pathname: string, to: Team): string {
   return teamPath(to, pathname.replace(/^\/[^/]+/, "") || "/");
 }
 
-// The last team of the browser, or WT when there is none. A last team that is not in the teams of GET /runners after
+// The last team of the browser, or WT when there is none. A last team that is not in the teams of GET /teams after
 // its load gives WT. Null while the load runs and the teams do not have the last team yet. After a failed first load,
 // the teams are not known, so the last team stays.
 export function useLastTeam(): Team | null {
-  const { live } = useRunners();
+  const { teams: rows } = useRunners();
   const teams = useTeams();
+  const pending = useTeamsPending();
   const last = readLastTeam();
   if (!last || teams.includes(last)) return last ?? MAIN_TEAM;
-  if (live.data) return MAIN_TEAM;
-  return live.error === undefined ? null : last;
+  if (rows.data) return MAIN_TEAM;
+  return pending ? null : last;
 }

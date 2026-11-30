@@ -26,6 +26,10 @@ const DOT_SHAPES: Record<RunnerDot, string> = {
   unknown: "dashed-ring",
 };
 
+// The words of a team with no runner report: a new team before the first report of its runner. It is not a stopped
+// runner.
+export const NO_RUNNER = "no runner yet";
+
 const waitWords = (count: number) => (count === 1 ? "1 question waits" : `${count} questions wait`);
 
 // The name of the closed button: the team, then the summary of the other teams, so that their signals show while the
@@ -39,15 +43,15 @@ export const switcherName = (team: string, questions: number, stopped: number): 
   return parts.length === 0 ? `Team ${team}` : `Team ${team}. ${parts.join(" and ")} in other teams`;
 };
 
-// The team of the pages, and a change of it: the teams of GET /runners, and the team of the page when the list does
-// not have it. A button shows the links of the teams, as More of the nav does: the team changes only on a click or
+// The team of the pages, and a change of it: the teams of GET /teams, and the team of the page when the list does
+// not have it. A team with no runner report shows "no runner yet" in place of the dot. A button shows the links of the teams, as More of the nav does: the team changes only on a click or
 // Enter on a link (WCAG 3.2.2). The links show the signals of each team apart (WT-874): the dot of the runner of each
 // team, and the count of the questions that wait of each other team, from a load of the questions that wait with no
 // team. The shared load of the questions that wait has only the team of the pages, so the switcher has its own load.
 export function TeamSwitcher({ onNavigate }: { onNavigate?: () => void }) {
   const team = useTeam();
-  const runners = useTeams();
-  const teams = runners.includes(team) ? runners : [...runners, team];
+  const rows = useTeams();
+  const teams = rows.includes(team) ? rows : [...rows, team];
   const { pathname, search } = useLocation();
   const { live, contract } = useRunners();
   const client = useClient();
@@ -57,11 +61,15 @@ export function TeamSwitcher({ onNavigate }: { onNavigate?: () => void }) {
   // Before the load of the questions, and after a failed load, which keeps an old list, the count is unknown.
   const countKnown = questions.data !== undefined && questions.error === undefined;
   const dotOf = (t: string): RunnerDot => (known ? runnerDot(live.data!.find((r) => r.team === t), contract, now) : "unknown");
+  // A team of GET /teams that GET /runners does not list, after a load with no error: no runner report yet. The team of
+  // the page with no row, for example of the watch of a deleted team, stays a stopped runner.
+  const noRunner = (t: string) => known && rows.includes(t) && !live.data!.some((r) => r.team === t);
   const others = teams.filter((t) => t !== team);
   // The summary of the closed button. It counts only what loaded: before a load and after a failed load, it has no part
-  // of that load. Each runner that is not online counts as stopped, the unknown state of a known contract included.
+  // of that load. Each runner that is not online counts as stopped, the unknown state of a known contract included. A
+  // team with no runner report does not count.
   const otherQuestions = countKnown ? questions.data!.filter((q) => q.team !== team).length : 0;
-  const stoppedRunners = known ? others.filter((t) => dotOf(t) !== "online").length : 0;
+  const stoppedRunners = known ? others.filter((t) => !noRunner(t) && dotOf(t) !== "online").length : 0;
   const [open, setOpen] = useState(false);
   // The side menu and the mobile menu both have the switcher, so the id of the list is unique to each.
   const id = useId();
@@ -92,10 +100,11 @@ export function TeamSwitcher({ onNavigate }: { onNavigate?: () => void }) {
         <ul className="nav-links nav-sub" id={`${id}-teams`} aria-label="Teams">
           {teams.map((t) => {
             const dot = dotOf(t);
+            const none = noRunner(t);
             const other = t !== team;
             const count = other && countKnown ? questions.data!.filter((q) => q.team === t).length : 0;
             const countWords = !other ? [] : !countKnown ? ["question count unknown"] : count > 0 ? [waitWords(count)] : [];
-            const label = [t, ...countWords, DOT_WORDS[dot]].join(", ");
+            const label = [t, ...countWords, none ? NO_RUNNER : DOT_WORDS[dot]].join(", ");
             return (
               <li key={t}>
                 {/* The link of the team of the pages stays on the page. */}
@@ -111,8 +120,17 @@ export function TeamSwitcher({ onNavigate }: { onNavigate?: () => void }) {
                     onNavigate?.();
                   }}
                 >
-                  <span className={`runner-dot runner-dot-${dot}`} data-shape={DOT_SHAPES[dot]} aria-hidden="true" />
+                  {none ? (
+                    <span className="runner-dot" aria-hidden="true" />
+                  ) : (
+                    <span className={`runner-dot runner-dot-${dot}`} data-shape={DOT_SHAPES[dot]} aria-hidden="true" />
+                  )}
                   {t}
+                  {none && (
+                    <span className="team-switcher-none" aria-hidden="true">
+                      {NO_RUNNER}
+                    </span>
+                  )}
                   {count > 0 && (
                     <span className="count" aria-hidden="true">
                       {count}

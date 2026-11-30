@@ -21,8 +21,9 @@ the watchtower devcontainer.
 - **Team and repo.** The team token of a devcontainer gives its team and its repo. There is no
   central map. A Watch Tower team has its own key. The settings `linear_team` and `linear_project`
   map it to a Linear team and an optional Linear project.
-- **Teams of the api.** The teams of the api are the teams that have a runner report. A team with
-  no runner report gets no new watch and no new chat.
+- **Teams of the api.** The teams of the api are the rows of the `teams` table. A person makes a
+  row in the web app, and a runner does not. A team with no runner report gets no new watch and no
+  new chat.
 - **Scope.** Each team has one runner lease, one runner report and one supervisor report. A runner
   works only on the watches, chats and extractions of its team. Routes that keep one state for each
   team need the team.
@@ -36,8 +37,8 @@ the watchtower devcontainer.
 - **Runner package.** A project devcontainer gets the runner and the supervisor from the runner
   package, which the api serves at its contract version. An older runner claims nothing until it
   starts again on the package of the api.
-- **Tokens.** A team token acts only for its team. Only a person, through the web app, makes or
-  revokes a team token or deletes a team ([ADR 0040](0040-the-overseer-marks-its-writes.md)).
+- **Tokens.** A team token acts only for its team. Only a person, through the web app, makes a
+  team, makes or revokes a team token, or deletes a team ([ADR 0040](0040-the-overseer-marks-its-writes.md)).
 - **Delete of a team.** A person can delete a team other than `WT` when it has no live work. After
   the delete, the same key can start again.
 - **Target repo.** Each target repo has `make worktree`, and `make up` and `make down` both or
@@ -48,8 +49,10 @@ Rejected:
 - Docker in Docker two levels deep: the storage falls back to vfs, and each level keeps its own
   cache.
 - One central runner that uses `docker exec`: it needs the host socket.
-- A map of teams in the store or in a central file: the devcontainer holds the repo, the tokens and
-  the toolchain, so it is the source.
+- A map from each team to its repo in the store or in a central file: the devcontainer holds the
+  repo, the tokens and the toolchain, so it is the source.
+- The teams of the runner reports as the teams of the api: a new team has no page before its first
+  report.
 
 Out: a watch, a run or a PR over two or more repos.
 

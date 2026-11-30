@@ -31,6 +31,12 @@ export const TeamTokenPayload = z.object({ v: z.literal(1), team: Team, repo: Te
 
 // --- Teams -------------------------------------------------------------------
 
+// A row of the teams table: a team of the api (ADR 0033). A person makes it in the web app, before the token of the
+// team. The runner does not make it.
+export const TeamRow = z.strictObject({ team: Team, createdAt: z.string() });
+// The body of POST /teams.
+export const TeamCreate = z.strictObject({ team: Team });
+
 // The answer of DELETE /teams/:team: the team, and the count of each kind of row that the delete revoked or removed.
 export const TeamDeleted = z.object({
   team: Team,
@@ -196,5 +202,7 @@ export type TeamTokenCreate = z.input<typeof TeamTokenCreate>;
 export type TeamToken = z.infer<typeof TeamToken>;
 export type TeamTokenCreated = z.infer<typeof TeamTokenCreated>;
 export type TeamDeleted = z.infer<typeof TeamDeleted>;
+export type TeamRow = z.infer<typeof TeamRow>;
+export type TeamCreate = z.input<typeof TeamCreate>;
 export type TokenSelf = z.infer<typeof TokenSelf>;
 export type TeamTokenPayload = z.infer<typeof TeamTokenPayload>;

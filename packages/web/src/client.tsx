@@ -43,8 +43,9 @@ export type WebClient = {
   // The team tokens (docs/team-tokens.md): the list, and the make and the revoke of createTokenWriter. The proxy sends
   // the global token, so the routes work from the web app.
   teamTokens: Client["teamTokens"] & Pick<TokenWriter, "create" | "revoke">;
-  // The delete of a team, from createTeamWriter: createClient has no delete, so only a person deletes a team.
-  teams: Pick<TeamWriter, "delete">;
+  // The rows of GET /teams, and the make and the delete of a team from createTeamWriter: createClient has neither, so
+  // only a person makes or deletes a team.
+  teams: Pick<Client["teams"], "list"> & Pick<TeamWriter, "create" | "delete">;
   feed: Client["feed"];
   metrics: Pick<Client["metrics"], "prs" | "jev">;
 };

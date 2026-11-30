@@ -22,6 +22,7 @@ import { runnerLeaseLog, runnerReport } from "../db/schema.ts";
 import { HttpError, readBody, teamOf, teamQuery, validate } from "../http.ts";
 import { ACTIVITY_RETENTION_DAYS, cutoff } from "./activity.ts";
 import { activeOpsRun } from "../store/runs.ts";
+import { requireTeamRow } from "./teams.ts";
 
 type LeaseRow = { leaseRunner: string | null; leasePid: number | null; leaseExpiresAt: string | null };
 const leaseOf = (row: LeaseRow): RunnerLease => ({
@@ -120,9 +121,10 @@ export async function requireRunnerTeam(store: Reader, team: Team, path: string)
 export const clearDrain = (tx: Store, where: SQL | undefined) =>
   tx.update(runnerReport).set(noDrain).where(and(where, isNotNull(runnerReport.drainRunner)));
 
-// GET /runners: the runner of each team that has a runner report, in the order of team. The teams of the api are
-// these teams (ADR 0033). A team with only a lease or a drain record is not in the list. A team token gets the whole
-// state only of its team, and only the team key of the others: the runner offers them to record_extraction.
+// GET /runners: the runner of each team that has a runner report, in the order of team. The teams of the api are the
+// rows of GET /teams (ADR 0033). A team with a row and no report, or with only a lease or a drain record, is not in
+// this list. A team token gets the whole state only of its team, and only the team key of the others: the runner
+// offers them to record_extraction.
 export function runnersRoutes(db: Api) {
   return new Hono().get("/", async (c) => {
     const token = c.get("tokenTeam");
@@ -147,7 +149,8 @@ export function runnerRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTI
 
   return (
     new Hono()
-      // The API stamps the time with its own clock, as it does for the report of the checkout.
+      // The API stamps the time with its own clock, as it does for the report of the checkout. A team with no row of
+      // the teams table gets 400: the runner does not make the team (requireTeamRow).
       // A report that names its runner is one conditional upsert with the condition of the take of the lease. The
       // upsert and the read of the holder run in one write (ADR 0014). When the upsert changes no row, the API answers
       // 409 with the holder. A report with no runner, from an older runner, has no check.
@@ -184,6 +187,7 @@ export function runnerRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTI
               ? undefined
               : sql`${runnerReport.leaseRunner} is null or ${runnerReport.leaseExpiresAt} is null or ${runnerReport.leaseExpiresAt} <= ${at.toISOString()} or ${runnerReport.leaseRunner} = ${runner}`;
           const { written, holder } = await db.write(async (tx) => {
+            await requireTeamRow(tx, team);
             const written = await first(
               tx
                 .insert(runnerReport)
@@ -211,7 +215,7 @@ export function runnerRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTI
       // LEASE_RENEW_MS of the runner). Each web client then reads GET /runner again, and that read is small.
       // A runner that waits for the lease wakes on the same notify, so it takes a released lease at once.
       // A take that holds sets heartbeatAt to the time of the take: the renew of the lease is the heartbeat of the
-      // runner. A 409 changes no column.
+      // runner. A 409 changes no column. A team with no row gets 400, as for the report.
       .put("/lease", async (c) => {
         const team = teamOf(c);
         const { runner, pid } = await readBody(c, TakeLease);
@@ -225,6 +229,7 @@ export function runnerRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTI
             heartbeatAt: at.toISOString(),
           };
           const { taken, holder } = await db.write(async (tx) => {
+            await requireTeamRow(tx, team);
             // The log reads the heartbeat before the upsert, and writes only for a take that holds.
             const log = await leaseLogRow(tx, team, { runner, pid }, at);
             const taken = await first(

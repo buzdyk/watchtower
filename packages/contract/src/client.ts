@@ -1,6 +1,7 @@
 import { z } from "zod";
 import * as s from "./schemas.ts";
 import * as settings from "./settings.ts";
+import { teamReads, teamWrites } from "./client-teams.ts";
 
 // Typed client for the Watch Tower API. The web app and the runner use it; the API implements
 // the same routes. Every response is parsed, so a drift between the API and the contract fails
@@ -229,14 +230,8 @@ export function createTokenWriter(options: ClientOptions) {
 
 export type TokenWriter = ReturnType<typeof createTokenWriter>;
 
-// The delete of a team. createClient has no delete, so a run cannot delete a team.
-export function createTeamWriter(options: ClientOptions) {
-  const { call, id } = createTransport(options);
-  return {
-    // Revokes the tokens of the team and removes its rows. 409 while the team has live work. A second delete gets 404.
-    delete: (team: s.Team) => call("DELETE", `/teams/${id(team)}`, s.TeamDeleted),
-  };
-}
+// The make and the delete of a team. createClient has neither, so a run cannot make or delete a team.
+export const createTeamWriter = (options: ClientOptions) => teamWrites(createTransport(options));
 
 export type TeamWriter = ReturnType<typeof createTeamWriter>;
 
@@ -793,23 +788,7 @@ export function createClient(options: ClientOptions) {
       versions: (name: string) => call("GET", `/bundles/${id(name)}/versions`, z.array(s.BundleVersionSummary)),
       version: (name: string, number: number) => call("GET", `/bundles/${id(name)}/versions/${number}`, s.BundleVersion),
     },
-    teams: {
-      // The current version of the bundle of the team. 404 when the team has no bundle, or its bundle has no version.
-      bundle: (team: s.Team, options?: RequestOptions) =>
-        call("GET", `/teams/${id(team)}/bundle`, s.BundleVersion, undefined, options),
-      // The reads of the runner settings of the team (ADR 0036). The write is in createSettingsWriter.
-      // The current version. 404 when the team has no settings version.
-      settings: (team: s.Team, options?: RequestOptions) =>
-        call("GET", `/teams/${id(team)}/settings`, settings.SettingsVersion, undefined, options),
-      // Newest first.
-      settingsVersions: (team: s.Team) => call("GET", `/teams/${id(team)}/settings/versions`, z.array(settings.SettingsVersion)),
-      settingsVersion: (team: s.Team, number: number) =>
-        call("GET", `/teams/${id(team)}/settings/versions/${number}`, settings.SettingsVersion),
-      // The live state of the runner of the team. since: the start of the window of the restarts and the gaps, now - 24 h
-      // when not given.
-      health: (team: s.Team, params: s.HealthQuery = {}, options?: RequestOptions) =>
-        call("GET", `/teams/${id(team)}/health${query(params)}`, s.Health, undefined, options),
-    },
+    teams: teamReads({ call, query, id }),
     supervisor: {
       // The API keeps only the last report of the supervisor of each team, and stamps the time.
       report: (input: s.PutSupervisor, { team }: TeamOption) =>

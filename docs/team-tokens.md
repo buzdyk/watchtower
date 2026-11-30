@@ -1,6 +1,6 @@
 # Team tokens
 
-The api issues a token for each team (WT-989, [ADR 0033](adrs/0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md), Tokens row). A team token carries only the team key. The runner reads the GitHub repo from the `origin` of the checkout of the project that it starts in ([runner.md](runner.md#the-team-and-the-repo-with-a-team-token)). A request with a team token acts only for the team of its token. The web proxy and the `WT` runner use the global `WATCHTOWER_TOKEN` of the api.
+The api issues a token for each team (WT-989, [ADR 0033](adrs/0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md), Tokens row). A team token carries only the team key. The runner reads the GitHub repo from the `origin` of the checkout of the project that it starts in ([runner.md](runner.md#the-team-and-the-repo-with-a-team-token)). A request with a team token acts only for the team of its token. A token is of a team with a row in the `teams` table: a person makes the team first ([The teams](#the-teams)). The web proxy and the `WT` runner use the global `WATCHTOWER_TOKEN` of the api.
 
 ## Format
 
@@ -15,12 +15,26 @@ The api stores only the sha256 of the whole token, in `team_tokens.token_hash`. 
 
 | Route | Body | Answer |
 | -- | -- | -- |
-| `POST /team-tokens` | `TeamTokenCreate`: `{ team }`. The api drops a `repo` of an older client | 201 `TeamTokenCreated`: the row and the token. `repo` is null |
+| `POST /team-tokens` | `TeamTokenCreate`: `{ team }`. The api drops a `repo` of an older client | 201 `TeamTokenCreated`: the row and the token. `repo` is null. 400 `no team <T>` for a team with no row |
 | `GET /team-tokens` | | 200 `TeamToken[]`, newest first, with no token. `repo` is null, except for a token from before the team-only tokens |
 | `DELETE /team-tokens/:id` | | 200 `TeamToken` with `revokedAt`. A second DELETE gives the same row. 404 for an unknown ID |
 | `GET /token` | | 200 `TokenSelf`: the team of the token of the request |
 
 The client calls are `teamTokens.list` and `token.self` of `createClient`, and `create` and `revoke` of `createTokenWriter`. Only the web app uses `createTokenWriter`: the runner builds the tools of the runs from `createClient`, so a run cannot make or revoke a team token.
+
+## The teams
+
+The teams of the api are the rows of the `teams` table (WT-1150, [ADR 0033](adrs/0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md)). A person makes a team in the web app, on the settings page. The runner does not make it.
+
+| Route | Body | Answer |
+| -- | -- | -- |
+| `GET /teams` | | 200 `TeamRow[]`: `{ team, createdAt }`, in the order of team. A team token gets only the row of its team |
+| `POST /teams` | `TeamCreate`: `{ team }` | 201 `TeamRow`. 409 `team <T> exists` for a key with a row. 400 for a key that is not a team key |
+| `DELETE /teams/:team` | | 200 `TeamDeleted`. It also removes the row, in the same transaction. A row counts in the 404 check, so a team with only a row deletes. 400 for `WT` |
+
+The client calls are `teams.list` of `createClient`, and `create` and `delete` of `createTeamWriter`. Only the web app uses `createTeamWriter`.
+
+A write for a team with no row gets 400 `no team <T>`: `POST /team-tokens`, `POST /teams/:team/settings/versions`, `PUT /teams/:team/bundle`, `PUT /runner` and `PUT /runner/lease`. `requireTeamRow` of `packages/api/src/routes/teams.ts` does the check, in the transaction of the write. The drain, the checkout, the disk, the stacks and the issue sync writes have no check. The migration of the table made a row for `WT`, and for each team of a runner report (also a row of only a lease), of a token that is not revoked, of a settings version and of a bundle. A new watch or a new chat still needs a runner report of the team (`requireRunnerTeam`).
 
 ## Auth
 
@@ -32,6 +46,8 @@ The client calls are `teamTokens.list` and `token.self` of `createClient`, and `
 | A team token on a route of the list below (`?team=` or the team in the body), with another team | 403 `the token is for team <T>` |
 | A team token on such a route with no team | the team of the token |
 | A team token on `/team-tokens` | 403: only the global token makes and revokes tokens |
+| A team token on `POST /teams` or `DELETE /teams/:team` | 403: only the global token makes and deletes a team |
+| `POST /teams` or `DELETE /teams/:team` with `X-Watchtower-Actor`, with or without `X-Watchtower-On-Behalf` | 403 `only a person makes a team`, `only a person deletes a team` |
 | A team token on `/teams/:team/...` (`bundle`, `settings...`, `health`) with another team in the path | 403 `the token is for team <T>` |
 | A team token on `PUT /issues` with an issue whose `team` is another team | 403 `the token is for team <T>`, and no row changes. The key prefix is not checked. A `previousKeys` of another team passes: the issue moved in. A key whose row is of another team moves to the team of the token (a takeover) |
 | A team token on `POST /issues/remove` with another team | 403 `the token is for team <T>`. A key whose row is of another team is skipped, with no 403 |
