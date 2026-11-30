@@ -151,10 +151,10 @@ hook_ "hook: an Edit that does not grow a file already over its limit: pass" --h
 hook_ "hook: an Edit with an empty old text that creates a file of 601 lines: refused, limit 600" --hook \
   "$(edit "$h/$src/created.ts" "" "$(lines 601 "x();")"$'\n')" 2 \
   "$(refused "$src/created.ts" "$src/created.ts: 601 lines, limit 600: $fix")"
-: >"$h/$src/empty.ts"
-hook_ "hook: an Edit with an empty old text on an existing empty file that writes 601 lines: refused, limit 600" --hook \
-  "$(edit "$h/$src/empty.ts" "" "$(lines 601 "x();")"$'\n')" 2 \
-  "$(refused "$src/empty.ts" "$src/empty.ts: 601 lines, limit 600: $fix")"
+printf '\n  \n' >"$h/$src/blank.ts"
+hook_ "hook: an Edit with an empty old text on an existing file of only whitespace that writes 601 lines: refused, limit 600" --hook \
+  "$(edit "$h/$src/blank.ts" "" "$(lines 601 "x();")"$'\n')" 2 \
+  "$(refused "$src/blank.ts" "$src/blank.ts: 601 lines, limit 600: $fix")"
 hook_ "hook: an Edit that keeps the size of a file already over its limit: pass" --hook \
   "$(edit "$h/$src/over.ts" "x();" "y();")" 0 ""
 hook_ "hook: an Edit whose old text is not in the file: pass, the tool fails on it" --hook \
