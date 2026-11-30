@@ -504,7 +504,7 @@ describe("claim", () => {
     expect(linear.setStatus).not.toHaveBeenCalledWith("WT-12", "In Progress");
   });
 
-  it.each(["Backlog", "Todo", "In Progress"])(
+  it.each(["Backlog", "Scoping", "Todo", "In Progress"])(
     "works the dev run of Dev on a sighting on an issue in %s, and the issue ends In Progress",
     async (status) => {
       const { runner, linear, calls, worktrees } = setup({
@@ -534,11 +534,10 @@ describe("claim", () => {
   });
 
   it.each([
-    { fromSighting: true, status: "Scoping", named: "Scoping", needs: "Backlog, Todo, In Progress" },
-    { fromSighting: true, status: "In Review", named: "In Review", needs: "Backlog, Todo, In Progress" },
-    { fromSighting: true, status: "Done", named: "Done", needs: "Backlog, Todo, In Progress" },
-    { fromSighting: true, status: "Canceled", named: "Canceled", needs: "Backlog, Todo, In Progress" },
-    { fromSighting: true, status: "", named: "unknown", needs: "Backlog, Todo, In Progress" },
+    { fromSighting: true, status: "In Review", named: "In Review", needs: "Backlog, Scoping, Todo, In Progress" },
+    { fromSighting: true, status: "Done", named: "Done", needs: "Backlog, Scoping, Todo, In Progress" },
+    { fromSighting: true, status: "Canceled", named: "Canceled", needs: "Backlog, Scoping, Todo, In Progress" },
+    { fromSighting: true, status: "", named: "unknown", needs: "Backlog, Scoping, Todo, In Progress" },
     { fromSighting: false, status: "Backlog", named: "Backlog", needs: "Todo, In Progress" },
     { fromSighting: false, status: "Scoping", named: "Scoping", needs: "Todo, In Progress" },
     { fromSighting: false, status: "In Review", named: "In Review", needs: "Todo, In Progress" },

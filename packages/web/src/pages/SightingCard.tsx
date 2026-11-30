@@ -203,7 +203,7 @@ export function SightingCard({ sighting, open, focus, onDecided, onKeep, onDraft
                 disabled={action === "dev" && !devable}
                 title={
                   action === "dev" && !devable
-                    ? `${sighting.issue} is in ${sighting.issueStatus ?? "no known status"}: it needs a spec first`
+                    ? `${sighting.issue} is in ${sighting.issueStatus ?? "no known status"}: Dev needs ${SIGHTING_DEV_STATUSES.join(" or ")}`
                     : undefined
                 }
                 onClick={() => decide(action)}

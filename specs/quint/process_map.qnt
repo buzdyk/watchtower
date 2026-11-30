@@ -79,6 +79,7 @@ module process_map {
       { name: "publish", from: InScoping, to: Todo, what: "The publish of the draft moves the issue to Todo.", test: "issuePublishScopingTest" },
       { name: "claim", from: Todo, to: InProgress, what: "The claim of a dev run moves the issue to In Progress.", test: "issueClaimTest" },
       { name: "claim", from: Backlog, to: InProgress, what: "The claim of the dev run of Dev on a sighting moves the issue to In Progress.", test: "issueClaimBacklogTest" },
+      { name: "claim", from: InScoping, to: InProgress, what: "The claim of the dev run of Dev on a sighting moves the issue to In Progress.", test: "issueClaimScopingTest" },
       { name: "moveIssue", from: InProgress, to: InReview, what: "GitHub moves the issue when the PR opens.", test: "issueReviewTest" },
       { name: "moveIssue", from: InReview, to: IssueDone, what: "GitHub moves the issue when the PR merges.", test: "issueDoneTest" },
     ],
@@ -325,6 +326,10 @@ module issue_map {
   run issueClaimBacklogTest = init
     .then(createIssue(1, Backlog)).then(sync(1)).then(decide(ByUser, 1, Dev, 2, 2))
     .expect(issueBefore("claim", 1, Backlog, InProgress)).then(claim(2)).expect(issueAfter(1, InProgress))
+
+  run issueClaimScopingTest = init
+    .then(createIssue(1, InScoping)).then(sync(1)).then(decide(ByUser, 1, Dev, 2, 2))
+    .expect(issueBefore("claim", 1, InScoping, InProgress)).then(claim(2)).expect(issueAfter(1, InProgress))
 
   run issueReviewTest = init
     .then(createIssue(1, Todo)).then(sync(1)).then(decide(ByUser, 1, Dev, 2, 2)).then(claim(2))

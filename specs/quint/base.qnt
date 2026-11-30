@@ -136,7 +136,7 @@ module base {
     // createdAt and session above are also of segment 6.
     // A chat-reply turn on a waiting run: the run waits again after the turn (keepWaiting in packages/runner/src/poll.ts).
     keepWaiting: bool,
-    // The dev run that Dev on a sighting started (Run.fromSighting). Its claim also takes an issue in Backlog.
+    // The dev run that Dev on a sighting started (Run.fromSighting). Its claim also takes an issue in Backlog or Scoping.
     fromSighting: bool,
     // --- Stop (WT-697) ---
     // The user stopped the run (Run.stoppedAt): the lock against each write that makes the run active again.

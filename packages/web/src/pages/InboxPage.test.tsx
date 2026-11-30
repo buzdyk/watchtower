@@ -813,8 +813,8 @@ describe("routing", () => {
   // The label of an action button, without the percent of the Jev hint.
   const label = (button: HTMLElement) => button.firstChild?.textContent;
 
-  it("offers Dev for an issue in Backlog, primary with a dev hint", async () => {
-    const v = view(fakeClient({ sightings: async () => [sighting({ issueStatus: "Backlog", hint: sightingHint() })] }), "/inbox/routing");
+  it.each(["Backlog", "Scoping"])("offers Dev for an issue in %s, primary with a dev hint", async (issueStatus) => {
+    const v = view(fakeClient({ sightings: async () => [sighting({ issueStatus, hint: sightingHint() })] }), "/inbox/routing");
 
     const card = await v.findByRole("article", { name: "WT-30 New issue" });
     expect(within(card).getAllByRole("button").map(label)).toEqual(["Dismiss", "Scope", "Dev"]);
@@ -822,8 +822,8 @@ describe("routing", () => {
   });
 
   it.each([
-    ["Scoping", "WT-30 is in Scoping: it needs a spec first"],
-    [null, "WT-30 is in no known status: it needs a spec first"],
+    ["In Review", "WT-30 is in In Review: Dev needs Backlog or Scoping or Todo"],
+    [null, "WT-30 is in no known status: Dev needs Backlog or Scoping or Todo"],
   ])("shows Dev off with its Jev hint and the reason for an issue in %s, also with a dev hint", async (issueStatus, reason) => {
     const v = view(fakeClient({ sightings: async () => [sighting({ issueStatus, hint: sightingHint() })] }), "/inbox/routing");
 
