@@ -12,6 +12,11 @@
 - After a merge of the base that brings a new migration, follow `docs/migrations.md`.
 - Commit and push only when the user asks.
 
+## Source size
+
+Prefer a new module for each concern over adding to a large file. `test/source-size.sh` fails on a
+source file over 600 lines or a top-level function over 300 lines (`docs/ci.md`).
+
 ## Tests in a run
 
 A run of the runner runs only the tests of what it changed, plus the type check. The full suite

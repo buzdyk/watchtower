@@ -41,7 +41,14 @@ lines, or a top-level function in it is over 300 lines. Test files (`*.test.ts`,
 have no limit. `test/source-size.allow` lists each file and function that is still over its limit,
 with a ceiling. The list is a ratchet: an entry can shrink, but it cannot grow past its ceiling.
 An entry at or under the limit fails until a PR removes it from the list. A raised ceiling needs a
-reason in the PR body. The header of the script tells how it finds a function.
+reason in the PR body. `scripts/size-lint` holds the check, and its header tells how it finds a
+function. Each line of a file or a function over its limit ends with the fix: move the new code to
+its own module.
+
+The same check runs in Claude Code as two hooks of `.claude/settings.json`. `scripts/size-lint
+--hook`, before a Write or an Edit, refuses a write that takes a file or a function past its limit
+or its ceiling. `scripts/size-lint --stop`, at the end of a turn, checks the files of `git status`,
+so it also finds the edits made through Bash.
 
 The CI job sets no `VITEST_MAX_WORKERS` and no `SHELL_TEST_JOBS`: it keeps 2 workers and a cap
 of 4.
