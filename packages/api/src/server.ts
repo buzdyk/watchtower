@@ -6,7 +6,7 @@ import { openDb, storeLabel } from "./db/index.ts";
 import { notUp, waitForStore } from "./db/wait.ts";
 import { exitAtStart } from "./fatal.ts";
 import { parseRetentionDays } from "./routes/activity.ts";
-import { parseExtractionAuto } from "./routes/extractions.ts";
+import { parseExtractionAuto } from "./store/extractions.ts";
 import { closeServer } from "./shutdown.ts";
 
 const token = process.env.WATCHTOWER_TOKEN || undefined;

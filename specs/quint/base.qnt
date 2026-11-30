@@ -457,7 +457,7 @@ module base {
     runExists(w, r) and not(w.runs.get(r).stopped) and (w.runs.get(r).session or not(Set(Done, Failed).contains(w.runs.get(r).status)))
 
   // The ack of the chat-reply wakeups ids of r that a resume refused on a closed issue, with delivered false and refused
-  // true (refuseMessage in packages/api/src/routes/extractions.ts, WT-701). The api decides under its write lock. When
+  // true (refuseMessage in packages/api/src/store/extractions.ts, WT-701). The api decides under its write lock. When
   // the latest run of the watch is a later run that can still read the message (canRead), the message goes back to it
   // (giveBack). Else the api withdraws the message: it does not wait, and the ids go into refusedOnClosed. The api
   // also sets the extraction of a Fix here message back to unfiled. Segment 5 (extractions.qnt) has Fix here and no

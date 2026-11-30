@@ -67,7 +67,7 @@ import { writerOf } from "../writer.ts";
 import { ACTIVITY_RETENTION_DAYS, insertActivity, listRunActivity } from "./activity.ts";
 import { findBundleVersion } from "./bundles.ts";
 import { requireChat, requireChatOpen } from "./chats.ts";
-import { withdrawWaitingFixes } from "./extractions.ts";
+import { withdrawWaitingFixes } from "../store/extractions.ts";
 import { insertMessage, wakeForWaitingMessages } from "./messages.ts";
 import { ownerOf, requireWatchRun } from "./owner.ts";
 import { finishRelease } from "./releases.ts";

@@ -24,9 +24,9 @@
 //                   more (extractionHintAnswer in packages/contract/src/schemas/extractions.ts). With auto,
 //                   actOnHint: File, Drop, or Fix here when fixHereBlock passes. No action after a failed filing
 //                   (error).
-//   decide          POST /extractions/:id/file (File, Scope, Dev: requireFileable, requireNotDone,
-//                   fileExtraction), /drop (requireUnfiled, dropExtraction) and /fix-here (requireUnfiled,
-//                   fixHereBlock, fixHere). Fix here adds a user message (addUserMessage in
+//   decide          POST /extractions/:id/file (File, Scope, Dev: requireFileable, requireNotDone in
+//                   packages/api/src/store/watches.ts, fileExtraction), /drop (requireUnfiled, dropExtraction) and
+//                   /fix-here (requireUnfiled, fixHereBlock, fixHere). Fix here adds a user message (addUserMessage in
 //                   packages/api/src/routes/messages.ts): a chat-reply wakeup for the latest run.
 //   defer           the overseer leaves the extraction for the user. The code has no such action.
 //   createIssue     fileExtraction() in packages/runner/src/wakeup-actions.ts: linear.createIssue with the id of the
@@ -44,14 +44,15 @@
 //   agentFixed      POST /extractions/:id/fixed (fix_extraction in packages/runner/src/tools.ts): a run of the
 //                   watch, the extraction is fixing, and the api did not store the merge. fix_extraction first
 //                   reads the PR on GitHub, and calls the api only while it did not merge.
-//   unfix           POST /extractions/:id/unfix: fixing, on a watch that is not done. withdrawMessage withdraws
-//                   the message while no turn got it.
+//   unfix           POST /extractions/:id/unfix: fixing, on a watch that is not done. withdrawMessage in
+//                   packages/api/src/store/extractions.ts withdraws the message while no turn got it.
 //   markDone        doneBlocker in packages/api/src/store/watches.ts: the checks of the base, a message that waits
 //                   (messageWaits), and last the unfiled extractions (unfiledBlock).
 //   checkMerged     endMergedWatch() and fileLeftovers() in packages/runner/src/pr-flow.ts, and markMerged in
 //                   watches.ts: on an open watch, each call sets each fixing extraction back to unfiled
-//                   (unfixMerged). When the unfiled block is the only block, the runner files each unfiled
-//                   extraction that is not filing and has no error, with leftover.
+//                   (unfixMerged in packages/api/src/store/extractions.ts). When the unfiled block is the only
+//                   block, the runner files each unfiled extraction that is not filing and has no error, with
+//                   leftover.
 //   checkMergedDone markMerged on a watch that the user marked done: it stores prMergedAt, and changes no
 //                   extraction.
 module extractions {
