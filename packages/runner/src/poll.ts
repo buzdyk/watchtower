@@ -31,7 +31,6 @@ import type { TeamClient } from "./team.ts";
 import { waited } from "./waited.ts";
 
 const NO_HEARTBEAT = "No heartbeat. The runner stopped without a clean shutdown.";
-// The missed heartbeats after which a running run that no runner process runs is interrupted.
 
 // The wakeups whose turn completes a turn that was cut: a stop of the runner, a usage limit, or a stop of the agent at
 // a safe point for a drain.
