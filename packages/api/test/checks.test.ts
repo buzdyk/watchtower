@@ -2,7 +2,7 @@ import { eq, sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { Check, type Client } from "@watchtower/contract";
 import { runs } from "../src/db/schema.ts";
-import { selectRuns, toRuns, withStack } from "../src/routes/runs.ts";
+import { selectRuns, toRuns, withStack } from "../src/store/runs.ts";
 import { agentRun, setup, startRun } from "./helpers.ts";
 
 const SHA = "a".repeat(40);

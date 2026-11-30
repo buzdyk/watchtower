@@ -15,7 +15,7 @@ import { type Api, first, type Reader } from "../db/index.ts";
 import { fields, runs, supervisorReport, watchFields, watches } from "../db/schema.ts";
 import { HttpError, now, readBody, teamOf, tokenTeamOf } from "../http.ts";
 import { addRelease } from "./releases.ts";
-import { activeOpsRun, ofTeam, selectRuns, toRun } from "./runs.ts";
+import { activeOpsRun, ofTeam, selectRuns, toRun } from "../store/runs.ts";
 
 // The newest ops run of the team for the action, or null.
 const lastOf = async (store: Reader, team: Team, action: OpsAction): Promise<Run | null> => {

@@ -16,7 +16,15 @@ import { ExtractionList, unfiledCount } from "./Extractions.tsx";
 import { AgentWorking, StartNow, StopRun } from "./RunCard.tsx";
 import { SearchList } from "./Searches.tsx";
 import type { PickFacts } from "./Suggestions.tsx";
-import { ChatLog, ChatNews, type Entry, FactsNote, LoadState, loadEntries, MessageBox, startedWords, TeamLine } from "./WatchPage.tsx";
+import { ChatLog } from "../components/chat/ChatLog.tsx";
+import { ChatNews } from "../components/chat/ChatNews.tsx";
+import type { Entry } from "../components/chat/entries.ts";
+import { FactsNote } from "../components/chat/FactsNote.tsx";
+import { MessageBox } from "../components/chat/MessageBox.tsx";
+import { LoadState } from "../components/LoadState.tsx";
+import { TeamLine } from "../components/TeamLine.tsx";
+import { startedWords } from "../writer.ts";
+import { loadEntries } from "./watch/watch-data.ts";
 import { useTeam } from "../team.tsx";
 import { ToTeamOfItem } from "../teamRoutes.tsx";
 

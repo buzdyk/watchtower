@@ -1,7 +1,8 @@
 // The shared state of the Watch Tower process, and the pure rules over it.
 //
 // Models: watches, runs, questions and wakeups, with the run statuses of the contract
-// (packages/contract/src/schemas.ts: RunStatus, RunKind, QuestionStatus, WakeupReason).
+// (packages/contract/src/schemas/: RunStatus and RunKind in runs.ts, QuestionStatus in questions.ts,
+// WakeupReason in wakeups.ts).
 // Also the runner and supervisor processes, the runner lease, the pull request of each watch, the
 // commit of main, the dev-run fields and the blockers (segment 4), the extractions (segment 5), and the
 // issues, sightings, drafts and waiting messages (segment 6), and the stop of a run by the user (WT-697).
@@ -368,7 +369,7 @@ module base {
   pure def pendingAnswers(w: World, r: int): Set[Wakeup] =
     pending(w).filter(k => k.runId == r and k.reason == QuestionAnswered)
 
-  // The checks of Mark done (doneBlocker in packages/api/src/routes/watches.ts) that the model has: no
+  // The checks of Mark done (doneBlocker in packages/api/src/store/watches.ts) that the model has: no
   // active run, no open question, and no answer that waits for its run. The open question of
   // a stopped run does not block: its answer resumes no run. The model leaves out the checks of findings,
   // messages and unfiled extractions.
@@ -398,7 +399,7 @@ module base {
 
   // LIMIT, restartsInARow, outcome and interruptRun of segments 2 and 4 are here, not in runner.qnt and
   // implementation.qnt: quint verify does not flatten a single-name import.
-  // INTERRUPT_LIMIT in packages/contract/src/schemas.ts.
+  // INTERRUPT_LIMIT in packages/contract/src/schemas/chats.ts.
   pure val LIMIT = 3
 
   // The runner-restarted wakeups of r since its last answer or chat wakeup (interruptsInARow).
@@ -456,7 +457,7 @@ module base {
     runExists(w, r) and not(w.runs.get(r).stopped) and (w.runs.get(r).session or not(Set(Done, Failed).contains(w.runs.get(r).status)))
 
   // The ack of the chat-reply wakeups ids of r that a resume refused on a closed issue, with delivered false and refused
-  // true (refuseMessage in packages/api/src/routes/extractions.ts, WT-701). The api decides under its write lock. When
+  // true (refuseMessage in packages/api/src/store/extractions.ts, WT-701). The api decides under its write lock. When
   // the latest run of the watch is a later run that can still read the message (canRead), the message goes back to it
   // (giveBack). Else the api withdraws the message: it does not wait, and the ids go into refusedOnClosed. The api
   // also sets the extraction of a Fix here message back to unfiled. Segment 5 (extractions.qnt) has Fix here and no
@@ -536,8 +537,8 @@ module base {
 
   pure val EXTRACTIONS = 1.to(2)
 
-  // The status of an extraction (ExtractionStatus in packages/contract/src/schemas.ts). NoExtraction: the
-  // agent did not record it yet.
+  // The status of an extraction (ExtractionStatus in packages/contract/src/schemas/reviews.ts). NoExtraction:
+  // the agent did not record it yet.
   type ExtractionStatus = NoExtraction | Unfiled | Filed | Dropped | Fixing | Fixed
   // The actions of an extraction (ExtractionAction): File, Drop, Fix here, Scope and Dev. NoAction: a hint
   // with no action at 0.9 or more, or no decision.

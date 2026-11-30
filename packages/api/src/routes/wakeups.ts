@@ -6,9 +6,9 @@ import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { chats, extractions, fields, runs, wakeups, watches } from "../db/schema.ts";
 import { conflict, notFound, now, parseJson, teamQuery, validate } from "../http.ts";
 import { dropGivenBackExchange } from "./exchanges.ts";
-import { refuseMessage } from "./extractions.ts";
+import { refuseMessage } from "../store/extractions.ts";
 import { giveBackMessage } from "./messages.ts";
-import { closeWatchAfterAck, ofClaimer } from "./runs.ts";
+import { closeWatchAfterAck, ofClaimer } from "../store/runs.ts";
 
 const columns = {
   id: wakeups.id,

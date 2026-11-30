@@ -12,8 +12,8 @@ import { LOCK_KEY, migrate, readMigrations } from "../src/db/migrate.ts";
 import { uniqueConflict } from "../src/http.ts";
 import * as schema from "../src/db/schema.ts";
 import { activity } from "../src/db/schema.ts";
-import { insertRun } from "../src/routes/runs.ts";
-import { requireWatch } from "../src/routes/watches.ts";
+import { insertRun } from "../src/store/runs.ts";
+import { requireWatch } from "../src/store/watches.ts";
 
 // The api on a real Postgres, with two connections or more. PGlite has one connection, so it cannot show a
 // race. TEST_DATABASE_URL is a Postgres URL with the right to create a database. The tests create a database

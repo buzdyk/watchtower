@@ -22,8 +22,8 @@
 // Maps to the code: each action names the action of the segment that it composes. The checks that cross segments are
 // the claim (work() in packages/runner/src/claim.ts: the live status for a scoping and a dev run, watchPr in
 // agent-turn.ts for a handoff, merge or answer run), the resume (resume() in poll.ts: the live issue of a scoping and a
-// dev run, the change to running with requireNoActiveRun), insertRun (packages/api/src/routes/runs.ts), and Mark done
-// (doneBlocker in packages/api/src/routes/watches.ts).
+// dev run, the change to running with requireNoActiveRun), insertRun (packages/api/src/store/runs.ts), and Mark done
+// (doneBlocker in packages/api/src/store/watches.ts).
 module process {
   import base.* from "./base"
 
@@ -38,7 +38,7 @@ module process {
   pure val OPS_RUN = 4
   // The kinds that a person starts in a watch.
   pure val USER_KINDS = Set(Scoping, DevRun, Answer)
-  // WAITING in sightings.ts, DEV_STATUSES and SIGHTING_DEV_STATUSES in packages/contract/src/schemas.ts.
+  // WAITING in sightings.ts, DEV_STATUSES and SIGHTING_DEV_STATUSES in packages/contract/src/schemas/runs.ts.
   pure val WAITING = Set(Backlog, InScoping, Todo)
   pure val DEV_STATUSES = Set(Todo, InProgress)
   pure val SIGHTING_DEV_STATUSES = Set(Backlog, Todo)

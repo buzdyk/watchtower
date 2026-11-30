@@ -9,9 +9,9 @@ import { requireRowTeam, requireRunTeam } from "../row-team.ts";
 import { writerOf } from "../writer.ts";
 import { ownedByTeam, requireWatchRun } from "./owner.ts";
 import { questionWaits } from "./question-waits.ts";
-import { requireNotStopped, requireRun } from "./runs.ts";
+import { requireNotStopped, requireRun } from "../store/runs.ts";
 import { addWakeup } from "./wakeups.ts";
-import { reopenForRun, requireWatch } from "./watches.ts";
+import { reopenForRun, requireWatch } from "../store/watches.ts";
 
 // The watch or the chat comes from the run: a question in a watch without an issue links to its watch. A question of
 // a chat is a record from before ADR 0038. waits comes from the run and the watch (questionWaits). The team is the team
