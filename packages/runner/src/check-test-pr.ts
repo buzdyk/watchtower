@@ -1,5 +1,3 @@
-// The lines of the system prompt of a check run about its test PR (ADR 0027).
-
 // The lines of a check run with the test tools of the test PR with this number (ADR 0027).
 export function testPrLines(pr: number): string[] {
   return [
