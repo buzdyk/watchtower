@@ -23,10 +23,10 @@ import { createOpsTools, isProject, OP_FINISH, OP_RESOLVE, OPS_TOOLS, type OpsTo
 import { CONTRACT_PATTERN, type ExecuteResult, type OpsPort, projectRunnerSteps, tail } from "./ops.ts";
 import { noAnswer, retryPost } from "./post.ts";
 import { answersPrompt, OPS_RESTART_PROMPT, opsPrompt, opsSystemPrompt } from "./prompts.ts";
-import { rawKind } from "./errors.ts";
 import type { QueryFn } from "./runner.ts";
 import { createResolveSession, type ResolveSession } from "./resolver.ts";
 import { masked, sessionEnv } from "./run-env.ts";
+import { interruptStale as sweep } from "./stale-sweep.ts";
 import { teamClient } from "./team.ts";
 import { activityLog } from "./tool-activity.ts";
 import { ASK_QUESTION } from "./tools.ts";
@@ -110,9 +110,6 @@ export const SUPERVISOR_UPDATED = `supervisor: the supervisor installed the runn
 // The log line when a SIGINT or SIGTERM comes again while the stop waits. The stop also waits when no ops command
 // runs: for the abort of the turn and the interrupt of its run.
 export const SUPERVISOR_STOP_WAITS = "supervisor: the stop goes on. It waits for an ops command in progress and for the end of the turn";
-// The missed heartbeats after which a running ops run that this supervisor does not run is interrupted, as in
-// the runner.
-const STALE_BEATS = 3;
 // The time between two tries of an api call that got no answer.
 export const API_RETRY_MS = 2_000;
 
@@ -438,27 +435,20 @@ export function createSupervisor({
   // with no sign of life, and its runner-restarted wakeup resumes it. stop() does not wait for the tick, so after
   // each await the check returns when the stop came: another supervisor can resume the run and run its turn.
   async function interruptStale(): Promise<void> {
-    const { runs, unreadable } = await client.runs.listReadable({ status: "running" });
-    if (stopped) return;
-    // The runner checks each run that is not an ops run, also a run of a kind that the supervisor does not know.
-    // A run in unfailed is a run that the supervisor fails later. Neither logs.
-    for (const err of unreadable) {
-      if ((err.runId !== null && unfailed.has(err.runId)) || rawKind(err) !== "ops") continue;
-      skipUnreadable("interrupt stale", err);
-    }
-    for (const r of runs) {
-      if (r.kind !== "ops" || r.id === current) continue;
-      const alive = r.lastHeartbeatAt ?? r.claimedAt;
-      if (alive === null || now() - Date.parse(alive) <= STALE_BEATS * heartbeatMs) continue;
-      // An interrupt before this one awaits. The stop can come in that time.
-      if (stopped) return;
-      try {
-        await client.runs.interrupt(r.id, SUPERVISOR_NO_HEARTBEAT);
-        log(`ops run ${r.id}: ${SUPERVISOR_NO_HEARTBEAT}`);
-      } catch (err) {
-        if (!(err instanceof ApiRequestError && err.status === 409)) throw err;
-      }
-    }
+    await sweep({
+      client,
+      now,
+      heartbeatMs,
+      owns: (kind) => kind === "ops",
+      skip: (r) => r.id === current,
+      reason: SUPERVISOR_NO_HEARTBEAT,
+      // A run in unfailed is a run that the supervisor fails later. It does not log.
+      skipUnreadable: (err) => {
+        if (err.runId === null || !unfailed.has(err.runId)) skipUnreadable("interrupt stale", err);
+      },
+      stopped: () => stopped,
+      log,
+    });
   }
 
   // The wakeup that resumes a run now: a runner-restarted wakeup first, then an answer to a run with no open
