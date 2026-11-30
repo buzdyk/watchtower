@@ -2,24 +2,34 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { Modal } from "./Modal.tsx";
 
-// The items of the dialog in order: Close, Alpha, Beta, and after Beta a hidden button or a disabled button. Neither
-// can have the focus, so Beta is the last item. fireEvent does not move the focus on Tab, so a focus that changes is
+// The items of the dialog in order: Close, Alpha, Beta, and after Beta a hidden button, a disabled button or a button
+// in a disabled fieldset. None of them can have the focus, so Beta is the last item. fireEvent does not move the focus on Tab, so a focus that changes is
 // the work of the dialog, and a Tab that the dialog does not stop keeps the focus where it is.
-function open(props: { focusFirst?: string } = {}, after: "hidden" | "disabled" = "hidden") {
+const afterBeta = {
+  hidden: (
+    <div hidden>
+      <button type="button">Hidden</button>
+    </div>
+  ),
+  disabled: (
+    <button type="button" disabled>
+      Disabled
+    </button>
+  ),
+  "fieldset-disabled": (
+    <fieldset disabled>
+      <button type="button">In a disabled fieldset</button>
+    </fieldset>
+  ),
+};
+
+function open(props: { focusFirst?: string } = {}, after: keyof typeof afterBeta = "hidden") {
   const onClose = vi.fn();
   render(
     <Modal title="Things" onClose={onClose} {...props}>
       <a href="#alpha">Alpha</a>
       <button type="button">Beta</button>
-      {after === "hidden" ? (
-        <div hidden>
-          <button type="button">Hidden</button>
-        </div>
-      ) : (
-        <button type="button" disabled>
-          Disabled
-        </button>
-      )}
+      {afterBeta[after]}
     </Modal>,
   );
   const dialog = screen.getByRole("dialog", { name: "Things" });
@@ -38,6 +48,8 @@ describe("Modal", () => {
     ["Shift+Tab", "Alpha", "Alpha", false, "hidden"],
     ["Tab", "Beta", "Close", true, "disabled"],
     ["Shift+Tab", "Close", "Beta", true, "disabled"],
+    ["Tab", "Beta", "Close", true, "fieldset-disabled"],
+    ["Shift+Tab", "Close", "Beta", true, "fieldset-disabled"],
   ] as const)("on %s with the focus on %s, puts the focus on %s (stops the key: %s, a %s button after Beta)", (key, from, to, stopped, after) => {
     open({}, after);
     item(from).focus();
