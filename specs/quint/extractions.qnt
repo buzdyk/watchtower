@@ -24,9 +24,9 @@
 //                   more (extractionHintAnswer in packages/contract/src/schemas/extractions.ts). With auto,
 //                   actOnHint: File, Drop, or Fix here when fixHereBlock passes. No action after a failed filing
 //                   (error).
-//   decide          POST /extractions/:id/file (File, Scope, Dev: requireFileable, requireNotDone,
-//                   fileExtraction), /drop (requireUnfiled, dropExtraction) and /fix-here (requireUnfiled,
-//                   fixHereBlock, fixHere). Fix here adds a user message (addUserMessage in
+//   decide          POST /extractions/:id/file (File, Scope, Dev: requireFileable, requireNotDone in
+//                   packages/api/src/store/watches.ts, fileExtraction), /drop (requireUnfiled, dropExtraction) and
+//                   /fix-here (requireUnfiled, fixHereBlock, fixHere). Fix here adds a user message (addUserMessage in
 //                   packages/api/src/routes/messages.ts): a chat-reply wakeup for the latest run.
 //   defer           the overseer leaves the extraction for the user. The code has no such action.
 //   createIssue     fileExtraction() in packages/runner/src/wakeup-actions.ts: linear.createIssue with the id of the
