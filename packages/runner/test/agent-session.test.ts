@@ -170,9 +170,9 @@ describe("endSession", () => {
   afterEach(() => vi.useRealTimers());
 
   it.each([
-    [true, 1],
-    [false, 0],
-  ])("posts the stop of the agent when queried is %s", async (queried, posts) => {
+    ["one", true, 1],
+    ["no", false, 0],
+  ])("posts %s stop of the agent when queried is %s", async (_count, queried, posts) => {
     const runs = fakeRuns();
     const log = vi.fn();
     const activity = activityLog({ client: { runs } as never, runId: "run1", mask, log });
