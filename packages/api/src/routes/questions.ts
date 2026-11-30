@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
-import { AnswerQuestion, CreateQuestion, Question, QuestionsQuery, RecordDecision, type Team, UpdateQuestion } from "@watchtower/contract";
+import { AnswerQuestion, CreateQuestion, EscalateQuestion, Question, QuestionsQuery, RecordDecision, type Team, UpdateQuestion } from "@watchtower/contract";
 import { type Api, first, type Reader } from "../db/index.ts";
 import { chats, fields, questions, type Row as StoredRow, runs, watches } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, teamQuery, validate } from "../http.ts";
@@ -121,13 +121,14 @@ export function questionRoutes(db: Api) {
       return c.json(toQuestion(row), repeat ? 200 : 201);
     })
     .get("/", async (c) => {
-      const { status, issue, runId, waits, team } = validate(QuestionsQuery, teamQuery(c));
+      const { status, issue, runId, owner, waits, team } = validate(QuestionsQuery, teamQuery(c));
       const rows = await selectQuestions(db)
         .where(
           and(
             status ? eq(questions.status, status) : undefined,
             issue ? eq(questions.issue, issue) : undefined,
             runId ? eq(questions.runId, runId) : undefined,
+            owner ? eq(questions.owner, owner) : undefined,
             waits ? questionWaits : undefined,
             team ? ownedByTeam(runs, team) : undefined,
           ),
@@ -142,6 +143,22 @@ export function questionRoutes(db: Api) {
       const row = await db.write(async (tx) => {
         const question = await requireQuestion(tx, c.req.param("id"));
         const [row] = await tx.update(questions).set({ adr }).where(eq(questions.id, question.id)).returning(fields(questions));
+        return { ...row!, watchId: question.watchId, chatId: question.chatId, team: question.team, waits: question.waits };
+      });
+      return c.json(toQuestion(row));
+    })
+    // The overseer escalates an open question to the user: the owner becomes user, with the reason. A second escalate
+    // gives the new reason. No status, answer, run or wakeup changes.
+    .post("/:id/escalate", async (c) => {
+      const { reason } = await readBody(c, EscalateQuestion);
+      const row = await db.write(async (tx) => {
+        const question = await requireQuestion(tx, c.req.param("id"));
+        if (question.status === "answered") throw conflict("question is already answered");
+        const [row] = await tx
+          .update(questions)
+          .set({ owner: "user", ownerReason: reason })
+          .where(eq(questions.id, question.id))
+          .returning(fields(questions));
         return { ...row!, watchId: question.watchId, chatId: question.chatId, team: question.team, waits: question.waits };
       });
       return c.json(toQuestion(row));

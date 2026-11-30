@@ -22,6 +22,13 @@ export const Answer = z.object({
 
 export const QuestionStatus = z.enum(["open", "answered"]);
 
+// Who answers the question. overseer: the overseer answers it, or escalates it to the user. user: only a person
+// settles it, and the overseer does not answer it. Not the same as waits: waits says if a run waits on the question.
+export const QuestionOwner = z.enum(["overseer", "user"]);
+
+// Why the user owns the question, in a short text: for example "the options are evenly balanced".
+export const OwnerReason = z.string().trim().min(1).max(500);
+
 // The ADR that records a decision: the ADR file on GitHub or the PR that adds it. A URL works across
 // repos and when ADRs move.
 export const AdrUrl = HttpUrl;
@@ -46,6 +53,10 @@ export const Question = z.object({
   // True while the question waits for an answer: it is open, its run is not stopped and its watch is not done.
   // Derived: status stays open. An answer to an open question that does not wait is stored, and resumes no run.
   waits: z.boolean(),
+  // The defaults read the response of an api from before the owner.
+  owner: QuestionOwner.default("overseer"),
+  // The reason when the owner is user. Null when the owner is overseer.
+  ownerReason: z.string().nullable().default(null),
   answer: Answer.nullable(),
   adr: AdrUrl.nullable(),
   createdAt: Timestamp,
@@ -60,6 +71,10 @@ export const CreateQuestion = z
     options: z.array(QuestionOption).min(2),
     recommendation: z.string().min(1),
     context: z.string().default(""),
+    // user: only a person can settle the question, so the overseer does not answer it. ownerReason gives the reason,
+    // and only with the owner user.
+    owner: QuestionOwner.default("overseer"),
+    ownerReason: OwnerReason.optional(),
     // The ID of the agent tool call that sent this. A second call with the same ID returns the
     // stored row, so a call that the agent sends again after a lost response makes no second row.
     toolCallId: z.string().min(1).optional(),
@@ -67,6 +82,10 @@ export const CreateQuestion = z
   .refine((q) => q.options.some((o) => o.key === q.recommendation), {
     message: "recommendation must be the key of one of the options",
     path: ["recommendation"],
+  })
+  .refine((q) => (q.owner === "user") === (q.ownerReason !== undefined), {
+    message: "give ownerReason with the owner user, and only then",
+    path: ["ownerReason"],
   })
   .refine((q) => new Set(q.options.map((o) => o.key)).size === q.options.length, {
     message: "option keys must be unique",
@@ -110,9 +129,17 @@ export const UpdateQuestion = z.object({
   adr: AdrUrl.nullable(),
 });
 
+// The overseer escalates an open question to the user: the owner becomes user, with the reason. The status, the
+// answer and the run stay the same.
+export const EscalateQuestion = z.object({
+  reason: OwnerReason,
+});
+
 // The query of GET /questions. waits=true: only the questions that wait (Question.waits). A question that waits is
 // open, so the filter needs no status.
-export const QuestionsQuery = Question.pick({ status: true, issue: true, runId: true })
+// owner: only the questions of that owner.
+export const QuestionsQuery = z
+  .object({ status: QuestionStatus, issue: IssueKey, runId: Id, owner: QuestionOwner })
   .partial()
   .extend({ waits: z.literal("true").optional(), ...TeamFilter.shape });
 
@@ -124,3 +151,5 @@ export type CreateQuestion = z.input<typeof CreateQuestion>;
 export type AnswerQuestion = z.input<typeof AnswerQuestion>;
 export type RecordDecision = z.input<typeof RecordDecision>;
 export type UpdateQuestion = z.input<typeof UpdateQuestion>;
+export type QuestionOwner = z.infer<typeof QuestionOwner>;
+export type EscalateQuestion = z.input<typeof EscalateQuestion>;

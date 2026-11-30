@@ -258,8 +258,21 @@ describe("layout", () => {
     );
     const side = v.getByRole("navigation", { name: "Main" });
     expect(await within(side).findByRole("link", { name: /^Routing\s*3\s*open$/ })).toBeInTheDocument();
-    expect(await within(side).findByRole("link", { name: /^Questions\s*2\s*that wait$/ })).toBeInTheDocument();
+    expect(await within(side).findByRole("link", { name: /^Questions\s*2\s*that wait for the overseer$/ })).toBeInTheDocument();
     expect(within(side).getByRole("link", { name: "Ops" })).toBeInTheDocument();
+  });
+
+  // The questions of the user show apart from the questions of the overseer, both plain, with no bubble (WT-855).
+  it("shows the questions that wait for the user apart from the questions of the overseer on Questions", async () => {
+    const v = view(
+      fakeClient({
+        open: async () => [question(), question({ id: "q2", owner: "user", ownerReason: "a team setting" })],
+      }),
+    );
+    const side = v.getByRole("navigation", { name: "Main" });
+    const link = await within(side).findByRole("link", { name: /^Questions\s*1\s*that waits for you\s*1\s*that waits for the overseer$/ });
+    expect(link.querySelector(".count-accent")).toHaveTextContent("1 that waits for you");
+    expect(link.querySelector(".count")).toBeNull();
   });
 
   it("shows the unfiled extraction count on Extractions", async () => {
@@ -290,7 +303,7 @@ describe("layout", () => {
     const side = v.getByRole("navigation", { name: "Main" });
     for (const [name, count, word] of [
       ["Routing", 3, "open"],
-      ["Questions", 2, "that wait"],
+      ["Questions", 2, "that wait for the overseer"],
       ["Extractions", 2, "open"],
       ["Asks", 4, "open"],
       ["Scoping", 1, "open"],
@@ -409,13 +422,13 @@ describe("layout", () => {
     const v = view(fakeClient({ sightings: () => sightings(), open: () => open() }));
     const side = v.getByRole("navigation", { name: "Main" });
     expect(await within(side).findByRole("link", { name: /^Routing\s*1\s*open$/ })).toBeInTheDocument();
-    expect(await within(side).findByRole("link", { name: /^Questions\s*1\s*that waits$/ })).toBeInTheDocument();
+    expect(await within(side).findByRole("link", { name: /^Questions\s*1\s*that waits for the overseer$/ })).toBeInTheDocument();
 
     sightings = down;
     open = down;
     await reload();
     expect(within(side).getByRole("link", { name: /^Routing\s*1\s*open\s*could not load$/ })).toBeInTheDocument();
-    expect(within(side).getByRole("link", { name: /^Questions\s*1\s*that waits\s*could not load$/ })).toBeInTheDocument();
+    expect(within(side).getByRole("link", { name: /^Questions\s*1\s*that waits for the overseer\s*could not load$/ })).toBeInTheDocument();
   });
 
   it("takes a decided sighting out of the Routing count at once", async ({ signal }) => {
@@ -552,7 +565,7 @@ describe("layout", () => {
       "/inbox/questions",
     );
     const side = v.getByRole("navigation", { name: "Main" });
-    expect(await within(side).findByRole("link", { name: /^Questions\s*1\s*that waits$/ })).toBeInTheDocument();
+    expect(await within(side).findByRole("link", { name: /^Questions\s*1\s*that waits for the overseer$/ })).toBeInTheDocument();
     const card = await v.findByRole("article", { name: "Which store holds agent messages?" });
     await user.click(within(card).getByRole("radio", { name: "Linear agent sessions" }));
     await user.click(within(card).getByRole("button", { name: "Confirm answer" }));

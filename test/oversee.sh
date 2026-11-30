@@ -110,4 +110,13 @@ for reason in "pushed after review" "on the branch watchtower/release-checks" "i
     'tr "\n" " " <"$skill/SKILL.md" | grep -qF "\"$reason" && cat packages/contract/src/merge.ts packages/runner/src/merge-check.ts | grep -qF "$reason"'
 done
 
+# Questions (WT-1122): the overseer never blocks its session on a question to the user, and it escalates with the
+# route of the api.
+questions=$(sed -n "/^## 3. Questions/,/^## 4/p" "$skill/SKILL.md" | tr "\n" " ")
+check "the questions section says that the overseer never blocks its session on a question" \
+  'echo "$questions" | grep -qF "Never block your session on a question to the user."'
+check "the questions section escalates with POST /questions/:id/escalate, and the api has the route" \
+  'echo "$questions" | grep -qF "\`wt POST /questions/:id/escalate '"'"'{\"reason\":" && grep -qF ".post(\"/:id/escalate\"" packages/api/src/routes/questions.ts'
+check "board.sh shows the owner of each question" 'grep -qF "q.get(\"owner\"" "$skill/board.sh"'
+
 [ "$fails" -eq 0 ] || { echo "$fails failed"; exit 1; }

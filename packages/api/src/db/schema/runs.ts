@@ -34,6 +34,7 @@ import type {
   OpsAction,
   OpsFollowUp,
   QuestionOption,
+  QuestionOwner,
   QuestionStatus,
   RunDocumentAction,
   RunKind,
@@ -461,6 +462,9 @@ export const questions = pgTable(
     // overseer when the overseer sent the answer on behalf of the user. Null for each other answer.
     answeredVia: text("answered_via").$type<Via>(),
     adr: text("adr"),
+    // Who answers the question (QuestionOwner). ownerReason: why the owner is user, null for the owner overseer.
+    owner: text("owner").$type<QuestionOwner>().notNull().default("overseer"),
+    ownerReason: text("owner_reason"),
     // The agent tool call that made the row. Null for a question from the web or the API.
     toolCallId: text("tool_call_id"),
     createdAt: timestamptz("created_at").notNull(),

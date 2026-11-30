@@ -133,6 +133,12 @@ function Card({
           {question.question}
         </Heading>
         {question.context && <p className="context">{question.context}</p>}
+        {/* Only a person settles a question of the user: the reason says why. */}
+        {question.owner === "user" && (
+          <p className="owner-reason">
+            <span className="badge badge-accent">For you</span> {question.ownerReason}
+          </p>
+        )}
         {noWait !== undefined ? (
           <p className="state">{noWait}</p>
         ) : (

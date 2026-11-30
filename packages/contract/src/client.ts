@@ -253,12 +253,19 @@ export function createClient(options: ClientOptions) {
       create: (input: s.CreateQuestion) => call("POST", "/questions", s.Question, input),
       // A decision the agent took without asking: an answered question, with no wakeup.
       record: (input: s.RecordDecision) => call("POST", "/questions/decisions", s.Question, input),
-      // waits: only the questions that wait (Question.waits). team: only the questions of the team (TeamFilter).
-      list: ({ waits, ...params }: { status?: s.QuestionStatus; issue?: string; runId?: string; waits?: true; team?: s.Team } = {}) =>
+      // waits: only the questions that wait (Question.waits). owner: only the questions of that owner. team: only the
+      // questions of the team (TeamFilter).
+      list: ({
+        waits,
+        ...params
+      }: { status?: s.QuestionStatus; issue?: string; runId?: string; owner?: s.QuestionOwner; waits?: true; team?: s.Team } = {}) =>
         call("GET", `/questions${query({ ...params, waits: waits && "true" })}`, z.array(s.Question)),
       get: (questionId: string) => call("GET", `/questions/${id(questionId)}`, s.Question),
       answer: (questionId: string, input: s.AnswerQuestion) =>
         call("POST", `/questions/${id(questionId)}/answer`, s.Question, input),
+      // The overseer escalates an open question to the user, with the reason. 409 when the question is answered.
+      escalate: (questionId: string, input: s.EscalateQuestion) =>
+        call("POST", `/questions/${id(questionId)}/escalate`, s.Question, input),
       // Links the ADR of the question, or clears it with null. A new link replaces the old one.
       update: (questionId: string, input: s.UpdateQuestion) =>
         call("PATCH", `/questions/${id(questionId)}`, s.Question, input),

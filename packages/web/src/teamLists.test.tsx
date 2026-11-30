@@ -96,7 +96,7 @@ const main = (v: View) => within(v.getByRole("main"));
 // Each sidebar count, with the word after its number for a count of 1 and of more.
 const COUNTS: [name: string, one: string, more: string][] = [
   ["Routing", "open", "open"],
-  ["Questions", "that waits", "that wait"],
+  ["Questions", "that waits for the overseer", "that wait for the overseer"],
   ["Extractions", "open", "open"],
   ["Asks", "open", "open"],
   ["Scoping", "open", "open"],

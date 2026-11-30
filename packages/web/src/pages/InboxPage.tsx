@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Link, useSearchParams } from "react-router";
-import { Actor, type FeedEvent, type Question, type Sighting } from "@watchtower/contract";
+import { Actor, type FeedEvent, type Question, type QuestionOwner, type Sighting } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { NewCount } from "../components/Announce.tsx";
@@ -171,8 +171,9 @@ export function QuestionsPage() {
   const shared = useOpenQuestions();
   const runs = useLive(() => client.runs.list({ team }), topicsOf("runs"));
   const watchFor = new Map(runs.data?.map((r) => [r.id, r.watchId] as const));
+  // The questions of the user first, then the questions of the overseer: each part newest first.
   const shown = shared.data
-    ?.toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))
+    ?.toSorted((a, b) => ownerRank(a) - ownerRank(b) || b.createdAt.localeCompare(a.createdAt))
     .map((question): OpenQuestion => ({ question, watchId: watchFor.get(question.runId) ?? null }));
   const { focus, leave } = useFocusAfterLeave(shown, (q) => q.question.id);
   // An answered question leaves the page at once. So does a 409: the question is already answered.
@@ -196,31 +197,52 @@ export function QuestionsPage() {
         </>
       }
     >
-      {(list) => (
-        <ul className="stack">
-          {list.map(({ question, watchId }) => (
-            <li key={question.id}>
-              <QuestionCard
-                question={question}
-                withTime
-                onAnswered={gone}
-                onGone={gone}
-                focus={focus?.target === question.id ? focus : null}
-                // A question with no issue has its "Watch" text link to the same page, so it gets no icon.
-                links={
-                  watchId &&
-                  question.issue && (
-                    <WatchIconLink to={watchPath(watchId, question.team)} label="Open the watch" size={14} />
-                  )
-                }
-              />
-            </li>
-          ))}
-        </ul>
-      )}
+      {(list) =>
+        // The questions of the user apart from the questions that the overseer answers (Question.owner). A part with
+        // no question does not show.
+        OWNER_PARTS.map(({ owner, title }) => {
+          const part = list.filter((q) => q.question.owner === owner);
+          if (part.length === 0) return null;
+          return (
+            <section key={owner} aria-labelledby={`questions-${owner}`}>
+              <h2 id={`questions-${owner}`}>
+                {title} <span className="count-plain">{part.length}</span>
+              </h2>
+              <ul className="stack">
+                {part.map(({ question, watchId }) => (
+                  <li key={question.id}>
+                    <QuestionCard
+                      question={question}
+                      headingLevel={3}
+                      withTime
+                      onAnswered={gone}
+                      onGone={gone}
+                      focus={focus?.target === question.id ? focus : null}
+                      // A question with no issue has its "Watch" text link to the same page, so it gets no icon.
+                      links={
+                        watchId &&
+                        question.issue && (
+                          <WatchIconLink to={watchPath(watchId, question.team)} label="Open the watch" size={14} />
+                        )
+                      }
+                    />
+                  </li>
+                ))}
+              </ul>
+            </section>
+          );
+        })
+      }
     </PageBody>
   );
 }
+
+const OWNER_PARTS: { owner: QuestionOwner; title: string }[] = [
+  { owner: "user", title: "For you" },
+  { owner: "overseer", title: "For the overseer" },
+];
+
+const ownerRank = (question: Question) => (question.owner === "user" ? 0 : 1);
 
 const ACTOR_FILTERS: { key: Actor | null; label: string }[] = [
   { key: null, label: "All" },

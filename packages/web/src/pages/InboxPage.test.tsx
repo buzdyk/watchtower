@@ -63,7 +63,7 @@ describe("events", () => {
     const v = view(fakeClient({ open: async () => [question({ id: "q1" })], feed: async () => ({ events, next: null }) }), "/events");
     const card = await v.findByRole("article", { name: "Store the runs: Asked: Which store?" });
     // The nav shows the question that waits, so the page had the questions that wait.
-    expect((await v.findAllByRole("link", { name: /^Questions\s*1\s*that waits$/ })).length).toBeGreaterThan(0);
+    expect((await v.findAllByRole("link", { name: /^Questions\s*1\s*that waits for the overseer$/ })).length).toBeGreaterThan(0);
     expect(within(card).queryByText("needs answer")).not.toBeInTheDocument();
     expect(within(card).queryByRole("link", { name: "Answer in the watch" })).not.toBeInTheDocument();
   });
@@ -319,6 +319,25 @@ describe("questions", () => {
     );
   });
 
+  it("shows the questions of the user with their reason apart from the questions of the overseer, the user first", async () => {
+    const client = fakeClient({
+      runs: async () => runs,
+      open: async () => [
+        question({ id: "q2", question: "Which port?", createdAt: "2026-10-20T10:30:00.000Z" }),
+        question({ owner: "user", ownerReason: "needs a GitHub token" }),
+      ],
+    });
+    const v = view(client, "/inbox/questions");
+
+    const mine = await v.findByRole("region", { name: "For you 1" });
+    const card = within(mine).getByRole("article", { name: "Which store holds agent messages?" });
+    expect(within(card).getByText("needs a GitHub token")).toBeInTheDocument();
+    const overseer = v.getByRole("region", { name: "For the overseer 1" });
+    expect(within(overseer).getByRole("article", { name: "Which port?" })).toBeInTheDocument();
+    expect(within(overseer).queryByText("For you")).not.toBeInTheDocument();
+    expect(v.getAllByRole("region").map((r) => r.getAttribute("aria-labelledby"))).toEqual(["page-title", "questions-user", "questions-overseer"]);
+  });
+
   // Team NS syncs the issues of Linear team DEV: the links are under the team of the rows, not the prefix of the key.
   it("links the watch and the issue of a question under the team of its rows", async () => {
     const client = fakeClient({
@@ -472,7 +491,7 @@ describe("questions", () => {
     const v = view(fakeClient({ runs: async () => runs, open: async () => [question()], answer: reply }), "/inbox/questions");
     const side = v.getByRole("navigation", { name: "Main" });
     const count = within(side).getByRole("link", { name: /^Questions/ });
-    await waitFor(() => expect(count).toHaveTextContent("1 that waits"));
+    await waitFor(() => expect(count).toHaveTextContent("1 that waits for the overseer"));
     const open = await card(v);
     await user.click(within(open).getByRole("radio", { name: "Linear agent sessions" }));
     await user.click(within(open).getByRole("button", { name: "Confirm answer" }));

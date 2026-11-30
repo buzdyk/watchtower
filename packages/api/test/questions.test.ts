@@ -356,6 +356,45 @@ describe("recorded decisions", () => {
   });
 });
 
+describe("owner", () => {
+  it("stores the owner overseer by default, and the owner user with its reason from the run", async () => {
+    const { call, run } = await withRun();
+    const plain = (await call("POST", "/questions", questionInput(run.id))).body;
+    expect(plain).toMatchObject({ owner: "overseer", ownerReason: null });
+    const { status, body } = await call("POST", "/questions", { ...questionInput(run.id), owner: "user", ownerReason: "needs a GitHub token" });
+    expect(status).toBe(201);
+    expect(body).toMatchObject({ owner: "user", ownerReason: "needs a GitHub token" });
+    expect((await call("POST", "/questions", { ...questionInput(run.id), owner: "user" })).status).toBe(400);
+  });
+
+  it("escalates an open question to the user, keeps the rest, and filters by owner", async () => {
+    const { call, client, run } = await withRun();
+    const kept = (await call("POST", "/questions", questionInput(run.id))).body;
+    const question = (await call("POST", "/questions", questionInput(run.id))).body;
+
+    const escalated = await client.questions.escalate(question.id, { reason: "the options are evenly balanced" });
+    expect(escalated).toEqual({ ...question, owner: "user", ownerReason: "the options are evenly balanced" });
+    // A second escalate gives the new reason.
+    const again = await client.questions.escalate(question.id, { reason: "a team setting" });
+    expect(again.ownerReason).toBe("a team setting");
+    expect((await call("GET", "/wakeups?team=WT")).body).toEqual([]);
+
+    expect((await client.questions.list({ owner: "user" })).map((q) => q.id)).toEqual([question.id]);
+    expect((await client.questions.list({ owner: "overseer", waits: true })).map((q) => q.id)).toEqual([kept.id]);
+    expect((await call("GET", "/questions?owner=team")).status).toBe(400);
+  });
+
+  it("refuses to escalate an answered question, an empty reason and an unknown question", async () => {
+    const { call, run } = await withRun();
+    const question = (await call("POST", "/questions", questionInput(run.id))).body;
+    expect((await call("POST", `/questions/${question.id}/escalate`, { reason: " " })).status).toBe(400);
+    await call("POST", `/questions/${question.id}/answer`, { optionKey: "a" });
+    expect((await call("POST", `/questions/${question.id}/escalate`, { reason: "a team setting" })).status).toBe(409);
+    expect((await call("GET", `/questions/${question.id}`)).body.owner).toBe("overseer");
+    expect((await call("POST", "/questions/missing/escalate", { reason: "a team setting" })).status).toBe(404);
+  });
+});
+
 describe("ADR link", () => {
   const adrFile = "https://github.com/buzdyk/watchtower/blob/main/docs/adrs/0005-watch-tower-is-full-typescript.md";
   const adrPr = "https://github.com/buzdyk/watchtower/pull/12";
