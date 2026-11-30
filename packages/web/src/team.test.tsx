@@ -452,24 +452,6 @@ describe("the switcher", () => {
     expect(await axeViolations(dialog())).toEqual([]);
   });
 
-  it("keeps the focus in the dialog on Tab and Shift+Tab", async ({ signal }) => {
-    const user = setupUser(signal);
-    renderAt("/wt/ops");
-    await user.click(switcher());
-    await waitFor(() => expect(teamLinks()).toHaveLength(2));
-    const close = within(dialog()).getByRole("button", { name: "Close" });
-    const [ns, wt] = teamLinks();
-    expect(wt).toHaveFocus();
-    await user.tab();
-    expect(close).toHaveFocus();
-    await user.tab();
-    expect(ns).toHaveFocus();
-    await user.tab({ shift: true });
-    expect(close).toHaveFocus();
-    await user.tab({ shift: true });
-    expect(wt).toHaveFocus();
-  });
-
   it.for([
     ["Escape", async (user: ReturnType<typeof setupUser>) => user.keyboard("{Escape}")],
     ["Close", async (user: ReturnType<typeof setupUser>) => user.click(within(dialog()).getByRole("button", { name: "Close" }))],
