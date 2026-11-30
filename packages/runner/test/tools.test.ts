@@ -367,6 +367,14 @@ describe("watchtower tools", () => {
     expect(toolset.asked()).toBe(true);
   });
 
+  it("ask_question sends the owner user and its reason, and refuses the owner user with no reason", async () => {
+    const { fake, call } = setup();
+    expect((await call("ask_question", { ...ask, owner: "user" })).isError).toBe(true);
+    expect(fake.questions.create).not.toHaveBeenCalled();
+    expect((await call("ask_question", { ...ask, owner: "user", ownerReason: "needs a GitHub token" })).isError).toBeUndefined();
+    expect(fake.questions.create).toHaveBeenCalledWith(expect.objectContaining({ owner: "user", ownerReason: "needs a GitHub token" }));
+  });
+
   it("gives ask_question to a run in a watch without an issue, and the turn ends after the call", async () => {
     const { fake, client } = fakeClient();
     const toolset = createToolset({ client, runId: "run1", issue: null });

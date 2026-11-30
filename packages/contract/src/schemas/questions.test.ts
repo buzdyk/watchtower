@@ -1,5 +1,5 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
-import { AnswerQuestion, CreateQuestion, Question, RecordDecision, UpdateQuestion } from "./questions.ts";
+import { AnswerQuestion, CreateQuestion, EscalateQuestion, Question, QuestionsQuery, RecordDecision, UpdateQuestion } from "./questions.ts";
 
 const question = {
   runId: "run1",
@@ -34,6 +34,23 @@ describe("CreateQuestion", () => {
   it("rejects duplicate option keys", () => {
     const options = [question.options[0], question.options[0]];
     expect(CreateQuestion.safeParse({ ...question, options }).success).toBe(false);
+  });
+
+  it("has the owner overseer by default", () => {
+    expect(CreateQuestion.parse(question)).toMatchObject({ owner: "overseer" });
+    expect(CreateQuestion.parse(question)).not.toHaveProperty("ownerReason");
+  });
+
+  // A reason goes with the owner user, and only with it.
+  it.each([
+    [{ owner: "user", ownerReason: "needs a GitHub token" }, true],
+    [{ owner: "user" }, false],
+    [{ owner: "user", ownerReason: " " }, false],
+    [{ owner: "overseer", ownerReason: "needs a GitHub token" }, false],
+    [{ ownerReason: "needs a GitHub token" }, false],
+    [{ owner: "team" }, false],
+  ])("checks the owner %j", (owner, ok) => {
+    expect(CreateQuestion.safeParse({ ...question, ...owner }).success).toBe(ok);
   });
 
   // The API takes the issue of the watch of the run. An old client can still send one.
@@ -92,6 +109,13 @@ describe("Question", () => {
     expectTypeOf<Question["runId"]>().toEqualTypeOf<string>();
   });
 
+  // The response of an api from before the owner reads as a question of the overseer.
+  it("has the owner overseer and no reason by default", () => {
+    expect(Question.parse(stored)).toMatchObject({ owner: "overseer", ownerReason: null });
+    expect(Question.parse({ ...stored, owner: "user", ownerReason: "a team setting" })).toMatchObject({ owner: "user" });
+    expect(Question.safeParse({ ...stored, owner: "team" }).success).toBe(false);
+  });
+
   it("has an issue or null", () => {
     expect(Question.safeParse({ ...stored, issue: null }).success).toBe(true);
     expect(Question.safeParse({ ...stored, issue: "wt12" }).success).toBe(false);
@@ -108,6 +132,28 @@ describe("AnswerQuestion", () => {
   it("rejects an empty answer", () => {
     expect(AnswerQuestion.safeParse({}).success).toBe(false);
     expect(AnswerQuestion.safeParse({ text: "  " }).success).toBe(false);
+  });
+});
+
+describe("EscalateQuestion", () => {
+  it.each([
+    [{ reason: "the options are evenly balanced" }, true],
+    [{ reason: "" }, false],
+    [{ reason: "  " }, false],
+    [{ reason: "x".repeat(501) }, false],
+    [{}, false],
+  ])("checks %j", (input, ok) => {
+    expect(EscalateQuestion.safeParse(input).success).toBe(ok);
+  });
+});
+
+describe("QuestionsQuery", () => {
+  it.each([
+    [{ owner: "user" }, true],
+    [{ owner: "overseer", waits: "true" }, true],
+    [{ owner: "team" }, false],
+  ])("checks %j", (query, ok) => {
+    expect(QuestionsQuery.safeParse(query).success).toBe(ok);
   });
 });
 

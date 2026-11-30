@@ -163,6 +163,7 @@ table,
 .spec,
 .sighting-description,
 .context,
+.owner-reason,
 .summary,
 .run-summary,
 .run-error,
@@ -683,13 +684,20 @@ a {
   font-variant-numeric: tabular-nums;
 }
 
+/* A plain count apart from the plain count next to it. No bubble (WT-855). */
+.count-accent {
+  font-weight: 600;
+  color: var(--accent-fg);
+}
+
 /* The count and the mark of a nav link stay together at the right edge. */
 .nav-links .count,
 .nav-links .count-plain {
   margin-left: auto;
 }
 
-.nav-links .count-plain + .count {
+.nav-links .count-plain + .count,
+.nav-links .count-plain + .count-plain {
   margin-left: var(--space-1);
 }
 
@@ -1268,6 +1276,11 @@ button.icon-button:disabled {
   min-width: 0;
   color: var(--gray-12);
   overflow-wrap: anywhere;
+}
+
+/* Why only a person settles the question (Question.ownerReason). */
+.owner-reason {
+  margin: 0 0 var(--space-4);
 }
 
 .context,
