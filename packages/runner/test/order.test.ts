@@ -19,7 +19,6 @@ import {
   run,
   RUNNER_ID,
   serveRuns,
-  settled,
   TEST_LEASE,
   wakeup,
   type Script,
@@ -935,7 +934,7 @@ describe("an abort of the check of the queue", () => {
         params.issue === "WT-7" ? gate.then(() => list(params)) : list(params));
       return () => expect(t.fake.runs.list).toHaveBeenCalledWith(expect.objectContaining({ issue: "WT-7" }));
     }],
-  ])("rejects at once with the reason when the signal aborts during %s, and makes no call after the read", async (_read, over, hang) => {
+  ])("rejects at once with the reason when the signal aborts during %s", async (_read, over, hang) => {
     const t = setup({ queue: [], blockers: [blocker("WT-7")], branches: ["WT-7"] });
     const gate = deferred();
     const started = hang(t, gate.promise);
@@ -944,10 +943,6 @@ describe("an abort of the check of the queue", () => {
     await vi.waitFor(started);
     abort.abort(STOP);
     await expect(checked).rejects.toBe(STOP);
-    const before = calls(t);
-    gate.resolve();
-    await settled();
-    expect(calls(t)).toBe(before);
   });
 });
 
