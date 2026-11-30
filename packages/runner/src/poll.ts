@@ -16,12 +16,13 @@ import type { Acks } from "./acks.ts";
 import { answerComment } from "./activity.ts";
 import { NO_TURN, type Outcome, STOPPED } from "./agent-turn.ts";
 import type { createClaim } from "./claim.ts";
-import { isStopped, message, rawKind } from "./errors.ts";
+import { isStopped, message } from "./errors.ts";
 import { LinearLastingError, LinearWorkspaceError } from "./linear.ts";
 import { type Notes, ownerMessages, ownerState } from "./notes.ts";
 import type { KillResult, ProcessPort } from "./processes.ts";
 import { answersPrompt, chatReplyPrompt, resumePrompt } from "./prompts.ts";
 import { masked } from "./run-env.ts";
+import { interruptStale as sweep } from "./stale-sweep.ts";
 import type { Slots } from "./slots.ts";
 import type { Turns } from "./turns.ts";
 import type { createWakeupActions } from "./wakeup-actions.ts";
@@ -29,8 +30,6 @@ import { waited } from "./waited.ts";
 import type { RunnerContext } from "./context.ts";
 
 const NO_HEARTBEAT = "No heartbeat. The runner stopped without a clean shutdown.";
-// The missed heartbeats after which a running run that no runner process runs is interrupted.
-const STALE_BEATS = 3;
 
 // The wakeups whose turn completes a turn that was cut: a stop of the runner, a usage limit, or a stop of the agent at
 // a safe point for a drain.
@@ -965,31 +964,20 @@ export function createPoll(
   // read: a newer runner can run it. An unreadable ops run or a run in unfailed does not log.
   // Returns the readable runs that are running after the check. After the stop and in a lapse of the lease, the check
   // interrupts no run: another runner can hold the lease and run the turn of the run.
-  async function interruptStale(stopped: () => boolean): Promise<Run[]> {
-    const { runs, unreadable } = await client.runs.listReadable({ status: "running" });
-    if (stopped()) return [];
-    for (const err of unreadable) {
-      if ((err.runId !== null && claiming.unfailed(err.runId)) || rawKind(err) === "ops") continue;
-      claiming.skipUnreadable("heartbeat check", err);
-    }
-    const running = new Map<string, Run>();
-    for (const r of runs) {
-      running.set(r.id, r);
-      if (r.kind === "ops" || turns.isActive(r.id) || slots.claimed(r.id)) continue;
-      const alive = r.lastHeartbeatAt ?? r.claimedAt;
-      if (alive === null || now() - Date.parse(alive) <= STALE_BEATS * heartbeatMs) continue;
-      // An interrupt before this one awaits. The stop can come in that time.
-      if (stopped()) return [];
-      try {
-        await client.runs.interrupt(r.id, NO_HEARTBEAT);
-        log(`run ${r.id}: ${NO_HEARTBEAT}`);
-      } catch (err) {
-        // 409: the run is not running any more, for example since its runner ended it.
-        if (!(err instanceof ApiRequestError && err.status === 409)) throw err;
-      }
-      running.delete(r.id);
-    }
-    return [...running.values()];
+  function interruptStale(stopped: () => boolean): Promise<Run[]> {
+    return sweep({
+      client,
+      now,
+      heartbeatMs,
+      owns: (kind) => kind !== "ops",
+      skip: (r) => turns.isActive(r.id) || slots.claimed(r.id),
+      reason: NO_HEARTBEAT,
+      skipUnreadable: (err) => {
+        if (err.runId === null || !claiming.unfailed(err.runId)) claiming.skipUnreadable("heartbeat check", err);
+      },
+      stopped,
+      log,
+    });
   }
 
   // True when a poll skips the blocked wakeup with no call, as the block cannot be gone yet. A run in running,
