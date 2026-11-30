@@ -28,6 +28,10 @@ describe("failedTestsOf", () => {
     expect(failedTestsOf(api!, "killed\n", mask)).toEqual([{ package: "api", file: null, tests: [], command: api!.join(" "), output: "killed" }]);
   });
 
+  it("masks a secret in the name of a test and of a file: they go into the body of the extraction", () => {
+    expect(failedTestsOf(api!, " FAIL  test/secret.test.ts > uses secret\n", mask)).toMatchObject([{ file: "packages/api/test/***.test.ts", tests: ["uses ***"] }]);
+  });
+
   it("gives null for the install and the type check: they stay a gate", () => {
     for (const command of [install!, typecheck!, ["scripts/install-deps"] as const]) {
       expect(testPackageOf(command)).toBeNull();

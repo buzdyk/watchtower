@@ -87,7 +87,8 @@ export function failedTestsOf(command: TestCommand, output: string, mask: (text:
   const pkg = testPackageOf(command);
   if (pkg === null) return null;
   const at = { package: pkg, command: command.join(" "), output: failureTail(output, mask) };
-  const files = failedTestFiles(output);
+  // The names of the tests and the files go into the body of the extraction, so the supervisor parses the masked output.
+  const files = failedTestFiles(mask(output));
   if (!files.length) return [{ ...at, file: null, tests: [] }];
   return files.map(({ file, tests }) => ({ ...at, file: `packages/${pkg}/${file.replace(/^\.\//, "")}`, tests }));
 }
