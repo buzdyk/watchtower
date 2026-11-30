@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, ApiTimeoutError, DEFAULT_TEAM_SETTINGS, defaultTeamSettings, type RunnerState, SettingsVersion, type UnmatchedPaths, UnreadableBodyError } from "@watchtower/contract";
 import { runnerState, settingsVersion } from "../test/fixtures.ts";
 import { LAST_TEAM_KEY } from "../team.tsx";
-import { changes, fakeClient, setupUser, view, viewAt, type View } from "../test/render.tsx";
+import { changes, fakeClient, setupUser, teamRowsOf, view, viewAt, type View } from "../test/render.tsx";
 
 const main = (v: View) => within(v.getByRole("main"));
 
@@ -813,8 +813,8 @@ describe("new team", () => {
     await user.click(el.getByRole("button", { name: "Make team" }));
   };
 
-  it("shows on the settings page of each team, WT too; Make team is disabled with no key", async () => {
-    const v = view(wt(), "/wt/settings");
+  it.for(["/wt/settings", "/ns/settings"])("shows on %s; Make team is disabled with no key", async (path) => {
+    const v = view(wt({ teams: async () => teamRowsOf([{ team: "NS" }, { team: "WT" }]) }), path);
     const el = within(await newTeam(v));
     expect(main(v).getByRole("heading", { level: 2, name: "New team" })).toBeInTheDocument();
     expect(el.getByRole("button", { name: "Make team" })).toBeDisabled();
