@@ -3,7 +3,7 @@ import type { GitHubPort } from "./github.ts";
 import type { LinearPort } from "./linear.ts";
 import type { TeamClient } from "./team.ts";
 
-// The stop of the work of the runner. The work reads it after each await.
+// The stop of the work of the runner.
 export type Lifecycle = {
   // True after stop() of the runner.
   stopped: () => boolean;
