@@ -11,7 +11,7 @@ import { DEV_CUTOFF } from "./sightings.ts";
 // Work without a ticket that an agent found during a run. The user files it to Linear, drops it, or fixes it here.
 // Scope and Dev file it, then start a watch on the new issue.
 // Fixing: the agent of the latest run fixes it on the branch of the watch. Fixed: the agent pushed the fix.
-// When the fix does not come, the user sets a fixing extraction back to unfiled. ExtractionStatus is above FindingAnswer.
+// When the fix does not come, the user sets a fixing extraction back to unfiled. ExtractionStatus is in reviews.ts.
 
 // Who took the last action of an extraction: the user, the overseer (ADR 0040), the API on the answer of the Jev
 // hint (WATCHTOWER_EXTRACTION_AUTO), or the runner when the PR of the watch merged (ADR 0016). Only the actions of
