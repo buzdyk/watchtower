@@ -1165,16 +1165,20 @@ module process {
       .then(stop(2))
       .expect(and { inv, at(2).stopped, draftOpen(1), iss(1).spec, not(canComplete(1)), iss(1).linear == InScoping })
 
-  // Dev on a sighting of an issue in Backlog (ADR 0003): the dev run has fromSighting, and the claim takes it and
-  // moves the issue to In Progress.
-  run devFromBacklogSightingTest =
+  // Dev on a sighting of an issue in Backlog or Scoping (ADR 0003): the dev run has fromSighting, and the claim takes
+  // it and moves the issue to In Progress.
+  run devFromSighting(s: IssueStatus): bool =
     init
-      .then(createIssue(1, Backlog)).then(sync(1))
+      .then(createIssue(1, s)).then(sync(1))
       .expect(canDecideSighting(ByUser, 1, Dev))
       .then(decideSighting(ByUser, 1, Dev, 2, 2))
       .expect(and { at(2).kind == DevRun, at(2).fromSighting })
       .then(claim(1, 2))
       .expect(and { inv, at(2).status == Running, at(2).inTurn, iss(1).linear == InProgress })
+
+  run devFromBacklogSightingTest = devFromSighting(Backlog)
+
+  run devFromScopingSightingTest = devFromSighting(InScoping)
 
   // The watch of a scoping run on an issue in Backlog takes no dev run from the user: a run that the user starts is not
   // from a sighting, and insertRun refuses a dev run while the store has the issue in Backlog (requireDevStatus). The
