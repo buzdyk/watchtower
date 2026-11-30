@@ -376,7 +376,7 @@ describe("the supervisor", () => {
     s.fake.runs.claim.mockResolvedValueOnce(opsRun());
     await tickAndWait(s.supervisor);
     expect(s.fake.runs.claim).toHaveBeenCalledWith({ kind: "ops", runner: SUPERVISOR_ID, team: "WT" });
-    expect(s.fake.runs.addMessage).toHaveBeenCalledWith("ops1", { text: "I start the stack." }, { timeoutMs: POST_TIMEOUT_MS });
+    expect(s.fake.runs.addMessage).toHaveBeenCalledWith("ops1", { text: "I start the stack.", subagent: null }, { timeoutMs: POST_TIMEOUT_MS });
     expect(s.fake.wakeups.pending).toHaveBeenCalledWith({ kind: "ops", team: "WT" });
     const { prompt, options } = s.calls[0]!;
     expect(prompt).toBe(opsPrompt("up"));
