@@ -96,17 +96,18 @@ means that the resolution does not compile. A test command is not a gate: a fail
 release, and the commands after it run. A test can fail also on `origin/main`, for a cause that has no
 relation to the conflict. The phase has one deadline of 20 minutes
 (`TEST_PHASE_TIMEOUT_MS`). The supervisor kills a command at the deadline, and at a stop of the
-supervisor. The shell tests of a conflicted script or `Makefile`, and the tests of the files of the
-fix outside the conflicted files, are not in the phase: the prompt asks the session to run them.
+supervisor. A test command ends 5 minutes before the deadline, and a timeout of it is a failed
+test. The shell tests of a conflicted script or `Makefile`, and the tests of the files of the fix
+outside the conflicted files, are not in the phase: the prompt asks the session to run them.
 
 | Case | Result |
 | -- | -- |
 | The session commits a merge of HEAD and `origin/main`, with a clean tree, and the install and the type check of the test phase exit 0 | `resolved`. During the pause, `op_resolve` moves the checkout to `sha` with `git merge --ff-only`. Then `op_resolve` runs the push, `make install`, the drain of WT-818 and the follow-up, as `op_execute` does. |
-| A test command of the phase exits with a code other than 0 | The release goes on as `resolved`. For each failed test file in the output, the supervisor records an extraction on the ops watch, with the package, the file, the names of the failed tests and the end of the output, and files it. The runner creates the Linear issue (ADR 0016). The release record and the summary name the extractions, and the Ops page gives their issues. |
+| A test command of the phase exits with a code other than 0, or runs to its deadline | The release goes on as `resolved`. For each failed test file in the output, the supervisor records an extraction on the ops watch, with the package, the file, the names of the failed tests and the end of the output, and files it. The runner creates the Linear issue (ADR 0016). The release record and the summary name the extractions, and the Ops page gives their issues. |
 | The user answers stop | `asked-stop`. The checkout does not move, and the release fails with the reason. |
 | The session ends with no commit | `failed`. The checkout does not move, and the release fails with the reason. |
 | The commit does not have the parents HEAD and `origin/main` of the check | `failed`. The checkout does not move. |
-| The install or the type check exits with a code other than 0, or the deadline of the phase passes | `failed`. The commands after it do not run. The reason names the command, and the end of its output or the timeout. The checkout does not move. |
+| The install or the type check exits with a code other than 0, or runs to the deadline of the phase | `failed`. The commands after it do not run. The reason names the command, and the end of its output or the timeout. The checkout does not move. |
 | HEAD, `MERGE_HEAD` or a tracked file of the checkout changed during the session | `failed`, and the checkout does not move to `sha`. The supervisor aborts nothing: it cannot tell whether a person or the session made the change. The summary names the changes for a person. |
 | `origin/main` moved during the session | The push fails. The merge commit stays unpushed, as in ADR 0035, and the next release goes on from it. |
 | Each end | The supervisor removes the scratch worktree and its branch. |
