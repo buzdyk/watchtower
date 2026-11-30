@@ -25,7 +25,7 @@
 //   ack             ackDelivered() (packages/runner/src/acks.ts): the ack of a later poll after a failed ack.
 //   heartbeatCheck  interruptStale() (poll.ts): a running run that no process of this runner runs, with
 //                   no heartbeat, is interrupted.
-//   interrupt       POST /runs/:id/interrupt (packages/api/src/routes/runs.ts): a runner-restarted
+//   interrupt       POST /runs/:id/interrupt (packages/api/src/routes/run-status.ts): a runner-restarted
 //                   wakeup, or failed after INTERRUPT_LIMIT of them in a row. A usage-limit wakeup is
 //                   not counted. The interrupt of a turn carries its runner: 409
 //                   RUN_TURN_OF_OTHER_RUNNER when the run has a turn of another process. The heartbeat
