@@ -715,27 +715,20 @@ module issue {
       .then(decide(ByOverseer, 1, Dev, 2, 2)).then(claim(2))
       .expect(and { inv, w.runs.get(2).status == Running, w.runs.get(2).kind == DevRun, iss(1).linear == InProgress })
 
-  // The user decides when an issue is ready for dev (ADR 0003): Dev on a sighting also takes an issue in Scoping. The
-  // dev run has fromSighting, and the claim moves the issue to In Progress.
-  run devInScopingTest =
+  // The user decides when an issue is ready for dev (ADR 0003): Dev on a sighting takes an issue in Backlog or Scoping
+  // also. The dev run has fromSighting, and the claim moves the issue to In Progress.
+  run devFromSighting(s: IssueStatus): bool =
     init
-      .then(createIssue(1, InScoping)).then(sync(1))
+      .then(createIssue(1, s)).then(sync(1))
       .expect(and { canDecide(ByUser, 1, Dev), canDecide(ByUser, 1, Scope) })
       .then(decide(ByUser, 1, Dev, 2, 2))
       .expect(and { w.runs.get(2).kind == DevRun, w.runs.get(2).fromSighting })
       .then(claim(2))
       .expect(and { inv, w.runs.get(2).status == Running, iss(1).linear == InProgress })
 
-  // Dev on a sighting also takes an issue in Backlog (ADR 0003). The dev run has fromSighting, and the claim moves
-  // the issue to In Progress.
-  run devFromBacklogSightingTest =
-    init
-      .then(createIssue(1, Backlog)).then(sync(1))
-      .expect(canDecide(ByUser, 1, Dev))
-      .then(decide(ByUser, 1, Dev, 2, 2))
-      .expect(and { w.runs.get(2).kind == DevRun, w.runs.get(2).fromSighting })
-      .then(claim(2))
-      .expect(and { inv, w.runs.get(2).status == Running, iss(1).linear == InProgress })
+  run devInScopingTest = devFromSighting(InScoping)
+
+  run devFromBacklogSightingTest = devFromSighting(Backlog)
 
   // A dev run that is not from a sighting needs DEV_STATUSES. The api refuses it while the store has the issue in
   // Backlog. When Linear has the issue in Backlog at the claim, the claim fails the run.
