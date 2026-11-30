@@ -167,5 +167,8 @@ case "${1:-}" in
     exit 2 ;;
 
   -*) usage >&2; exit 2 ;;
-  *) check "$1" ;;
+  *)
+    # A root without packages/ has no source files and passes. A root that is not a directory fails.
+    if [ ! -d "$1" ]; then echo "$1: no such directory"; exit 1; fi
+    check "$1" ;;
 esac

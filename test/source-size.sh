@@ -74,6 +74,10 @@ lines 700 "x();" | put $src/big.js
 case_ "files outside packages/*/src/, and files that are not .ts or .tsx: skipped" "" 0 ""
 lines 601 "x();" | put $src/deep/dir/big.tsx
 case_ "a .tsx file in a subdirectory of src: checked" "" 1 "$src/deep/dir/big.tsx: 601 lines, limit 600: $fix"
+out=$(bash test/source-size.sh "$tmp/nope"); rc=$?
+if [ "$rc" = 1 ] && [ "$out" = "$tmp/nope: no such directory" ]; then echo "ok   a root that is not a directory: fail"
+else echo "FAIL a root that is not a directory: fail: exit $rc, output: $out"; fails=$((fails + 1)); fi
+case_ "a root without packages/: pass" "" 0 ""
 
 # The kinds of top-level declarations, each of 301 lines.
 for decl in "function f() {" "export function f() {" "export default function f() {" "async function f() {" \
