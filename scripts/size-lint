@@ -18,7 +18,9 @@
 # function starts on a line at column 0 that declares a function, or a const bound to an arrow or a function
 # expression. It ends at the next line that is a "}" alone, with an optional ";" or ")" after it, and its count
 # includes both lines: a line such as "}: {" or "}: Deps) {" that closes a parameter list on many lines does not end
-# it. A declaration whose first line ends with ";", such as an overload signature, is not a function.
+# it. A function also ends at the line before the next top-level declaration, so an arrow with an expression body
+# does not run over a "{ ... } as const" object after it. A declaration whose first line ends with ";", such as an
+# overload signature, is not a function.
 #
 # ROOT/test/source-size.allow lists each file and function that is still over its limit, with a ceiling:
 # "<ceiling> <path>" or "<ceiling> <path>:<function>", sorted by path. An entry passes while its count is at most
@@ -48,6 +50,9 @@ measure() {
       start = FNR
       if ($0 ~ /;[ \t]*$/) name = ""
       next
+    }
+    /^(export )?(default )?(declare )?(const|let|var|type|interface|class|enum) / && name != "" {
+      print FNR - start, FILENAME ":" name; name = ""
     }
     /^}[;)]*[ \t]*$/ && name != "" { print FNR - start + 1, FILENAME ":" name; name = "" }
   ' "$@"

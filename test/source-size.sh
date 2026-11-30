@@ -97,6 +97,12 @@ for end in "};" "});" "})"; do
   { echo "export const f = () => {"; lines 299 "  x();"; echo "$end"; echo "x();"; } | put $src/f.ts
   case_ "\"$end\" ends a function" "" 1 "$src/f.ts:f: 301 lines, limit 300: $fix"
 done
+# An arrow with an expression body has no "}": it ends at the next top-level declaration, not at the "} as const;" of an
+# object after it.
+{ echo "const f = (a: number) =>"; echo "  a + 1;"; echo "export const T = {"; lines 299 "  a: 1,"; echo "} as const;"
+  echo "export function g() {"; echo "}"; } | put $src/f.ts
+case_ "an arrow with an expression body ends at the next top-level declaration, not at the } as const of an object after it" \
+  "" 0 ""
 { echo "export default function () {"; lines 299 "  x();"; echo "}"; } | put $src/f.ts
 case_ "an anonymous default function has the name default" "" 1 "$src/f.ts:default: 301 lines, limit 300: $fix"
 
