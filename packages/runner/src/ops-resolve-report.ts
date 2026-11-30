@@ -54,10 +54,12 @@ export function failedTestFiles(output: string): { file: string; tests: string[]
 
 // What the steps of the release from the fast-forward on did, after the test phase. failedStep: the step that failed,
 // null when each step exited 0. headMoved: true when the fast-forward moved the checkout to the merge commit.
-export type StepsOutcome = { failedStep: string | null; headMoved?: boolean };
+// stopped: a person stopped the drain, so stoppedStep and each step after it did not run (WT-997).
+export type StepsOutcome = { failedStep: string | null; headMoved?: boolean; stopped?: true; stoppedStep?: string };
 
 // The sentence of the body of an extraction about the steps after the test phase.
-function stepsSentence({ failedStep, headMoved }: StepsOutcome): string {
+function stepsSentence({ failedStep, headMoved, stopped, stoppedStep }: StepsOutcome): string {
+  if (stopped) return `A failed test does not stop a release (ADR 0041). The checkout moved to the merge commit, then a person stopped the drain, so \`${stoppedStep ?? "the restart step"}\` did not run.`;
   if (failedStep === null) return "The release went on: a failed test does not stop a release (ADR 0041).";
   if (headMoved === true) return `A failed test does not stop a release (ADR 0041). The checkout moved to the merge commit, then \`${failedStep}\` of the release failed.`;
   return `A failed test does not stop a release (ADR 0041), but \`${failedStep}\` of the release failed.`;

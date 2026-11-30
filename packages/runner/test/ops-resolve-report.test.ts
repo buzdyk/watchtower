@@ -1,6 +1,6 @@
 import { ApiRequestError, type Client } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
-import { type FailedTest, failedTestFiles, failedTestsOf, fileTestFailures, testFailuresLine } from "../src/ops-resolve-report.ts";
+import { type FailedTest, failedTestFiles, failedTestsOf, failureExtraction, fileTestFailures, testFailuresLine } from "../src/ops-resolve-report.ts";
 import { fakeClient } from "./fakes.ts";
 import { testPackageOf, testPhaseCommands } from "../src/ops.ts";
 
@@ -66,6 +66,23 @@ describe("fileTestFailures", () => {
     fake.extractions.file.mockRejectedValueOnce(conflict(error));
     const [out] = await fileTestFailures(client as unknown as Pick<Client, "extractions">, [failure], ctx);
     expect(out!.error).toBe(want);
+  });
+});
+
+// The body of the extraction tells what the steps after the test phase did: only a release whose steps each ran and
+// exited 0 went on.
+describe("failureExtraction", () => {
+  const f = { package: "api", file: "packages/api/test/a.test.ts", tests: ["a"] };
+  const ctx = { runId: "ops1", sha: "abc", command: "pnpm test", output: "FAIL" };
+  it.each([
+    ["each step exited 0", { failedStep: null, headMoved: true }, "The release went on: a failed test does not stop a release (ADR 0041)."],
+    ["a person stopped the drain", { failedStep: null, headMoved: true, stopped: true as const, stoppedStep: "make up" }, "The checkout moved to the merge commit, then a person stopped the drain, so `make up` did not run."],
+    ["a step after the fast-forward failed", { failedStep: "make install", headMoved: true }, "The checkout moved to the merge commit, then `make install` of the release failed."],
+    ["the fast-forward failed", { failedStep: "git merge --ff-only abc", headMoved: false }, "but `git merge --ff-only abc` of the release failed."],
+  ])("%s", (name, steps, want) => {
+    const { body } = failureExtraction(f, { ...ctx, steps });
+    expect(body).toContain(want);
+    if (name !== "each step exited 0") expect(body).not.toContain("The release went on");
   });
 });
 
