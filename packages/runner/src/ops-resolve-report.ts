@@ -94,7 +94,7 @@ export function failedTestsOf(command: TestCommand, output: string, mask: (text:
 }
 
 // The failed test files of the report of the release (PUT /runs/:id/release), as its field: the API fills the issues.
-// None with no failed test, so that the body stays as before WT-1154.
+// None with no failed test.
 export function releaseTestFailures(r: ResolveReport | undefined): { testFailures?: Omit<ReleaseTestFailure, "issue">[] } {
   const failures = r?.testFailures ?? [];
   return failures.length ? { testFailures: failures.map((f) => ({ package: f.package, file: f.file, extractionId: f.extractionId })) } : {};

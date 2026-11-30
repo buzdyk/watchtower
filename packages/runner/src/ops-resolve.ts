@@ -29,8 +29,7 @@ export function testPhaseCommands(packages: string[], installDeps: boolean): Tes
   ];
 }
 
-// The package of a test command of testPhaseCommands, null for the install and the type check. A failed test command
-// does not stop the release (WT-1154).
+// The package of a test command of testPhaseCommands, null for the install and the type check.
 export function testPackageOf(command: TestCommand): string | null {
   return command.at(-1) === "test" ? (/^@watchtower\/(.+)$/.exec(command[2] ?? "")?.[1] ?? null) : null;
 }

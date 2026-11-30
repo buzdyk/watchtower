@@ -550,7 +550,6 @@ describe("the test phase of op_resolve (WT-1045)", () => {
     unmoved();
   });
 
-  // 2026-11-30, ops runs 703b7a1f and db23bbfe: api tests that fail also on origin/main threw the release away.
   it("the tests of a package fail: the release goes on to the commit, ends done, and files an extraction for each failed test file", async () => {
     const o = await gitRepo();
     // A conflict in packages/api only: the follow-up is up, with no new runner lease to wait for.
