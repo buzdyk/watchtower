@@ -769,8 +769,8 @@ describe("routing", () => {
   });
 
   it.each([
-    ["In Review", "WT-30 is in In Review: it needs a spec first"],
-    [null, "WT-30 is in no known status: it needs a spec first"],
+    ["In Review", "WT-30 is in In Review: Dev needs Backlog or Scoping or Todo"],
+    [null, "WT-30 is in no known status: Dev needs Backlog or Scoping or Todo"],
   ])("shows Dev off with its Jev hint and the reason for an issue in %s, also with a dev hint", async (issueStatus, reason) => {
     const v = view(fakeClient({ sightings: async () => [sighting({ issueStatus, hint: sightingHint() })] }), "/inbox/routing");
 
