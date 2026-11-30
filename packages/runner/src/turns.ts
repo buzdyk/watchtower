@@ -1,13 +1,12 @@
-import { type BundleVersion, type Client, drainedError, type EpicMember, type ExchangeCommit, type HandoffAfterDev, type Run, RunKind, samePr, STOPPED_BY_USER, UnreadableBodyError, UnreadableRunError } from "@watchtower/contract";
+import { type BundleVersion, drainedError, type EpicMember, type ExchangeCommit, type HandoffAfterDev, type Run, RunKind, samePr, STOPPED_BY_USER, UnreadableBodyError, UnreadableRunError } from "@watchtower/contract";
 import { type createAgentTurn, type Outcome, STOPPED, type TurnEnd, type TurnOptions, type Working } from "./agent-turn.ts";
 import { isStopped, message, rawKind, unreadableLine } from "./errors.ts";
-import type { GitHubPort } from "./github.ts";
-import type { LinearPort } from "./linear.ts";
 import { haltLine } from "./poll.ts";
 import { retryPost } from "./post.ts";
 import { afterRound } from "./review-range.ts";
 import type { KillResult, ProcessPort } from "./processes.ts";
 import type { Slots } from "./slots.ts";
+import type { RunnerContext } from "./context.ts";
 
 export type StartInput = {
   // The kind of the run. A run without a kind gets it from the Linear status of its issue.
@@ -34,41 +33,37 @@ export type StartInput = {
 
 // The runs of the agent: the start of a claimed run, the end of each turn with the status of the run, the handoff
 // after a dev or merge run, and the beats. This module is the one owner of active: one agent for each run at a time.
-export function createTurns({
-  client,
-  linear,
-  github,
-  root,
-  runner,
-  handoffAfterDev,
-  heartbeatMs,
-  slots,
-  agentTurn,
-  holdUsage,
-  halt,
-  processes,
-  log,
-}: {
-  client: Client;
-  linear: LinearPort;
-  github: GitHubPort;
-  // The primary checkout.
-  root: string;
-  // The ID of this runner process.
-  runner: string;
-  // handoff_after_dev of the settings of the team, at the end of each turn.
-  handoffAfterDev: () => HandoffAfterDev;
-  heartbeatMs: number;
-  slots: Slots;
-  agentTurn: Pick<ReturnType<typeof createAgentTurn>, "turn" | "dropDocuments">;
-  // Holds the agent turns until the end of a usage limit (claim.ts).
-  holdUsage: (resumeAt: number, limit: string | null) => void;
-  // Stops the work on the run in this runner (poll.ts).
-  halt: (runId: string) => Promise<KillResult>;
-  // Kills the processes of the run that are left at the end of each turn, by the env marker of the run.
-  processes: ProcessPort;
-  log: (message: string) => void;
-}) {
+export function createTurns(
+  {
+    client,
+    linear,
+    github,
+    root,
+    runner,
+    log,
+  }: Pick<RunnerContext, "client" | "linear" | "github" | "root" | "runner" | "log">,
+  {
+    handoffAfterDev,
+    heartbeatMs,
+    slots,
+    agentTurn,
+    holdUsage,
+    halt,
+    processes,
+  }: {
+    // handoff_after_dev of the settings of the team, at the end of each turn.
+    handoffAfterDev: () => HandoffAfterDev;
+    heartbeatMs: number;
+    slots: Slots;
+    agentTurn: Pick<ReturnType<typeof createAgentTurn>, "turn" | "dropDocuments">;
+    // Holds the agent turns until the end of a usage limit (claim.ts).
+    holdUsage: (resumeAt: number, limit: string | null) => void;
+    // Stops the work on the run in this runner (poll.ts).
+    halt: (runId: string) => Promise<KillResult>;
+    // Kills the processes of the run that are left at the end of each turn, by the env marker of the run.
+    processes: ProcessPort;
+  },
+) {
   const active = new Map<string, Promise<Outcome>>();
 
   // Starts the agent of a claimed run. When the agent gets its Agent SDK session, the API makes a

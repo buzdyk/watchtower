@@ -1,6 +1,6 @@
 import type { TeamClient } from "../src/team.ts";
 import { describe, expect, it, vi } from "vitest";
-import type { Client, DiskSpace } from "@watchtower/contract";
+import type { DiskSpace } from "@watchtower/contract";
 import type { CheckoutPort, CheckoutUpdate } from "../src/checkout.ts";
 import { createCheckoutJob } from "../src/checkout-job.ts";
 import { createDiskJob } from "../src/disk-job.ts";
@@ -9,6 +9,7 @@ import type { GitHubPort } from "../src/github.ts";
 import { createLinear, type LinearPort, LinearWorkspaceError } from "../src/linear.ts";
 import { createStacksJob } from "../src/stacks-job.ts";
 import { createSyncJob } from "../src/sync-job.ts";
+import { fakeContext } from "./fakes.ts";
 
 // A promise and the functions that settle it.
 function deferred<T = void>() {
@@ -34,7 +35,7 @@ function checkoutJobOf(port: CheckoutPort, report = vi.fn(async () => {}), lease
   const github = { fetch: vi.fn(async () => {}) } as unknown as GitHubPort;
   const client = { checkout: { report } } as unknown as TeamClient;
   const queue = createFetchQueue(github);
-  const job = createCheckoutJob({ client, port, root: "/repo", checkoutMs: 60_000, queue, env: {}, leaseGone, now: Date.now, log: () => {} });
+  const job = createCheckoutJob(fakeContext({ client, lifecycle: { leaseGone } }), { port, checkoutMs: 60_000, queue });
   return { job, report, queue };
 }
 
@@ -253,7 +254,7 @@ describe("createDiskJob", () => {
     let free = 1;
     const port = { minFree: 10, check: vi.fn(async () => disks(free)), stop: vi.fn() };
     const client = { disk: { report: vi.fn(async () => {}) } } as unknown as TeamClient;
-    const job = createDiskJob({ client, port, diskReportMs: 60_000, leaseGone: () => false, now: Date.now, log: () => {} });
+    const job = createDiskJob(fakeContext({ client }), { port, diskReportMs: 60_000 });
     expect(await job.held()).toBe(true);
     free = 50;
     expect(await job.held()).toBe(false);
@@ -274,7 +275,7 @@ describe("createDiskJob", () => {
     report.mockImplementation(async () => {
       if (gone) reportsInLapse++;
     });
-    const job = createDiskJob({ client, port, diskReportMs: 60_000, leaseGone, now: Date.now, log: () => {} });
+    const job = createDiskJob(fakeContext({ client, lifecycle: { leaseGone } }), { port, diskReportMs: 60_000 });
     const held = job.held();
     gone = true;
     check.resolve(disks(50));
@@ -294,7 +295,7 @@ describe("createDiskJob", () => {
     const report = deferred();
     const port = { minFree: 10, check: vi.fn(async () => disks(50)) };
     const client = { disk: { report: vi.fn(() => report.promise) } } as unknown as TeamClient;
-    const job = createDiskJob({ client, port, diskReportMs: 60_000, leaseGone: () => false, now: Date.now, log: () => {} });
+    const job = createDiskJob(fakeContext({ client }), { port, diskReportMs: 60_000 });
     await job.held();
     let stopped = false;
     const stopping = job.stop().then(() => (stopped = true));
@@ -315,7 +316,7 @@ describe("createSyncJob", () => {
       listStatusSpans: vi.fn(async () => []),
       readTeam: vi.fn(async () => true),
     } as unknown as LinearPort;
-    return { job: createSyncJob({ team: "WT", client, linear, syncMs: 60_000, hints: undefined, hintMs: 30_000, log: () => {} }), client };
+    return { job: createSyncJob(fakeContext({ client, linear }), { syncMs: 60_000, hints: undefined, hintMs: 30_000 }), client };
   }
 
   it("a forced sync during a sync in flight starts one more sync after it", async () => {
@@ -345,7 +346,7 @@ describe("createSyncJob", () => {
     const hints = {
       hint: (signal: AbortSignal) => new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(void (aborted = true)))),
     };
-    const job = createSyncJob({ team: "WT", client: {} as Client, linear: {} as LinearPort, syncMs: 60_000, hints, hintMs: 30_000, log: () => {} });
+    const job = createSyncJob(fakeContext({ linear: {} }), { syncMs: 60_000, hints, hintMs: 30_000 });
     void job.hint();
     await job.stop();
     expect(aborted).toBe(true);
@@ -389,17 +390,12 @@ describe("createSyncJob: the check of the Linear team", () => {
     } as unknown as LinearPort & { listIssues: ReturnType<typeof vi.fn> };
     const lines: string[] = [];
     let at = T0;
-    const job = createSyncJob({
-      team: "NS",
+    const job = createSyncJob(fakeContext({ client, team: "NS", linear, now: () => at, log: (line) => lines.push(line) }), {
       linearTeam,
-      client,
-      linear,
       syncMs: 60_000,
       hints: undefined,
       hintMs: 30_000,
       mask: (text) => text.replaceAll("lin_api_secret", "***"),
-      now: () => at,
-      log: (line) => lines.push(line),
     });
     return { job, client, linear, readTeam, lines, tick: () => (at += 1000) };
   }
@@ -559,7 +555,7 @@ describe("createStacksJob", () => {
     const sweep = deferred();
     const stacks = { sweep: vi.fn(() => sweep.promise), stop: vi.fn(), slot: () => undefined };
     const stacksReport = { report: vi.fn((signal: AbortSignal) => new Promise<void>((resolve) => signal.addEventListener("abort", () => report.promise.then(resolve)))) };
-    const job = createStacksJob({ stacks, stackSweepMs: 60_000, stacksReport, stackReportMs: 30_000, leaseGone: () => false, now: Date.now, log: () => {} });
+    const job = createStacksJob(fakeContext(), { stacks, stackSweepMs: 60_000, stacksReport, stackReportMs: 30_000 });
     job.kick();
     job.kick();
     expect(stacks.sweep).toHaveBeenCalledTimes(1);
@@ -579,7 +575,7 @@ describe("createStacksJob", () => {
   it("gives the report its leaseGone", async () => {
     let gone = false;
     const stacksReport = { report: vi.fn(async (_signal: AbortSignal, _leaseGone?: () => boolean) => {}) };
-    const job = createStacksJob({ stacks: undefined, stackSweepMs: 1, stacksReport, stackReportMs: 30_000, leaseGone: () => gone, now: Date.now, log: () => {} });
+    const job = createStacksJob(fakeContext({ lifecycle: { leaseGone: () => gone } }), { stacks: undefined, stackSweepMs: 1, stacksReport, stackReportMs: 30_000 });
     job.kick();
     await job.stop();
     const leaseGone = stacksReport.report.mock.calls[0]![1]!;
@@ -589,7 +585,7 @@ describe("createStacksJob", () => {
   });
 
   it("does nothing without the ports", async () => {
-    const job = createStacksJob({ stacks: undefined, stackSweepMs: 1, stacksReport: undefined, stackReportMs: 1, leaseGone: () => false, now: Date.now, log: () => {} });
+    const job = createStacksJob(fakeContext(), { stacks: undefined, stackSweepMs: 1, stacksReport: undefined, stackReportMs: 1 });
     job.kick();
     await job.stop();
   });

@@ -2,30 +2,30 @@ import type { Client, DiskSpace, ReportDisk } from "@watchtower/contract";
 import { DOCKER_DISK, type DiskPort, formatGib, lowDisks, PRUNE_COOLDOWN_MS } from "./disk.ts";
 import type { ExecResult } from "./ops.ts";
 import { periodic } from "./periodic.ts";
-import type { TeamClient } from "./team.ts";
 import { waited } from "./waited.ts";
+import type { RunnerContext } from "./context.ts";
 
 // The lines at the end of the output of the prune that the log keeps.
 const PRUNE_LOG_LINES = 10;
 
 // The check of the disks in the background: the check, the report, the hold of the runs, and the prune of a low
 // docker disk with its cooldown.
-export function createDiskJob({
-  client,
-  port,
-  diskReportMs,
-  leaseGone,
-  now,
-  log,
-}: {
-  client: TeamClient;
-  port: DiskPort;
-  diskReportMs: number;
-  // True when the runner has no held renew of the lease: then the job sends no report.
-  leaseGone: () => boolean;
-  now: () => number;
-  log: (message: string) => void;
-}) {
+export function createDiskJob(
+  {
+    client,
+    now,
+    log,
+    // When the lease is gone, the job sends no report.
+    lifecycle: { leaseGone },
+  }: Pick<RunnerContext, "client" | "now" | "log" | "lifecycle">,
+  {
+    port,
+    diskReportMs,
+  }: {
+    port: DiskPort;
+    diskReportMs: number;
+  },
+) {
   // A check of the disks. Calls that come while it runs share it. A run gives true when a disk holds the runs.
   const diskChecking = periodic({ name: "disk", every: 0, run: (signal) => checkDisk(signal), now, log });
   let lastDiskReportAt = -Infinity;

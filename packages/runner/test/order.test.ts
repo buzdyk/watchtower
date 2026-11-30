@@ -7,6 +7,7 @@ import { fixedSettings } from "../src/config.ts";
 import { createRunner } from "../src/runner.ts";
 import {
   fakeClient,
+  fakeContext,
   fakeGitHub,
   fakeLinear,
   fakeQuery,
@@ -110,7 +111,7 @@ function setup({
     settings: fixedSettings("WT", { maxRuns }),
     ...(disk ? { disk } : {}),
   });
-  const order = createOrder({ client, team: "WT", linear, github, root: "/repo" });
+  const order = createOrder(fakeContext({ client, linear, github }));
   return { fake, client, github, linear, worktrees, runner, order, calls: q.calls, state };
 }
 

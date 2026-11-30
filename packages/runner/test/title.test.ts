@@ -5,8 +5,7 @@ import type { QueryFn } from "../src/runner.ts";
 import { createSyncJob } from "../src/sync-job.ts";
 import type { TeamClient } from "../src/team.ts";
 import { createTitles, TITLE_LIMIT, TITLE_MODEL, titleOf } from "../src/title.ts";
-import type { LinearPort } from "../src/linear.ts";
-import { assistant, deferred, modelUsage, result } from "./fakes.ts";
+import { fakeContext, assistant, deferred, modelUsage, result } from "./fakes.ts";
 
 const at = new Date("2026-11-15T12:00:00.000Z");
 
@@ -204,7 +203,7 @@ describe("createSyncJob titles", () => {
   it("kicks a round of titles at most once each hintMs, and stop() aborts it", async () => {
     let aborted = false;
     const title = vi.fn((signal: AbortSignal) => new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(void (aborted = true)))));
-    const job = createSyncJob({ team: "WT", client: {} as never, linear: {} as LinearPort, syncMs: 60_000, hints: undefined, hintMs: 30_000, titles: { title }, log: () => {} });
+    const job = createSyncJob(fakeContext({ linear: {} }), { syncMs: 60_000, hints: undefined, hintMs: 30_000, titles: { title } });
     void job.title();
     void job.title();
     expect(title).toHaveBeenCalledTimes(1);

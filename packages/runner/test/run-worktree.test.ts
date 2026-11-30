@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Client } from "@watchtower/contract";
 import { createRunWorktree } from "../src/run-worktree.ts";
 import type { StackSweepPort } from "../src/stacks.ts";
-import { deferred, fakeWorktrees, run } from "./fakes.ts";
+import { deferred, fakeContext, fakeWorktrees, run } from "./fakes.ts";
 
 function setup({ fetchOrigin, slot }: { fetchOrigin?: (cwd: string, signal?: AbortSignal) => Promise<void>; slot?: Promise<void> } = {}) {
   const worktrees = fakeWorktrees();
@@ -10,7 +10,7 @@ function setup({ fetchOrigin, slot }: { fetchOrigin?: (cwd: string, signal?: Abo
   const fetch = vi.fn(fetchOrigin ?? (async () => {}));
   const client = { runs: { update: vi.fn(async () => {}) } } as unknown as Client;
   const stacks = { slot: () => slot } as unknown as StackSweepPort;
-  const port = createRunWorktree({ client, worktrees, stacks, fetchOrigin: fetch, env: {}, log: (line) => lines.push(line) });
+  const port = createRunWorktree(fakeContext({ client, log: (line) => lines.push(line) }), { worktrees, stacks, fetchOrigin: fetch });
   return { ...port, worktrees, fetch, lines };
 }
 

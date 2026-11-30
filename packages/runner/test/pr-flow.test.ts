@@ -1,11 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { ApiRequestError, type Client, DEFAULT_TEAM_SETTINGS, type MergeMain } from "@watchtower/contract";
+import { ApiRequestError, DEFAULT_TEAM_SETTINGS, type MergeMain } from "@watchtower/contract";
 import { createFetchQueue } from "../src/fetch-queue.ts";
 import type { GitHubPort } from "../src/github.ts";
-import type { LinearPort } from "../src/linear.ts";
 import { createPrFlow } from "../src/pr-flow.ts";
 import { createSamePrOfRepo } from "../src/same-pr.ts";
-import { deferred, fakeGitHub, fakeLinear, release, settled } from "./fakes.ts";
+import { fakeContext, deferred, fakeGitHub, release, settled } from "./fakes.ts";
 
 function prFlowOf({
   github = fakeGitHub(),
@@ -36,24 +35,14 @@ function prFlowOf({
   };
   let stopped = false;
   const logs: string[] = [];
-  const flow = createPrFlow({
-    team: "WT",
-    client: client as unknown as Client,
-    github: github as unknown as GitHubPort,
-    linear: fakeLinear() as unknown as LinearPort,
-    root: "/repo",
+  const flow = createPrFlow(fakeContext({ client, github, now, log: (line: string) => logs.push(line), lifecycle: { stopped: () => stopped, leaseGone } }), {
     queue,
-    prBase: "main",
     repos: undefined,
     samePrOfRepo: createSamePrOfRepo({ github: github as unknown as GitHubPort, cwd: "/repo" }),
     mergeMs: 60_000,
     maxMergeRuns: 2,
     settings: () => ({ ...DEFAULT_TEAM_SETTINGS, mergeMain, autoMerge: "never", mergeHoldPaths: [], releaseCheckWrites: false }),
     publishCwd,
-    stopped: () => stopped,
-    leaseGone,
-    now,
-    log: (line: string) => logs.push(line),
   });
   return { flow, client, github, logs, stop: () => ((stopped = true), flow.stop()) };
 }

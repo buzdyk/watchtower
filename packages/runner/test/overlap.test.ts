@@ -7,6 +7,7 @@ import { createRunner } from "../src/runner.ts";
 import { teamClient } from "../src/team.ts";
 import {
   fakeClient,
+  fakeContext,
   fakeGitHub,
   fakeLinear,
   fakeProcesses,
@@ -143,7 +144,7 @@ function setup(initial: Partial<State> = {}) {
     log: (line) => lines.push(line),
   });
   const order = (closed?: (watchId: string, prUrl: string) => boolean) =>
-    createOrder({ client, team: "WT", linear, github, root: "/repo", ...(closed ? { closed } : {}) });
+    createOrder(fakeContext({ client, linear, github }), closed ? { closed } : {});
   const claimOnce = async () => {
     await runner.claim();
     await runner.idle();
@@ -339,7 +340,7 @@ describe("the overlap hold of a queued dev run (ADR 0042)", () => {
       issues: { "DEV-12": { description: spec("docs/"), blockers: [blocker("DEV-7"), blocker("OPS-3")] } },
       runsOf: { "DEV-7": [run({ issue: "DEV-7", kind: "dev", status: "done", branch: branchOf("DEV-7") })] },
     });
-    const order = createOrder({ client: teamClient(t.client, "NS"), team: "NS", linear: t.linear, github: t.github, root: "/repo" });
+    const order = createOrder(fakeContext({ client: teamClient(t.client, "NS"), team: "NS", linear: t.linear, github: t.github }));
     expect(await order.check()(queuedOf("DEV-12"))).toEqual({
       base: branchOf("DEV-7"),
       heldBy: [],
@@ -351,7 +352,7 @@ describe("the overlap hold of a queued dev run (ADR 0042)", () => {
     const t = setup({ ...openPr(), issues: { "WT-12": { description: spec("docs/") }, "WT-993": { description: spec("docs/b.md") } } });
     t.github.branchFiles.mockRejectedValue(new Error("fatal: unable to read tree 1234abcd"));
     const lines: string[] = [];
-    const order = createOrder({ client: t.client, team: "WT", linear: t.linear, github: t.github, root: "/repo", log: (l) => lines.push(l) });
+    const order = createOrder(fakeContext({ client: t.client, linear: t.linear, github: t.github, log: (l) => lines.push(l) }));
     expect((await order.check()(queuedOf("WT-12"))).heldByPaths).toEqual([{ issue: "WT-993", paths: ["docs/"] }]);
     await order.check()(queuedOf("WT-12"));
     expect(lines).toEqual([
@@ -360,7 +361,7 @@ describe("the overlap hold of a queued dev run (ADR 0042)", () => {
     // A missing ref logs no line.
     const quiet: string[] = [];
     t.github.branchFiles.mockRejectedValue(new Error(`fatal: bad revision 'origin/${branchOf("WT-993")}'`));
-    const missing = createOrder({ client: t.client, team: "WT", linear: t.linear, github: t.github, root: "/repo", log: (l) => quiet.push(l) });
+    const missing = createOrder(fakeContext({ client: t.client, linear: t.linear, github: t.github, log: (l) => quiet.push(l) }));
     expect((await missing.check()(queuedOf("WT-12"))).heldByPaths).toEqual([{ issue: "WT-993", paths: ["docs/"] }]);
     expect(quiet).toEqual([]);
   });
@@ -376,7 +377,7 @@ describe("the overlap hold of a queued dev run (ADR 0042)", () => {
       `open work WT-8: git cannot read the diff of ${branchOf("WT-8")} against ${base}, so its files are the Paths: line of the issue: fatal: unable to read tree 1234abcd`;
     const polls = async (t: ReturnType<typeof setup>) => {
       const lines: string[] = [];
-      const order = createOrder({ client: t.client, team: "WT", linear: t.linear, github: t.github, root: "/repo", log: (l) => lines.push(l) });
+      const order = createOrder(fakeContext({ client: t.client, linear: t.linear, github: t.github, log: (l) => lines.push(l) }));
       for (let i = 0; i < 3; i++) expect((await order.check()(queuedOf("WT-12"))).heldByPaths).toEqual([{ issue: "WT-8", paths: ["docs/"] }]);
       return lines;
     };

@@ -3,8 +3,8 @@ import { type CheckoutPort, type CheckoutUpdate, failure, toReport } from "./che
 import type { FetchQueue } from "./fetch-queue.ts";
 import { periodic } from "./periodic.ts";
 import { masked } from "./run-env.ts";
-import type { TeamClient } from "./team.ts";
 import { waited } from "./waited.ts";
+import type { RunnerContext } from "./context.ts";
 
 // The reason of a check while a turn runs in the primary checkout. A skip gives it after the blocker of
 // an update, or alone when no blocker stops an update.
@@ -12,30 +12,28 @@ const TURN_IN_CHECKOUT = "a turn runs in the checkout";
 
 // The update of the primary checkout in the background: the update, the skip, the check during a turn there and
 // the report. Between enter and leave of a run, no update starts: a check runs in its place.
-export function createCheckoutJob({
-  client,
-  port,
-  root,
-  checkoutMs,
-  queue,
-  env,
-  leaseGone,
-  now,
-  log,
-}: {
-  client: TeamClient;
-  // Without it, nothing updates the checkout.
-  port: CheckoutPort | undefined;
-  // The primary checkout, for the log line of a fast-forward.
-  root: string;
-  checkoutMs: number;
-  queue: FetchQueue;
-  env: NodeJS.ProcessEnv;
-  // True when the runner has no held renew of the lease: then the job sends no report.
-  leaseGone: () => boolean;
-  now: () => number;
-  log: (message: string) => void;
-}) {
+export function createCheckoutJob(
+  {
+    client,
+    // For the log line of a fast-forward.
+    root,
+    env,
+    now,
+    log,
+    // When the lease is gone, the job sends no report.
+    lifecycle: { leaseGone },
+  }: Pick<RunnerContext, "client" | "root" | "env" | "now" | "log" | "lifecycle">,
+  {
+    port,
+    checkoutMs,
+    queue,
+  }: {
+    // Without it, nothing updates the checkout.
+    port: CheckoutPort | undefined;
+    checkoutMs: number;
+    queue: FetchQueue;
+  },
+) {
   // True after stop(). The update, the skip and the check do not start then.
   let stopped = false;
   // The runs with a turn in the primary checkout. The checkout updates only when it has no such turn,

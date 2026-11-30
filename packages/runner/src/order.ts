@@ -1,9 +1,8 @@
-import { ApiRequestError, isClosed, type Client, type HeldByPaths, type InProgressWatch, type Issue, type Run, type Team } from "@watchtower/contract";
-import type { GitHubPort } from "./github.ts";
-import type { LinearPort } from "./linear.ts";
+import { ApiRequestError, isClosed, type Client, type HeldByPaths, type InProgressWatch, type Issue, type Run } from "@watchtower/contract";
 import { overlapping, parsePaths } from "./paths.ts";
 import { isOpenWork } from "./pr-limit.ts";
 import type { TeamClient } from "./team.ts";
+import type { RunnerContext } from "./context.ts";
 
 // The declared order of the dev runs (ADR 0018). A Linear "blocked by" relation stacks a dev run on the branch
 // of its blocker, or holds the run while two or more blockers have a branch, or while a blocker has an active dev run
@@ -98,29 +97,26 @@ export function pickOrder(
   return { base: null, heldBy: based.map((b) => b.key).sort(byKey) };
 }
 
-export function createOrder({
-  client,
-  team,
-  linear,
-  github,
-  root,
-  prBase = "main",
-  closed = () => false,
-  log = () => {},
-}: {
-  client: TeamClient;
-  // The team of the runner: the team of each run that it orders, and of its open work.
-  team: Team;
-  linear: Pick<LinearPort, "blockers">;
-  github: GitHubPort;
-  root: string;
-  // The base of the PRs: the base of the diff of a branch of open work that no dev run stacked.
-  prBase?: string;
-  // True when the merged check saw the PR of the watch closed with no merge, as for the open PRs (pr-limit.ts).
-  closed?: (watchId: string, prUrl: string) => boolean;
-  // A diff of the branch of open work that git cannot read for a reason other than a missing ref.
-  log?: (line: string) => void;
-}): OrderPort {
+export function createOrder(
+  {
+    client,
+    // The team of each run that it orders, and of its open work.
+    team,
+    linear,
+    github,
+    root,
+    // The base of the diff of a branch of open work that no dev run stacked.
+    prBase,
+    // A diff of the branch of open work that git cannot read for a reason other than a missing ref.
+    log,
+  }: Pick<RunnerContext, "client" | "team" | "linear" | "github" | "root" | "prBase" | "log">,
+  {
+    closed = () => false,
+  }: {
+    // True when the merged check saw the PR of the watch closed with no merge, as for the open PRs (pr-limit.ts).
+    closed?: (watchId: string, prUrl: string) => boolean;
+  } = {},
+): OrderPort {
   // The reads that the runs of one check share. A new one for each check, so that each check reads them again.
   type Pass = {
     remote: () => Promise<ReadonlySet<string>>;

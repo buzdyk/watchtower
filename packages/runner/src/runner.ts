@@ -12,6 +12,7 @@ import type { CheckoutPort } from "./checkout.ts";
 import { createCheckoutJob } from "./checkout-job.ts";
 import { fixedSettings, type RunnerSettings, SETTINGS_TOPIC } from "./config.ts";
 import { createClaim } from "./claim.ts";
+import type { RunnerContext } from "./context.ts";
 import type { DiskPort } from "./disk.ts";
 import { createDiskJob } from "./disk-job.ts";
 import { createFetchQueue } from "./fetch-queue.ts";
@@ -242,9 +243,27 @@ export function createRunner({
     log,
     onLapse: () => agentTurn.abortAll(LEASE_LAPSED),
   });
+  // The deps that the factories share (context.ts).
+  const ctx: RunnerContext = {
+    client,
+    team,
+    linear,
+    github,
+    root: worktrees.root,
+    prBase,
+    env,
+    runner: lease.runner,
+    now,
+    log,
+    lifecycle: {
+      stopped: () => runnerStopped,
+      leaseGone: () => leasing.lapsed() || leasing.lost(),
+      leaseLapsed: () => leasing.lapsed(),
+    },
+  };
   // The base or the hold of each dev run, from its blockers and the open work with the same paths.
   // The open work of the overlap hold reads the closed PRs of the merged check (prFlow below), as the open PRs do.
-  const order = createOrder({ client, team, linear, github, root: worktrees.root, prBase, closed: (watchId, prUrl) => prFlow.closedPr(watchId, prUrl), log });
+  const order = createOrder(ctx, { closed: (watchId, prUrl) => prFlow.closedPr(watchId, prUrl) });
   // The count of the "runs" changes and the ready events of the stream of serve. A block keeps the count at
   // the start of its resume. streamed: serve reads the stream, so the count follows the changes of the runs.
   // A lost event of the stream sets streamed to false until the next ready.
@@ -272,49 +291,30 @@ export function createRunner({
   // The summary titles of the chats of the team, on the period of the hints.
   const titles = createTitles({ client, query, env, log });
   // The sync of the Linear issues with its resync, the Jev hints and the chat titles.
-  const syncing = createSyncJob({
-    client,
-    team,
+  const syncing = createSyncJob(ctx, {
     linearTeam: () => settings.current().linearTeam,
     project: () => settings.current().linearProject,
-    linear,
     syncMs,
     hints,
     hintMs,
     titles,
     mask: (text) => masked(text, env),
-    now,
-    log,
   });
   // The fetches and pushes of the runner and the updates and checks of the checkout, one at a time.
   const fetchQueue = createFetchQueue(github);
   const { inFetchQueue, fetchOrigin, queuedGithub } = fetchQueue;
   // The update of the primary checkout, its skip, its check during a turn there and its report.
-  const checkoutJob = createCheckoutJob({ client, port: checkout, root: worktrees.root, checkoutMs, queue: fetchQueue, env, leaseGone: () => leasing.lapsed() || leasing.lost(), now, log });
+  const checkoutJob = createCheckoutJob(ctx, { port: checkout, checkoutMs, queue: fetchQueue });
   // The check of the disks, its report, the hold of the runs and the prune.
-  const diskJob = disk && createDiskJob({ client, port: disk, diskReportMs, leaseGone: () => leasing.lapsed() || leasing.lost(), now, log });
+  const diskJob = disk && createDiskJob(ctx, { port: disk, diskReportMs });
   // The sweep and the report of the stacks.
-  const stacksJob = createStacksJob({
-    stacks,
-    stackSweepMs,
-    stacksReport,
-    stackReportMs,
-    leaseGone: () => leasing.lapsed() || leasing.lost(),
-    now,
-    log,
-  });
+  const stacksJob = createStacksJob(ctx, { stacks, stackSweepMs, stacksReport, stackReportMs });
   // The match of the open PR of a branch to the PR of the watch, with one cache of the repo names for the merge check
   // and the turns (same-pr.ts).
   const samePrOfRepo = createSamePrOfRepo({ github, cwd: worktrees.root });
   // The PR flow (pr-flow.ts).
-  const prFlow = createPrFlow({
-    client,
-    team,
-    github,
-    linear,
-    root: worktrees.root,
+  const prFlow = createPrFlow(ctx, {
     queue: fetchQueue,
-    prBase,
     repos,
     samePrOfRepo,
     mergeMs,
@@ -322,36 +322,25 @@ export function createRunner({
     settings: settings.current,
     // Only the WT runner publishes (ADR 0033).
     publishCwd: checks ? publishCwd : undefined,
-    stopped: () => runnerStopped,
-    leaseGone: () => leasing.lapsed() || leasing.lost(),
-    now,
-    log,
   });
   const { queueMerges, checkMergedPrs, checkMergeVerdicts, checkPublishes, checkUnsettledPrs } = prFlow;
   // The acks of the delivered wakeups, and the notes of the runner in the messages of a watch.
   const acks = createAcks({ client, log });
   const notes = createNotes({ client, log });
   // The worktree of a run.
-  const { liveWorktree, ensureWorktree } = createRunWorktree({ client, worktrees, stacks, fetchOrigin, env, log });
+  const { liveWorktree, ensureWorktree } = createRunWorktree(ctx, { worktrees, stacks, fetchOrigin });
   // The test PR of the check runs (ADR 0027): each turn of a check run finds it, or opens it with its issue and its
   // watch. Only the WT runner starts check runs (ADR 0033).
-  const testPrs = createTestPr({ client, team, github: queuedGithub, linear, root: worktrees.root, prBase, target: () => repos?.target() ?? null, fetchOrigin: (cwd) => fetchOrigin(cwd), now, log });
+  const testPrs = createTestPr(ctx, { github: queuedGithub, target: () => repos?.target() ?? null, fetchOrigin: (cwd) => fetchOrigin(cwd) });
   const testPr = async () => (checks && settings.current().releaseCheckWrites ? await testPrs.ensure() : null);
   // The bundle of the team, for each turn (ADR 0034). When this runner first holds the lease, it removes the
   // directories that an earlier runner left in the root.
   const bundles = createBundles({ client, team, root: bundleRoot, ...(bundleFs && { fs: bundleFs }), log });
   // The agent turn of a run, with the controllers of the turns.
-  const agentTurn = createAgentTurn({
-    client,
-    team,
+  const agentTurn = createAgentTurn(ctx, {
     query,
-    linear,
-    github,
     queued: fetchQueue.queued,
     samePrOfRepo,
-    root: worktrees.root,
-    prBase,
-    env,
     order,
     linearRemote,
     toolset,
@@ -360,26 +349,16 @@ export function createRunner({
     settings,
     search,
     bundles,
-    runner: lease.runner,
     checkout: checkoutJob,
     slots,
     notes,
     delivered: acks.has,
-    leaseLapsed: () => leasing.lapsed(),
-    runnerStopped: () => runnerStopped,
     // The claim comes after the agent turn, and reads the drain record on each poll.
     draining: () => claiming.drained(),
-    now,
-    log,
   });
   // The start of a claimed run, the end of each turn and the handoff after it. The claim and the poll come after it,
   // so the usage limit and the stop of a run go in as functions.
-  const turns = createTurns({
-    client,
-    linear,
-    github,
-    root: worktrees.root,
-    runner: lease.runner,
+  const turns = createTurns(ctx, {
     handoffAfterDev: () => settings.current().handoffAfterDev,
     heartbeatMs,
     slots,
@@ -387,24 +366,13 @@ export function createRunner({
     holdUsage: (until, limit) => claiming.holdUsage(until, limit),
     halt: (runId) => polling.halt(runId),
     processes,
-    log,
   });
-  const claiming = createClaim({
-    client,
-    linear,
-    github,
+  const claiming = createClaim(ctx, {
     order,
     slots,
-    root: worktrees.root,
-    prBase,
-    env,
-    runner: lease.runner,
-    team,
     repo: () => repos?.target() ?? null,
     identity,
     claimRetryMs,
-    leaseGone: () => leasing.lapsed() || leasing.lost(),
-    runnerStopped: () => runnerStopped,
     diskHeld,
     updateCheckout,
     fetchOrigin,
@@ -424,33 +392,18 @@ export function createRunner({
       closed: prFlow.closedPr,
       everyMs: mergeMs,
     },
-    now,
-    log,
   });
   const { claim } = claiming;
   // The filings, the sends of the reply rounds and the publishes: the wakeups with no agent turn.
-  const actions = createWakeupActions({
-    client,
-    linear,
-    github,
+  const actions = createWakeupActions(ctx, {
     queuedGithub,
-    env,
     fileGiveUpMs,
     devAfterScoping: () => settings.current().devAfterScoping,
     liveWorktree,
     syncIssues,
-    stopped: () => runnerStopped,
-    now,
-    log,
   });
   // The poll of the wakeups, the resumes, the interrupt of the stale runs and the stop of a run.
-  const polling = createPoll({
-    client,
-    linear,
-    github,
-    root: worktrees.root,
-    runner: lease.runner,
-    env,
+  const polling = createPoll(ctx, {
     pollMs,
     heartbeatMs,
     processes,
@@ -463,12 +416,8 @@ export function createRunner({
     liveWorktree,
     inFetchQueue,
     diskHeld,
-    leaseGone: () => leasing.lapsed() || leasing.lost(),
-    runnerStopped: () => runnerStopped,
     runsSeen: () => (streamed ? runsSeen : null),
     wake: () => wakeServe(),
-    now,
-    log,
   });
   const { startRun } = turns;
   const { poll } = polling;

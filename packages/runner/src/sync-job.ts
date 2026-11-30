@@ -1,43 +1,43 @@
-import type { Client, LinearCheck, Team } from "@watchtower/contract";
-import { type LinearPort, LinearWorkspaceError } from "./linear.ts";
+import type { LinearCheck, Team } from "@watchtower/contract";
+import { LinearWorkspaceError } from "./linear.ts";
 import { periodic } from "./periodic.ts";
 import { createSync } from "./sync.ts";
+import type { RunnerContext } from "./context.ts";
 
 // The sync of the Linear issues with its resync, the Jev hints and the chat titles, in the background.
-export function createSyncJob({
-  client,
-  team,
-  linearTeam,
-  project,
-  linear,
-  syncMs,
-  hints,
-  hintMs,
-  titles,
-  mask = (text) => text,
-  now = Date.now,
-  log,
-}: {
-  client: Client;
-  // The team of the runner: the sync of its issues.
-  team: Team;
-  // linear_team of the settings of the team, at each sync. Without it, the Linear team whose key is the team key.
-  linearTeam?: () => Team | null;
-  // linear_project of the settings of the team, at each sync. Without it, the whole team.
-  project?: () => string | null;
-  linear: LinearPort;
-  syncMs: number;
-  // Without it, sightings and extractions get no hint.
-  hints: { hint(signal: AbortSignal): Promise<void> } | undefined;
-  // The least time between two rounds of hints, and between two rounds of titles.
-  hintMs: number;
-  // Without it, the chats get no summary title.
-  titles?: { title(signal: AbortSignal): Promise<void> };
-  // Masks the secrets in the error of a check of the Linear team.
-  mask?: (text: string) => string;
-  now?: () => number;
-  log: (message: string) => void;
-}) {
+export function createSyncJob(
+  {
+    client,
+    // The sync of the issues of the team.
+    team,
+    linear,
+    now,
+    log,
+  }: Pick<RunnerContext, "client" | "team" | "linear" | "now" | "log">,
+  {
+    linearTeam,
+    project,
+    syncMs,
+    hints,
+    hintMs,
+    titles,
+    mask = (text) => text,
+  }: {
+    // linear_team of the settings of the team, at each sync. Without it, the Linear team whose key is the team key.
+    linearTeam?: () => Team | null;
+    // linear_project of the settings of the team, at each sync. Without it, the whole team.
+    project?: () => string | null;
+    syncMs: number;
+    // Without it, sightings and extractions get no hint.
+    hints: { hint(signal: AbortSignal): Promise<void> } | undefined;
+    // The least time between two rounds of hints, and between two rounds of titles.
+    hintMs: number;
+    // Without it, the chats get no summary title.
+    titles?: { title(signal: AbortSignal): Promise<void> };
+    // Masks the secrets in the error of a check of the Linear team.
+    mask?: (text: string) => string;
+  },
+) {
   // True after stop(). A sync does not start then.
   let stopped = false;
   const issueSync = createSync({ client, linear, team, ...(linearTeam ? { linearTeam } : {}), ...(project ? { project } : {}) });

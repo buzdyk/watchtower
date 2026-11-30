@@ -1,28 +1,30 @@
 import { join } from "node:path";
-import type { Client, Run } from "@watchtower/contract";
+import type { Run } from "@watchtower/contract";
 import { abortable, type SetupStep } from "./abort.ts";
 import { message } from "./errors.ts";
 import { TargetRepoError } from "./makefile.ts";
 import { masked } from "./run-env.ts";
 import type { StackSweepPort } from "./stacks.ts";
 import { inWorktrees, type WorktreePort } from "./worktree.ts";
+import type { RunnerContext } from "./context.ts";
 
 // The worktree of a run: made through the queue of the fetches, and made again when the sweep removed it.
-export function createRunWorktree({
-  client,
-  worktrees,
-  stacks,
-  fetchOrigin,
-  env,
-  log,
-}: {
-  client: Client;
-  worktrees: WorktreePort;
-  stacks?: StackSweepPort;
-  fetchOrigin: (cwd: string, signal?: AbortSignal, onStep?: (step: SetupStep) => void) => Promise<void>;
-  env: NodeJS.ProcessEnv;
-  log: (message: string) => void;
-}) {
+export function createRunWorktree(
+  {
+    client,
+    env,
+    log,
+  }: Pick<RunnerContext, "client" | "env" | "log">,
+  {
+    worktrees,
+    stacks,
+    fetchOrigin,
+  }: {
+    worktrees: WorktreePort;
+    stacks?: StackSweepPort;
+    fetchOrigin: (cwd: string, signal?: AbortSignal, onStep?: (step: SetupStep) => void) => Promise<void>;
+  },
+) {
   // The worktree of a run that resumes or sends a reply round. The sweep removes the worktree of a done watch (WT-635),
   // and the user can reopen the watch after that. Then make worktree makes it again from the branch, and the run gets
   // the new path, which is the same path when make worktree finds no other worktree of the branch. The check waits for

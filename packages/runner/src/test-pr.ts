@@ -1,10 +1,10 @@
-import { isClosed, RELEASE_TEST_BRANCH, type Team, type Watch } from "@watchtower/contract";
+import { isClosed, RELEASE_TEST_BRANCH, type Watch } from "@watchtower/contract";
 import type { GitHubPort } from "./github.ts";
 import { ACTIVE } from "./order.ts";
-import { LinearDeletedIdError, type LinearPort } from "./linear.ts";
+import { LinearDeletedIdError } from "./linear.ts";
 import { isTestPrUrl, prOf } from "./pr-url.ts";
 import { stableIssueId } from "./publish.ts";
-import type { TeamClient } from "./team.ts";
+import type { RunnerContext } from "./context.ts";
 
 // The test PR of the release checks (ADR 0027): the open PR of RELEASE_TEST_BRANCH in the target repo, with its open
 // watch with an issue. The runner owns the branch. When the branch has no open PR, the runner pushes the branch with one
@@ -49,32 +49,29 @@ export type TestPr = { pr: number; repo: string };
 // The test PR, or the error of the step that failed.
 export type TestPrResult = TestPr | { error: string };
 
-export function createTestPr({
-  client,
-  team,
-  github,
-  linear,
-  root,
-  prBase,
-  target,
-  fetchOrigin,
-  now = Date.now,
-  log,
-}: {
-  client: TeamClient;
-  team: Team;
-  // The port with its pushes in the queue of the fetches.
-  github: GitHubPort;
-  linear: LinearPort;
-  // The primary checkout: gh and git run in it. The commit of the marker file changes no file and no branch of it.
-  root: string;
-  prBase: string;
-  // The owner/repo of the origin of WATCHTOWER_REPO in lower case, or null when the runner cannot read it.
-  target: () => string | null;
-  fetchOrigin: (cwd: string) => Promise<void>;
-  now?: () => number;
-  log: (message: string) => void;
-}) {
+export function createTestPr(
+  {
+    client,
+    team,
+    linear,
+    // gh and git run in the primary checkout. The commit of the marker file changes no file and no branch of it.
+    root,
+    prBase,
+    now,
+    log,
+  }: Pick<RunnerContext, "client" | "team" | "linear" | "root" | "prBase" | "now" | "log">,
+  {
+    github,
+    target,
+    fetchOrigin,
+  }: {
+    // The port with its pushes in the queue of the fetches.
+    github: GitHubPort;
+    // The owner/repo of the origin of WATCHTOWER_REPO in lower case, or null when the runner cannot read it.
+    target: () => string | null;
+    fetchOrigin: (cwd: string) => Promise<void>;
+  },
+) {
   // Runs the step, and gives its error with the name of the step.
   async function step<T>(name: string, work: () => Promise<T>): Promise<T> {
     try {

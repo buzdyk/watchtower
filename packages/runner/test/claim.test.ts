@@ -1,4 +1,3 @@
-import type { TeamClient } from "../src/team.ts";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { ApiRequestError, type BundleVersion, type Client, type Digest, type DigestItem, type HandoffConfig, isContractStop, DEFAULT_TEAM_SETTINGS, DRAIN_MS, type InProgressWatch, type LinearCheck, type RunnerDrain, type HandoffShape, RUN_IS_STOPPED, RUN_TURN_OF_OTHER_RUNNER, type Run, type TargetRepo, UnreadableBodyError, UnreadableRunError, type WatchWithRuns } from "@watchtower/contract";
@@ -6,15 +5,13 @@ import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { CONTRACT_STOP, contractStop, createClaim, PROJECT_CONTRACT_STOP } from "../src/claim.ts";
 import { brief } from "../src/errors.ts";
 import type { RunnerIdentity } from "../src/identity.ts";
-import type { GitHubPort } from "../src/github.ts";
 import { BLOCKS, defaultHandoffFiles, fillBlock } from "../src/handoff/blocks.ts";
 import { createHandoffConfigs } from "../src/handoff/configs.ts";
 import { createHandoffShape } from "../src/handoff-shape.ts";
 import type { JevPort } from "../src/jev.ts";
-import type { LinearPort } from "../src/linear.ts";
 import type { createOrder } from "../src/order.ts";
 import { createSlots } from "../src/slots.ts";
-import { claimReport, deferred, fakeGitHub, fakeLinear, run, settled, STACK_TARGETS, wakeup, watchWithRuns } from "./fakes.ts";
+import { fakeContext, claimReport, deferred, fakeGitHub, run, settled, STACK_TARGETS, wakeup, watchWithRuns } from "./fakes.ts";
 
 const T0 = Date.parse("2026-10-28T10:00:00.000Z");
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -114,19 +111,11 @@ function claimOf({
   const handoffShape = vi.fn(pick);
   const lines: string[] = [];
   const clock = { now: T0 };
-  const claim = createClaim({
-    client: client as unknown as TeamClient,
-    linear: fakeLinear() as unknown as LinearPort,
-    github: github as unknown as GitHubPort,
+  const claim = createClaim(fakeContext({ client, github, runner: RUNNER, now: () => clock.now, log: (line) => lines.push(line), lifecycle: { leaseGone: () => lease.gone } }), {
     order: { check: () => async () => ({ heldBy: [], heldByPaths: [] }), of: async () => ({ base: null, heldBy, heldByPaths: [] }) } as unknown as ReturnType<typeof createOrder>,
     slots,
-    root: "/repo",
-    prBase: "main",
-    env: {},
-    runner: RUNNER,
     identity,
     claimRetryMs: 60_000,
-    leaseGone: () => lease.gone,
     diskHeld: async () => diskFull,
     updateCheckout: async () => {},
     fetchOrigin,
@@ -142,8 +131,6 @@ function claimOf({
     beat: () => () => {},
     startRun,
     ...(maxOpenPrs && { prLimit: { max: maxOpenPrs, closed: () => false, everyMs: PR_EVERY_MS } }),
-    now: () => clock.now,
-    log: (line) => lines.push(line),
   });
   return { claim, client, slots, claimedIds, startRun, handoffShape, lines, clock, lease, github, fetchOrigin };
 }
