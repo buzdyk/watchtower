@@ -837,19 +837,28 @@ describe("new team", () => {
     expect(await within(aside.getByRole("list", { name: "Teams" })).findByRole("link", { name: "AB, no runner yet" })).toBeInTheDocument();
   });
 
+  // Only a 400 or a 409 is about the key: only they mark the Team key field invalid. Each error describes the field.
+  const unknown = "The page does not know if the API made team AB. Reload the page and check the teams.";
   it.for([
-    ["a 409", new ApiRequestError(409, { error: "team AB exists" }), "Could not make team AB: team AB exists."],
-    ["a 400", new ApiRequestError(400, { error: "validation failed", issues: [{ path: "team", message: "Invalid string" }] }), "Could not make team AB: team: Invalid string."],
-    ["a 500", new ApiRequestError(500, { error: "internal error" }), "The page does not know if the API made team AB. Reload the page and check the teams."],
-  ] as const)("%s shows the message under the form, and the page stays", async ([, error, text], { signal }) => {
+    ["a 409", new ApiRequestError(409, { error: "team AB exists" }), "Could not make team AB: team AB exists.", true],
+    ["a 400", new ApiRequestError(400, { error: "validation failed", issues: [{ path: "team", message: "Invalid string" }] }), "Could not make team AB: team: Invalid string.", true],
+    ["a 403", new ApiRequestError(403, { error: "the token has no admin role" }), "Could not make team AB: the token has no admin role.", false],
+    ["a 500", new ApiRequestError(500, { error: "internal error" }), unknown, false],
+    ["a failed fetch", new TypeError("Failed to fetch"), unknown, false],
+  ] as const)("%s shows the message under the form, and the page stays", async ([, error, text, invalid], { signal }) => {
     const user = setupUser(signal);
     const createTeam = vi.fn(async () => {
       throw error;
     });
     const { v, at } = viewAt(wt({ createTeam }), "/wt/settings");
     await make(user, v, "AB");
-    expect(await within(await newTeam(v)).findByRole("alert")).toHaveTextContent(text);
+    const el = within(await newTeam(v));
+    expect(await el.findByRole("alert")).toHaveTextContent(text);
     expect(at.current).toBe("/wt/settings");
+    const field = el.getByRole("textbox", { name: "Team key" });
+    expect(field).toHaveAccessibleDescription(expect.stringContaining(text));
+    if (invalid) expect(field).toBeInvalid();
+    else expect(field).not.toBeInvalid();
   });
 
   it("a failed make gives the focus to the Team key field, after the disabled button lost it, and the error describes the field", async ({ signal }) => {
@@ -942,7 +951,7 @@ describe("delete team", () => {
     expect(await form(v, "NS")).toBeInTheDocument();
   });
 
-  it("a failed delete gives the focus to the key field, after the disabled button lost it, and the error describes the field", async ({ signal }) => {
+  it("a failed delete gives the focus to the key field, after the disabled button lost it, and the error describes the field but does not mark it invalid", async ({ signal }) => {
     const user = setupUser(signal);
     const client = ns(async () => {
       // A real browser blurs the disabled Delete button: the focus is on no element.
@@ -956,7 +965,7 @@ describe("delete team", () => {
     await el.findByRole("alert");
     const field = el.getByRole("textbox", { name: "Type NS to confirm" });
     expect(field).toHaveFocus();
-    expect(field).toBeInvalid();
+    expect(field).not.toBeInvalid();
     expect(field).toHaveAccessibleDescription(expect.stringContaining("Could not delete team NS: the runner of the team holds its lease."));
   });
 

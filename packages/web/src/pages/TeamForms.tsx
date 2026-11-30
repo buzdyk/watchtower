@@ -21,6 +21,7 @@ function showError(message: string, set: (error: string | null, sending: boolean
 // POST /teams: the person types the key of a new team. After the make, the row goes into the teams before the next
 // load, and the page goes to the settings of the new team: its settings, its token and its bundle come next. A 4xx
 // shows the message of the api, for example a 409 for a key with a row. A timeout or a 5xx can come after the make.
+// Only a 400 or a 409 is about the key, so only they mark the key input invalid.
 export function NewTeam() {
   const client = useClient();
   const { teams } = useRunners();
@@ -29,6 +30,7 @@ export function NewTeam() {
   const [key, setKey] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [keyError, setKeyError] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const set = (message: string | null, busy: boolean) => {
@@ -42,6 +44,7 @@ export function NewTeam() {
     if (!team) return;
     setSending(true);
     setError(null);
+    setKeyError(false);
     try {
       const row = await client.teams.create({ team });
       teams.update((list) => [...list.filter((t) => t.team !== row.team), row].toSorted((a, b) => a.team.localeCompare(b.team)));
@@ -51,6 +54,7 @@ export function NewTeam() {
         err instanceof ApiRequestError && err.status < 500
           ? `Could not make team ${team}: ${errorText(err)}.`
           : `The page does not know if the API made team ${team}. Reload the page and check the teams.`;
+      setKeyError(err instanceof ApiRequestError && (err.status === 400 || err.status === 409));
       showError(message, set, input, button);
     }
   };
@@ -71,7 +75,7 @@ export function NewTeam() {
             value={key}
             onChange={(e) => setKey(e.target.value)}
             disabled={sending}
-            aria-invalid={error ? true : undefined}
+            aria-invalid={error && keyError ? true : undefined}
             aria-describedby={error ? `${id}-hint ${id}-error` : `${id}-hint`}
             placeholder="NS"
             autoComplete="off"
@@ -98,7 +102,8 @@ export const deleteConfirmText = (team: string) =>
 
 // The delete of a team that is not WT: the person types the team key, and the page sends DELETE /teams/:team. After the
 // delete, the page loads the teams of GET /teams again and goes to the Dashboard of the last team, or of WT when the
-// last team is the deleted team.
+// last team is the deleted team. An error does not mark the key input invalid: the Delete button is disabled until the
+// typed key is the key of the team, so no error is about the key.
 export function DeleteTeam({ team }: { team: string }) {
   const client = useClient();
   const { teams: rows } = useRunners();
@@ -161,7 +166,6 @@ export function DeleteTeam({ team }: { team: string }) {
             value={typed}
             onChange={(e) => setTyped(e.target.value)}
             disabled={sending}
-            aria-invalid={error ? true : undefined}
             aria-describedby={error ? `${id}-confirm ${id}-error` : `${id}-confirm`}
             autoComplete="off"
             spellCheck={false}
