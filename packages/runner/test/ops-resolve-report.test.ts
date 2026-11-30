@@ -2,7 +2,7 @@ import { ApiRequestError, type Client } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { type FailedTest, failedTestFiles, failedTestsOf, failureExtraction, fileTestFailures, testFailuresLine } from "../src/ops-resolve-report.ts";
 import { fakeClient } from "./fakes.ts";
-import { testPackageOf, testPhaseCommands } from "../src/ops.ts";
+import { TYPECHECK_RESERVE_MS, testPackageOf, testPhaseCommands, testTimeout } from "../src/ops.ts";
 
 // The failed test files of the test phase of op_resolve (WT-1154), from the output of vitest.
 describe("failedTestFiles", () => {
@@ -28,6 +28,8 @@ describe("failedTestsOf", () => {
       { package: "api", file: "packages/api/test/a.test.ts", tests: ["a"], command: api!.join(" "), output: "FAIL  test/a.test.ts > a\n***" },
     ]);
     expect(failedTestsOf(api!, "killed\n", mask)).toEqual([{ package: "api", file: null, tests: [], command: api!.join(" "), output: "killed" }]);
+    // A test command that the supervisor killed at its deadline keeps the timeout, for the body of the extraction.
+    expect(failedTestsOf(api!, "killed\n", mask, 60_000)).toEqual([{ package: "api", file: null, tests: [], command: api!.join(" "), output: "killed", timedOut: 60_000 }]);
   });
 
   it("masks a secret in the name of a test and of a file: they go into the body of the extraction", () => {
@@ -39,6 +41,21 @@ describe("failedTestsOf", () => {
       expect(testPackageOf(command)).toBeNull();
       expect(failedTestsOf(command, " FAIL  test/a.test.ts > a\n", mask)).toBeNull();
     }
+  });
+});
+
+// A test command ends TYPECHECK_RESERVE_MS before the deadline of the phase, so that a test that hangs leaves the
+// type check its time (WT-1154). The install and the type check get the time left. Each timeout is at least 1 ms.
+describe("testTimeout", () => {
+  const [install, api, typecheck] = testPhaseCommands(["api"], false);
+  it.each([
+    ["a test command, with the reserve left", api!, TYPECHECK_RESERVE_MS + 60_000, 60_000],
+    ["a test command, with no time over the reserve", api!, TYPECHECK_RESERVE_MS, 1],
+    ["the install", install!, 20 * 60_000, 20 * 60_000],
+    ["the type check", typecheck!, TYPECHECK_RESERVE_MS, TYPECHECK_RESERVE_MS],
+    ["the type check after the deadline", typecheck!, -5, 1],
+  ])("%s", (_name, command, left, want) => {
+    expect(testTimeout(command, left)).toBe(want);
   });
 });
 
@@ -75,14 +92,16 @@ describe("failureExtraction", () => {
   const f = { package: "api", file: "packages/api/test/a.test.ts", tests: ["a"] };
   const ctx = { runId: "ops1", sha: "abc", command: "pnpm test", output: "FAIL" };
   it.each([
-    ["each step exited 0", { failedStep: null, headMoved: true }, "The release went on: a failed test does not stop a release (ADR 0041)."],
-    ["a person stopped the drain", { failedStep: null, headMoved: true, stopped: true as const, stoppedStep: "make up" }, "The checkout moved to the merge commit, then a person stopped the drain, so `make up` did not run."],
-    ["a step after the fast-forward failed", { failedStep: "make install", headMoved: true }, "The checkout moved to the merge commit, then `make install` of the release failed."],
-    ["the fast-forward failed", { failedStep: "git merge --ff-only abc", headMoved: false }, "but `git merge --ff-only abc` of the release failed."],
-  ])("%s", (name, steps, want) => {
-    const { body } = failureExtraction(f, { ...ctx, steps });
+    ["each step exited 0", { failedStep: null, headMoved: true }, undefined, "The release went on: a failed test does not stop a release (ADR 0041)."],
+    ["a person stopped the drain", { failedStep: null, headMoved: true, stopped: true as const, stoppedStep: "make up" }, undefined, "The checkout moved to the merge commit, then a person stopped the drain, so `make up` did not run."],
+    ["a step after the fast-forward failed", { failedStep: "make install", headMoved: true }, undefined, "The checkout moved to the merge commit, then `make install` of the release failed."],
+    ["the fast-forward failed", { failedStep: "git merge --ff-only abc", headMoved: false }, undefined, "but `git merge --ff-only abc` of the release failed."],
+    ["the command timed out", { failedStep: null, headMoved: true }, 90_000, "`pnpm test` timed out after 1.5 min, so the supervisor killed it, in the test phase"],
+  ])("%s", (name, steps, timedOut, want) => {
+    const { body } = failureExtraction(f, { ...ctx, steps, timedOut });
     expect(body).toContain(want);
-    if (name !== "each step exited 0") expect(body).not.toContain("The release went on");
+    if (name !== "each step exited 0" && !timedOut) expect(body).not.toContain("The release went on");
+    if (!timedOut) expect(body).toContain("`pnpm test` failed in the test phase");
   });
 });
 

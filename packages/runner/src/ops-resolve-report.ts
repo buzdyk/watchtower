@@ -17,8 +17,9 @@ export type TestFailure = PutTestFailure & { tests: string[]; error?: string };
 
 // The result of op_resolve (ADR 0041), and the data of its line of the summary. sha: the merge commit, when resolved.
 // files: the files with a conflict. tests: the runs of the test phase of the supervisor, in order: "<command> (exit
-// <n>)" or "<command> (timed out after <m> min)", with m the deadline of the phase (TEST_PHASE_TIMEOUT_MS). None when
-// no run of the phase ended before a stop of the supervisor. reason: when failed or asked-stop. testFailures: the
+// <n>)" or "<command> (timed out after <m> min)", with m the deadline of the phase (TEST_PHASE_TIMEOUT_MS) for the
+// install and the type check, and the timeout of the command (testTimeout) for a test command. None when no run of
+// the phase ended before a stop of the supervisor. reason: when failed or asked-stop. testFailures: the
 // failed test files of a resolved release, each with its extraction (WT-1154).
 export type ResolveReport = {
   status: "resolved" | "asked-stop" | "failed";
@@ -66,15 +67,17 @@ function stepsSentence({ failedStep, headMoved, stopped, stoppedStep }: StepsOut
 }
 
 // The title and the body of the extraction of a failed test file of pkg. command: the command of the test phase.
-// output: the end of its output, masked. steps: what the steps of the release did after the test phase.
+// output: the end of its output, masked. steps: what the steps of the release did after the test phase. timedOut: the
+// timeout in milliseconds, when the supervisor killed the command at its deadline.
 export function failureExtraction(
   f: { package: string; file: string | null; tests: string[] },
-  ctx: { runId: string; sha: string; command: string; output: string; steps: StepsOutcome },
+  ctx: { runId: string; sha: string; command: string; output: string; steps: StepsOutcome; timedOut?: number },
 ) {
   const where = f.file ?? `packages/${f.package}`;
   const tests = f.tests.length ? f.tests.map((t) => `- ${t}`).join("\n") : "- The output names no failed test.";
+  const what = ctx.timedOut === undefined ? "failed" : `timed out after ${minutesOf(ctx.timedOut)} min, so the supervisor killed it,`;
   const body = [
-    `\`${ctx.command}\` failed in the test phase of op_resolve of the release of ops run ${ctx.runId}, on the merge commit ${ctx.sha}. ${stepsSentence(ctx.steps)}`,
+    `\`${ctx.command}\` ${what} in the test phase of op_resolve of the release of ops run ${ctx.runId}, on the merge commit ${ctx.sha}. ${stepsSentence(ctx.steps)}`,
     `Package: ${f.package}\nFile: ${where}`,
     `Failed tests:\n${tests}`,
     `The end of the output:\n\n\`\`\`\n${ctx.output}\n\`\`\``,
@@ -83,16 +86,18 @@ export function failureExtraction(
 }
 
 // A failed test file of the test phase, before the supervisor files it: the command and the end of its output, masked.
-export type FailedTest = { package: string; file: string | null; tests: string[]; command: string; output: string };
+// timedOut: the timeout of the command in milliseconds, when the supervisor killed it at its deadline.
+export type FailedTest = { package: string; file: string | null; tests: string[]; command: string; output: string; timedOut?: number };
 
-// The failed test files of a command of the test phase that exited with a code other than 0, as in its output. A
-// failed test command does not stop the release (WT-1154): the supervisor files an extraction for each file. A test
-// command whose output names no test file gives one failure with no file. Null for the install and the type check:
-// they stay a gate, as does the deadline of the phase.
-export function failedTestsOf(command: TestCommand, output: string, mask: (text: string) => string): FailedTest[] | null {
+// The failed test files of a command of the test phase that exited with a code other than 0, or that the supervisor
+// killed at its deadline (timedOut, in milliseconds), as in its output. A failed or timed-out test command does not
+// stop the release (WT-1154): the supervisor files an extraction for each file. A test command whose output names no
+// test file gives one failure with no file. Null for the install and the type check: they stay a gate, as does the
+// deadline of the phase for them.
+export function failedTestsOf(command: TestCommand, output: string, mask: (text: string) => string, timedOut?: number): FailedTest[] | null {
   const pkg = testPackageOf(command);
   if (pkg === null) return null;
-  const at = { package: pkg, command: command.join(" "), output: failureTail(output, mask) };
+  const at = { package: pkg, command: command.join(" "), output: failureTail(output, mask), ...(timedOut === undefined ? {} : { timedOut }) };
   // The names of the tests and the files go into the body of the extraction, so the supervisor parses the masked output.
   const files = failedTestFiles(mask(output));
   if (!files.length) return [{ ...at, file: null, tests: [] }];
@@ -116,8 +121,8 @@ export async function fileTestFailures(
   ctx: { runId: string; sha: string; team: Team; steps: StepsOutcome },
 ): Promise<TestFailure[]> {
   const out: TestFailure[] = [];
-  for (const { command, output, ...f } of failures) {
-    const { title, body } = failureExtraction(f, { runId: ctx.runId, sha: ctx.sha, command, output, steps: ctx.steps });
+  for (const { command, output, timedOut, ...f } of failures) {
+    const { title, body } = failureExtraction(f, { runId: ctx.runId, sha: ctx.sha, command, output, steps: ctx.steps, timedOut });
     // The client sends a request again after a timeout or a 502 to 504: the API gives the stored row for the same
     // toolCallId, so a repeat makes no second extraction.
     const toolCallId = `release-test:${ctx.runId}:${f.package}:${f.file ?? ""}`;
@@ -172,6 +177,9 @@ export function resolveErrorLine({ sha, reason, started }: ResolveError): string
   }
   return `op_resolve failed after the resolver session committed ${sha}: ${sentenceOf(reason)} The supervisor does not know which steps from the fast-forward on ran: read the output on the watch, and check HEAD and origin/main.`;
 }
+
+// Milliseconds as minutes, with at most one decimal.
+export const minutesOf = (ms: number) => Math.round(ms / 6_000) / 10;
 
 // The end of the output of a failed command of the test phase, for a reason or an extraction.
 export const failureTail = (output: string, mask: (text: string) => string) => mask(tail(output.trim(), TEST_FAILURE_TAIL)) || "no output";

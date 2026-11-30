@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { type Exec, type ExecOptions, stdoutOf, tail } from "./ops-exec.ts";
 import type { GitReads } from "./ops-git.ts";
 import { parseStatus, sentenceOf } from "./ops-parse.ts";
-import { CLEAN_READ, type ConflictRefs, HEAD_READ, INSTALL_DEPS, MERGE_HEAD_READ, PARENTS_READ, SCRATCH_GIT_TIMEOUT_MS, STATUS_READ, scratchName } from "./ops-steps.ts";
+import { CLEAN_READ, type ConflictRefs, HEAD_READ, INSTALL_DEPS, MERGE_HEAD_READ, PARENTS_READ, SCRATCH_GIT_TIMEOUT_MS, STATUS_READ, scratchName, TYPECHECK_RESERVE_MS } from "./ops-steps.ts";
 import { sessionEnv } from "./run-env.ts";
 
 // One command of the test phase of op_resolve, as its file and arguments.
@@ -32,6 +32,13 @@ export function testPhaseCommands(packages: string[], installDeps: boolean): Tes
 // The package of a test command of testPhaseCommands, null for the install and the type check.
 export function testPackageOf(command: TestCommand): string | null {
   return command.at(-1) === "test" ? (/^@watchtower\/(.+)$/.exec(command[2] ?? "")?.[1] ?? null) : null;
+}
+
+// The timeout of a command of the test phase, with left the milliseconds to the deadline of the phase. A test command
+// gets the time left less TYPECHECK_RESERVE_MS, so that a test that hangs leaves that time to the type check. The
+// install and the type check get the time left. A timeout of 0 is no timeout: a command after its deadline gets 1 ms.
+export function testTimeout(command: TestCommand, left: number): number {
+  return Math.max(1, left - (testPackageOf(command) === null ? 0 : TYPECHECK_RESERVE_MS));
 }
 
 // The scratch worktree of op_resolve (ADR 0041) for the checkout at cwd: its add and its removal, the check of the

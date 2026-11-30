@@ -24,6 +24,7 @@ import {
   spawnExec,
   TEST_PHASE_TIMEOUT_MS,
   type TestCommand,
+  TYPECHECK_RESERVE_MS,
   type TestPhaseRun,
   conflictedPackages,
   testPhaseCommands,
@@ -678,6 +679,50 @@ describe("the test phase of op_resolve (WT-1045)", () => {
       expect(body).toContain("The checkout moved to the merge commit, then `make install` of the release failed.");
       expect(body).not.toContain("The release went on");
     });
+  });
+
+  // A test that hangs is not a gate (WT-1154): the test command gets the phase less TYPECHECK_RESERVE_MS, so the type
+  // check after it keeps its time, and the timeout files an extraction as a failed test does.
+  it.each([
+    ["names a file: an extraction for the file", " FAIL  test/a.test.ts > a > fails\n", "packages/api/test/a.test.ts", ["a > fails"]],
+    ["names no file: one extraction for the package", "RUN  v3\n", null, []],
+  ])("a test command runs to its deadline, and its output %s, the type check keeps its reserve, and the release goes on", async (_name, output, file, failed) => {
+    const o = await gitRepo();
+    await conflictIn(o, ["packages/api/src/b.ts"]);
+    const api = "pnpm --filter @watchtower/api --fail-if-no-match test";
+    let clock!: { at: number };
+    o.phase.testResult = async (c) => {
+      if (c.line !== api) return PASSED;
+      clock.at += c.timeout;
+      return { exitCode: 124, output, timedOut: true };
+    };
+    const s = await release(o, [keepOrigin]);
+    clock = s.clock;
+    await s.call(OP_EXECUTE);
+    const res = await s.call(OP_RESOLVE);
+    const testsTime = TEST_PHASE_TIMEOUT_MS - TYPECHECK_RESERVE_MS;
+    expect(o.testCalls.map((c) => [c.line, c.timeout])).toEqual([
+      [INSTALL, TEST_PHASE_TIMEOUT_MS],
+      [api, testsTime],
+      [TYPECHECK, TYPECHECK_RESERVE_MS],
+    ]);
+    const sha = o.git(o.checkout, "rev-parse", "HEAD");
+    expect(o.git(o.origin, "rev-parse", "main")).toBe(sha);
+    expect(res.json).toMatchObject({ status: "resolved", sha, exitCode: 0, failedStep: null, tests: [`${INSTALL} (exit 0)`, `${api} (timed out after 15 min)`, `${TYPECHECK} (exit 0)`] });
+    expect(res.json.testFailures).toEqual([{ package: "api", file, tests: failed, extractionId: expect.any(String) }]);
+    const body = (s.fake.extractions.record.mock.calls[0]![0] as { body: string }).body;
+    expect(body).toContain(`\`${api}\` timed out after 15 min, so the supervisor killed it, in the test phase of op_resolve of the release of ops run ops1, on the merge commit ${sha}.`);
+    expect(s.fake.extractions.file).toHaveBeenCalledTimes(1);
+  });
+
+  it("the install runs to the deadline of the phase: failed, the commands after it do not run, and the checkout does not move", async () => {
+    const o = await gitRepo();
+    await repeatedChange(o);
+    o.phase.testResult = async () => ({ exitCode: 124, output: "", timedOut: true });
+    const { res, unmoved } = await phase(o);
+    expect(o.testCalls.map((c) => c.line)).toEqual([INSTALL]);
+    expect(res.json).toMatchObject({ status: "failed", tests: [`${INSTALL} (timed out after 20 min)`] });
+    unmoved();
   });
 
   it("the phase deadline passes: the command is killed, failed, the reason gives the timeout, and the checkout does not move", async () => {

@@ -19,6 +19,7 @@ import {
   PAUSE_TIMER_MS,
   PUSH_STEP,
   TEST_PHASE_TIMEOUT_MS,
+  testTimeout,
   type CheckoutFacts,
   type GitFacts,
   type IndexLock,
@@ -37,6 +38,7 @@ import {
   failedTestsOf,
   failureTail,
   fileTestFailures,
+  minutesOf,
   releaseTestFailures,
   type ResolveError,
   resolveErrorLine,
@@ -765,16 +767,17 @@ export function createOpsTools({
       const line = command.join(" ");
       // No command starts after a stop of the supervisor.
       if (signal.aborted) return stopped("failed", `The supervisor stopped before \`${line}\` of the test phase, so it did not run. The checkout did not move.`);
-      // A timeout of 0 is no timeout: a command after the deadline gets 1 ms.
-      const timeout = Math.max(1, deadline - now());
+      const timeout = testTimeout(command, deadline - now());
       const run = await ops.runTest(state.path!, command, { timeout, signal });
       if (signal.aborted) return stopped("failed", `The supervisor stopped, so it stopped \`${line}\` of the test phase. The checkout did not move.`);
-      if (run.timedOut) {
-        tests.push(`${line} (timed out after ${minutes(TEST_PHASE_TIMEOUT_MS)} min)`);
-        return stopped("failed", `The test phase ran longer than ${minutes(TEST_PHASE_TIMEOUT_MS)} min, so the supervisor killed \`${line}\`. The checkout did not move.`);
+      // A test command that timed out gives failures as a failed test does (WT-1154). The install and the type check
+      // stay a gate.
+      const failures = run.exitCode === 0 && !run.timedOut ? [] : failedTestsOf(command, run.output, mask, run.timedOut ? timeout : undefined);
+      if (run.timedOut && failures === null) {
+        tests.push(`${line} (timed out after ${minutesOf(TEST_PHASE_TIMEOUT_MS)} min)`);
+        return stopped("failed", `The test phase ran longer than ${minutesOf(TEST_PHASE_TIMEOUT_MS)} min, so the supervisor killed \`${line}\`. The checkout did not move.`);
       }
-      tests.push(`${line} (exit ${run.exitCode})`);
-      const failures = run.exitCode === 0 ? [] : failedTestsOf(command, run.output, mask);
+      tests.push(run.timedOut ? `${line} (timed out after ${minutesOf(timeout)} min)` : `${line} (exit ${run.exitCode})`);
       if (failures === null) return stopped("failed", `\`${line}\` exited with ${run.exitCode} in the scratch worktree, so the supervisor does not take the commit ${commit.sha}. The checkout did not move. The end of its output: ${failureTail(run.output, mask)}`);
       failed.push(...failures);
     }
@@ -1430,9 +1433,6 @@ const isMerge = (step: string | null) => step === FF_MERGE_STEP || step === MERG
 function merged(e: ExecuteResult): boolean {
   return e.failedStep !== FETCH_STEP && !isMerge(e.failedStep) && e.failedStep !== OP_RESOLVE;
 }
-
-// Milliseconds as minutes, with at most one decimal.
-const minutes = (ms: number) => Math.round(ms / 6_000) / 10;
 
 // The line of a pull or a release with commits of main that origin/main did not have. After a no-op merge, HEAD did
 // not move, so the line names only the push.
