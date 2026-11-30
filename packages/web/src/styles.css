@@ -387,8 +387,8 @@ a {
 
 /* Nav */
 
-/* The team of the pages, above the links of the nav: a button in the look of the nav links, with a mark that turns,
-   and the links of the teams below it. */
+/* The team of the pages, above the links of the nav: a button in the look of the nav links, with a mark that turns
+   while the dialog of the teams is open. */
 .team-switcher {
   display: grid;
   gap: var(--space-1);
@@ -429,7 +429,7 @@ a {
 
 /* The link of a team: the runner dot at the left of the name, and the count of the questions that wait at the right
    edge. */
-.team-switcher .nav-sub a {
+.team-dialog .nav-links a {
   gap: var(--space-2);
   justify-content: flex-start;
 }
@@ -498,7 +498,7 @@ a {
 }
 
 /* The team of the page, in the look of the link of the current page. */
-.team-switcher .nav-links > li > a[aria-current="true"] {
+.team-dialog .nav-links > li > a[aria-current="true"] {
   font-weight: 600;
   color: var(--accent-fg);
   background: var(--accent-muted);

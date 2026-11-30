@@ -90,7 +90,7 @@ describe("question alerts", () => {
     await waitFor(() => expect(document.title).toBe("(1) Watch Tower"));
     const aside = within(v.getByRole("complementary"));
     await user.click(aside.getByRole("button", { name: /^Team [A-Z]+(\.|$)/ }));
-    await user.click(await within(aside.getByRole("list", { name: "Teams" })).findByRole("link", { name: /^NS,/ }));
+    await user.click(await within(aside.getByRole("dialog", { name: "Teams" })).findByRole("link", { name: /^NS,/ }));
     await waitFor(() => expect(document.title).toBe("(2) Watch Tower"));
     await tick();
     expect(shown).toEqual([]);

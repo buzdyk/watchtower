@@ -834,7 +834,7 @@ describe("new team", () => {
     expect(await form(v, "AB")).toBeInTheDocument();
     const aside = within(v.getByRole("complementary"));
     await user.click(aside.getByRole("button", { name: /^Team [A-Z]+(\.|$)/ }));
-    expect(await within(aside.getByRole("list", { name: "Teams" })).findByRole("link", { name: "AB, no runner yet" })).toBeInTheDocument();
+    expect(await within(aside.getByRole("dialog", { name: "Teams" })).findByRole("link", { name: "AB, no runner yet" })).toBeInTheDocument();
   });
 
   // Only a 400 or a 409 is about the key: only they mark the Team key field invalid. Each error describes the field.
@@ -984,7 +984,7 @@ describe("delete team", () => {
     // The team switcher has no NS after the load.
     const aside = within(v.getByRole("complementary"));
     await user.click(aside.getByRole("button", { name: /^Team [A-Z]+(\.|$)/ }));
-    const teams = within(aside.getByRole("list", { name: "Teams" }));
+    const teams = within(aside.getByRole("dialog", { name: "Teams" }));
     expect(await teams.findByRole("link", { name: /^WT,/ })).toBeInTheDocument();
     expect(teams.queryByRole("link", { name: /^NS,/ })).not.toBeInTheDocument();
   });
