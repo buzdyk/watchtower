@@ -53,6 +53,8 @@ kill "$board" 2>/dev/null
 check "board.sh reads the board" '[ "$(grep -c "^GET " "$tmp/log")" -ge 4 ]'
 check "each request of board.sh sends X-Watchtower-Actor: overseer and the token" \
   '! grep -v " actor=overseer onbehalf=- auth=Bearer tok$" "$tmp/log" | grep -q .'
+check "board.sh reads only the open questions that wait (the questions of the Questions view)" \
+  'grep -q "^GET /questions?status=open&waits=true " "$tmp/log"'
 cd "$root"
 
 # A write call in SKILL.md: a POST, PUT, PATCH or DELETE of an api path. Each one goes through wt.
@@ -117,6 +119,8 @@ check "the questions section says that the overseer never blocks its session on 
   'echo "$questions" | grep -qF "Never block your session on a question to the user."'
 check "the questions section escalates with POST /questions/:id/escalate, and the api has the route" \
   'echo "$questions" | grep -qF "\`wt POST /questions/:id/escalate '"'"'{\"reason\":" && grep -qF ".post(\"/:id/escalate\"" packages/api/src/routes/questions.ts'
+check "the questions section reads only the open questions of the overseer that wait" \
+  'echo "$questions" | grep -qF "\`wt GET '"'"'/questions?status=open&owner=overseer&waits=true'"'"'\`"'
 check "board.sh shows the owner of each question" 'grep -qF "q.get(\"owner\"" "$skill/board.sh"'
 
 [ "$fails" -eq 0 ] || { echo "$fails failed"; exit 1; }

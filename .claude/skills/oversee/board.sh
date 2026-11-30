@@ -17,7 +17,7 @@ verdict="null" if not v else v.get("decision","?")+"@"+(v.get("headSha") or "")[
 print("watch", w["issue"], "pr="+str(w.get("prUrl")), "verdict="+verdict, "merged="+str(bool(w.get("prMergedAt"))), "done="+str(bool(w.get("doneAt"))))
 for r in w.get("runs",[]): print("run", w["issue"], r["id"][:8], r["kind"], r["status"], w.get("issueStatus"))' 2>/dev/null
     done
-    curl -s -m 10 "${OVERSEER[@]}" "$A/questions?status=open" | python3 -c '
+    curl -s -m 10 "${OVERSEER[@]}" "$A/questions?status=open&waits=true" | python3 -c '
 import json,sys
 for q in json.load(sys.stdin): print("question", q.get("owner", "overseer"), q["issue"], q["id"][:8], q["question"][:90])' 2>/dev/null
     curl -s -m 10 "${OVERSEER[@]}" "$A/asks" | python3 -c '

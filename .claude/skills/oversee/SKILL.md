@@ -83,8 +83,8 @@ Never block your session on a question to the user. Do not use a blocking prompt
 AskUserQuestion) to ask the user, and do not stop the work on the board to wait for an answer. While you
 wait on one answer, the other questions wait too, and so do the runs that asked them.
 
-Read each open question of the overseer (`wt GET '/questions?status=open&owner=overseer'`) with its
-context and options. Answer each question that you can answer with
+Read each open question of the overseer that waits
+(`wt GET '/questions?status=open&owner=overseer&waits=true'`) with its context and options. Answer each question that you can answer with
 `wt POST /questions/:id/answer '{"optionKey":"…","text":"…"}'`. The text gives the reason in one line.
 When the user picked the answer in chat, send it with `ONBEHALF=1`.
 
