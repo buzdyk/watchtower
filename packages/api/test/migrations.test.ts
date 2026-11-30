@@ -1,7 +1,18 @@
 import { PGlite } from "@electric-sql/pglite";
-import { is, type SQL, sql } from "drizzle-orm";
+import { is, Relations, type SQL, sql } from "drizzle-orm";
 import { pushSchema } from "drizzle-kit/api";
-import { getTableConfig, PgDialect, PgTable } from "drizzle-orm/pg-core";
+import {
+  getTableConfig,
+  isPgEnum,
+  isPgMaterializedView,
+  isPgSequence,
+  isPgView,
+  PgDialect,
+  PgPolicy,
+  PgRole,
+  PgSchema,
+  PgTable,
+} from "drizzle-orm/pg-core";
 import { readFile } from "node:fs/promises";
 import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -245,17 +256,31 @@ describe("migrations", { timeout: 60_000 }, () => {
     expect(await storeDefs(db, Object.keys(expected))).toEqual(expected);
   });
 
-  // The drift test reads only the exports of schema.ts: a group file with no `export *` line would escape it.
-  it("export each table of db/schema/ through schema.ts, and no helper of columns.ts but fields, isoFromDriver and Row", async () => {
+  // The drift test reads only the exports of schema.ts: a group file with no `export *` line would escape it. The
+  // guards are the ones with which pushSchema of drizzle-kit picks the objects of the exports.
+  it("export each schema object of db/schema/ through schema.ts, and of columns.ts only fields and isoFromDriver", async () => {
     const folder = fileURLToPath(new URL("../src/db/schema", import.meta.url));
+    const entries = readdirSync(folder, { withFileTypes: true });
+    expect(entries.filter((e) => e.isDirectory()).map((e) => e.name)).toEqual([]);
+    const schemaObject = (v: unknown) =>
+      isPgEnum(v) ||
+      is(v, PgTable) ||
+      is(v, PgSchema) ||
+      isPgView(v) ||
+      isPgMaterializedView(v) ||
+      isPgSequence(v) ||
+      is(v, PgRole) ||
+      is(v, PgPolicy) ||
+      is(v, Relations);
     const exported = new Set<unknown>(Object.values(schema));
     const missing: string[] = [];
-    for (const file of readdirSync(folder).filter((f) => f.endsWith(".ts"))) {
+    for (const file of entries.filter((e) => e.name.endsWith(".ts")).map((e) => e.name)) {
       const group = (await import(join(folder, file))) as Record<string, unknown>;
-      for (const [name, value] of Object.entries(group)) if (is(value, PgTable) && !exported.has(value)) missing.push(`${file}: ${name}`);
+      for (const [name, value] of Object.entries(group)) if (schemaObject(value) && !exported.has(value)) missing.push(`${file}: ${name}`);
     }
     expect(missing).toEqual([]);
-    for (const helper of ["timestamptz", "seq", "fieldsWithout", "oneOwner"]) expect(Object.keys(schema)).not.toContain(helper);
+    const columns = (await import("../src/db/schema/columns.ts")) as Record<string, unknown>;
+    expect(Object.keys(columns).filter((key) => key in schema).sort()).toEqual(["fields", "isoFromDriver"]);
   });
 
   it("give drift for a multi-column constraint with one more column in schema.ts", async () => {
