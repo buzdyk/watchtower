@@ -21,8 +21,9 @@
 //   record          POST /extractions (record_extraction of the agent): unfiled, only on a watch that is not done.
 //   hint            createHints() in packages/runner/src/hints.ts, then POST /extractions/:id/hints: one hint for
 //                   each unfiled extraction that is not filing. The answer is the most probable action at 0.9 or
-//                   more (extractionHintAnswer in packages/contract/src/schemas.ts). With auto, actOnHint: File,
-//                   Drop, or Fix here when fixHereBlock passes. No action after a failed filing (error).
+//                   more (extractionHintAnswer in packages/contract/src/schemas/extractions.ts). With auto,
+//                   actOnHint: File, Drop, or Fix here when fixHereBlock passes. No action after a failed filing
+//                   (error).
 //   decide          POST /extractions/:id/file (File, Scope, Dev: requireFileable, requireNotDone,
 //                   fileExtraction), /drop (requireUnfiled, dropExtraction) and /fix-here (requireUnfiled,
 //                   fixHereBlock, fixHere). Fix here adds a user message (addUserMessage in
@@ -97,7 +98,7 @@ module extractions {
   // The checks of doneBlocker before the unfiled check.
   pure def otherBlockIn(x: World, watch: int): bool = doneBlocked(x, watch) or messageWaitsIn(x, watch)
   pure def blockedIn(x: World, watch: int): bool = otherBlockIn(x, watch) or unfiledIn(x, watch).size() > 0
-  // isUnfiledBlock (packages/contract/src/schemas.ts) in endMergedWatch(): the unfiled check is the block.
+  // isUnfiledBlock (packages/contract/src/schemas/chats.ts) in endMergedWatch(): the unfiled check is the block.
   pure def onlyUnfiledBlockIn(x: World, watch: int): bool = not(otherBlockIn(x, watch)) and unfiledIn(x, watch).size() > 0
 
   def unfiledOf(watch: int): Set[int] = unfiledIn(w, watch)

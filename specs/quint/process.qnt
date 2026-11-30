@@ -38,7 +38,7 @@ module process {
   pure val OPS_RUN = 4
   // The kinds that a person starts in a watch.
   pure val USER_KINDS = Set(Scoping, DevRun, Answer)
-  // WAITING in sightings.ts, DEV_STATUSES and SIGHTING_DEV_STATUSES in packages/contract/src/schemas.ts.
+  // WAITING in sightings.ts, DEV_STATUSES and SIGHTING_DEV_STATUSES in packages/contract/src/schemas/runs.ts.
   pure val WAITING = Set(Backlog, InScoping, Todo)
   pure val DEV_STATUSES = Set(Todo, InProgress)
   pure val SIGHTING_DEV_STATUSES = Set(Backlog, Todo)

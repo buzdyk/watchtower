@@ -1,7 +1,8 @@
 // The shared state of the Watch Tower process, and the pure rules over it.
 //
 // Models: watches, runs, questions and wakeups, with the run statuses of the contract
-// (packages/contract/src/schemas.ts: RunStatus, RunKind, QuestionStatus, WakeupReason).
+// (packages/contract/src/schemas/: RunStatus and RunKind in runs.ts, QuestionStatus in questions.ts,
+// WakeupReason in wakeups.ts).
 // Also the runner and supervisor processes, the runner lease, the pull request of each watch, the
 // commit of main, the dev-run fields and the blockers (segment 4), the extractions (segment 5), and the
 // issues, sightings, drafts and waiting messages (segment 6), and the stop of a run by the user (WT-697).
@@ -398,7 +399,7 @@ module base {
 
   // LIMIT, restartsInARow, outcome and interruptRun of segments 2 and 4 are here, not in runner.qnt and
   // implementation.qnt: quint verify does not flatten a single-name import.
-  // INTERRUPT_LIMIT in packages/contract/src/schemas.ts.
+  // INTERRUPT_LIMIT in packages/contract/src/schemas/chats.ts.
   pure val LIMIT = 3
 
   // The runner-restarted wakeups of r since its last answer or chat wakeup (interruptsInARow).
@@ -536,8 +537,8 @@ module base {
 
   pure val EXTRACTIONS = 1.to(2)
 
-  // The status of an extraction (ExtractionStatus in packages/contract/src/schemas.ts). NoExtraction: the
-  // agent did not record it yet.
+  // The status of an extraction (ExtractionStatus in packages/contract/src/schemas/reviews.ts). NoExtraction:
+  // the agent did not record it yet.
   type ExtractionStatus = NoExtraction | Unfiled | Filed | Dropped | Fixing | Fixed
   // The actions of an extraction (ExtractionAction): File, Drop, Fix here, Scope and Dev. NoAction: a hint
   // with no action at 0.9 or more, or no decision.
