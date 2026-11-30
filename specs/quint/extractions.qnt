@@ -37,7 +37,7 @@
 //   giveUp          fileFailed() and linkFound() in wakeup-actions.ts, then POST /extractions/:id/fail: at the give-up, a
 //                   lookup that finds the issue links it. Else the error, and the ack of the wakeup.
 //   userStartsWatch the user starts a watch on the new Linear issue before the link (startWatch in
-//                   packages/api/src/routes/watches.ts).
+//                   packages/api/src/store/watches.ts).
 //   startAnswer     "Answer review" on the watch page (ADR 0025): an answer run is the latest run of the watch. Fix
 //                   here does not count its worktree (fixHereBlock).
 //   resumeFix       the runner resumes the latest run with the chat-reply wakeup of the Fix here message.
@@ -46,7 +46,7 @@
 //                   reads the PR on GitHub, and calls the api only while it did not merge.
 //   unfix           POST /extractions/:id/unfix: fixing, on a watch that is not done. withdrawMessage withdraws
 //                   the message while no turn got it.
-//   markDone        doneBlocker in packages/api/src/routes/watches.ts: the checks of the base, a message that waits
+//   markDone        doneBlocker in packages/api/src/store/watches.ts: the checks of the base, a message that waits
 //                   (messageWaits), and last the unfiled extractions (unfiledBlock).
 //   checkMerged     endMergedWatch() and fileLeftovers() in packages/runner/src/pr-flow.ts, and markMerged in
 //                   watches.ts: on an open watch, each call sets each fixing extraction back to unfiled

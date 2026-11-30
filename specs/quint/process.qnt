@@ -23,7 +23,7 @@
 // the claim (work() in packages/runner/src/claim.ts: the live status for a scoping and a dev run, watchPr in
 // agent-turn.ts for a handoff, merge or answer run), the resume (resume() in poll.ts: the live issue of a scoping and a
 // dev run, the change to running with requireNoActiveRun), insertRun (packages/api/src/store/runs.ts), and Mark done
-// (doneBlocker in packages/api/src/routes/watches.ts).
+// (doneBlocker in packages/api/src/store/watches.ts).
 module process {
   import base.* from "./base"
 
