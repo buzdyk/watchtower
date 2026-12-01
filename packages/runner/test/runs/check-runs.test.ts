@@ -686,6 +686,22 @@ describe("check runs", () => {
       expect(append(options)).not.toContain("live Watch Tower api");
     });
 
+    it("gives a check run of a project the HEAD commit of the checkout and the rule of needs-user when the update leaves HEAD behind the release", async () => {
+      const behind = "b".repeat(40);
+      const checkout = fakeCheckout(async () => ({ status: "skipped", reason: "the checkout has changes to tracked files", commit: behind.slice(0, 11), behind: 2 }));
+      const { fake, runner, calls, github } = setup({ queue: [checkRun()], checkout, env, team: "NS", repos: fixedRepos("buzdyk/hapsland"), script: passAll });
+      github.head.mockImplementation(async ({ ref }) => (ref === "HEAD" ? behind : MAIN_SHA));
+      withChecks(fake);
+      await runner.claim();
+      await runner.idle();
+      expect(checkout.update).toHaveBeenCalledTimes(1);
+      expect(github.head).toHaveBeenCalledWith({ cwd: "/repo", ref: "HEAD" });
+      const { prompt } = calls[0]!;
+      expect(prompt).toContain(`Do the release checks of release ${MAIN_SHA}.`);
+      expect(prompt).toContain(`The HEAD commit of the primary checkout of the runner is ${behind}, not this sha.`);
+      expect(prompt).toContain(`A check that depends on code newer than ${behind} ends needs-user, with the steps of the user in the body.`);
+    });
+
     it("gives a check run of WT the live stack in its prompt", async () => {
       const { fake, runner, calls } = setup({ queue: [checkRun()], env, script: passAll });
       withChecks(fake);

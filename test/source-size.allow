@@ -9,8 +9,8 @@
 653 packages/contract/src/client.ts:createClient
 986 packages/runner/src/agent-turn.ts
 804 packages/runner/src/agent-turn.ts:createAgentTurn
-1038 packages/runner/src/claim.ts
-946 packages/runner/src/claim.ts:createClaim
+1029 packages/runner/src/claim.ts
+937 packages/runner/src/claim.ts:createClaim
 914 packages/runner/src/github.ts
 609 packages/runner/src/github.ts:createGitHub
 1138 packages/runner/src/linear.ts

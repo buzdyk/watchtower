@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PROJECT_RELEASE_STEPS } from "../src/ops-project-release.ts";
-import { answerPrompt, answersPrompt, checkSystemAppend, handoffPrompt, issuePrompt, mergePrompt, OPS_RESTART_PROMPT, opsPrompt, opsRestartPrompt, opsSystemPrompt, prNumber, resolverPrompt, resumePrompt, skillPrompt, systemAppend, chatPrompt, chatReplyPrompt } from "../src/prompts.ts";
+import { answerPrompt, answersPrompt, checkPrompt, checkSystemAppend, handoffPrompt, issuePrompt, mergePrompt, OPS_RESTART_PROMPT, opsPrompt, opsRestartPrompt, opsSystemPrompt, prNumber, resolverPrompt, resumePrompt, skillPrompt, systemAppend, chatPrompt, chatReplyPrompt } from "../src/prompts.ts";
 import { TEAM_AGENTS_HEADING, teamAgentsLines } from "../src/team-agents.ts";
 import { fakeClient, issue, question, review, verdictOf, wakeup } from "./fakes.ts";
 
@@ -150,6 +150,27 @@ describe("record_check_result in the prompts", () => {
         "For needs-user, the body gives the steps of the user. When the action of the user has a page, give its URL in url and a short label in urlLabel.",
       );
     }
+  });
+});
+
+// The primary checkout of a project can stay behind the release: the prompt gives its HEAD commit and the rule.
+describe("the HEAD commit of the checkout in the prompt of a check run", () => {
+  const release = "a".repeat(40);
+  const behind = "b".repeat(40);
+  it.each<[string, string | null, string]>([
+    ["HEAD at the release", release, "The HEAD commit of the primary checkout of the runner is this sha."],
+    ["HEAD behind the release", behind, `The HEAD commit of the primary checkout of the runner is ${behind}, not this sha. A check that depends on code newer than ${behind} ends needs-user, with the steps of the user in the body.`],
+    ["no HEAD", null, "The runner cannot read the HEAD commit of the primary checkout. Take it as behind this sha. A check that depends on code newer than HEAD ends needs-user"],
+  ])("gives a check run of a project the line of %s", (_case, head, line) => {
+    expect(checkPrompt(release, [], "NS", head)).toContain(line);
+  });
+
+  it("gives a check run of a project with HEAD at the release no rule of newer code", () => {
+    expect(checkPrompt(release, [], "NS", release)).not.toContain("newer than");
+  });
+
+  it("gives a check run of WT no HEAD line", () => {
+    expect(checkPrompt(release, [], "WT", behind)).not.toMatch(/HEAD commit|newer than/);
   });
 });
 

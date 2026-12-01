@@ -1,5 +1,5 @@
-import type { Check, Team } from "@watchtower/contract";
-import { isWatchTowerTeam } from "./team.ts";
+import type { Check, Run, Team } from "@watchtower/contract";
+import { isWatchTowerTeam, type TeamClient } from "./team.ts";
 
 // The lines of a check run: it does the release checks of a live release, and only reads (ADR 0024). With the test
 // tools, it also writes to the test PR (ADR 0027).
@@ -34,9 +34,19 @@ export function checkRunLines(testTools: boolean, project: boolean): string[] {
 // A check of a check run, with the PR of its watch.
 export type CheckOfRun = Pick<Check, "id" | "title" | "body"> & { prUrl: string | null };
 
+// The lines of the HEAD commit of the primary checkout of a project. The update of the checkout can skip or fail, and
+// the agent has no Bash to read HEAD, so the prompt gives it. head: null when the runner cannot read HEAD.
+function headLines(sha: string | null, head: string | null): string[] {
+  if (head !== null && head === sha) return ["The HEAD commit of the primary checkout of the runner is this sha."];
+  const at = head === null ? "The runner cannot read the HEAD commit of the primary checkout. Take it as behind this sha." : `The HEAD commit of the primary checkout of the runner is ${head}, not this sha.`;
+  const newer = head === null ? "HEAD" : head;
+  return [`${at} A check that depends on code newer than ${newer} ends needs-user, with the steps of the user in the body.`];
+}
+
 // The first message of a check run of the team: the release and each of its checks (ADR 0024). The release of a team
-// other than WT is the SHA of main in its repo. No live stack runs it (ADR 0033).
-export function checkPrompt(sha: string | null, checks: CheckOfRun[], team: Team): string {
+// other than WT is the SHA of main in its repo. No live stack runs it (ADR 0033). head: the HEAD commit of the primary
+// checkout, for a team other than WT. WT ignores it: its checks read the live stack.
+export function checkPrompt(sha: string | null, checks: CheckOfRun[], team: Team, head: string | null): string {
   const release = `Do the release checks of release ${sha ?? "with an unknown sha"}.`;
   return [
     ...(isWatchTowerTeam(team)
@@ -45,9 +55,25 @@ export function checkPrompt(sha: string | null, checks: CheckOfRun[], team: Team
           "Do each check on the live stack, then call record_check_result for it with its check ID.",
         ]
       : [
-          `${release} This sha is the SHA of main in the repo, not a deploy: no live stack runs it. The primary checkout of the runner can be behind this sha.`,
+          `${release} This sha is the SHA of main in the repo, not a deploy: no live stack runs it.`,
+          ...headLines(sha, head),
           "Do each check with a read of the repo, then call record_check_result for it with its check ID. A check that needs the host, for example a rebuild, a browser or a login, ends needs-user, with the steps of the user in the body.",
         ]),
     ...checks.flatMap((c) => ["", `## ${c.title}`, "", `Check ID: ${c.id}`, `PR: ${c.prUrl ?? "none"}`, "", c.body.trim()]),
   ].join("\n");
+}
+
+// The first message of a check run: the sha of its release, and each check of the run with the PR of its watch. head:
+// reads the HEAD commit of the primary checkout, after its update. Only a check run of a project reads it.
+export async function checkRunPrompt(
+  { client, team, head }: { client: Pick<TeamClient, "watches" | "releases">; team: Team; head: () => Promise<string | null> },
+  r: Run,
+): Promise<string> {
+  const checks = (await client.watches.checks(r.watchId!)).filter((c) => c.checkRunId === r.id);
+  if (checks.length === 0) throw new Error("The check run has no checks.");
+  const release = checks[0]!.releaseId ? await client.releases.get(checks[0]!.releaseId) : null;
+  const withPr = await Promise.all(
+    checks.map(async (c) => ({ id: c.id, title: c.title, body: c.body, prUrl: (await client.watches.get(c.watchId)).prUrl })),
+  );
+  return checkPrompt(release?.sha ?? null, withPr, team, isWatchTowerTeam(team) ? null : await head());
 }
