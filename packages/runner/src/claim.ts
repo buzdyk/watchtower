@@ -564,7 +564,7 @@ export function createClaim(
     const withPr = await Promise.all(
       checks.map(async (c) => ({ id: c.id, title: c.title, body: c.body, prUrl: (await client.watches.get(c.watchId)).prUrl })),
     );
-    return checkPrompt(release?.sha ?? null, withPr);
+    return checkPrompt(release?.sha ?? null, withPr, team);
   }
 
   // signal: aborts at the signal of serve or at a lost lease. After each await, the claim returns when the signal

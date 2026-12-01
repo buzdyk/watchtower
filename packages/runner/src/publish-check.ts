@@ -2,17 +2,11 @@ import { type Client, GithubReleaseUrl, type PutPublish, type Release, type Team
 import type { GitHubPort } from "./github.ts";
 import type { LinearPort } from "./linear.ts";
 import { isWorktreeCheckout } from "./stacks.ts";
-import { isChecksTeam } from "./team.ts";
 
-// The checkout that gh of the publish check runs in, or undefined: no publish. Only the runner of WT publishes (ADR
-// 0033), and a runner of another team logs nothing. A WT runner that runs from a git worktree has its own database, so
-// its releases are not the releases of the primary runner. It publishes no release, and logs one line.
-export function publishCwdFromCheckout(
-  checkout: string,
-  team: Team,
-  log: (message: string) => void = console.error,
-): string | undefined {
-  if (!isChecksTeam(team)) return undefined;
+// The checkout that gh of the publish check runs in, or undefined: no publish. The runner of each team publishes the
+// releases of its team in its checkout (ADR 0033). A runner that runs from a git worktree has its own database, so its
+// releases are not the releases of the primary runner. It publishes no release, and logs one line.
+export function publishCwdFromCheckout(checkout: string, log: (message: string) => void = console.error): string | undefined {
   if (!isWorktreeCheckout(checkout)) return checkout;
   log(`publish: the runner runs from the worktree ${checkout}: it publishes no release. Only the primary runner publishes.`);
   return undefined;
@@ -21,9 +15,12 @@ export function publishCwdFromCheckout(
 // The publish check (ADR 0026): for each done release with no publishedAt, oldest first, the runner makes the GitHub
 // release with the tag release-<number> on the sha of the release, and then one Linear comment on each distinct issue
 // of its PRs. It reports each step with PUT /releases/:id/publish. gh runs in the checkout of the runner process with
-// its GH_TOKEN, and Linear gets the LINEAR_TOKEN of the runner. No agent publishes.
+// its GH_TOKEN, and Linear gets the LINEAR_TOKEN of the runner. No agent publishes. Only the releases of the team of the
+// runner (ADR 0033). The tag, the title and the notes name no Watch Tower: in a project repo, the GitHub release is of
+// the project.
 export function createPublishCheck({
   client,
+  team,
   github,
   linear,
   root,
@@ -31,6 +28,7 @@ export function createPublishCheck({
   log,
 }: {
   client: Client;
+  team: Team;
   github: GitHubPort;
   linear: LinearPort;
   // The checkout of the runner process, not WATCHTOWER_REPO: the GitHub release goes to its repo.
@@ -44,7 +42,7 @@ export function createPublishCheck({
   // One pass over the unpublished releases. An error on one release does not stop the pass, and the next pass tries
   // again.
   async function check(): Promise<void> {
-    const releases = await client.releases.unpublished();
+    const releases = await client.releases.unpublished({ team });
     const ids = new Set(releases.map((r) => r.id));
     for (const id of lines.keys()) if (!ids.has(id)) lines.delete(id);
     for (const r of releases) {

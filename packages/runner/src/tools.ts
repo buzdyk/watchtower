@@ -66,9 +66,6 @@ export type ToolContext = {
   mask?: (text: string) => string;
   // The kind of the run. A chat and a check run get no record_check, and a check run gets only its own tools (ADR 0024).
   kind?: RunKind | null;
-  // False in the runner of a team other than WT: the run gets no record_check, as only a release of Watch Tower runs a
-  // check (ADR 0024, ADR 0033).
-  checks?: boolean;
   // The teams of GET /runners (ADR 0033). record_extraction takes only them. With no team, it takes any team key,
   // and the API checks it.
   teams?: readonly Team[];
@@ -213,7 +210,6 @@ export function createToolset(context: ToolContext): Toolset {
     scoping,
     mask,
     kind = null,
-    checks = true,
     teams,
     test,
     search,
@@ -351,21 +347,20 @@ export function createToolset(context: ToolContext): Toolset {
 
   const tools: SdkMcpToolDefinition<any>[] = questionTools();
   tools.push(recordExtraction, recordAsk);
-  // A check that needs the change on main and live. Only a run of the WT runner records one (ADR 0024, ADR 0033).
-  if (checks) {
-    tools.push(
-      tool(
-        RECORD_CHECK,
-        "Record a release check: a check that you can do only after the PR of this watch is on main and live. Give a short title, and in the body what to check and what shows that it passed. The first release of Watch Tower that brings the PR, or that starts after its merge, runs it, and only reads. The run goes on.",
-        checkShape,
-        (args, extra) =>
-          call(RecordCheck, { ...args, runId, toolCallId: toolCallId(extra) }, async (input) => {
-            const check = await client.checks.record(input);
-            return { checkId: check.id, status: check.status };
-          }),
-      ),
-    );
-  }
+  // A check that needs the change on main and live. A run of the runner of each team records one: the first release of
+  // the team that brings the PR runs it (ADR 0024, ADR 0033).
+  tools.push(
+    tool(
+      RECORD_CHECK,
+      "Record a release check: a check that you can do only after the PR of this watch is on main and live. Give a short title, and in the body what to check and what shows that it passed. The first release that brings the PR, or that starts after its merge, runs it, and only reads. The run goes on.",
+      checkShape,
+      (args, extra) =>
+        call(RecordCheck, { ...args, runId, toolCallId: toolCallId(extra) }, async (input) => {
+          const check = await client.checks.record(input);
+          return { checkId: check.id, status: check.status };
+        }),
+    ),
+  );
   tools.push(
     // The user picked Fix here on an extraction. The api checks that the extraction is fixing and that the
     // run is a run of its watch. The api stores the merge only at the next poll of the runner, so the tool

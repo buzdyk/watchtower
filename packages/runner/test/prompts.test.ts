@@ -153,6 +153,27 @@ describe("record_check_result in the prompts", () => {
   });
 });
 
+// WT-1172: the runner of each team records the release checks. No team gets the line of record_ask for a check.
+describe("record_check in the prompts", () => {
+  it.each([
+    ["dev", systemAppend(true, true)],
+    ["handoff", systemAppend(true, true, { pr: 42 })],
+    ["answer", systemAppend(true, true, { pr: 42, answer: true })],
+  ])("tells a %s run to call record_check, not record_ask, for a check that needs main", (_kind, append) => {
+    expect(append).toContain("When a check can be done only after the change is on main and live, call record_check");
+    expect(append).toContain("Do not call record_ask for it");
+    expect(append).not.toContain("live, call record_ask");
+  });
+
+  it("gives a check run of a project no test tools and no live stack, also with a test PR or its error", () => {
+    for (const append of [checkSystemAppend(true, null, null, null, true), checkSystemAppend(true, 7, null, null, true), checkSystemAppend(true, { error: "no PR" }, null, null, true)]) {
+      expect(append).toContain("This is a check run. It does the release checks of a release of main in the repo, and it only reads.");
+      expect(append).toContain("for example because it needs a write, or the host: a rebuild, a browser or a login.");
+      expect(append).not.toMatch(/test tools|test PR|live stack runs|live Watch Tower api/);
+    }
+  });
+});
+
 describe("suggest_issues in the prompts", () => {
   it("tells only a chat to send the issues with suggest_issues, and not in prose", () => {
     const line =
@@ -243,7 +264,7 @@ describe("handoff prompts", () => {
   });
 
   it("give a skim handoff run main-agent lines in place of each subagent line (WT-825)", () => {
-    const skim = systemAppend(true, true, { pr: 42, shape: { proof: "output", review: "skim" } }, false, true, false, "/b/x");
+    const skim = systemAppend(true, true, { pr: 42, shape: { proof: "output", review: "skim" } }, false, false, "/b/x");
     expect(skim).not.toMatch(/each subagent|start a new subagent|no subagent still runs|Tell each subagent/);
     expect(skim).toContain("This is a handoff run on PR #42. Follow the steps in your first message, in order.");
     expect(skim).toContain("You write to GitHub and Linear only through the runner tools: push_branch, update_pr, upload_proof and save_issue_document.");
@@ -252,9 +273,9 @@ describe("handoff prompts", () => {
     expect(skim).toMatch(/^On ENOSPC \("no space left on device"\), stop the step\..* call ask_question with its output\./m);
     expect(skim).toMatch(/^Call hand_back only when .* Say what is missing in gap\.$/m);
     const others = {
-      light: systemAppend(true, true, { pr: 42, shape: { proof: "output", review: "light" } }, false, true, false, "/b/x"),
-      full: systemAppend(true, true, { pr: 42, shape: { proof: "shots", review: "full" } }, false, true, false, "/b/x"),
-      "no shape": systemAppend(true, true, { pr: 42 }, false, true, false, "/b/x"),
+      light: systemAppend(true, true, { pr: 42, shape: { proof: "output", review: "light" } }, false, false, "/b/x"),
+      full: systemAppend(true, true, { pr: 42, shape: { proof: "shots", review: "full" } }, false, false, "/b/x"),
+      "no shape": systemAppend(true, true, { pr: 42 }, false, false, "/b/x"),
     };
     for (const [kind, append] of Object.entries(others)) {
       expect(append, kind).toContain("You and each subagent write to GitHub and Linear only through the runner tools");
@@ -313,12 +334,12 @@ describe("bundle lines", () => {
   it("name the plugin directory in the system prompt of each session, and say how its paths and skill names read", () => {
     const line = `The skills, the bindings and the scripts of this run are in the plugin directory ${dir}. In the files of that directory and in the steps of your first message, the paths docs/skills/, docs/agents/ and scripts/ are relative to that directory, not to the checkout, and /<name> is /wt:<name>. A file that is not in that directory, for example scripts/install-deps or scripts/mode-repro, is in the checkout.`;
     const sessions = [
-      systemAppend(true, true, undefined, false, true, false, dir),
-      systemAppend(true, true, { pr: 42 }, false, true, false, dir),
-      systemAppend(true, true, { pr: 42, answer: true }, false, true, false, dir),
-      systemAppend(true, true, { pr: 42, merge: true }, false, true, false, dir),
-      systemAppend(true, true, undefined, false, true, true, dir),
-      systemAppend(true, false, undefined, true, true, true, dir),
+      systemAppend(true, true, undefined, false, false, dir),
+      systemAppend(true, true, { pr: 42 }, false, false, dir),
+      systemAppend(true, true, { pr: 42, answer: true }, false, false, dir),
+      systemAppend(true, true, { pr: 42, merge: true }, false, false, dir),
+      systemAppend(true, true, undefined, false, true, dir),
+      systemAppend(true, false, undefined, true, true, dir),
       checkSystemAppend(true, null, dir),
       checkSystemAppend(true, 7, dir),
     ];
@@ -327,8 +348,8 @@ describe("bundle lines", () => {
   });
 
   it("give the binding of the runner tools and open-threads with the full path in the plugin directory", () => {
-    const handoff = systemAppend(true, true, { pr: 42 }, false, true, false, dir);
-    const answer = systemAppend(true, true, { pr: 42, answer: true }, false, true, false, dir);
+    const handoff = systemAppend(true, true, { pr: 42 }, false, false, dir);
+    const answer = systemAppend(true, true, { pr: 42, answer: true }, false, false, dir);
     expect(handoff).toContain(`${dir}/docs/agents/runner-tools.md maps each write of the skills to its runner tool.`);
     expect(answer).toContain(`${dir}/docs/agents/runner-tools.md maps each write of the skills to its runner tool.`);
     expect(answer).toContain(`Take each threadId from \`${dir}/scripts/open-threads 42 --json\`.`);
@@ -344,8 +365,8 @@ describe("bundle lines", () => {
       "Tell each subagent that runs a skill: the skills, the bindings and the scripts of this run are in the plugin directory /b/x. In the files of that directory, the paths docs/skills/, docs/agents/ and scripts/ are relative to that directory, not to the checkout, and /<name> is /wt:<name>. A file that is not in that directory is in the checkout.";
     const runs: Parameters<typeof systemAppend>[2][] = [{ pr: 42, shape: { proof: "shots", review: "full" } }, { pr: 42 }, { pr: 42, answer: true }];
     for (const run of runs) {
-      expect(systemAppend(true, true, run, false, true, false, "/b/x").split("\n").filter((l) => l === line)).toHaveLength(1);
-      expect(systemAppend(true, true, run, false, true, false, null)).not.toContain("Tell each subagent that runs a skill");
+      expect(systemAppend(true, true, run, false, false, "/b/x").split("\n").filter((l) => l === line)).toHaveLength(1);
+      expect(systemAppend(true, true, run, false, false, null)).not.toContain("Tell each subagent that runs a skill");
     }
   });
 
@@ -878,11 +899,10 @@ describe("the rule of no load in the prompts", () => {
   const runs = {
     dev: systemAppend(true, true),
     "dev without Linear": systemAppend(false, true),
-    "dev of another team": systemAppend(true, true, undefined, false, false),
-    handoff: systemAppend(true, true, { pr: 42 }, false, true, false, "/b/x"),
+    handoff: systemAppend(true, true, { pr: 42 }, false, false, "/b/x"),
     "skim handoff": systemAppend(true, true, { pr: 42, shape: { proof: "output", review: "skim" } }),
     merge: systemAppend(true, true, { pr: 42, merge: true }),
-    answer: systemAppend(true, true, { pr: 42, answer: true }, false, true, false, "/b/x"),
+    answer: systemAppend(true, true, { pr: 42, answer: true }, false, false, "/b/x"),
     check: checkSystemAppend(true),
     "check with the test tools": checkSystemAppend(true, 7, "/b/x"),
   };
@@ -892,7 +912,7 @@ describe("the rule of no load in the prompts", () => {
   });
 
   it("gives no rule to a chat or a scoping run: they have no Bash", () => {
-    for (const append of [systemAppend(true, false, undefined, true, true, true, "/b/x"), systemAppend(true, true, undefined, false, true, true, "/b/x", false)]) {
+    for (const append of [systemAppend(true, false, undefined, true, true, "/b/x"), systemAppend(true, true, undefined, false, true, "/b/x", false)]) {
       for (const line of lines) expect(append).not.toMatch(line);
     }
   });
@@ -932,14 +952,14 @@ describe("the AGENTS.md of the team in the system prompt", () => {
   // file in the plugin directory. Only a handoff run with subagents and an answer run start them.
   const subagentLine = "Tell each subagent: the code rules of the team are in /b/AGENTS.md. The AGENTS.md of the repo wins on a conflict.";
   it.each<[string, boolean, (a: string | null) => string]>([
-    ["dev", false, (a) => systemAppend(true, true, undefined, false, true, false, "/b", true, a)],
-    ["scoping", false, (a) => systemAppend(true, true, undefined, false, true, true, "/b", false, a)],
-    ["handoff", true, (a) => systemAppend(true, true, { pr: 12, shape: { proof: "output", review: "light" } }, false, true, false, "/b", true, a)],
-    ["skim handoff", false, (a) => systemAppend(true, true, { pr: 12, shape: { proof: "output", review: "skim" } }, false, true, false, "/b", true, a)],
-    ["merge", false, (a) => systemAppend(true, true, { pr: 12, merge: true }, false, true, false, "/b", true, a)],
-    ["answer", true, (a) => systemAppend(true, true, { pr: 12, answer: true }, false, true, false, "/b", true, a)],
-    ["answer with no plugin directory", false, (a) => systemAppend(true, true, { pr: 12, answer: true }, false, true, false, null, true, a)],
-    ["chat", false, (a) => systemAppend(true, false, undefined, true, true, true, "/b", true, a)],
+    ["dev", false, (a) => systemAppend(true, true, undefined, false, false, "/b", true, a)],
+    ["scoping", false, (a) => systemAppend(true, true, undefined, false, true, "/b", false, a)],
+    ["handoff", true, (a) => systemAppend(true, true, { pr: 12, shape: { proof: "output", review: "light" } }, false, false, "/b", true, a)],
+    ["skim handoff", false, (a) => systemAppend(true, true, { pr: 12, shape: { proof: "output", review: "skim" } }, false, false, "/b", true, a)],
+    ["merge", false, (a) => systemAppend(true, true, { pr: 12, merge: true }, false, false, "/b", true, a)],
+    ["answer", true, (a) => systemAppend(true, true, { pr: 12, answer: true }, false, false, "/b", true, a)],
+    ["answer with no plugin directory", false, (a) => systemAppend(true, true, { pr: 12, answer: true }, false, false, null, true, a)],
+    ["chat", false, (a) => systemAppend(true, false, undefined, true, true, "/b", true, a)],
     ["check", false, (a) => checkSystemAppend(true, 12, "/b", a)],
     ["check with a test PR error", false, (a) => checkSystemAppend(false, { error: "no PR" }, "/b", a)],
   ])("the %s append ends with the section, has the subagent line: %s, and has neither with no content or only whitespace", (_name, subagent, build) => {

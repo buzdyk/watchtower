@@ -16,6 +16,7 @@ import type { Notes } from "./notes.ts";
 import type { createOrder } from "./order.ts";
 import { retryPost } from "./post.ts";
 import { checkSystemAppend, drainRequest, prNumber, skillPrompt, systemAppend } from "./prompts.ts";
+import { isWatchTowerTeam } from "./team.ts";
 import { masked, secretValues, sessionEnv } from "./run-env.ts";
 import { LINEAR_NOTES, linearNote } from "./turn-messages.ts";
 import type { SamePrOfRepo } from "./same-pr.ts";
@@ -192,7 +193,6 @@ export function createAgentTurn(
     order,
     linearRemote,
     toolset,
-    checks,
     testPr,
     settings,
     search,
@@ -212,8 +212,6 @@ export function createAgentTurn(
     // The connection to the Linear MCP server, or undefined without a Linear token.
     linearRemote: ReturnType<typeof createLinearMcp> | undefined;
     toolset: typeof createToolset;
-    // True when the runs get record_check (ADR 0024).
-    checks: boolean;
     // The test PR of the check runs (ADR 0027): found or opened, the error of the step that failed, or null when the check
     // runs only read. Each turn of a check run calls it, after releaseCheckWrites of the settings.
     testPr: () => Promise<TestPrResult | null>;
@@ -386,7 +384,6 @@ export function createAgentTurn(
       secrets: secretValues(env),
       mask: (text) => masked(text, env),
       kind: r.kind,
-      checks,
       teams,
       // Only a check run gets the test tools (ADR 0027). The runner posts with its own token, in the primary checkout.
       ...(test ? { test: { ...test, github, cwd: root } } : {}),
@@ -517,7 +514,7 @@ export function createAgentTurn(
             systemPrompt: {
               type: "preset",
               preset: "claude_code",
-              append: systemAppend(true, false, undefined, true, true, true, bundle.dir, true, bundle.agents),
+              append: systemAppend(true, false, undefined, true, true, bundle.dir, true, bundle.agents),
             },
             ...(resumeId ? { resume: resumeId } : {}),
           }
@@ -556,13 +553,12 @@ export function createAgentTurn(
               type: "preset",
               preset: "claude_code",
               append: checkRun
-                ? checkSystemAppend(withLinear, test ? test.pr : testSetup && "error" in testSetup ? testSetup : null, bundle.dir, bundle.agents)
+                ? checkSystemAppend(withLinear, test ? test.pr : testSetup && "error" in testSetup ? testSetup : null, bundle.dir, bundle.agents, !isWatchTowerTeam(team))
                 : systemAppend(
                     withLinear,
                     r.issue !== null,
                     handoff && { pr: handoff.pr, merge: handoff.merge, answer: handoff.answer, shape: r.handoffShape },
                     false,
-                    checks,
                     scoping,
                     bundle.dir,
                     implementing,

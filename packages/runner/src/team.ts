@@ -136,10 +136,11 @@ function withCalls<T extends object, C extends object>(target: T | undefined, ca
   }) as unknown as Omit<T, keyof C> & C;
 }
 
-// The team whose runner records release checks, starts check runs and runs the publish check (ADR 0033): only a
-// release of Watch Tower runs a check, and the WT runner works in the Watch Tower repo.
-export const CHECKS_TEAM = "WT";
+// The team of Watch Tower (ADR 0033). Each runner records the release checks of its team, runs its check runs and
+// publishes its releases. Only a check run of WT has a live stack and the test PR of ADR 0027: a release of a project
+// is the SHA of main in its repo, not a deploy.
+export const WATCH_TOWER_TEAM = "WT";
 
-export function isChecksTeam(team: Team): boolean {
-  return team === CHECKS_TEAM;
+export function isWatchTowerTeam(team: Team): boolean {
+  return team === WATCH_TOWER_TEAM;
 }
