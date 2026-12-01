@@ -553,6 +553,9 @@ describe("release checks", () => {
       status: 409,
       body: { error: `another check run is active: ${first.id}` },
     });
+    // The check run of NS goes to waiting and back to running while the check run of WT is still active.
+    expect((await call("PATCH", `/runs/${abRun.id}`, { status: "waiting" })).status).toBe(200);
+    expect((await call("PATCH", `/runs/${abRun.id}`, { status: "running" })).status).toBe(200);
     await client.runs.update(first.id, { status: "done" });
     expect(await client.runs.claim({ team: "WT" })).toMatchObject({ id: second.id, status: "running" });
   });

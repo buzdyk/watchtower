@@ -70,7 +70,7 @@ export function createProjectReleaseTools({
   let finishing = false;
   let executing: Promise<void> | null = null;
   let executed: Fetched | null = null;
-  // The reason when the note or the fetch of op_execute threw.
+  // The reason when the note or the fetch of the last op_execute threw. Each op_execute that passes its checks clears it.
   let executeError: string | null = null;
   // The blocker of the last refusal of op_execute: the api has no release of the run. A later read of the release
   // clears it.
@@ -132,6 +132,8 @@ export function createProjectReleaseTools({
       if (finished || finishing) return refuse("op_finish already ran in this run, so op_execute does not run. Nothing ran.");
       let done!: () => void;
       executing = new Promise((resolve) => (done = resolve));
+      // An earlier note failure does not name this call: a refusal of this call sets blocker.
+      executeError = null;
       try {
         const row = await readRow();
         if (typeof row === "string") {

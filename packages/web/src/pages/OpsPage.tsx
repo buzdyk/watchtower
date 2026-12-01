@@ -45,7 +45,8 @@ const COMMANDS: OpsAction[] = ["runner", "pull", "up"];
 // The list shows this number of the newest releases, and Load more shows this number more.
 export const RELEASES_PAGE = 10;
 
-// The rows of the Commands tab of a team other than WT: its supervisor has only the runner action (ADR 0033).
+// The rows of the Commands tab of a team other than WT. Its supervisor also runs release, as a record only, but the
+// Release button is in the Releases tab (ADR 0033).
 const TEAM_COMMANDS: OpsAction[] = ["runner"];
 
 type Tab = "releases" | "commands" | "stacks" | "health" | "runners";
@@ -56,12 +57,9 @@ const TABS: { key: Tab; label: string }[] = [
   { key: "health", label: "Health" },
   { key: "runners", label: "Runners" },
 ];
-// The releases exist only for WT (ADR 0033), so another team has no Releases tab.
-const tabsOf = (team: string) => (team === MAIN_TEAM ? TABS : TABS.filter((t) => t.key !== "releases"));
-// The tab is in the URL (?tab=commands), so that a link can open it. With no tab, or a tab that the team does not
-// have, the page opens the first tab of the team: Releases for WT, Commands for another team.
-const tabOf = (params: URLSearchParams, tabs: typeof TABS): Tab =>
-  tabs.find((t) => t.key === params.get("tab"))?.key ?? tabs[0]!.key;
+// The tab is in the URL (?tab=commands), so that a link can open it. With no tab, or a tab that does not exist, the
+// page opens Releases. Each team has its releases (ADR 0033), so each team has each tab.
+const tabOf = (params: URLSearchParams): Tab => TABS.find((t) => t.key === params.get("tab"))?.key ?? TABS[0]!.key;
 
 // The statuses of an op that is not over. While one op has one, no other op starts.
 const ACTIVE: Run["status"][] = ["queued", "running", "waiting", "interrupted"];
@@ -90,23 +88,22 @@ export function OpsPage() {
   );
 }
 
-// The fixed ops actions of the team (ADR 0017, ADR 0023, ADR 0033), and for WT the list of the releases, in tabs.
-// Releases (WT only): the Release button and the releases. Commands: the rows of the other actions, only Restart the
-// runner for a team other than WT. Stacks, Health and Runners only read. Each button starts an ops run of the team, which the
-// supervisor of the team runs.
+// The fixed ops actions of the team (ADR 0017, ADR 0023, ADR 0033), and the list of the releases of the team, in tabs.
+// Releases: the Release button and the releases. The release of a project has no follow-up and no drain, so its tab
+// has neither. Commands: the rows of the other actions, only Restart the runner for a team other than WT. Stacks,
+// Health and Runners only read. Each button starts an ops run of the team, which the supervisor of the team runs.
 // The buttons are disabled when that supervisor has no current report, and while an op of the team is active.
 function OpsTeam({ team }: { team: string }) {
   const id = useId();
   const client = useClient();
   const [params, setParams] = useSearchParams();
-  const tabs = tabsOf(team);
-  const tab = tabOf(params, tabs);
+  const tab = tabOf(params);
   const commands = team === MAIN_TEAM ? COMMANDS : TEAM_COMMANDS;
   const selectTab = (next: Tab) => {
     setParams(
       (was) => {
         const to = new URLSearchParams(was);
-        if (next === tabs[0]!.key) to.delete("tab");
+        if (next === TABS[0]!.key) to.delete("tab");
         else to.set("tab", next);
         return to;
       },
@@ -117,18 +114,15 @@ function OpsTeam({ team }: { team: string }) {
   // Left and right arrows move between the tabs, and wrap at the ends.
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-    const at = tabs.findIndex((t) => t.key === tab);
+    const at = TABS.findIndex((t) => t.key === tab);
     const step = event.key === "ArrowRight" ? 1 : -1;
-    selectTab(tabs[(at + step + tabs.length) % tabs.length]!.key);
+    selectTab(TABS[(at + step + TABS.length) % TABS.length]!.key);
   };
   const runnersParams = new URLSearchParams(params);
   runnersParams.set("tab", "runners");
   const runnersLink = `?${runnersParams.toString()}`;
   const state = useLive(() => client.ops.get({ team }), topicsOf("ops"));
-  const releases = useLive(
-    () => (team === MAIN_TEAM ? client.releases.list() : Promise.resolve([])),
-    topicsOf("releases"),
-  );
+  const releases = useLive(() => client.releases.list({ team }), topicsOf("releases"), team);
   const stacks = useLive(() => client.stacks.get({ team }), topicsOf("stacks"));
   const health = useLive(() => client.teamHealth(team), topicsOf("health"));
   const now = useNow();
@@ -238,7 +232,7 @@ function OpsTeam({ team }: { team: string }) {
       {/* The supervisor line and the error of a start are above the tabs: they apply to the buttons of the Releases
           and Commands tabs. The Stacks, Health and Runners tabs have no button. */}
       <div className="tabs" role="tablist" aria-label="Ops" onKeyDown={onKeyDown}>
-        {tabs.map((t) => (
+        {TABS.map((t) => (
           <button
             key={t.key}
             id={`${id}-${t.key}-tab`}
@@ -254,7 +248,7 @@ function OpsTeam({ team }: { team: string }) {
           </button>
         ))}
       </div>
-      {tabs.map((t) => (
+      {TABS.map((t) => (
         <div
           key={t.key}
           id={`${id}-${t.key}`}
@@ -266,10 +260,10 @@ function OpsTeam({ team }: { team: string }) {
         >
           {tab === t.key && t.key === "releases" && (
             <>
-              {drainLine}
+              {team === MAIN_TEAM && drainLine}
               {data && (
                 <ReleaseStart
-                  followUp={pendingFollowUp(data, data.last.release ?? null)}
+                  followUp={team === MAIN_TEAM ? pendingFollowUp(data, data.last.release ?? null) : null}
                   disabled={disabled}
                   onStart={start}
                 />
@@ -638,8 +632,7 @@ function StackCard({ stack, old }: { stack: StackRow; old: boolean }) {
   );
 }
 
-// The releases, newest first (ADR 0023), with the SHA, the PRs and the run summary of each. The api gives all the
-// releases.
+// The releases of the team, newest first (ADR 0023, ADR 0033), with the SHA, the PRs and the run summary of each.
 function Releases({
   releases,
   op,

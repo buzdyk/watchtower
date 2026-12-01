@@ -545,8 +545,8 @@ export function createSupervisor({
     const given = wakeups.filter((x) => x.reason === "question-answered");
     const answered = given.length > 0 ? answersPrompt(await Promise.all(given.map((x) => client.questions.get(x.refId)))) : null;
     // A run with no Agent SDK session gets a new turn with the ops prompt. Example: patientClient tried a claim
-    // again after the api claimed the run, and no turn started. The note check of op_execute keeps the command
-    // to one run.
+    // again after the api claimed the run, and no turn started. The note check of op_execute keeps a command of the
+    // checkout to one run. A project release has no note check: it fetches again, and a fetch only moves origin refs.
     const first = found.sdkSessionId ? (restart ? [opsRestartPrompt(action.data, team)] : []) : [opsPrompt(action.data, team)];
     const prompt = [...first, ...(answered ? [answered] : [])].join("\n\n");
     // patientClient sends the change again after a lost response: the api gives the run as it is for the same

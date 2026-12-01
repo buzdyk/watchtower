@@ -4,36 +4,48 @@ import { WatchIconLink } from "../components/IconLinks.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { Time } from "../components/Time.tsx";
 import { watchPath } from "../owner.ts";
+import { MAIN_TEAM } from "../runners.tsx";
 
 // The release checks of a watch, oldest first (ADR 0024): the checks that its runs recorded, and on the watch of a
 // check run, the checks of that run. A check of another watch links to it.
-export function CheckList({ checks, watchId }: { checks: Check[]; watchId: string }) {
+// team: the team of the watch, which the texts of the status name.
+export function CheckList({ checks, watchId, team }: { checks: Check[]; watchId: string; team: string }) {
   if (checks.length === 0) return <p className="state">No release checks yet.</p>;
   return (
     <ol className="stack" aria-label="Release checks">
       {checks.map((check) => (
         <li key={check.id}>
-          <CheckCard check={check} other={check.watchId !== watchId} />
+          <CheckCard check={check} other={check.watchId !== watchId} team={team} />
         </li>
       ))}
     </ol>
   );
 }
 
-// What each status tells the user.
-const STATUS_TEXT: Record<Check["status"], string> = {
-  waiting: "Waits for a release of the team that brings the PR of the watch, or that starts after its merge.",
-  running: "A check run of a release does it now.",
-  passed: "The check passed.",
-  failed: "The check failed. Its extraction is on the watch of the check run.",
-  "needs-user": "Only you can do the check. Its ask is on the watch of the check run.",
-  dropped: "No release runs the check.",
-};
+// What each status tells the user. In WT, a release deploys Watch Tower and the check runs on the live stack. In a
+// project, a release is a record of main in the repo of the team, not a deploy (ADR 0033).
+function statusText(status: Check["status"], team: string): string {
+  const wt = team === MAIN_TEAM;
+  switch (status) {
+    case "waiting":
+      return `Waits for a release of ${wt ? "Watch Tower" : team} that brings the PR of the watch, or that starts after its merge.`;
+    case "running":
+      return "A check run of a release does it now.";
+    case "passed":
+      return wt ? "The check passed on the live stack." : `The check passed on the SHA of main of the release of ${team}.`;
+    case "failed":
+      return "The check failed. Its extraction is on the watch of the check run.";
+    case "needs-user":
+      return "Only you can do the check. Its ask is on the watch of the check run.";
+    case "dropped":
+      return "No release runs the check.";
+  }
+}
 
 // The reason of a check that the api dropped before it stored one: the watch closed with no PR.
 const NO_PR = "The watch closed with no PR, so no release brings it.";
 
-function CheckCard({ check, other }: { check: Check; other: boolean }) {
+function CheckCard({ check, other, team }: { check: Check; other: boolean; team: string }) {
   const id = useId();
   return (
     <article className="row" aria-labelledby={`${id}-title`}>
@@ -50,7 +62,7 @@ function CheckCard({ check, other }: { check: Check; other: boolean }) {
       <h2 id={`${id}-title`} className="card-title">
         {check.title}
       </h2>
-      <p className="state">{STATUS_TEXT[check.status]}</p>
+      <p className="state">{statusText(check.status, team)}</p>
       <Markdown text={check.body} />
       {check.status === "dropped" ? (
         <section aria-label="Reason">

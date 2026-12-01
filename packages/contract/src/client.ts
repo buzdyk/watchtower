@@ -440,9 +440,9 @@ export function createClient(options: ClientOptions) {
     checks: {
       // A waiting release check on the watch of the run (ADR 0024).
       record: (input: s.RecordCheck) => call("POST", "/checks", s.Check, input),
-      // One item for each watch with a PR and at least one waiting check, for the merged-PR poll of the runner. With
-      // team: only the watches of the team.
-      waiting: ({ team }: Partial<TeamOption> = {}) => call("GET", `/checks/waiting${query({ team })}`, z.array(s.WaitingChecks)),
+      // One item for each watch with a PR and at least one waiting check, for the merged-PR poll of the runner. team:
+      // only the watches of the team.
+      waiting: (params: { team?: s.Team } = {}) => call("GET", `/checks/waiting${query(params)}`, z.array(s.WaitingChecks)),
       // The result of the check run. 409 for a check that is not running or not of the run.
       result: (checkId: string, input: s.RecordCheckResult) =>
         call("POST", `/checks/${id(checkId)}/result`, s.Check, input),
@@ -538,10 +538,10 @@ export function createClient(options: ClientOptions) {
       // A change to running also sets the heartbeat. 409 when the input sets a running run running, or when
       // it sets the run active and the watch is done or another run of the watch or of its issue is active.
       // For an ops run, also 409 when another ops run is active. A change to running of a check run gets 409
-      // when another check run is running, waiting or interrupted. A change to waiting gets 409 when the run is
-      // not running, for example interrupted or done. On a waiting run, it changes nothing: a retry gets 200. A
-      // change to waiting, done or failed with a runner gets 409 when the turn of the run is of another runner,
-      // or when the run is interrupted. On a stopped run, a body with status or error gets 409 RUN_IS_STOPPED,
+      // when another check run of its team is running, waiting or interrupted. A change to waiting gets 409 when
+      // the run is not running, for example interrupted or done. On a waiting run, it changes nothing: a retry
+      // gets 200. A change to waiting, done or failed with a runner gets 409 when the turn of the run is of another
+      // runner, or when the run is interrupted. On a stopped run, a body with status or error gets 409 RUN_IS_STOPPED,
       // before the check of the runner. A body with handoffShape gets 409 on a run that is not a handoff run, on
       // a run that has another shape, on a run that is stopped or is not running, also a waiting run, and, with
       // a runner, on a run whose turn is of another runner. The same shape again is a retry: 200, and the shape
@@ -767,10 +767,12 @@ export function createClient(options: ClientOptions) {
       get: ({ team }: TeamOption) => call("GET", `/ops${query({ team })}`, s.OpsState),
     },
     releases: {
-      // The releases, newest first, each with the summary of its run (ADR 0023).
-      list: () => call("GET", "/releases", z.array(s.ReleaseListItem)),
-      // The done releases of the team with no publishedAt, oldest first: the work of the publish check (ADR 0026).
-      unpublished: ({ team }: TeamOption) => call("GET", `/releases${query({ unpublished: "1", team })}`, z.array(s.Release)),
+      // The releases, newest first, each with the summary of its run (ADR 0023). team: only the releases of the team.
+      list: ({ team }: { team?: s.Team } = {}) => call("GET", `/releases${query({ team })}`, z.array(s.ReleaseListItem)),
+      // The done releases with no publishedAt, oldest first: the work of the publish check (ADR 0026). team: only the
+      // releases of the team.
+      unpublished: ({ team }: { team?: s.Team } = {}) =>
+        call("GET", `/releases${query({ unpublished: "1", team })}`, z.array(s.Release)),
       get: (releaseId: string) => call("GET", `/releases/${id(releaseId)}`, s.Release),
       // The supervisor reports the end of the release of the run. 404 when the run is not a release ops run. 409
       // when the run or the release already ended, unless the body is the same as the stored release.

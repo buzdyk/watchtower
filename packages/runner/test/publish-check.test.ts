@@ -131,13 +131,6 @@ describe("the publish check", () => {
     for (const text of [tag, value("--title"), value("--notes")]) expect(text).not.toMatch(/watch ?tower/i);
   });
 
-  // With no team, the api gives the releases of each team: a done release of a project is not a GitHub release.
-  it("reads only the unpublished releases of WT", async () => {
-    const { fake, runner } = setup([done()]);
-    await runner.checkPublishes();
-    expect(fake.releases.unpublished.mock.calls).toEqual([[{ team: "WT" }]]);
-  });
-
   it("makes the GitHub release in the checkout of the runner, with a line for each PR in the notes, and reports the tag and the URL", async () => {
     const { github, runner, bodies, lines } = setup([done({ prs: [pr(9, "WT-12"), pr(10, null)] })]);
     await runner.checkPublishes();

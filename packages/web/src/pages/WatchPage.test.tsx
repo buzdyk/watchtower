@@ -3142,18 +3142,38 @@ describe("watch checks", () => {
     return { client, v };
   }
 
-  // The release checks and the check runs are of WT only (ADR 0033).
-  it("has no Checks tab and loads no checks on a watch of a team other than WT", async () => {
+  // Each team has its release checks and check runs (ADR 0033): a watch of a project shows them as a watch of WT does.
+  it("loads and shows the checks and the check runs on a watch of a project team", async ({ signal }) => {
+    const user = setupUser(signal);
     const client = fakeClient({
       runners: async () => [runnerState("WT"), runnerState("NS")],
       getWatch: async () => ({ ...withRuns(run({ ...started, issue: "NS-1" })), team: "NS", issue: "NS-1" }),
-      checks: async () => [check({ id: "c1" })],
+      checks: async () => [check({ id: "c1", watchId: "w9", status: "running", releaseId: "rel1", checkRunId: "r1" })],
     });
     const v = view(client, "/ns/watches/w1");
-    await v.findByRole("log", { name: "Messages" });
-    await act(async () => {});
-    expect(v.queryByRole("tab", { name: /^Checks/ })).not.toBeInTheDocument();
-    expect(client.watches.checks).not.toHaveBeenCalled();
+    await user.click(await v.findByRole("tab", { name: "Checks" }));
+    expect(client.watches.checks).toHaveBeenCalledWith("w1");
+    const card = panel(v).getByRole("article", { name: "The Asks page lists the asks" });
+    expect(within(card).getByText("running")).toBeInTheDocument();
+    expectWatchIcon(card, "Open the watch of the check", "/watches/w9");
+  });
+
+  // A release of a project is a record of main in its repo, not a release of Watch Tower or a deploy (ADR 0033).
+  it.for([
+    ["waiting", "/wt/watches/w1", "WT", "Waits for a release of Watch Tower that brings the PR of the watch, or that starts after its merge."],
+    ["waiting", "/ns/watches/w1", "NS", "Waits for a release of NS that brings the PR of the watch, or that starts after its merge."],
+    ["passed", "/wt/watches/w1", "WT", "The check passed on the live stack."],
+    ["passed", "/ns/watches/w1", "NS", "The check passed on the SHA of main of the release of NS."],
+  ] as const)("names the release of the team in the text of a %s check on %s", async ([status, path, team, text], { signal }) => {
+    const user = setupUser(signal);
+    const client = fakeClient({
+      runners: async () => [runnerState("WT"), runnerState("NS")],
+      getWatch: async () => ({ ...withRuns(run({ ...started, issue: `${team}-1` })), team, issue: `${team}-1` }),
+      checks: async () => [check({ id: "c1", status })],
+    });
+    const v = view(client, path);
+    await user.click(await v.findByRole("tab", { name: "Checks" }));
+    expect(panel(v).getByRole("article", { name: "The Asks page lists the asks" })).toHaveTextContent(text);
   });
 
   it("has no Checks tab when the watch has no release checks", async () => {
@@ -3173,7 +3193,7 @@ describe("watch checks", () => {
     const [waiting, failed] = panel(v).getAllByRole("article");
     expect(waiting).toHaveAccessibleName("The Asks page lists the asks");
     expect(within(waiting!).getByText("waiting")).toBeInTheDocument();
-    expect(waiting).toHaveTextContent("Waits for a release of the team that brings the PR of the watch, or that starts after its merge.");
+    expect(waiting).toHaveTextContent("Waits for a release of Watch Tower that brings the PR of the watch, or that starts after its merge.");
     expect(waiting).toHaveTextContent("GET /asks gives 200 with a list.");
     expect(within(waiting!).queryByRole("region", { name: "Result" })).not.toBeInTheDocument();
     expect(within(failed!).getByText("failed")).toBeInTheDocument();
@@ -3192,8 +3212,7 @@ describe("watch checks", () => {
     list = [{ ...list[0]!, status: "passed", resultBody: "It gave 200.", doneAt: "2026-10-21T10:00:00.000Z" }];
     await act(async () => changes.change("checks"));
     expect(await panel(v).findByText("passed")).toBeInTheDocument();
-    // A project has no live stack: the text of a passed check names none.
-    expect(panel(v).getByText("The check passed.")).toBeInTheDocument();
+    expect(panel(v).getByText("The check passed on the live stack.")).toBeInTheDocument();
   });
 
   it("shows why a check was dropped, and the reason of an older dropped check with none (WT-656)", async ({ signal }) => {
