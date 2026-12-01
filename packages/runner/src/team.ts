@@ -49,7 +49,8 @@ type TeamCalls = {
   // The team of the sighting, not the prefix of its key (WT-1076).
   sightings: "pendingHints";
   chats: "pendingTitles";
-  // The publish check and the merged-PR poll of the runner of WT (WT-1170).
+  // The publish check and the merged-PR poll of the runner of WT. With no team, the api gives the rows of each team
+  // (WT-1170).
   releases: "unpublished";
   checks: "waiting";
 };

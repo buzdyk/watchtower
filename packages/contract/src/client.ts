@@ -538,7 +538,8 @@ export function createClient(options: ClientOptions) {
       // A change to running also sets the heartbeat. 409 when the input sets a running run running, or when
       // it sets the run active and the watch is done or another run of the watch or of its issue is active.
       // For an ops run, also 409 when another ops run is active. A change to running of a check run gets 409
-      // when another check run is running, waiting or interrupted. A change to waiting gets 409 when the run is
+      // when another check run of its team is running, waiting or interrupted.
+      // A change to waiting gets 409 when the run is
       // not running, for example interrupted or done. On a waiting run, it changes nothing: a retry gets 200. A
       // change to waiting, done or failed with a runner gets 409 when the turn of the run is of another runner,
       // or when the run is interrupted. On a stopped run, a body with status or error gets 409 RUN_IS_STOPPED,

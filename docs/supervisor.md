@@ -42,7 +42,7 @@ The supervisor sends the team on each api call that has a team:
 - `GET /runs?status=running&team`: the stale check interrupts only a stale ops run of its team. For `pull` and `runner`, `op_check` lists only the running runs of its team. For `up` and `release`, it sends no team and list the running runs of each team: these actions restart the api that the runner of each team uses. It then lists the running runs of the team too, and sets `drainWaits` on each run from that list.
 - `GET /runner?team`: `op_execute` and `op_health` read the runner lease of its team. In a project, `op_health` also reads the contract version in the report of the runner of its team.
 
-Only the supervisor of `WT` runs `pull`, `up` and `release`. `POST /ops` makes such a run only for `WT`. When a supervisor of another team claims or resumes one, the run fails with "Only the supervisor of WT runs pull, up and release." (`NOT_WT_ACTION`), and no turn starts.
+Only the supervisor of `WT` runs `pull`, `up` and `release`. `POST /ops` makes a `pull` or `up` run only for `WT`. When a supervisor of another team claims or resumes one, the run fails with "Only the supervisor of WT runs pull, up and release." (`NOT_WT_ACTION`), and no turn starts.
 
 ## The runner action of a project
 
@@ -239,7 +239,7 @@ The ops agent resolves no conflict: it has no tools that edit files. For a pull,
 
 ## A release
 
-A release is a pull, then a follow-up, in one run ([ADR 0023](adrs/0023-a-release-is-a-fourth-ops-action-that-records-the-sha-and-the-prs.md)). The follow-up comes from the files that changed between the previous SHA and HEAD after the pull. The previous SHA is the `prevSha` of the release of the run: the SHA of the newest `done` release.
+A release is a pull, then a follow-up, in one run ([ADR 0023](adrs/0023-a-release-is-a-fourth-ops-action-that-records-the-sha-and-the-prs.md)). The follow-up comes from the files that changed between the previous SHA and HEAD after the pull. The previous SHA is the `prevSha` of the release of the run: the SHA of the newest `done` release of the team.
 
 | Step | Runs when |
 | -- | -- |
@@ -268,7 +268,7 @@ The report goes out once: at `op_finish`, or when the turn ends with no `op_fini
 
 A report that fails does not hold the end of the run, and a report that gets no answer holds it for at most 3 tries. The summary then says "The supervisor could not record the release: <error>.", and `.data/supervisor.log` has the error. The api answers 409 for two causes. When the release has its report already ("the release is …", `RELEASE_IS` in the contract), for example from the supervisor before a restart, the supervisor does not count the 409 as a failure. When the status of that release is not the status of the report, the summary says "The release has its report already: it is <status>.", and the run ends `failed`. A `failed` report keeps the run `failed`, and a `done` report against a `failed` release ends the run `failed`. The 409 "the release is not running" (the race of the write in the api) adds no line. When the run ended already ("the run is …"), the 409 is a failure, and the summary has the line. A run that ends `done` has a `done` release. When the report of `op_finish done` fails, or gets the 409 of a `failed` release, the run ends `failed`. After the line of the report, the summary then says "The run ends failed, not done: the api did not record the done release." When the supervisor cannot read the sha of HEAD, it sends no report. The summary then says "The supervisor cannot record the release: it cannot read the sha of HEAD: <error>. The api ends the release failed, with no sha and no failed step." A done release needs a sha, so `op_finish done` then ends the run `failed`, and the summary also says "The run ends failed, not done: a done release needs the sha of HEAD." In a turn with no `op_finish`, an error while the supervisor reads the end of the release also gives the line "The supervisor could not record the release: <error>."
 
-A failed release stays where it stopped. Nothing resets, stashes, forces or rolls back. The summary gives the sha of HEAD. A release names no follow-up: the summary says to start a new release after the fix. The next release takes its follow-up and its PRs from the newest `done` release. When the files since the previous SHA change a file of the supervisor, the supervisor starts again after the run, as for a pull. When these files are not known, the supervisor also starts again. A merge that stopped after it moved HEAD, or after which git cannot read HEAD, gives no files since the previous SHA. So the supervisor then also starts again.
+A failed release stays where it stopped. Nothing resets, stashes, forces or rolls back. The summary gives the sha of HEAD. A release names no follow-up: the summary says to start a new release after the fix. The next release takes its follow-up and its PRs from the newest `done` release of the team. When the files since the previous SHA change a file of the supervisor, the supervisor starts again after the run, as for a pull. When these files are not known, the supervisor also starts again. A merge that stopped after it moved HEAD, or after which git cannot read HEAD, gives no files since the previous SHA. So the supervisor then also starts again.
 
 ### A release with a conflict
 
