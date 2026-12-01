@@ -712,20 +712,6 @@ describe("sightings.pendingHints", () => {
   });
 });
 
-describe("checks.waiting and releases.unpublished", () => {
-  it("send the team as ?team=; checks.waiting sends no team with no team", async () => {
-    const { fetch, api } = client(200, []);
-    await api.checks.waiting({ team: "NS" });
-    await api.checks.waiting();
-    await api.releases.unpublished({ team: "NS" });
-    expect(fetch.mock.calls.map((c) => [c[0], c[1]?.method])).toEqual([
-      ["http://api/checks/waiting?team=NS", "GET"],
-      ["http://api/checks/waiting", "GET"],
-      ["http://api/releases?unpublished=1&team=NS", "GET"],
-    ]);
-  });
-});
-
 describe("the team of a route", () => {
   const state = { team: "NS", report: null, lease: null, drain: null, heartbeatAt: null };
   const lease = { runner: "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01", pid: 101 };
@@ -805,6 +791,9 @@ describe("the team of a route", () => {
       [(api) => api.chats.list({ closed: true, team: "NS" }), "http://api/chats?closed=true&team=NS"],
       [(api) => api.feed({ team: "NS" }), "http://api/feed?team=NS"],
       [(api) => api.issues.list({ team: "NS" }), "http://api/issues?team=NS"],
+      [(api) => api.checks.waiting({ team: "NS" }), "http://api/checks/waiting?team=NS"],
+      [(api) => api.checks.waiting(), "http://api/checks/waiting"],
+      [(api) => api.releases.unpublished({ team: "NS" }), "http://api/releases?unpublished=1&team=NS"],
     ];
     for (const [send, url] of calls) {
       const { fetch, api } = client(200, {});
