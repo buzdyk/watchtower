@@ -29,11 +29,21 @@ the watchtower devcontainer.
   team need the team.
 - **Team of a watch.** The team of an issue is the team of its stored row, not the prefix of its
   key. When an issue leaves its team, its open watch ends and stays done.
-- **WT only.** Only the runner of `WT` records release checks, starts check runs and publishes
-  releases.
-- **Ops.** A supervisor claims only the ops runs of its team, one active at a time. In a project
-  devcontainer, the supervisor has only the `runner` action. `pull`, `up` and `release` exist only
-  for `WT`.
+- **Ops.** A supervisor claims only the ops runs of its team, one active at a time. Each team has
+  releases, and its supervisor runs `release`. In a project devcontainer, the supervisor has the
+  `runner` and `release` actions. `pull` and `up` exist only for `WT`.
+- **Release of a project.** A release in a project devcontainer records the SHA of `origin/main`
+  after `git fetch origin main`, plus the PRs and commits since the last `done` release of the
+  team. It does not merge or install, has no follow-up or drain, and does not read `op_health`.
+- **Numbers.** The previous SHA and the `number` of a release come from the releases of its team
+  only. The tag `release-<n>` is unique in each team.
+- **Checks and publish.** Each runner records the release checks and runs the check runs of its
+  team. It publishes the releases of its team to its repo and to the Linear team of its team. A
+  check run of a project gets no test tools: the test PR of
+  [ADR 0027](0027-a-check-run-writes-to-one-test-pr-through-the-runner.md) exists only in the
+  `WT` repo. In a project, the release SHA is the SHA of `main` in the repo, not a deploy: a check
+  that needs the host ends `needs-user` with the steps. In a project repo, the GitHub release
+  (tag, title, notes) does not name Watch Tower.
 - **Runner package.** A project devcontainer gets the runner and the supervisor from the runner
   package, which the api serves at its contract version. An older runner claims nothing until it
   starts again on the package of the api.
@@ -54,6 +64,8 @@ Rejected:
   repo, the tokens and the toolchain, so it is the source.
 - The teams of the runner reports as the teams of the api: a new team has no page before its first
   report.
+- Releases only for `WT`: a project has no record of what is on its `main` and no check after a
+  merge.
 
 Out: a watch, a run or a PR over two or more repos.
 
@@ -63,7 +75,9 @@ Out: a watch, a run or a PR over two or more repos.
 - The GitHub and Linear tokens of a runner reach only its repo and its team.
 - Each devcontainer needs its own `.env` and the Claude login.
 - The disk hold, the prune and the stack sweep act only in the dockerd of their devcontainer.
-- Releases, release checks and check runs exist only for `WT`.
+- A release of a project does not change the checkout of its devcontainer.
+- The releases, numbers and tags of two teams are separate. A release of one team does not list
+  the PRs of another team.
 - In the ADRs about the runner, "the runner" of a watch or a chat is the runner of its team, and
   `<repo>` is the repo of that runner.
 
@@ -80,7 +94,7 @@ Out: a watch, a run or a PR over two or more repos.
   [0024](0024-a-release-runs-the-release-checks-in-a-read-only-check-run.md),
   [0026](0026-the-runner-process-publishes-each-done-release-to-github-and-linear.md) and
   [0027](0027-a-check-run-writes-to-one-test-pr-through-the-runner.md): the ops and the releases
-  of `WT`.
+  of each team.
 - [ADR 0034](0034-the-store-holds-the-instructions-of-the-runs.md): the bundle of a team.
 - [ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md): the settings of a team.
 - [ADR 0038](0038-a-chat-is-its-own-entity-not-a-watch.md): the team of a chat.

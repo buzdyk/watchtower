@@ -4,7 +4,7 @@
 
 [ADR 0026](0026-the-runner-process-publishes-each-done-release-to-github-and-linear.md) publishes each `done` release: the runner process writes a GitHub release with the tag `release-<number>` and a Linear comment on each issue of the release, with its own tokens. No session gets a new token. The ops agent keeps its tools.
 
-[ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md) gives each team its own supervisor. A release exists only for `WT`: only the supervisor of the watchtower devcontainer runs it, on the `/workspace` of that devcontainer. At most one ops run is active for each team.
+[ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md) gives each team its own supervisor and its own releases, and changes the release of a project: it records the SHA of `origin/main` after `git fetch origin main`, does not merge or install, has no follow-up or drain, and does not read `op_health`. The previous SHA and the `number` come from the releases of the team only. At most one ops run is active for each team.
 
 [ADR 0035](0035-pull-and-release-merge-origin-main-into-local-commits-and-push-main.md) changes the pull of a release for a checkout with commits that `origin/main` does not have: the release merges `origin/main` into them, pushes `main`, then runs `make install` and the follow-up. `op_execute` does not refuse such a checkout.
 

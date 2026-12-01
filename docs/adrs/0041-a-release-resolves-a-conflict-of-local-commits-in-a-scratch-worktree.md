@@ -1,5 +1,7 @@
 # 0041. A release resolves a conflict of local commits in a scratch worktree
 
+[ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md) gives each team its own releases. A release of a project does not merge, so it has no conflict and does not call `op_resolve`. This ADR applies to the release of `WT`.
+
 Status: accepted
 Date: 2026-11-27
 
