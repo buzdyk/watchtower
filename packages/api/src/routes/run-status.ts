@@ -20,11 +20,11 @@ import { fields, questions, runs, teamSettingsVersions, wakeups } from "../db/sc
 import { conflict, HttpError, now, readBody } from "../http.ts";
 import {
   active,
-  activeCheckRun,
   activeOpsRun,
   endOpsWatch,
   isEnded,
   requireNoActiveRun,
+  requireNoOtherCheckRun,
   requireNotStopped,
   requireRun,
   type RunRow,
@@ -232,12 +232,8 @@ export function runStatusRoutes(db: Api) {
             await requireNoActiveRun(tx, run, run.id);
           }
         }
-        // A check run does not start while another check run is active, as in the claim (ADR 0027): 409 that
-        // names that run. A change to waiting or interrupted comes only from running, so only running needs it.
-        if (input.status === "running" && run.kind === "check") {
-          const check = await activeCheckRun(tx, run.id);
-          if (check) throw conflict(`another check run is active: ${check.runId}`);
-        }
+        // A change to waiting or interrupted comes only from running, so only running needs the check.
+        if (input.status === "running") await requireNoOtherCheckRun(tx, run);
         // The change to running also sets the heartbeat. A waiting run keeps the heartbeat of its last turn,
         // and the heartbeat check of another runner must not find the new turn stale before its first beat.
         // It also sets chatBefore for the new turn, null when the input has none, so that the status of an

@@ -61,6 +61,7 @@ const SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
 const release = (overrides: Partial<ReleaseListItem>): ReleaseListItem => ({
   id: "r1",
   runId: "op1",
+  team: "WT",
   status: "done",
   sha: SHA,
   prevSha: null,

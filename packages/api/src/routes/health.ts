@@ -50,8 +50,8 @@ export function healthRoutes(db: Api) {
     const active = noRuns();
     const queued = noRuns();
     for (const run of open) if (run.kind) (run.status === "running" ? active : queued)[run.kind]++;
-    // A queued check run waits for the active check run (Run.waitsForCheck), so it is not free while one is active.
-    const checkWaits = open.some((r) => r.kind === "check" && r.status === "queued") && (await activeCheckRun(db)) !== null;
+    // A queued check run waits for the active check run of the team (Run.waitsForCheck), so it is not free while one is active.
+    const checkWaits = open.some((r) => r.kind === "check" && r.status === "queued") && (await activeCheckRun(db, team)) !== null;
     // The supervisor claims the ops runs (ofClaimer), so an ops run does not wait for a slot of the runner. A run
     // can go back to queued, so its wait starts at its statusAt.
     const free = open.filter(

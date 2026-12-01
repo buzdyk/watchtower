@@ -60,7 +60,8 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
     // its blockers: the claim skips it until the runner clears heldBy. A run held for an overlap of paths waits for the
     // open work that changes its paths: the claim skips it until the runner clears heldByPaths, apart from a forced run
     // (ADR 0042), and the claim of a forced run clears it. A queued check run waits while another
-    // check run is running, waiting or interrupted: the check runs share the one test watch (ADR 0027). The claim
+    // check run of the team is running, waiting or interrupted: the check runs of a team share the one test watch of
+    // the team (ADR 0027, ADR 0033). The claim
     // gives the turn to the runner of the query. Only a run of a watch of the team of the query (ADR 0033). The claim
     // clears the bundle version and the settings version of an earlier turn: the runner of the turn sets the versions
     // that it loads with a write of bundleVersionId and settingsVersionId alone (ADR 0034, ADR 0036). The forced runs
@@ -71,7 +72,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
       const { kind, runner = null, team, forced, chat, skipDev } = validate(ClaimQuery, teamQuery(c));
       const run = await db.write(async (tx) => {
         const at = now();
-        const checkBusy = await activeCheckRun(tx);
+        const checkBusy = await activeCheckRun(tx, team);
         const oldest = await first(
           tx
             .select({ id: runs.id, statusAt: runs.statusAt })

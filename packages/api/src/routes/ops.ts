@@ -39,12 +39,12 @@ const supervisor = async (store: Reader, team: Team): Promise<SupervisorReport |
 
 const badOps = (path: string, error: string) => new HttpError(400, { error, issues: [{ path, message: error }] });
 
-// Throws 400 when the team cannot run the action (ADR 0033). pull, up and release act on the stack and the release of
-// Watch Tower, so they are only of WT. A team other than WT needs a current supervisor report of the team, with the
+// Throws 400 when the team cannot run the action (ADR 0033). pull and up act on the stack of Watch Tower, so they are
+// only of WT. A team other than WT can run runner and release, with a current supervisor report of the team, with the
 // limit of the web app: only a supervisor claims an ops run, so an ops run of a team with no supervisor stays queued.
 async function requireOpsTeam(store: Reader, team: Team, action: OpsAction) {
   if (team === "WT") return;
-  if (action !== "runner") throw badOps("action", `${action} is only of team WT`);
+  if (action === "pull" || action === "up") throw badOps("action", `${action} is only of team WT`);
   const report = await supervisor(store, team);
   if (!report || Date.parse(now()) - Date.parse(report.reportedAt) > SUPERVISOR_STALE_MS)
     throw badOps("team", `team ${team} has no current supervisor report`);
@@ -55,8 +55,8 @@ async function requireOpsTeam(store: Reader, team: Team, action: OpsAction) {
 export function opsRoutes(db: Api) {
   return new Hono()
     // The check and the inserts run in one write (ADR 0014), so two presses run one at a time, and the check of
-    // the second sees the run of the first. 409 with the active ops run of the team. A release run gets its release in
-    // the same write. The ops watch gets the team of the ops run.
+    // the second sees the run of the first. 409 with the active ops run of the team. A release run gets its release of
+    // the team in the same write. The ops watch gets the team of the ops run.
     .post("/", async (c) => {
       const { action, team: asked } = await readBody(c, StartOps);
       const team = tokenTeamOf(c, asked);
@@ -81,7 +81,7 @@ export function opsRoutes(db: Api) {
             statusAt: at,
           })
           .returning(fields(runs));
-        if (action === "release") await addRelease(tx, row!.id, at);
+        if (action === "release") await addRelease(tx, row!.id, team, at);
         // A new run has no stack report, no bundle version and no settings version.
         return { run: toRun({ run: row!, stack: null, version: null, settings: null, usage: null }, null), started: true };
       });

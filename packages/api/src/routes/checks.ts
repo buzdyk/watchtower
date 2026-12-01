@@ -63,8 +63,8 @@ export function samePrOfRepo(a: string, b: string): boolean {
 // A live release (ADR 0024): a waiting check becomes running when the watch has a PR in the repo of the release, and
 // the release brings the PR, or the PR merged before the release started. A stacked PR merges into the branch of
 // its base PR, so no release lists it. A release with no PRs has no repo, so it starts no check: a merged check waits
-// for the next release with a PR. One new watch without an issue gets one queued check run for them.
-// No match: no watch and no run.
+// for the next release with a PR. Only the checks of the watches of the team of the release (ADR 0033). One new watch
+// of the team without an issue gets one queued check run for them. No match: no watch and no run.
 export async function startChecks(tx: Store, release: Release): Promise<void> {
   if (release.prs.length === 0) return;
   const repos = new Set(release.prs.map((pr) => prOf(pr.url)?.repo).filter((r) => r !== undefined));
@@ -73,14 +73,14 @@ export async function startChecks(tx: Store, release: Release): Promise<void> {
     .select({ id: checks.id, prUrl: watches.prUrl, prMergedAt: watches.prMergedAt })
     .from(checks)
     .innerJoin(watches, eq(watches.id, checks.watchId))
-    .where(and(eq(checks.status, "waiting"), isNotNull(watches.prUrl)));
+    .where(and(eq(checks.status, "waiting"), isNotNull(watches.prUrl), eq(watches.team, release.team)));
   const brings = ({ prUrl, prMergedAt }: { prUrl: string | null; prMergedAt: string | null }) =>
     release.prs.some((pr) => samePrOfRepo(pr.url, prUrl!)) ||
     (prMergedAt !== null && Date.parse(prMergedAt) <= started && repos.has(prOf(prUrl!)?.repo ?? ""));
   const ids = waiting.filter(brings).map((c) => c.id);
   if (ids.length === 0) return;
   const at = now();
-  const [watch] = await tx.insert(watches).values({ id: randomUUID(), issue: null, team: "WT", createdAt: at, startedBy: "watchtower" }).returning(watchFields);
+  const [watch] = await tx.insert(watches).values({ id: randomUUID(), issue: null, team: release.team, createdAt: at, startedBy: "watchtower" }).returning(watchFields);
   const [run] = await tx
     .insert(runs)
     .values({ id: randomUUID(), watchId: watch!.id, issue: null, kind: "check", prompt: "", status: "queued", createdAt: at, updatedAt: at, statusAt: at })

@@ -235,11 +235,11 @@ describe("the extractions by team", () => {
 });
 
 describe("the ops runs by team", () => {
-  it("gives 400 for pull, up and release of a team other than WT, and makes no run", async () => {
+  it("gives 400 for pull and up of a team other than WT, and makes no run", async () => {
     const { call, client } = await setup();
     await report(client, "NS");
     await client.supervisor.report({ pid: 42 }, { team: "NS" });
-    for (const action of ["pull", "up", "release"]) {
+    for (const action of ["pull", "up"]) {
       const error = `${action} is only of team WT`;
       expect(await call("POST", "/ops", { action, team: "NS" }), action).toEqual({
         status: 400,
@@ -253,10 +253,12 @@ describe("the ops runs by team", () => {
   it("gives 400 for a team other than WT with no supervisor report, also with a runner report, and makes no run", async () => {
     const { call, client } = await setup();
     const error = "team NS has no current supervisor report";
-    expect(await call("POST", "/ops", { action: "runner", team: "NS" })).toEqual({
-      status: 400,
-      body: { error, issues: [{ path: "team", message: error }] },
-    });
+    for (const action of ["runner", "release"]) {
+      expect(await call("POST", "/ops", { action, team: "NS" }), action).toEqual({
+        status: 400,
+        body: { error, issues: [{ path: "team", message: error }] },
+      });
+    }
     // Only a supervisor claims an ops run: a runner report does not count.
     await report(client, "NS");
     expect(await call("POST", "/ops", { action: "runner", team: "NS" })).toEqual({
@@ -299,6 +301,16 @@ describe("the ops runs by team", () => {
     const ab = await call("POST", "/ops", { action: "runner", team: "AB" });
     expect(ab).toMatchObject({ status: 201, body: { kind: "ops", opsAction: "runner", status: "queued" } });
     expect(await client.watches.get((ab.body as { watchId: string }).watchId)).toMatchObject({ team: "AB" });
+  });
+
+  it("starts a release of a team with a supervisor report: the run, the watch and the release are of the team", async () => {
+    const { call, client } = await setup();
+    await client.supervisor.report({ pid: 42 }, { team: "AB" });
+    const ab = await call("POST", "/ops", { action: "release", team: "AB" });
+    expect(ab).toMatchObject({ status: 201, body: { kind: "ops", opsAction: "release", status: "queued" } });
+    const run = ab.body as { id: string; watchId: string };
+    expect(await client.watches.get(run.watchId)).toMatchObject({ team: "AB" });
+    expect(await client.releases.list()).toMatchObject([{ runId: run.id, team: "AB", status: "running", prevSha: null }]);
   });
 
   it("gives 409 with the active ops run of the same team, and 201 while only an ops run of another team is active", async () => {

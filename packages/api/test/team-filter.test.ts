@@ -192,7 +192,7 @@ describe("GET /feed with a team", () => {
     // The release event of the feed has no chat, and a release on a run of a chat has no watch.
     const run = (await client.chats.get(nsChat.id)).runs[0]!;
     const id = randomUUID();
-    await db.insert(releases).values({ id, runId: run.id, status: "done", prs: [], startedAt: AT, finishedAt: AT, tag: "v1" });
+    await db.insert(releases).values({ id, runId: run.id, team: "WT", status: "done", prs: [], startedAt: AT, finishedAt: AT, tag: "v1" });
     for (const team of ["NS", "WT", "QA"]) {
       expect((await client.feed({ team, limit: 200 })).events.map((e) => e.id)).toContain(`release:${id}-done`);
     }

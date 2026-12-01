@@ -84,6 +84,7 @@ const opsState = (): OpsState => ({
 const release = (): ReleaseListItem => ({
   id: "rl1",
   runId: "op2",
+  team: "WT",
   status: "done",
   sha: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
   prevSha: null,
