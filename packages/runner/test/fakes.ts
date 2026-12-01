@@ -1409,7 +1409,8 @@ export async function storeSettings(first: Partial<TeamSettings> = {}) {
 
 // A RunnerRepos with a target that the test sets. The read of a pass gives the next target of set, else the target,
 // with no read of git or gh. mode("failed") or mode("waited") makes each read of a pass fail or wait, with the last
-// target. read counts the reads: one at most for each pass.
+// target. read counts the reads: one at most for each pass. origin gives the target for each checkout, until the test
+// sets another value.
 export function fixedRepos(target: string | null, why?: string) {
   let current = target;
   let next: string | null = null;
@@ -1427,6 +1428,7 @@ export function fixedRepos(target: string | null, why?: string) {
       let once: Promise<TargetRead> | undefined;
       return { read: () => (once ??= read()) };
     }),
+    origin: vi.fn(async (_cwd: string): Promise<string | null> => current),
     read,
     // The name that the next read reads, as after a rename of the repo on GitHub.
     set: (name: string) => {

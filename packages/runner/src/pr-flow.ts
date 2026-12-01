@@ -146,7 +146,7 @@ export function createPrFlow(
   const publishCheck =
     publishCwd === undefined
       ? undefined
-      : createPublishCheck({ client, team, github, linear, root: publishCwd, stopped: () => stopped() || leaseGone(), log });
+      : createPublishCheck({ client, team, github, linear, root: publishCwd, repos, stopped: () => stopped() || leaseGone(), log });
   // Publishes the done releases to GitHub and Linear in the background, at most once each mergeMs (publish-check.ts,
   // ADR 0026).
   const publishing =

@@ -8,7 +8,7 @@ import { publishCwdFromCheckout } from "../src/publish-check.ts";
 import type { ExecFn } from "../src/worktree.ts";
 import { fixedSettings } from "../src/config.ts";
 import { createRunner } from "../src/runner.ts";
-import { deferred, linearComment, fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, MAIN_SHA, release, type Script, memoryBundleFs, fakeProcesses } from "./fakes.ts";
+import { deferred, linearComment, fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, fixedRepos, MAIN_SHA, release, type Script, memoryBundleFs, fakeProcesses } from "./fakes.ts";
 
 const idle: Script = async function* () {};
 const url = "https://github.com/buzdyk/watchtower/releases/tag/release-3";
@@ -19,7 +19,7 @@ const done = (over: Partial<Release> = {}): Release =>
   release({ id: "rel3", status: "done", sha: MAIN_SHA, number: 3, finishedAt: "2026-10-28T10:05:00.000Z", ...over });
 
 // A runner with a clock that the test moves. Only the publish check runs: no tick runs.
-function setup(rows: Release[], { publish = true, team = "WT", cwd = "/cli" } = {}) {
+function setup(rows: Release[], { publish = true, team = "WT", cwd = "/cli", repos = undefined as ReturnType<typeof fixedRepos> | undefined } = {}) {
   let now = 0;
   const lines: string[] = [];
   const { fake, client } = fakeClient();
@@ -38,6 +38,7 @@ function setup(rows: Release[], { publish = true, team = "WT", cwd = "/cli" } = 
     worktrees: fakeWorktrees(),
     settings: fixedSettings(team, { mergeMain: "never" }),
     ...(publish && { publishCwd: cwd }),
+    ...(repos && { repos }),
     now: () => now,
     log: (line) => lines.push(line),
   });
@@ -52,14 +53,59 @@ describe("the publish check", () => {
   it("publishes the releases of its team in its checkout in the runner of a project", async () => {
     const projectUrl = "https://github.com/buzdyk/hapsland/releases/tag/release-3";
     const projectPr = { number: 4, title: "Add the map", url: "https://github.com/buzdyk/hapsland/pull/4", issue: "NS-7" };
-    const { fake, github, linear, runner, bodies } = setup([done({ team: "NS", prs: [projectPr] })], { team: "NS", cwd: "/workspace" });
+    const repos = fixedRepos("buzdyk/hapsland");
+    const { fake, github, linear, runner, bodies } = setup([done({ team: "NS", prs: [projectPr] })], { team: "NS", cwd: "/workspace", repos });
     github.createRelease.mockResolvedValue(projectUrl);
     await runner.checkPublishes();
     expect(fake.releases.unpublished).toHaveBeenCalledWith({ team: "NS" });
+    expect(repos.origin).toHaveBeenCalledWith("/workspace");
     expect(github.tagCommit).toHaveBeenCalledWith({ cwd: "/workspace", tag: "release-3" });
     expect(github.createRelease).toHaveBeenCalledWith({ cwd: "/workspace", tag: "release-3", sha: MAIN_SHA, notes: "- #4 Add the map (NS-7)", latest: true });
     expect(linear.comment).toHaveBeenCalledWith("NS-7", `Live in release-3 (\`${MAIN_SHA.slice(0, 7)}\`): ${projectUrl}. PRs: #4`);
     expect(bodies().at(-1)).toMatchObject({ tag: "release-3", githubUrl: projectUrl, commentedIssues: ["NS-7"], done: true });
+  });
+
+  // A project runner can run from a checkout of another repo, for example the devcontainer of Watch Tower with
+  // WATCHTOWER_TEAM=NS. Its release must not take the tags and the Latest release of that repo.
+  it.each([
+    {
+      name: "the origin of the checkout is another repo than the target",
+      target: "buzdyk/hapsland",
+      error: "the origin of the checkout /workspace (buzdyk/watchtower) is not the repo of the runner (buzdyk/hapsland): it publishes no release",
+    },
+    {
+      name: "the runner cannot read its target",
+      target: null,
+      error: "the runner cannot read the repo of the origin of WATCHTOWER_REPO, so it cannot compare it with the origin of the checkout /workspace (buzdyk/watchtower): it publishes no release",
+    },
+  ])("publishes nothing in the runner of a project when $name, and sets publishError and logs once", async ({ target, error }) => {
+    const repos = fixedRepos(target);
+    repos.origin.mockResolvedValue("buzdyk/watchtower");
+    const { fake, github, linear, runner, bodies, lines, later } = setup([done({ team: "NS", prs: [pr(4, "NS-7")] })], { team: "NS", cwd: "/workspace", repos });
+    await runner.checkPublishes();
+    expect(github.tagCommit).not.toHaveBeenCalled();
+    expect(github.latestRelease).not.toHaveBeenCalled();
+    expect(github.createRelease).not.toHaveBeenCalled();
+    expect(linear.comment).not.toHaveBeenCalled();
+    expect(bodies()).toEqual([{ id: "rel3", tag: null, githubUrl: null, commentedIssues: [], done: false, error }]);
+    const publishLines = () => lines.filter((l) => l.startsWith("publish"));
+    expect(publishLines()).toEqual([`publish: ${error}`]);
+    // The next pass gets the release with its publishError: no second report and no second line.
+    fake.releases.unpublished.mockResolvedValue([done({ team: "NS", prs: [pr(4, "NS-7")], publishError: error })]);
+    later();
+    await runner.checkPublishes();
+    expect(bodies()).toHaveLength(1);
+    expect(publishLines()).toHaveLength(1);
+    expect(github.createRelease).not.toHaveBeenCalled();
+  });
+
+  it("does not compare the origin of its checkout in the runner of WT", async () => {
+    const repos = fixedRepos("buzdyk/watchtower");
+    repos.origin.mockResolvedValue("buzdyk/other");
+    const { github, runner } = setup([done()], { repos });
+    await runner.checkPublishes();
+    expect(repos.origin).not.toHaveBeenCalled();
+    expect(github.createRelease).toHaveBeenCalledOnce();
   });
 
   // ADR 0026: in a project repo, the GitHub release (tag, title, notes) does not name Watch Tower.
@@ -71,7 +117,7 @@ describe("the publish check", () => {
       { number: 4, title: "Add the map", url: "https://github.com/buzdyk/hapsland/pull/4", issue: "NS-7" },
       { number: 5, title: "Bump the deps", url: "https://github.com/buzdyk/hapsland/pull/5", issue: null },
     ];
-    const { github, runner } = setup([done({ team: "NS", prs, commits: [commit] })], { team: "NS", cwd: "/workspace" });
+    const { github, runner } = setup([done({ team: "NS", prs, commits: [commit] })], { team: "NS", cwd: "/workspace", repos: fixedRepos("buzdyk/hapsland") });
     github.createRelease.mockResolvedValue(projectUrl);
     await runner.checkPublishes();
     // The gh command of the port with the input that the publish check gave it.
