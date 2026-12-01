@@ -160,12 +160,15 @@ export function createPublishCheck({
     return url;
   }
 
-  // False when the Latest release on GitHub is release-<M> with M higher than the number: an older release that
-  // publishes late does not become Latest. GitHub, not the API, has the Latest release: a GitHub release with no report
-  // in the API counts too.
+  // True when GitHub has no Latest release, or the Latest release is release-<M> with M at most the number: an older
+  // release that publishes late does not become Latest. A Latest release with another tag, for example v3.2.0 of a
+  // project, stays Latest. GitHub, not the API, has the Latest release: a GitHub release with no report in the API
+  // counts too.
   async function isLatest(number: number): Promise<boolean> {
-    const match = /^release-(\d+)$/.exec((await github.latestRelease({ cwd: root })) ?? "");
-    return !match || Number(match[1]) <= number;
+    const latest = await github.latestRelease({ cwd: root });
+    if (latest === null) return true;
+    const match = /^release-(\d+)$/.exec(latest);
+    return match !== null && Number(match[1]) <= number;
   }
 
   // A comment that starts with "Live in <tag> (" is the comment of the release: the issue gets no second one. The

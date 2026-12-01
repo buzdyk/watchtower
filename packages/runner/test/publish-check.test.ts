@@ -176,14 +176,16 @@ describe("the publish check", () => {
     expect(github.createRelease).toHaveBeenCalledWith(expect.objectContaining({ tag: "release-3", latest: false }));
   });
 
-  it("makes the GitHub release Latest when the Latest release on GitHub has a lower number or is not a release-<N> tag, also for each release of one pass, oldest first", async () => {
-    const { github, runner } = setup([done({ id: "rel3", number: 3 }), done({ id: "rel4", number: 4 }), done({ id: "rel5", number: 5 })]);
-    github.latestRelease.mockResolvedValueOnce("release-2").mockResolvedValueOnce("release-3").mockResolvedValueOnce("v1.0");
+  it("makes the GitHub release Latest only when GitHub has no Latest release or a release-<M> with a lower number, for each release of one pass, oldest first", async () => {
+    const { github, runner } = setup([done({ id: "rel3", number: 3 }), done({ id: "rel4", number: 4 }), done({ id: "rel5", number: 5 }), done({ id: "rel6", number: 6 })]);
+    // A Latest release with another tag, for example v1.0 of a project, stays Latest.
+    github.latestRelease.mockResolvedValueOnce("release-2").mockResolvedValueOnce("release-3").mockResolvedValueOnce("v1.0").mockResolvedValueOnce(null);
     await runner.checkPublishes();
     expect(github.createRelease.mock.calls.map(([input]) => [input.tag, input.latest])).toEqual([
       ["release-3", true],
       ["release-4", true],
-      ["release-5", true],
+      ["release-5", false],
+      ["release-6", true],
     ]);
   });
 
