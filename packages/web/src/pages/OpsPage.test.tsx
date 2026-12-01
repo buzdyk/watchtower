@@ -2243,3 +2243,106 @@ describe("the Runners tab and the runner warning line", () => {
     expect(within(page(v)).getByRole("link", { name: "See Runners" })).toHaveAttribute("href", "/ns/ops?tab=runners");
   });
 });
+
+// Each team has its releases (ADR 0033). The release of a project is a record only: no follow-up and no drain.
+describe("the ops page of a project team", () => {
+  const ASGN01 = "/asgn01/ops";
+  const teams = async () => [runnerState("WT"), runnerState("ASGN01")];
+  // The route of the team waits for the runners before it shows the page.
+  const open = async (client: ReturnType<typeof fakeClient>, path = ASGN01) => {
+    const v = view(client, path);
+    await v.findByRole("region", { name: "Ops" });
+    return v;
+  };
+  const pr = { number: 12, title: "Add the form", url: "https://github.com/o/p/pull/12", issue: null };
+  const commit = { sha: "d".repeat(40), subject: "docs: a typo", url: `https://github.com/o/p/commit/${"d".repeat(40)}` };
+  const projectRelease = release({
+    team: "ASGN01",
+    prevSha: "b".repeat(40),
+    prs: [pr],
+    commits: [commit],
+    tag: "release-1",
+    githubUrl: "https://github.com/o/p/releases/tag/release-1",
+    publishedAt: "2026-11-01T10:06:00.000Z",
+  });
+
+  it("has the tabs Releases, Commands, Stacks, Health and Runners, and opens Releases with the Release button and the releases of the team", async () => {
+    const client = fakeClient({ ops: async () => ops(), runners: teams, releases: async () => [projectRelease] });
+    const v = await open(client);
+    expect(await releaseButton(v)).toBeEnabled();
+    expect(within(page(v)).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Releases", "Commands", "Stacks", "Health", "Runners"]);
+    expect(tab(v, "Releases")).toHaveAttribute("aria-selected", "true");
+    expect(within(await releaseList(v)).getAllByRole("article")).toHaveLength(1);
+    expect(client.releases.list).toHaveBeenCalledWith({ team: "ASGN01" });
+    expect(client.releases.list).not.toHaveBeenCalledWith({ team: "WT" });
+  });
+
+  it("has only Restart the runner in the Commands tab", async () => {
+    const v = await open(fakeClient({ ops: async () => ops(), runners: teams }), `${ASGN01}?tab=commands`);
+    const list = await within(page(v)).findByRole("list", { name: "Ops actions" });
+    expect(within(list).getAllByRole("heading").map((h) => h.textContent)).toEqual(["Restart the runner"]);
+  });
+
+  it.each([
+    ["no current supervisor report", ops({ supervisor: null })],
+    ["an active op of the team", ops({ last: { runner: op({ opsAction: "runner", status: "running" }), pull: null, up: null, release: null } })],
+    ["a running release of the team", ops({ last: { runner: null, pull: null, up: null, release: op({ opsAction: "release", status: "running" }) } })],
+  ])("disables the Release button with %s", async (_, state) => {
+    const v = await open(fakeClient({ ops: async () => state, runners: teams }));
+    expect(await releaseButton(v)).toBeDisabled();
+  });
+
+  it("starts a release of the team", async ({ signal }) => {
+    const user = setupUser(signal);
+    const client = fakeClient({
+      ops: async () => ops(),
+      runners: teams,
+      startOps: async () => ({ started: true, run: op({ id: "op2", opsAction: "release", status: "queued" }) }),
+    });
+    const v = await open(client);
+    await user.click(await releaseButton(v));
+    expect(client.ops.start).toHaveBeenCalledWith({ action: "release", team: "ASGN01" });
+  });
+
+  it("shows the SHA, the PRs, the commits, the publish state and the watch of a release, with no follow-up or drain line", async () => {
+    // A failed release op that names a follow-up, and a drain of the runner of the team: a project shows neither on the
+    // Releases tab.
+    const last = op({ id: "op1", opsAction: "release", status: "failed", summary: "Stopped by the user.", opsFollowUp: "up" });
+    const drain: RunnerDrain = {
+      opsRunId: "6f1c2d3e-4a5b-4c6d-8e7f-001122334455",
+      runner: "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01",
+      since: ago(60_000),
+      until: new Date(Date.now() + 9 * 60_000).toISOString(),
+      stopAt: null,
+    };
+    const client = fakeClient({
+      ops: async () => ops({ last: { runner: null, pull: null, up: null, release: last } }),
+      runners: async () => [runnerState("WT"), runnerState("ASGN01", { drain })],
+      releases: async () => [projectRelease],
+    });
+    const v = await open(client);
+    await releaseButton(v);
+    const panel = await releasesPanel(v);
+    const row = within(await releaseList(v)).getByRole("article", { name: "Release a1b2c3d, done" });
+    expect(within(row).getByRole("button", { name: "Copy SHA" })).toBeInTheDocument();
+    expect(within(row).getByRole("link", { name: "#12" })).toHaveAttribute("href", pr.url);
+    expect(within(row).getByRole("list", { name: "Commits with no PR" })).toHaveTextContent("docs: a typo");
+    expect(within(row).getByRole("link", { name: "release-1" })).toHaveAttribute("href", projectRelease.githubUrl);
+    expect(within(row).getByText("published")).toBeInTheDocument();
+    expectWatchIcon(row, "Open the watch", "/runs/op1");
+    expect(within(panel).queryByText(/Follow-up/)).not.toBeInTheDocument();
+    expect(within(panel).queryByRole("button", { name: /^Follow-up/ })).not.toBeInTheDocument();
+    expect(within(panel).queryByRole("region", { name: "Drain before a restart of the runner" })).not.toBeInTheDocument();
+  });
+
+  it("keeps the releases of WT, with the follow-up, on /wt/ops", async () => {
+    const last = op({ opsAction: "release", status: "failed", summary: "Stopped by the user.", opsFollowUp: "up" });
+    const client = fakeClient({ ops: async () => ops({ last: { runner: null, pull: null, up: null, release: last } }), releases: async () => [release({})] });
+    const v = view(client, "/wt/ops");
+    expect(await releaseButton(v)).toBeEnabled();
+    expect(within(page(v)).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Releases", "Commands", "Stacks", "Health", "Runners"]);
+    expect(within(await releasesPanel(v)).getByRole("button", { name: "Follow-up: Docker up" })).toBeInTheDocument();
+    expect(await releaseList(v)).toBeInTheDocument();
+    expect(client.releases.list).toHaveBeenCalledWith({ team: "WT" });
+  });
+});

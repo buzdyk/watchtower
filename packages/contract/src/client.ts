@@ -767,8 +767,8 @@ export function createClient(options: ClientOptions) {
       get: ({ team }: TeamOption) => call("GET", `/ops${query({ team })}`, s.OpsState),
     },
     releases: {
-      // The releases, newest first, each with the summary of its run (ADR 0023).
-      list: () => call("GET", "/releases", z.array(s.ReleaseListItem)),
+      // The releases, newest first, each with the summary of its run (ADR 0023). team: only the releases of the team.
+      list: ({ team }: { team?: s.Team } = {}) => call("GET", `/releases${query({ team })}`, z.array(s.ReleaseListItem)),
       // The done releases with no publishedAt, oldest first: the work of the publish check (ADR 0026). team: only the
       // releases of the team.
       unpublished: ({ team }: { team?: s.Team } = {}) =>

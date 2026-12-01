@@ -20,8 +20,8 @@ The Runners tab of the Ops page has the runner row of the team of the URL (see [
 
 The supervisor line, the buttons, the active-op check, the Stacks tab and the Health tab read the team of the URL only.
 
-- `WT`: the tabs Releases, Commands, Stacks, Health and Runners. Commands has the actions `runner`, `pull` and `up` (Restart the runner, Pull main, Docker up). With no current report, the line says "Supervisor not running: run make supervisor."
-- Another team: the tabs Commands, Stacks, Health and Runners, and only the action `runner` (Restart the runner). With no current report, the line says "Supervisor of NS not running: start its devcontainer again.", because the supervisor of a project devcontainer starts with the devcontainer.
+- `WT`: the tabs Releases, Commands, Stacks, Health and Runners. Releases has the Release button and the releases of `WT` only. Commands has the actions `runner`, `pull` and `up` (Restart the runner, Pull main, Docker up). With no current report, the line says "Supervisor not running: run make supervisor."
+- Another team: the same tabs. Commands has only the action `runner` (Restart the runner). Releases has the Release button and the releases of the team only (`GET /releases?team`). The Release button has the disable rules of the other buttons. The release of a project is a record only (see [the release of a project](#the-release-of-a-project)), so the Releases tab shows no follow-up and no drain line, and the card of a release shows no health line. The card shows the SHA, the PRs, the commits, the publish state and the link to the watch of the release. With no current report, the line says "Supervisor of NS not running: start its devcontainer again.", because the supervisor of a project devcontainer starts with the devcontainer.
 
 The Health tab (`GET /teams/:team/health`) shows the live state of the runner of the team:
 

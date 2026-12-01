@@ -432,10 +432,11 @@ describe("the team of the Ops page", () => {
     expect(picker(v)).toBeNull();
     await waitFor(() => expect(client.ops.get).toHaveBeenCalledWith({ team: "WT" }));
     expect(client.ops.get).not.toHaveBeenCalledWith({ team: "NS" });
-    expect(client.releases.list).toHaveBeenCalled();
+    expect(client.releases.list).toHaveBeenCalledWith({ team: "WT" });
+    expect(client.releases.list).not.toHaveBeenCalledWith({ team: "NS" });
   });
 
-  it("has only the tabs Commands, Stacks, Health and Runners and the button Restart the runner on /ns/ops, and no release", async ({ signal }) => {
+  it("has the tabs of WT, the releases of NS only and the button Restart the runner in Commands on /ns/ops", async ({ signal }) => {
     const user = setupUser(signal);
     const client = fakeClient(
       twoTeams({
@@ -445,16 +446,16 @@ describe("the team of the Ops page", () => {
       }),
     );
     const v = view(client, "/ns/ops");
-    const list = await v.findByRole("list", { name: "Ops actions" });
+    expect(await v.findByRole("button", { name: "Release" })).toBeInTheDocument();
     expect(picker(v)).toBeNull();
-    expect(tabs(v)).toEqual(["Commands", "Stacks", "Health", "Runners"]);
-    expect(within(list).getAllByRole("button").map((b) => b.textContent)).toEqual(["Restart the runner"]);
-    expect(v.queryByRole("button", { name: "Release" })).toBeNull();
-    expect(v.queryByRole("list", { name: "Releases" })).toBeNull();
-    expect(v.queryByText(/Published/)).toBeNull();
+    expect(tabs(v)).toEqual(["Releases", "Commands", "Stacks", "Health", "Runners"]);
     expect(client.ops.get).toHaveBeenCalledWith({ team: "NS" });
     expect(client.ops.get).not.toHaveBeenCalledWith({ team: "WT" });
-    expect(client.releases.list).not.toHaveBeenCalled();
+    expect(client.releases.list).toHaveBeenCalledWith({ team: "NS" });
+    expect(client.releases.list).not.toHaveBeenCalledWith({ team: "WT" });
+    await user.click(v.getByRole("tab", { name: "Commands" }));
+    const list = await v.findByRole("list", { name: "Ops actions" });
+    expect(within(list).getAllByRole("button").map((b) => b.textContent)).toEqual(["Restart the runner"]);
     await user.click(within(list).getByRole("button", { name: "Restart the runner" }));
     expect(client.ops.start).toHaveBeenCalledWith({ action: "runner", team: "NS" });
     await user.click(v.getByRole("tab", { name: "Stacks" }));
@@ -472,6 +473,8 @@ describe("the team of the Ops page", () => {
     const aside = within(v.getByRole("complementary"));
     await user.click(aside.getByRole("button", { name: /^Team [A-Z]+(\.|$)/ }));
     await user.click(await within(aside.getByRole("dialog", { name: "Teams" })).findByRole("link", { name: /^NS,/ }));
+    // The page of NS opens its Releases tab.
+    await user.click(await v.findByRole("tab", { name: "Commands" }));
     const list = await v.findByRole("list", { name: "Ops actions" });
     // The active op of NS disables its button. The active-op check reads that team only.
     expect(await within(list).findByText("running")).toBeInTheDocument();
@@ -499,7 +502,7 @@ describe("the team of the Ops page", () => {
       const { v, at } = viewAt(client, path);
       expect(await v.findByRole("list", { name: "Ops actions" })).toBeInTheDocument();
       expect(at.current).toBe("/ns/ops?tab=commands");
-      expect(tabs(v)).toEqual(["Commands", "Stacks", "Health", "Runners"]);
+      expect(tabs(v)).toEqual(["Releases", "Commands", "Stacks", "Health", "Runners"]);
       expect(client.ops.get).toHaveBeenCalledWith({ team: "NS" });
       expect(client.ops.get).not.toHaveBeenCalledWith({ team: "WT" });
     },
@@ -519,11 +522,10 @@ describe("the team of the Ops page", () => {
     expect(client.ops.get).toHaveBeenCalledWith({ team: "WT" });
   });
 
-  it("opens the Commands tab of NS for a Releases tab in the URL", async () => {
+  it("opens the Releases tab of NS for a Releases tab in the URL", async () => {
     const v = view(fakeClient(twoTeams({ ops: async () => ops })), "/ns/ops?tab=releases");
-    expect(await v.findByRole("list", { name: "Ops actions" })).toBeInTheDocument();
-    expect(tabs(v)).toEqual(["Commands", "Stacks", "Health", "Runners"]);
-    expect(v.getByRole("tab", { name: "Commands" })).toHaveAttribute("aria-selected", "true");
+    expect(await v.findByRole("button", { name: "Release" })).toBeInTheDocument();
+    expect(v.getByRole("tab", { name: "Releases" })).toHaveAttribute("aria-selected", "true");
   });
 
   it("tells to start the devcontainer of a team other than WT again when its supervisor is stale", async () => {
