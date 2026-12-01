@@ -80,10 +80,13 @@ describe("GET /teams/:team/health", () => {
     expect(slots.oldestQueuedAt).toBe(iso(T0 + 3_000));
   });
 
-  it("gives a queued check run as the oldest when no check run is active", async () => {
+  it("gives a queued check run as the oldest when no check run of the team is active", async () => {
     const { client, db } = await setup();
     await runWith(client, db, "WT-1", { kind: "check", status: "queued", statusAt: iso(T0) });
     await runWith(client, db, "WT-2", { kind: "dev", status: "queued", statusAt: iso(T0 + 1_000) });
+    // A running check run of another team does not hold the queued check run of WT.
+    await client.runner.report({ claimStop: null, usageLimit: null }, { team: "NS" });
+    await runWith(client, db, "NS-1", { kind: "check", status: "running", statusAt: iso(T0 - 1_000) });
     expect((await client.teams.health("WT")).slots.oldestQueuedAt).toBe(iso(T0));
   });
 
