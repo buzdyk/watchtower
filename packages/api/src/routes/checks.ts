@@ -232,7 +232,7 @@ async function addResult(tx: Store, id: string, input: RecordCheckResult): Promi
 }
 
 const NO_RESULT =
-  "The check run ended and gave no result for this check. Do the check by hand on the live stack, then mark this ask done.";
+  "The check run ended and gave no result for this check. Do the check by hand, then mark this ask done.";
 
 // The check run ended: each check of it that is still running needs the user, with an ask that says that the run gave
 // no result. Run it before the watch of the run closes: a done watch gets no ask.

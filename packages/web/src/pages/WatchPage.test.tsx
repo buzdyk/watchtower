@@ -3192,7 +3192,8 @@ describe("watch checks", () => {
     list = [{ ...list[0]!, status: "passed", resultBody: "It gave 200.", doneAt: "2026-10-21T10:00:00.000Z" }];
     await act(async () => changes.change("checks"));
     expect(await panel(v).findByText("passed")).toBeInTheDocument();
-    expect(panel(v).getByText("The check passed on the live stack.")).toBeInTheDocument();
+    // A project has no live stack: the text of a passed check names none.
+    expect(panel(v).getByText("The check passed.")).toBeInTheDocument();
   });
 
   it("shows why a check was dropped, and the reason of an older dropped check with none (WT-656)", async ({ signal }) => {

@@ -378,6 +378,9 @@ describe("release checks", () => {
     const [ask] = await client.watches.asks(checkRun.watchId!);
     expect(ask).toMatchObject({ id: ended!.askId, title: `Release check: ${check.title}` });
     expect(ask!.body).toContain("gave no result");
+    // A project has no live stack: the ask names none.
+    expect(ask!.body).toContain("Do the check by hand, then mark this ask done.");
+    expect(ask!.body).not.toMatch(/live stack/);
     expect((await client.watches.get(checkRun.watchId!)).doneAt).not.toBeNull();
     expect((await client.watches.checks(source.watchId!)).find((x) => x.id === other.id)?.status).toBe("waiting");
   });
