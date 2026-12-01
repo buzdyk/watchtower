@@ -36,11 +36,11 @@ import { waited } from "./waited.ts";
 export const SUPERVISOR_STOPPED = "The supervisor stopped before the turn ended.";
 export const SUPERVISOR_NO_HEARTBEAT = "No heartbeat. The supervisor stopped without a clean shutdown.";
 export const NO_FINISH = "The agent ended the turn without op_finish.";
-// The error of a pull, up or release run that a supervisor of a team other than WT claims or resumes (ADR 0033,
-// Ops). POST /ops makes such a run only for WT, so this is the second wall.
-export const NOT_WT_ACTION = "Only the supervisor of WT runs pull, up and release.";
+// The error of a pull or up run that a supervisor of a team other than WT claims or resumes (ADR 0033, Ops). POST
+// /ops makes such a run only for WT, so this is the second wall. A project runs release as a record only (WT-1171).
+export const NOT_WT_ACTION = "Only the supervisor of WT runs pull and up.";
 // The ops actions that only the supervisor of WT runs.
-const WT_ACTIONS: readonly OpsAction[] = ["pull", "up", "release"];
+const WT_ACTIONS: readonly OpsAction[] = ["pull", "up"];
 export const RELEASE_NOT_DONE = "The run ends failed, not done: the api did not record the done release.";
 // The first line of the summary of a done release that the api did not record as done: the Ops page shows it.
 export const NOT_DONE_LINE = failedReleaseLine(null, "the api did not record the done release", "");
@@ -806,11 +806,11 @@ export function createSupervisor({
   // of the resolver session: its scratch worktree and its branch go (ADR 0041). A release run with no state goes the
   // same way: a supervisor that stopped during a resolver session can leave them, and the turn after the restart ends
   // the run with no op_resolve. With no scratch worktree and no branch, the removal changes nothing. It gives no error:
-  // each error goes in the log.
+  // each error goes in the log. A release of a project has no op_resolve, so it has no removal (WT-1171).
   async function endResolve(runId: string, action: OpsAction): Promise<void> {
     const state = resolves.get(runId);
     resolves.delete(runId);
-    if (state?.ended || (!state && action !== "release")) return;
+    if (state?.ended || (!state && (action !== "release" || isProject(team)))) return;
     await ops
       .removeScratch(runId)
       .then((errors) => errors.forEach((e) => log(`ops run ${runId}: the scratch worktree stays: ${e}`)))

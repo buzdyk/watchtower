@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { PROJECT_RELEASE_STEPS } from "../src/ops-project-release.ts";
 import { answerPrompt, answersPrompt, checkSystemAppend, handoffPrompt, issuePrompt, mergePrompt, opsPrompt, opsSystemPrompt, prNumber, resolverPrompt, resumePrompt, skillPrompt, systemAppend, chatPrompt, chatReplyPrompt } from "../src/prompts.ts";
 import { TEAM_AGENTS_HEADING, teamAgentsLines } from "../src/team-agents.ts";
 import { fakeClient, issue, question, review, verdictOf, wakeup } from "./fakes.ts";
@@ -780,6 +781,15 @@ describe("ops prompts", () => {
     expect(opsSystemPrompt()).toContain("You have only these tools: op_check, op_execute, op_resolve, op_health, ask_question and op_finish.");
     expect(opsSystemPrompt()).toContain("op_resolve is only for a release whose op_execute found a conflict.");
     expect(opsPrompt("pull", "WT")).not.toContain("op_resolve");
+  });
+
+  // A release of a project is a record only: a fetch, then op_finish, with no op_health and no op_resolve (WT-1171).
+  it("release of a project: the steps of the fetch, with no merge, no op_health and no op_resolve", () => {
+    const release = opsPrompt("release", "NS");
+    expect(release).toBe([...PROJECT_RELEASE_STEPS, "Do the steps in this order."].join("\n"));
+    expect(release).toContain("The command is `git fetch origin main`");
+    for (const absent of ["op_health", "op_resolve", "git merge", "make install", "make up"]) expect(release, absent).not.toContain(absent);
+    expect(opsPrompt("release", "WT")).not.toBe(release);
   });
 
   // The refusal of op_finish while op_execute runs is not a reason to end the run failed (WT-800).

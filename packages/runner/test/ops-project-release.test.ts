@@ -1,0 +1,154 @@
+import { describe, expect, it, vi } from "vitest";
+import { OP_CHECK, OP_EXECUTE, OP_FINISH } from "../src/ops-names.ts";
+import { PROJECT_RELEASE_NOTE, RECORD_LINE } from "../src/ops-project-release.ts";
+import { createReleaseGit } from "../src/ops-release-git.ts";
+import { FETCH_STEP, FETCH_TIMEOUT_MS, ORIGIN_READ } from "../src/ops-steps.ts";
+import { ASK_QUESTION } from "../src/tools.ts";
+import { releaseItem } from "./fakes.ts";
+import { fakeExec, ORIGIN, opsSetup } from "./ops-fakes.ts";
+
+// The release of a project (WT-1171): a fetch in the repo of the runner, then the report, with no other step.
+const ORIGIN_MAIN = "b".repeat(40);
+const PREV = "c".repeat(40);
+const [M1, C2] = ["1".repeat(40), "2".repeat(40)];
+// The main line from PREV: a PR merge, then a direct commit.
+const LOG = `${M1}\x1f${PREV} ${"4".repeat(40)}\x1fMerge pull request #12 from acme/x\x1fShop: the cart\n\x1e\n${C2}\x1f${M1}\x1fdocs: a typo\x1f\x1e`;
+const FETCH_FAILED = { exitCode: 128, output: "fatal: could not read from remote repository\n" };
+
+async function setup(prevSha: string | null = PREV, over: Parameters<typeof opsSetup>[1] = {}) {
+  const s = await opsSetup("release", { log: LOG, ...over }, { team: "NS" });
+  s.fake.releases.list.mockResolvedValue([releaseItem({ team: "NS", prevSha })]);
+  return s;
+}
+
+describe("the tools of a release of a project", () => {
+  it("are op_check, op_execute, ask_question and op_finish: no op_health and no op_resolve", async () => {
+    const { tools } = await setup();
+    expect(tools.tools.map((t) => t.name)).toEqual([OP_CHECK, OP_EXECUTE, ASK_QUESTION, OP_FINISH]);
+  });
+
+  it("op_check fetches, reads the sha of origin/main and the release of the run, and no services, runner pid or index lock", async () => {
+    const { call, exec } = await setup();
+    const check = await call(OP_CHECK);
+    expect(check.json).toEqual({ action: "release", command: FETCH_STEP, fetch: "ok", originMain: ORIGIN_MAIN, prevSha: PREV, blockers: [] });
+    expect(exec.lines()).toEqual([FETCH_STEP, ORIGIN]);
+  });
+
+  it("op_check gives the blocker when the api has no release of the run", async () => {
+    const { call, fake } = await setup();
+    fake.releases.list.mockResolvedValue([]);
+    expect((await call(OP_CHECK)).json.blockers).toEqual(["The api has no release of this run."]);
+  });
+
+  it("op_execute runs only the fetch, with the timeout of the fetch, after its note", async () => {
+    const { call, exec, fake } = await setup();
+    const res = await call(OP_EXECUTE);
+    expect(res.json).toMatchObject({ exitCode: 0, failedStep: null, sha: ORIGIN_MAIN, prevSha: PREV });
+    expect(exec.lines()).toEqual([FETCH_STEP, ORIGIN]);
+    expect(exec.exec.mock.calls[0]![2]).toMatchObject({ timeout: FETCH_TIMEOUT_MS });
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("ops1", { text: PROJECT_RELEASE_NOTE, note: true });
+    expect((await call(OP_EXECUTE)).error).toBe(true);
+    expect(exec.lines()).toEqual([FETCH_STEP, ORIGIN]);
+  });
+
+  it("op_execute refuses, and runs nothing, when the api has no release of the run", async () => {
+    const { call, exec, fake, tools } = await setup();
+    fake.releases.list.mockResolvedValue([]);
+    const res = await call(OP_EXECUTE);
+    expect(res).toMatchObject({ error: true, text: "The release does not run. The api has no release of this run. Nothing ran." });
+    expect(exec.lines()).toEqual([]);
+    expect(fake.runs.addMessage).not.toHaveBeenCalled();
+    await call(OP_FINISH, { status: "failed", summary: "No release." });
+    expect(tools.finished()).toMatchObject({ status: "failed", release: null });
+    expect(tools.finished()!.summary.split("\n")[0]).toBe("Failed: The api has no release of this run. Open the watch for the cause.");
+  });
+
+  it("op_finish done reports origin/main with the PRs and the commits of the main line since prevSha", async () => {
+    const { call, exec, tools } = await setup();
+    await call(OP_EXECUTE);
+    expect((await call(OP_FINISH, { status: "done", summary: "Released." })).error).toBe(false);
+    expect(exec.lines().at(-1)).toMatch(new RegExp(`^git log --date-order --reverse .* ${PREV}\\.\\.${ORIGIN_MAIN}$`));
+    const finished = tools.finished()!;
+    expect(finished.release).toEqual({
+      status: "done",
+      sha: ORIGIN_MAIN,
+      failedStep: null,
+      prs: [{ number: 12, title: "Shop: the cart", url: "https://github.com/buzdyk/watchtower/pull/12" }],
+      commits: [{ sha: C2, subject: "docs: a typo", url: `https://github.com/buzdyk/watchtower/commit/${C2}` }],
+      prsError: null,
+    });
+    expect(finished.summary).toBe(["Released.", `The release is at ${ORIGIN_MAIN} with 1 PR: #12, and 1 commit with no PR: ${C2.slice(0, 12)}.`, RECORD_LINE].join("\n\n"));
+    expect(finished.followUp).toBeNull();
+  });
+
+  it("the first release (prevSha null) has no PRs and no commits, and reads no git log", async () => {
+    const { call, exec, tools } = await setup(null);
+    await call(OP_EXECUTE);
+    await call(OP_FINISH, { status: "done", summary: "Released." });
+    expect(tools.finished()!.release).toEqual({ status: "done", sha: ORIGIN_MAIN, failedStep: null, prs: [], commits: [], prsError: null });
+    expect(exec.lines().some((l) => l.startsWith("git log "))).toBe(false);
+  });
+
+  it("a PR list that does not read gives prsError, and the release stays done", async () => {
+    const { call, tools } = await setup(PREV, { fail: { [`git log --date-order --reverse --format=%H%x1f%P%x1f%s%x1f%b%x1e ${PREV}..${ORIGIN_MAIN}`]: { exitCode: 128, output: "fatal: bad object\n" } } });
+    await call(OP_EXECUTE);
+    await call(OP_FINISH, { status: "done", summary: "Released." });
+    expect(tools.finished()!.release).toMatchObject({ status: "done", prs: [], commits: [], prsError: expect.stringContaining("The release has no PR list") });
+  });
+
+  it("a failed fetch: done refuses, and failed ends with failedStep git fetch origin main and no sha", async () => {
+    const { call, tools } = await setup(PREV, { fail: { [FETCH_STEP]: FETCH_FAILED } });
+    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 128, failedStep: FETCH_STEP, sha: null });
+    expect((await call(OP_FINISH, { status: "done", summary: "Released." })).error).toBe(true);
+    await call(OP_FINISH, { status: "failed", summary: "The fetch failed." });
+    const finished = tools.finished()!;
+    expect(finished).toMatchObject({ status: "failed", release: null });
+    expect(finished.summary.split("\n")[0]).toBe(`Failed at ${FETCH_STEP}: \`${FETCH_STEP}\` exited with 128. Next: fix the cause in the output on the watch, then start a new release.`);
+    expect(finished.summary).toContain("fatal: could not read from remote repository");
+  });
+
+  it("op_finish failed after a fetch that exited 0 refuses: the release succeeded", async () => {
+    const { call } = await setup();
+    await call(OP_EXECUTE);
+    expect((await call(OP_FINISH, { status: "failed", summary: "No." })).text).toContain("Call op_finish with status done.");
+  });
+
+  it("a turn with no op_finish after the fetch reports the release failed at op_finish, with the sha of origin/main", async () => {
+    const { call, tools } = await setup(null);
+    await call(OP_EXECUTE);
+    const end = await tools.failedRelease();
+    expect(end.release).toEqual({ status: "failed", sha: ORIGIN_MAIN, failedStep: OP_FINISH, prs: [], commits: [], prsError: null });
+    expect(end.first).toBe("Failed at op_finish: the ops agent ended the turn with no op_finish. Next: start a new release.");
+  });
+
+  it("changes no code of the supervisor and installs nothing, so the supervisor does not start again", async () => {
+    const { call, tools } = await setup();
+    await call(OP_EXECUTE);
+    await call(OP_FINISH, { status: "done", summary: "Released." });
+    expect(tools.supervisorChange()).toBeNull();
+    expect(tools.installed()).toBe(false);
+    expect(tools.supervisorLines()).toEqual([]);
+  });
+});
+
+describe("createReleaseGit", () => {
+  it("fetches and reads in the repo of the runner, and the PR URLs use the current name of the repo of origin", async () => {
+    const f = fakeExec({ log: LOG });
+    const origin = vi.fn(async () => ({ repo: "acme/shop-next", gitHubName: "Acme/Shop-Next" }));
+    const git = createReleaseGit({ exec: f.exec, repo: async () => "/home/x/repos/shop", env: { PATH: "/usr/bin" }, origin });
+    expect((await git.fetch()).exitCode).toBe(0);
+    expect(await git.originMain()).toBe(ORIGIN_MAIN);
+    const line = await git.mergedPrs(PREV, ORIGIN_MAIN);
+    expect(line.prs).toEqual([{ number: 12, title: "Shop: the cart", url: "https://github.com/Acme/Shop-Next/pull/12" }]);
+    expect(origin).toHaveBeenCalledWith("/home/x/repos/shop");
+    expect(new Set(f.calls.map((c) => c.cwd))).toEqual(new Set(["/home/x/repos/shop"]));
+    expect(f.lines().slice(0, 2)).toEqual([FETCH_STEP, `git ${ORIGIN_READ.join(" ")}`]);
+  });
+
+  it("a repo that does not read is a failed fetch with the reason, and runs no git", async () => {
+    const f = fakeExec();
+    const git = createReleaseGit({ exec: f.exec, repo: async () => Promise.reject(new Error("WATCHTOWER_HOME is not absolute")), env: {}, origin: vi.fn() });
+    expect(await git.fetch()).toEqual({ exitCode: 1, output: "the supervisor cannot find the repo of the runner: WATCHTOWER_HOME is not absolute" });
+    expect(f.lines()).toEqual([]);
+  });
+});

@@ -5,6 +5,7 @@ import { createIndexLock } from "./ops-lock.ts";
 import { createMergeSteps } from "./ops-merge.ts";
 import { createPause } from "./ops-pause.ts";
 import { FULL_SHA, type MainLine, MAIN_LINE_FORMAT, parseMainLine, parseStatus } from "./ops-parse.ts";
+import { createReleaseGit } from "./ops-release-git.ts";
 import { createResolve } from "./ops-resolve.ts";
 import { createStack } from "./ops-stack.ts";
 import {
@@ -51,6 +52,7 @@ export function createOps({
   origin = readOrigin,
   sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
   killGrace = KILL_GRACE_MS,
+  releaseRepo = async () => cwd,
 }: {
   exec: Exec;
   cwd: string;
@@ -66,6 +68,8 @@ export function createOps({
   sleep?: (ms: number) => Promise<void>;
   // The milliseconds from the SIGTERM to the SIGKILL of a command of the test phase (runTest), KILL_GRACE_MS.
   killGrace?: number;
+  // The repo of the runner of the team, where the release of a project fetches (releaseGit). Default: cwd.
+  releaseRepo?: () => Promise<string>;
 }) {
   const options = { cwd, env: opsEnv(env) };
   const gitReads = createGitReads({ exec, options });
@@ -187,5 +191,6 @@ export function createOps({
     executeProjectStart,
     head,
     mergedPrs,
+    releaseGit: createReleaseGit({ exec, repo: releaseRepo, env, origin }),
   };
 }

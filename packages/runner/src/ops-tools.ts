@@ -46,11 +46,9 @@ import { teamClient } from "./team.ts";
 import { ASK_QUESTION, askQuestionTool } from "./tools.ts";
 import { logOnce } from "./unreadable.ts";
 
-export const OP_CHECK = "op_check";
-export const OP_EXECUTE = "op_execute";
-export const OP_HEALTH = "op_health";
-export const OP_FINISH = "op_finish";
-export const OP_RESOLVE = "op_resolve";
+import { OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OP_RESOLVE } from "./ops-names.ts";
+import { createProjectReleaseTools } from "./ops-project-release.ts";
+export { OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OP_RESOLVE };
 // The option key of a question of the resolver session that stops the release (ADR 0041).
 export const RESOLVE_STOP = "stop";
 // The only tools of the ops agent (ADR 0017, ADR 0041).
@@ -98,7 +96,8 @@ export const HEALTH_POLL_MS = 5_000;
 // The longest wait for an answer of the api in op_health. A read that does not answer is a fact, not an error.
 const PROBE_TIMEOUT_MS = 5_000;
 
-// A team other than WT: a project devcontainer (ADR 0033, Ops). Its supervisor has only the runner action.
+// A team other than WT: a project devcontainer (ADR 0033, Ops). Its supervisor runs runner, and release as a record
+// only (WT-1171).
 export const isProject = (team: Team) => team !== "WT";
 
 // The command of the action for a supervisor of the team, as one line.
@@ -335,6 +334,8 @@ export function createOpsTools({
   signal = new AbortController().signal,
 }: OpsToolContext): OpsToolset {
   const client = teamClient(apiClient, team);
+  // A release of a project is only a record: a fetch, then the report (WT-1171). It has its own tools.
+  if (isProject(team) && r.opsAction === "release") return createProjectReleaseTools({ client, run: r, git: ops.releaseGit, mask });
   const probe = teamClient(apiProbe, team);
   const action = r.opsAction;
   // runner in a project: the steps of the runner package, with no git and no compose.

@@ -5,6 +5,7 @@ import { DISK_PATHS } from "./disk.ts";
 import { handoffMessage, type CappedShape, type Shape } from "./handoff/blocks.ts";
 import type { LinearIssue } from "./linear.ts";
 import { PROJECT_RUNNER_COMMAND } from "./ops.ts";
+import { PROJECT_RELEASE_STEPS } from "./ops-project-release.ts";
 import { RESOLVE_STOP, STOPPED_SUMMARY } from "./ops-tools.ts";
 import { subagentTeamAgentsLines, teamAgentsLines } from "./team-agents.ts";
 
@@ -695,8 +696,7 @@ const CONFLICT_STEPS = [
   "   When conflictCheck has error, say that the check failed and that the conflict is not known. Do not say that the merge has a conflict.",
 ];
 
-// A merge that fails with "unable to unlink": most likely the race of the watchers of the stack (WATCHERS of
-// ops-steps.ts).
+// A merge that fails with "unable to unlink": most likely the race of the watchers of the stack (WATCHERS, ops-steps.ts).
 const UNLINK_STEP =
   "   When the merge failed with `unable to unlink`, do not tell the user to fix the file permissions unless root owns the file: most likely a process had the file open during the merge. The supervisor adds the facts.";
 
@@ -772,9 +772,9 @@ const PROJECT_RUNNER_STEPS: string[] = [
   "5. Call op_finish. Use status done when op_execute gave exit code 0 and op_health gave healthy true. Else use status failed with the reason.",
 ];
 
-// The first message of an ops run of a supervisor of the team.
+// The first message of an ops run of a supervisor of the team. A project has its own steps of runner and release.
 export function opsPrompt(action: OpsAction, team: Team = "WT"): string {
-  const steps = team !== "WT" && action === "runner" ? PROJECT_RUNNER_STEPS : OPS_STEPS[action];
+  const steps = team === "WT" ? OPS_STEPS[action] : action === "runner" ? PROJECT_RUNNER_STEPS : action === "release" ? PROJECT_RELEASE_STEPS : OPS_STEPS[action];
   return [...steps, "Do the steps in this order."].join("\n");
 }
 
