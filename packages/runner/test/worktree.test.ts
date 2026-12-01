@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeTeamToken } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
-import { createWorktrees, repoRoot, type ExecFn, WORKTREE_KILL_GRACE_MS, WORKTREE_TIMEOUT_MS } from "../src/worktree.ts";
+import { createWorktrees, releaseRepo, repoRoot, type ExecFn, WORKTREE_KILL_GRACE_MS, WORKTREE_TIMEOUT_MS } from "../src/worktree.ts";
 import { readMakeTargets } from "../src/makefile.ts";
 import { deferred } from "./fakes.ts";
 
@@ -799,5 +799,11 @@ describe("repoRoot", () => {
     expect(await repoRoot(other, { WATCHTOWER_TOKEN, WATCHTOWER_REPO: "/srv/other" })).toBe("/srv/other");
     expect(other).not.toHaveBeenCalled();
     await expect(repoRoot(other, { WATCHTOWER_TOKEN, WATCHTOWER_HOME: "/srv/wt" })).rejects.toThrow("WATCHTOWER_CHECKOUT is not set");
+  });
+});
+
+describe("releaseRepo", () => {
+  it("is WATCHTOWER_REPO of the env, the repo of the runner", async () => {
+    expect(await releaseRepo({ WATCHTOWER_REPO: "/r" })()).toBe("/r");
   });
 });
