@@ -4,6 +4,7 @@ import { WatchIconLink } from "../components/IconLinks.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { Time } from "../components/Time.tsx";
 import { watchPath } from "../owner.ts";
+import { MAIN_TEAM } from "../runners.tsx";
 
 // The release checks of a watch, oldest first (ADR 0024): the checks that its runs recorded, and on the watch of a
 // check run, the checks of that run. A check of another watch links to it.
@@ -24,7 +25,7 @@ export function CheckList({ checks, watchId, team }: { checks: Check[]; watchId:
 // What each status tells the user. In WT, a release deploys Watch Tower and the check runs on the live stack. In a
 // project, a release is a record of main in the repo of the team, not a deploy (ADR 0033).
 function statusText(status: Check["status"], team: string): string {
-  const wt = team === "WT";
+  const wt = team === MAIN_TEAM;
   switch (status) {
     case "waiting":
       return `Waits for a release of ${wt ? "Watch Tower" : team} that brings the PR of the watch, or that starts after its merge.`;
