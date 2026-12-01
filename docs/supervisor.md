@@ -39,10 +39,10 @@ The supervisor sends the team on each api call that has a team:
 
 - `PUT /supervisor?team`: the report of its team only.
 - `POST /runs/claim` and `GET /wakeups`: only the ops runs of its team and their wakeups.
-- `GET /runs?status=running&team`: the stale check interrupts only a stale ops run of its team. For `pull` and `runner`, `op_check` lists only the running runs of its team. For `up` and `release`, it sends no team and list the running runs of each team: these actions restart the api that the runner of each team uses. It then lists the running runs of the team too, and sets `drainWaits` on each run from that list.
+- `GET /runs?status=running&team`: the stale check interrupts only a stale ops run of its team. For `pull` and `runner`, `op_check` lists only the running runs of its team. For `up` and the `release` of `WT`, it sends no team and lists the running runs of each team: these actions restart the api that the runner of each team uses. It then lists the running runs of the team too, and sets `drainWaits` on each run from that list. The `release` of a project lists no runs.
 - `GET /runner?team`: `op_execute` and `op_health` read the runner lease of its team. In a project, `op_health` also reads the contract version in the report of the runner of its team.
 
-Only the supervisor of `WT` runs `pull`, `up` and `release`. `POST /ops` makes a `pull` or `up` run only for `WT`. When a supervisor of another team claims or resumes a `pull`, `up` or `release` run, the run fails with "Only the supervisor of WT runs pull, up and release." (`NOT_WT_ACTION`), and no turn starts.
+Only the supervisor of `WT` runs `pull` and `up`. `POST /ops` makes such a run only for `WT`. When a supervisor of another team claims or resumes one, the run fails with "Only the supervisor of WT runs pull and up." (`NOT_WT_ACTION`), and no turn starts. The supervisor of a project runs `runner` and `release`. Its `release` is a record only: see [the release of a project](#the-release-of-a-project).
 
 ## The runner action of a project
 
@@ -117,6 +117,7 @@ The old supervisor ends its run first: `op_health`, `op_finish` and the report o
 | `pull` | `git fetch origin main && git merge --ff-only origin/main && make install` |
 | `up` | `make up` |
 | `release` | `git fetch origin main && git merge --ff-only origin/main && make install`, then `make up` or `make runner` when the files since the previous release name it as the follow-up |
+| `release` in a project | `git fetch origin main` in the repo of the runner, and nothing else (see [the release of a project](#the-release-of-a-project)) |
 
 When `main` has commits that `origin/main` does not have, `pull` and `release` merge `origin/main` into them and push `main`: see [local commits on main](#local-commits-on-main).
 
@@ -298,6 +299,30 @@ When the check of `git merge-tree` of a release finds a conflict, `op_execute` g
 With `asked-stop` or `failed`, the checkout does not move, and the release fails with the failed step `op_resolve`. With `resolved`, the failed step is the step that did not exit 0, or null.
 
 When the steps of `op_resolve` reject after the session committed, for example when a git command cannot start, `op_resolve` throws, as `op_execute` does. The supervisor removes the scratch worktree. The release fails with the failed step `op_resolve`, and `op_finish` refuses `done`. The first line of the summary names the commit of the session and the reason. The summary says that the supervisor does not know which steps from the fast-forward on ran: a person reads the output on the watch, and checks HEAD and `origin/main`. When the note before the steps rejects, no step runs: the summary says so, and that the checkout did not move.
+
+## The release of a project
+
+A `release` of a team other than `WT` is a record only. The supervisor fetches `origin/main` and reports the release ([ADR 0023](adrs/0023-a-release-is-a-fourth-ops-action-that-records-the-sha-and-the-prs.md)). It does not merge, push, run `make install`, drain or restart anything. It reads no compose services, no runner pid and no index lock. The deploy of the product stays with the product. The tools are in `packages/runner/src/ops-project-release.ts`, and the git in `packages/runner/src/ops-release-git.ts`.
+
+The fetch runs in the repo of the runner of the team: the repo whose `origin` the runner reads (`readOrigin` of `WATCHTOWER_REPO`). `cli.ts supervise` finds it as the runner does (`releaseRepo` and `repoRoot` of `packages/runner/src/worktree.ts`): `WATCHTOWER_REPO`; else, with a team token, the clone in `WATCHTOWER_HOME`; else the repo of the directory of the supervisor. When the supervisor cannot find the repo, or the repo is not at its path, git does not run. The first line of the summary then names the cause, with no exit code. A fetch that fails on a ref lock runs once more after 1 s (`RETRY_MS`): the runner fetches the same repo in another process. The output on the watch then has the output of the two tries.
+
+| Step | Result |
+| -- | -- |
+| `op_check` | Runs `git fetch origin main`, then reads the sha of `origin/main` and the release of the run. `blockers` has "The api has no release of this run." when the api has none |
+| `op_execute` | Refuses when the api has no release of the run. Else it posts its note, runs only `git fetch origin main` (timeout 60 s), and reads the sha of `origin/main` |
+| `op_health`, `op_resolve` | Not offered |
+| `op_finish done` | Needs a fetch that exited 0 and the sha of `origin/main` |
+| `op_finish failed` | Refuses after a fetch that exited 0 with a sha: the release succeeded |
+
+After a restart of the supervisor during the release, the resume turn gets the steps of the release (`opsRestartPrompt` in `packages/runner/src/ops-restart.ts`): `op_check`, then `op_execute`, then `op_finish`. The fetch only moves the refs of `origin`, so `op_execute` runs it again. The prompt names no `op_health` and no `op_resolve`.
+
+The report has:
+
+- `sha`: `origin/main` after the fetch.
+- `prs` and `commits`: the main line from `prevSha` to that sha (`git log --date-order --reverse <prevSha>..<sha>`), with the rules of [a release](#a-release). The URLs use the current name of the repo of `origin`. A first release (`prevSha` null) has none.
+- `failedStep`: `op_finish` when the turn ends with no `op_finish` after a fetch that exited 0.
+
+After a failed fetch, the sha stays null, so the supervisor sends no report and the api ends the release `failed`. The first line of the summary names the step: "Failed at git fetch origin main: …". The run on the watch shows it. The release changes no code of the supervisor, so the supervisor does not exit with 75 after it. The project checkout and the runner do not change.
 
 ## The contract version
 

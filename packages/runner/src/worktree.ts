@@ -112,6 +112,11 @@ export async function repoRoot(
   return dirname(stdout.trim());
 }
 
+// The repo where the release of a project fetches: the repo of the runner of the env (repoRoot), read at each call.
+export function releaseRepo(env: NodeJS.ProcessEnv = process.env): () => Promise<string> {
+  return () => repoRoot(execFileAsync, env);
+}
+
 // The real path of a directory, or its resolved path when it does not exist.
 function realDir(dir: string): string {
   try {

@@ -5,6 +5,7 @@ import { createIndexLock } from "./ops-lock.ts";
 import { createMergeSteps } from "./ops-merge.ts";
 import { createPause } from "./ops-pause.ts";
 import { FULL_SHA, type MainLine, MAIN_LINE_FORMAT, parseMainLine, parseStatus } from "./ops-parse.ts";
+import { createReleaseGit } from "./ops-release-git.ts";
 import { createResolve } from "./ops-resolve.ts";
 import { createStack } from "./ops-stack.ts";
 import {
@@ -38,7 +39,8 @@ export type OpsPort = ReturnType<typeof createOps>;
 
 // The reads and the fixed commands of the supervisor, in the checkout at cwd. Each call runs exec with a
 // fixed file and fixed arguments.
-// retryMs: the wait between two tries of a command of the cleanup after a failed merge (CLEANUP_TRIES). log: the
+// retryMs: the wait between two tries of a command of the cleanup after a failed merge (CLEANUP_TRIES), and before the
+// second try of the fetch of a project release that failed on a ref lock (releaseGit). log: the
 // stderr of the supervisor, for a watcher that stays paused: the summary goes out through the api, which can be paused.
 export function createOps({
   exec,
@@ -51,6 +53,7 @@ export function createOps({
   origin = readOrigin,
   sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
   killGrace = KILL_GRACE_MS,
+  releaseRepo = async () => cwd,
 }: {
   exec: Exec;
   cwd: string;
@@ -62,10 +65,13 @@ export function createOps({
   self?: number;
   // The GitHub repo of the origin of the checkout by its current name (readOrigin), for the URLs of mergedPrs.
   origin?: (cwd: string) => Promise<OriginRead>;
-  // The wait between two scans of /proc for the git of a merge step that got SIGKILL (LOCK_SCAN_MS).
+  // The wait between two scans of /proc for the git of a merge step that got SIGKILL (LOCK_SCAN_MS), and the wait of
+  // retryMs before the second try of the fetch of a project release.
   sleep?: (ms: number) => Promise<void>;
   // The milliseconds from the SIGTERM to the SIGKILL of a command of the test phase (runTest), KILL_GRACE_MS.
   killGrace?: number;
+  // The repo of the runner of the team, where the release of a project fetches (releaseGit). Default: cwd.
+  releaseRepo?: () => Promise<string>;
 }) {
   const options = { cwd, env: opsEnv(env) };
   const gitReads = createGitReads({ exec, options });
@@ -187,5 +193,6 @@ export function createOps({
     executeProjectStart,
     head,
     mergedPrs,
+    releaseGit: createReleaseGit({ exec, repo: releaseRepo, env, origin, retryMs, sleep }),
   };
 }
