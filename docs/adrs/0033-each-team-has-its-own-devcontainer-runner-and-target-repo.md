@@ -41,7 +41,9 @@ the watchtower devcontainer.
   team. It publishes the releases of its team to its repo and to the Linear team of its team. A
   check run of a project gets no test tools: the test PR of
   [ADR 0027](0027-a-check-run-writes-to-one-test-pr-through-the-runner.md) exists only in the
-  `WT` repo. In a project repo, the GitHub release (tag, title, notes) does not name Watch Tower.
+  `WT` repo. In a project, the release SHA is the SHA of `main` in the repo, not a deploy: a check
+  that needs the host ends `needs-user` with the steps. In a project repo, the GitHub release
+  (tag, title, notes) does not name Watch Tower.
 - **Runner package.** A project devcontainer gets the runner and the supervisor from the runner
   package, which the api serves at its contract version. An older runner claims nothing until it
   starts again on the package of the api.
