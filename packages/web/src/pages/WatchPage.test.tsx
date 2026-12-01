@@ -3142,18 +3142,20 @@ describe("watch checks", () => {
     return { client, v };
   }
 
-  // The release checks and the check runs are of WT only (ADR 0033).
-  it("has no Checks tab and loads no checks on a watch of a team other than WT", async () => {
+  // Each team has its release checks and check runs (ADR 0033): a watch of a project shows them as a watch of WT does.
+  it("loads and shows the checks and the check runs on a watch of a project team", async ({ signal }) => {
+    const user = setupUser(signal);
     const client = fakeClient({
       runners: async () => [runnerState("WT"), runnerState("NS")],
       getWatch: async () => ({ ...withRuns(run({ ...started, issue: "NS-1" })), team: "NS", issue: "NS-1" }),
-      checks: async () => [check({ id: "c1" })],
+      checks: async () => [check({ id: "c1", watchId: "w9", status: "running", releaseId: "rel1", checkRunId: "r1" })],
     });
     const v = view(client, "/ns/watches/w1");
-    await v.findByRole("log", { name: "Messages" });
-    await act(async () => {});
-    expect(v.queryByRole("tab", { name: /^Checks/ })).not.toBeInTheDocument();
-    expect(client.watches.checks).not.toHaveBeenCalled();
+    await user.click(await v.findByRole("tab", { name: "Checks" }));
+    expect(client.watches.checks).toHaveBeenCalledWith("w1");
+    const card = panel(v).getByRole("article", { name: "The Asks page lists the asks" });
+    expect(within(card).getByText("running")).toBeInTheDocument();
+    expectWatchIcon(card, "Open the watch of the check", "/watches/w9");
   });
 
   it("has no Checks tab when the watch has no release checks", async () => {

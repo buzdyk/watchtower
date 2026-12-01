@@ -788,6 +788,8 @@ describe("the team of a route", () => {
       [(api) => api.watches.list({ team: "NS" }), "http://api/watches?team=NS"],
       [(api) => api.done.list({ team: "NS" }), "http://api/done?team=NS"],
       [(api) => api.chats.list({ team: "NS" }), "http://api/chats?team=NS"],
+      [(api) => api.releases.list({ team: "NS" }), "http://api/releases?team=NS"],
+      [(api) => api.releases.list(), "http://api/releases"],
       [(api) => api.chats.list({ closed: true, team: "NS" }), "http://api/chats?closed=true&team=NS"],
       [(api) => api.feed({ team: "NS" }), "http://api/feed?team=NS"],
       [(api) => api.issues.list({ team: "NS" }), "http://api/issues?team=NS"],
