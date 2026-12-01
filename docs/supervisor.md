@@ -42,7 +42,7 @@ The supervisor sends the team on each api call that has a team:
 - `GET /runs?status=running&team`: the stale check interrupts only a stale ops run of its team. For `pull` and `runner`, `op_check` lists only the running runs of its team. For `up` and `release`, it sends no team and list the running runs of each team: these actions restart the api that the runner of each team uses. It then lists the running runs of the team too, and sets `drainWaits` on each run from that list.
 - `GET /runner?team`: `op_execute` and `op_health` read the runner lease of its team. In a project, `op_health` also reads the contract version in the report of the runner of its team.
 
-Only the supervisor of `WT` runs `pull`, `up` and `release`. `POST /ops` makes a `pull` or `up` run only for `WT`. When a supervisor of another team claims or resumes one, the run fails with "Only the supervisor of WT runs pull, up and release." (`NOT_WT_ACTION`), and no turn starts.
+Only the supervisor of `WT` runs `pull`, `up` and `release`. `POST /ops` makes a `pull` or `up` run only for `WT`. When a supervisor of another team claims or resumes a `pull`, `up` or `release` run, the run fails with "Only the supervisor of WT runs pull, up and release." (`NOT_WT_ACTION`), and no turn starts.
 
 ## The runner action of a project
 
