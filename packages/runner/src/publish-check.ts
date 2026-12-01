@@ -2,7 +2,7 @@ import { type Client, GithubReleaseUrl, type PutPublish, type Release, type Team
 import type { GitHubPort } from "./github.ts";
 import type { LinearPort } from "./linear.ts";
 import { isWorktreeCheckout } from "./stacks.ts";
-import { isChecksTeam } from "./team.ts";
+import { CHECKS_TEAM, isChecksTeam } from "./team.ts";
 
 // The checkout that gh of the publish check runs in, or undefined: no publish. Only the runner of WT publishes (ADR
 // 0033), and a runner of another team logs nothing. A WT runner that runs from a git worktree has its own database, so
@@ -44,7 +44,8 @@ export function createPublishCheck({
   // One pass over the unpublished releases. An error on one release does not stop the pass, and the next pass tries
   // again.
   async function check(): Promise<void> {
-    const releases = await client.releases.unpublished();
+    // Only the releases of WT: the GitHub release goes to the repo of WT, and the release of a project is a record only.
+    const releases = await client.releases.unpublished({ team: CHECKS_TEAM });
     const ids = new Set(releases.map((r) => r.id));
     for (const id of lines.keys()) if (!ids.has(id)) lines.delete(id);
     for (const r of releases) {
