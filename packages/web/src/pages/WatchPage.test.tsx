@@ -3173,7 +3173,7 @@ describe("watch checks", () => {
     const [waiting, failed] = panel(v).getAllByRole("article");
     expect(waiting).toHaveAccessibleName("The Asks page lists the asks");
     expect(within(waiting!).getByText("waiting")).toBeInTheDocument();
-    expect(waiting).toHaveTextContent("Waits for a release of Watch Tower that brings the PR of the watch, or that starts after its merge.");
+    expect(waiting).toHaveTextContent("Waits for a release of the team that brings the PR of the watch, or that starts after its merge.");
     expect(waiting).toHaveTextContent("GET /asks gives 200 with a list.");
     expect(within(waiting!).queryByRole("region", { name: "Result" })).not.toBeInTheDocument();
     expect(within(failed!).getByText("failed")).toBeInTheDocument();

@@ -22,7 +22,7 @@ export function CheckList({ checks, watchId }: { checks: Check[]; watchId: strin
 
 // What each status tells the user.
 const STATUS_TEXT: Record<Check["status"], string> = {
-  waiting: "Waits for a release of Watch Tower that brings the PR of the watch, or that starts after its merge.",
+  waiting: "Waits for a release of the team that brings the PR of the watch, or that starts after its merge.",
   running: "A check run of a release does it now.",
   passed: "The check passed on the live stack.",
   failed: "The check failed. Its extraction is on the watch of the check run.",

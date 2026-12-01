@@ -95,7 +95,7 @@ export async function startChecks(tx: Store, release: Release): Promise<void> {
 const DROPPED: Record<DropReason | "no-pr", string> = {
   "no-pr": "The watch closed with no PR, so no release brings it.",
   closed: "The PR of the watch closed without a merge, so no release brings it.",
-  "other-repo": "The PR of the watch is in another repo than Watch Tower. Only a release of Watch Tower runs a check.",
+  "other-repo": "The PR of the watch is in another repo than the repo of the runner of its team. Only a release of that repo runs the check.",
 };
 
 // Drops each waiting check of the watch, with the reason in its resultBody. Returns the checks that became dropped.
@@ -116,7 +116,8 @@ export async function dropChecks(tx: Store, watch: Pick<Watch, "id" | "prUrl">):
   await drop(tx, watch.id, "no-pr");
 }
 
-// The runner drops the waiting checks of the watch (ADR 0024). other-repo: the PR is in another repo than Watch Tower.
+// The runner drops the waiting checks of the watch (ADR 0024). other-repo: the PR is in another repo than the repo of
+// the runner of its team.
 // closed: the PR of a done watch closed without a merge. An open watch keeps them, because the user can reopen the PR.
 // When prUrl is not the PR of the watch, the watch got a new PR after the runner read the list: nothing changes.
 // samePrOfRepo, not samePr: a new PR in another repo with the same number keeps its checks. A new URL of the same PR

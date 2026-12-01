@@ -662,10 +662,12 @@ describe("the poll of waiting checks", () => {
       {
         ...recorded,
         status: "dropped",
-        resultBody: "The PR of the watch is in another repo than Watch Tower. Only a release of Watch Tower runs a check.",
+        resultBody: "The PR of the watch is in another repo than the repo of the runner of its team. Only a release of that repo runs the check.",
         doneAt: expect.any(String),
       },
     ]);
+    // A project runner drops other-repo against its own repo: the text names no Watch Tower.
+    expect(dropped[0]!.resultBody).not.toMatch(/watch ?tower/i);
     expect(await client.watches.dropChecks(other.run.watchId!, { prUrl: PR(8), reason: "other-repo" })).toEqual([]);
     expect((await client.watches.checks(other.run.watchId!))[0]!.status).toBe("running");
   });
