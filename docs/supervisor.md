@@ -302,7 +302,7 @@ When the steps of `op_resolve` reject after the session committed, for example w
 
 ## The release of a project
 
-A `release` of a team other than `WT` is a record only (WT-1171). The supervisor fetches `origin/main` and reports the release ([ADR 0023](adrs/0023-a-release-is-a-fourth-ops-action-that-records-the-sha-and-the-prs.md)). It does not merge, push, run `make install`, drain or restart anything, and it reads no compose services, no runner pid and no index lock. The deploy of the product stays with the product. The tools are in `packages/runner/src/ops-project-release.ts`, and the git in `packages/runner/src/ops-release-git.ts`.
+A `release` of a team other than `WT` is a record only. The supervisor fetches `origin/main` and reports the release ([ADR 0023](adrs/0023-a-release-is-a-fourth-ops-action-that-records-the-sha-and-the-prs.md)). It does not merge, push, run `make install`, drain or restart anything. It reads no compose services, no runner pid and no index lock. The deploy of the product stays with the product. The tools are in `packages/runner/src/ops-project-release.ts`, and the git in `packages/runner/src/ops-release-git.ts`.
 
 The fetch runs in the repo of the runner of the team: the repo whose `origin` the runner reads (`readOrigin` of `WATCHTOWER_REPO`). `cli.ts supervise` finds it as the runner does (`releaseRepo` and `repoRoot` of `packages/runner/src/worktree.ts`): `WATCHTOWER_REPO`; else, with a team token, the clone in `WATCHTOWER_HOME`; else the repo of the directory of the supervisor. When the supervisor cannot find the repo, or the repo is not at its path, git does not run. The first line of the summary then names the cause, with no exit code.
 
@@ -322,7 +322,7 @@ The report has:
 - `prs` and `commits`: the main line from `prevSha` to that sha (`git log --date-order --reverse <prevSha>..<sha>`), with the rules of [a release](#a-release). The URLs use the current name of the repo of `origin`. A first release (`prevSha` null) has none.
 - `failedStep`: `op_finish` when the turn ends with no `op_finish` after a fetch that exited 0.
 
-After a failed fetch, the sha stays null, so the supervisor sends no report and the api ends the release `failed`. The first line of the summary names the step: "Failed at git fetch origin main: …". The run on the watch shows it. The release changes no code of the supervisor, so the supervisor does not exit with 75 after it, and the project checkout and the runner do not change.
+After a failed fetch, the sha stays null, so the supervisor sends no report and the api ends the release `failed`. The first line of the summary names the step: "Failed at git fetch origin main: …". The run on the watch shows it. The release changes no code of the supervisor, so the supervisor does not exit with 75 after it. The project checkout and the runner do not change.
 
 ## The contract version
 

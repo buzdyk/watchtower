@@ -97,7 +97,7 @@ export const HEALTH_POLL_MS = 5_000;
 const PROBE_TIMEOUT_MS = 5_000;
 
 // A team other than WT: a project devcontainer (ADR 0033, Ops). Its supervisor runs runner, and release as a record
-// only (WT-1171).
+// only.
 export const isProject = (team: Team) => team !== "WT";
 
 // The command of the action for a supervisor of the team, as one line.
@@ -334,7 +334,7 @@ export function createOpsTools({
   signal = new AbortController().signal,
 }: OpsToolContext): OpsToolset {
   const client = teamClient(apiClient, team);
-  // A release of a project is only a record: a fetch, then the report (WT-1171). It has its own tools.
+  // A release of a project is only a record: a fetch, then the report. It has its own tools.
   if (isProject(team) && r.opsAction === "release") return createProjectReleaseTools({ client, run: r, git: ops.releaseGit, mask });
   const probe = teamClient(apiProbe, team);
   const action = r.opsAction;

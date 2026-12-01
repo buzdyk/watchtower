@@ -783,7 +783,6 @@ describe("ops prompts", () => {
     expect(opsPrompt("pull", "WT")).not.toContain("op_resolve");
   });
 
-  // A release of a project is a record only: a fetch, then op_finish, with no op_health and no op_resolve (WT-1171).
   it("release of a project: the steps of the fetch, with no merge, no op_health and no op_resolve", () => {
     const release = opsPrompt("release", "NS");
     expect(release).toBe([...PROJECT_RELEASE_STEPS, "Do the steps in this order."].join("\n"));

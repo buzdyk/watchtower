@@ -2598,11 +2598,11 @@ describe("the supervisor of a team", () => {
     });
   }
 
-  it("NOT_WT_ACTION names only pull and up (WT-1171)", () => {
+  it("NOT_WT_ACTION names only pull and up", () => {
     expect(NOT_WT_ACTION).toBe("Only the supervisor of WT runs pull and up.");
   });
 
-  // A project runs release as a record only (WT-1171): a fetch in the repo of the runner, then the report.
+  // A project runs release as a record only: a fetch in the repo of the runner, then the report.
   describe("a release of a project", () => {
     const ORIGIN_MAIN = "b".repeat(40);
     const fetchTurn: Turn = async function* ({ call }) {

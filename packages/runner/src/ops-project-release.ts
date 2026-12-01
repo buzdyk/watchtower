@@ -12,8 +12,7 @@ import { askQuestionTool } from "./tools.ts";
 
 // The release of a project (WT-1171): a record only. The supervisor fetches origin main in the repo of the runner,
 // and reports the sha of origin/main with the PRs and the commits since the previous release (ADR 0023). It merges
-// nothing, runs no make, drains nothing and restarts nothing: the deploy of the product stays with the product. Its
-// tools are op_check, op_execute, ask_question and op_finish: no op_health and no op_resolve.
+// nothing, runs no make, drains nothing and restarts nothing: the deploy of the product stays with the product.
 
 // The note that op_execute posts before the fetch.
 export const PROJECT_RELEASE_NOTE = `The supervisor runs \`${FETCH_STEP}\`.`;

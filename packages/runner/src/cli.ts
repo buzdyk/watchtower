@@ -267,7 +267,7 @@ async function supervise(): Promise<void> {
       client: patientClient(client, { signal: shutdown.signal }),
       probe: client,
       query,
-      // A release of a project fetches in the repo of the runner, whose origin the runner reads (WT-1171).
+      // A release of a project fetches in the repo of the runner, whose origin the runner reads.
       ops: createOps({ exec: spawnExec, cwd: checkout, releaseRepo: releaseRepo() }),
       cwd: checkout,
       team,
