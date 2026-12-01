@@ -1,5 +1,7 @@
 # 0035. Pull and release merge origin/main into local commits and push main
 
+[ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md) gives each team its own releases. A release of a project records the SHA of `origin/main` and does not merge, push or install. This ADR applies to the pull and the release of `WT`.
+
 [ADR 0041](0041-a-release-resolves-a-conflict-of-local-commits-in-a-scratch-worktree.md) changes the item "The ops agent resolves no conflict", the abort and the rejected option of an ops agent that resolves conflicts. Before the merge step, the supervisor checks the merge with `git merge-tree --write-tree`. A release with a conflict calls `op_resolve`, and the checkout moves only by a fast-forward. A failed `git merge --abort` gets `git update-index --refresh` before it and `git reset --merge` after it.
 
 Status: accepted
