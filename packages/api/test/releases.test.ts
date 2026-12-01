@@ -454,6 +454,7 @@ describe("releases", () => {
     expect((await ids("/releases?unpublished=1")).toSorted()).toEqual([wt.id, ab.id].toSorted());
     expect(await ids("/releases?unpublished=1&team=AB")).toEqual([ab.id]);
     expect(await ids("/releases?unpublished=1&team=WT")).toEqual([wt.id]);
+    expect((await client.releases.unpublished({ team: "AB" })).map((r) => r.id)).toEqual([ab.id]);
   });
 
   it("keeps the number on a retry of the PUT with the same body", async () => {
@@ -482,8 +483,8 @@ describe("releases", () => {
     await startRelease(client);
     await client.releases.publish(two.id, { tag: "release-2", githubUrl: TAG_URL(2), commentedIssues: [], done: true, error: null });
     expect(await client.releases.get(four.id)).toMatchObject({ tag: null, publishedAt: expect.any(String) });
-    expect((await client.releases.unpublished()).map((r) => r.id)).toEqual([one.id, three.id]);
-    expect((await call("GET", "/releases?unpublished=1")).body).toEqual(await client.releases.unpublished());
+    expect((await client.releases.unpublished({ team: "WT" })).map((r) => r.id)).toEqual([one.id, three.id]);
+    expect((await call("GET", "/releases?unpublished=1")).body).toEqual(await client.releases.unpublished({ team: "WT" }));
     // Without the filter: each release.
     expect(await client.releases.list()).toHaveLength(6);
   });

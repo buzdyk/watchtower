@@ -768,8 +768,8 @@ export function createClient(options: ClientOptions) {
     releases: {
       // The releases, newest first, each with the summary of its run (ADR 0023). team: only the releases of the team.
       list: ({ team }: { team?: s.Team } = {}) => call("GET", `/releases${query({ team })}`, z.array(s.ReleaseListItem)),
-      // The done releases with no publishedAt, oldest first: the work of the publish check (ADR 0026).
-      unpublished: () => call("GET", `/releases${query({ unpublished: "1" })}`, z.array(s.Release)),
+      // The done releases of the team with no publishedAt, oldest first: the work of the publish check (ADR 0026).
+      unpublished: ({ team }: TeamOption) => call("GET", `/releases${query({ unpublished: "1", team })}`, z.array(s.Release)),
       get: (releaseId: string) => call("GET", `/releases/${id(releaseId)}`, s.Release),
       // The supervisor reports the end of the release of the run. 404 when the run is not a release ops run. 409
       // when the run or the release already ended, unless the body is the same as the stored release.

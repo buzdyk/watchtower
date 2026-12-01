@@ -12,8 +12,7 @@ import { askQuestionTool } from "./tools.ts";
 
 // The release of a project (WT-1171): a record only. The supervisor fetches origin main in the repo of the runner,
 // and reports the sha of origin/main with the PRs and the commits since the previous release (ADR 0023). It merges
-// nothing, runs no make, drains nothing and restarts nothing: the deploy of the product stays with the product. Its
-// tools are op_check, op_execute, ask_question and op_finish: no op_health and no op_resolve.
+// nothing, runs no make, drains nothing and restarts nothing: the deploy of the product stays with the product.
 
 // The note that op_execute posts before the fetch.
 export const PROJECT_RELEASE_NOTE = `The supervisor runs \`${FETCH_STEP}\`.`;
@@ -38,8 +37,16 @@ const FinishInput = z.object({
 type CallToolResult = Awaited<ReturnType<SdkMcpToolDefinition["handler"]>>;
 
 // The result of op_execute: the fetch, then the sha of origin/main. sha is null when the fetch failed or git cannot
-// read origin/main after it (shaError).
-type Fetched = { exitCode: number; outputTail: string; failedStep: string | null; sha: string | null; shaError: string | null; prevSha: string | null };
+// read origin/main after it (shaError). notRun: the cause when git did not run, with exitCode null.
+type Fetched = {
+  exitCode: number | null;
+  outputTail: string;
+  failedStep: string | null;
+  sha: string | null;
+  shaError: string | null;
+  prevSha: string | null;
+  notRun: string | null;
+};
 
 const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
@@ -63,9 +70,10 @@ export function createProjectReleaseTools({
   let finishing = false;
   let executing: Promise<void> | null = null;
   let executed: Fetched | null = null;
-  // The reason when op_execute threw after its note.
+  // The reason when the note or the fetch of op_execute threw.
   let executeError: string | null = null;
-  // The blocker of the last refusal of op_execute: the api has no release of the run.
+  // The blocker of the last refusal of op_execute: the api has no release of the run. A later read of the release
+  // clears it.
   let blocker: string | null = null;
 
   const ok = (value: unknown): CallToolResult => ({ content: [{ type: "text", text: JSON.stringify(maskStrings(value, mask)) }] });
@@ -84,18 +92,35 @@ export function createProjectReleaseTools({
     {},
     async () => {
       const fetched = await git.fetch();
-      const sha = fetched.exitCode === 0 ? await git.originMain().catch((err: Error) => ({ error: err.message })) : null;
+      const exited = "notRun" in fetched ? null : fetched.exitCode;
+      const sha = exited === 0 ? await git.originMain().catch((err: Error) => ({ error: err.message })) : null;
       const row = await readRow();
       return ok({
         action: r.opsAction,
         command: FETCH_STEP,
-        fetch: fetched.exitCode === 0 ? "ok" : { exitCode: fetched.exitCode, outputTail: tail(fetched.output) },
+        fetch: "notRun" in fetched ? { notRun: fetched.notRun } : exited === 0 ? "ok" : { exitCode: exited, outputTail: tail(fetched.output) },
         originMain: sha,
         prevSha: typeof row === "string" ? null : row.prevSha,
         blockers: typeof row === "string" ? [row] : [],
       });
     },
   );
+
+  // The fetch, then the sha of origin/main: the result of op_execute.
+  async function fetchMain(prevSha: string | null): Promise<Fetched> {
+    const fetched = await git.fetch();
+    if ("notRun" in fetched) return { exitCode: null, outputTail: "", failedStep: FETCH_STEP, sha: null, shaError: null, prevSha, notRun: fetched.notRun };
+    const read = fetched.exitCode === 0 ? await git.originMain().catch((err: Error) => err) : null;
+    return {
+      exitCode: fetched.exitCode,
+      outputTail: tail(`$ ${FETCH_STEP}\n${fetched.output}`),
+      failedStep: fetched.exitCode === 0 ? null : FETCH_STEP,
+      sha: typeof read === "string" ? read : null,
+      shaError: read instanceof Error ? read.message : null,
+      prevSha,
+      notRun: null,
+    };
+  }
 
   const execute = tool(
     OP_EXECUTE,
@@ -113,18 +138,10 @@ export function createProjectReleaseTools({
           blocker = row;
           return refuse(`The release does not run. ${row} Nothing ran.`);
         }
-        await client.runs.addMessage(r.id, { text: PROJECT_RELEASE_NOTE, note: true });
+        blocker = null;
         try {
-          const fetched = await git.fetch();
-          const read = fetched.exitCode === 0 ? await git.originMain().catch((err: Error) => err) : null;
-          executed = {
-            exitCode: fetched.exitCode,
-            outputTail: tail(`$ ${FETCH_STEP}\n${fetched.output}`),
-            failedStep: fetched.exitCode === 0 ? null : FETCH_STEP,
-            sha: typeof read === "string" ? read : null,
-            shaError: read instanceof Error ? read.message : null,
-            prevSha: row.prevSha,
-          };
+          await client.runs.addMessage(r.id, { text: PROJECT_RELEASE_NOTE, note: true });
+          executed = await fetchMain(row.prevSha);
         } catch (err) {
           executeError = (err as Error).message;
           throw err;
@@ -149,6 +166,7 @@ export function createProjectReleaseTools({
       const { status, summary } = parsed.data;
       if (status === "done") {
         if (!executed) return refuse("done needs a result of op_execute in this turn. Call op_finish with status failed and the reason.");
+        if (executed.notRun) return refuse(`done needs the fetch. \`${FETCH_STEP}\` did not run: ${sentence(executed.notRun)} Use status failed.`);
         if (executed.exitCode !== 0) return refuse(`done needs exit code 0. \`${FETCH_STEP}\` exited with ${executed.exitCode}. Use status failed.`);
         if (!executed.sha) return refuse(`done needs the sha of origin/main: ${sentence(executed.shaError ?? "git gave none")} Use status failed.`);
       } else if (executed?.sha) {
@@ -164,7 +182,7 @@ export function createProjectReleaseTools({
   // The end of the release for PUT /runs/:id/release, the first line of the summary of a failed release, and the facts.
   // put is null with no sha of origin/main: the api then ends the release failed, and the first line names the step.
   async function releaseEnd(status: OpsFinish["status"], noFinish: boolean): Promise<{ put: PutRelease | null; first: string | null; lines: string[] }> {
-    if (!executed?.sha) return { put: null, first: failedLine(noFinish), lines: executed ? [`Output:\n${executed.outputTail}`] : [] };
+    if (!executed?.sha) return { put: null, first: failedLine(noFinish), lines: executed?.outputTail ? [`Output:\n${executed.outputTail}`] : [] };
     let line: MainLine = { prs: [], commits: [] };
     let error: string | null = null;
     if (executed.prevSha) {
@@ -180,11 +198,14 @@ export function createProjectReleaseTools({
     const prs = line.prs.length ? `${count(line.prs.length, "PR")}: ${line.prs.map((pr) => `#${pr.number}`).join(", ")}` : "no PRs";
     const commits = line.commits.length ? `, and ${count(line.commits.length, "commit")} with no PR: ${line.commits.map((c) => c.sha.slice(0, 12)).join(", ")}` : "";
     const first = status === "failed" ? failedReleaseLine(OP_FINISH, "the ops agent ended the turn with no op_finish", "start a new release") : null;
-    return { put, first, lines: [...(error ? [error] : []), `The release is at ${executed.sha} with ${prs}${commits}.`, RECORD_LINE] };
+    // With no PR list, the release has no PRs to name.
+    const at = error ? `The release is at ${executed.sha}.` : `The release is at ${executed.sha} with ${prs}${commits}.`;
+    return { put, first, lines: [...(error ? [error] : []), at, RECORD_LINE] };
   }
 
   // The first line of a failed release with no sha of origin/main: the failed step, the cause and the next step.
   function failedLine(noFinish: boolean): string {
+    if (executed?.notRun) return failedReleaseLine(FETCH_STEP, clause(`\`${FETCH_STEP}\` did not run: ${executed.notRun}`), "fix the cause, then start a new release");
     if (executed?.failedStep) {
       const cause = executed.exitCode === 124 ? `\`${FETCH_STEP}\` timed out` : `\`${FETCH_STEP}\` exited with ${executed.exitCode}`;
       return failedReleaseLine(executed.failedStep, cause, "fix the cause in the output on the watch, then start a new release");
@@ -192,7 +213,7 @@ export function createProjectReleaseTools({
     if (executed) return failedReleaseLine(null, clause(`the supervisor cannot read the sha of origin/main after the fetch: ${executed.shaError ?? "git gave none"}`), "");
     if (executeError !== null) return failedReleaseLine(OP_EXECUTE, clause(`op_execute failed in this turn: ${executeError}`), "fix the cause, then start a new release");
     if (blocker) return failedReleaseLine(null, clause(blocker), "");
-    return failedReleaseLine(null, noFinish ? "the ops agent ended the turn with no op_finish" : "op_execute did not run", "");
+    return failedReleaseLine(null, noFinish ? "the ops agent ended the turn with no op_finish" : "op_execute gave no result in this turn", "");
   }
 
   return {
