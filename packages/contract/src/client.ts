@@ -440,8 +440,9 @@ export function createClient(options: ClientOptions) {
     checks: {
       // A waiting release check on the watch of the run (ADR 0024).
       record: (input: s.RecordCheck) => call("POST", "/checks", s.Check, input),
-      // One item for each watch with a PR and at least one waiting check, for the merged-PR poll of the runner.
-      waiting: () => call("GET", "/checks/waiting", z.array(s.WaitingChecks)),
+      // One item for each watch with a PR and at least one waiting check, for the merged-PR poll of the runner. team:
+      // only the watches of the team.
+      waiting: (params: { team?: s.Team } = {}) => call("GET", `/checks/waiting${query(params)}`, z.array(s.WaitingChecks)),
       // The result of the check run. 409 for a check that is not running or not of the run.
       result: (checkId: string, input: s.RecordCheckResult) =>
         call("POST", `/checks/${id(checkId)}/result`, s.Check, input),
@@ -768,8 +769,10 @@ export function createClient(options: ClientOptions) {
     releases: {
       // The releases, newest first, each with the summary of its run (ADR 0023).
       list: () => call("GET", "/releases", z.array(s.ReleaseListItem)),
-      // The done releases with no publishedAt, oldest first: the work of the publish check (ADR 0026).
-      unpublished: () => call("GET", `/releases${query({ unpublished: "1" })}`, z.array(s.Release)),
+      // The done releases with no publishedAt, oldest first: the work of the publish check (ADR 0026). team: only the
+      // releases of the team.
+      unpublished: ({ team }: { team?: s.Team } = {}) =>
+        call("GET", `/releases${query({ unpublished: "1", team })}`, z.array(s.Release)),
       get: (releaseId: string) => call("GET", `/releases/${id(releaseId)}`, s.Release),
       // The supervisor reports the end of the release of the run. 404 when the run is not a release ops run. 409
       // when the run or the release already ended, unless the body is the same as the stored release.

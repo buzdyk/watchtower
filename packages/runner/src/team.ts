@@ -49,6 +49,9 @@ type TeamCalls = {
   // The team of the sighting, not the prefix of its key (WT-1076).
   sightings: "pendingHints";
   chats: "pendingTitles";
+  // The publish check and the merged-PR poll of the runner of WT (WT-1170).
+  releases: "unpublished";
+  checks: "waiting";
 };
 
 // The call with no team in its last argument: the client of the team sends it.
@@ -120,6 +123,12 @@ export function teamClient(client: Client, team: Team): TeamClient {
     },
     chats: {
       pendingTitles: (params = {}) => client.chats.pendingTitles({ ...params, team }),
+    },
+    releases: {
+      unpublished: (params = {}) => client.releases.unpublished({ ...params, team }),
+    },
+    checks: {
+      waiting: (params = {}) => client.checks.waiting({ ...params, team }),
     },
   };
   const groups = Object.fromEntries(
