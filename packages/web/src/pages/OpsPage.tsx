@@ -89,8 +89,8 @@ export function OpsPage() {
 
 // The fixed ops actions of the team (ADR 0017, ADR 0023, ADR 0033), and the list of the releases of the team, in tabs.
 // Releases: the Release button and the releases. The release of a project has no follow-up and no drain, so its tab
-// has neither. Commands: the rows of the other actions, only Restart the runner for a team other than WT. Stacks, Health and Runners only read. Each button starts an ops run of the team, which the
-// supervisor of the team runs.
+// has neither. Commands: the rows of the other actions, only Restart the runner for a team other than WT. Stacks,
+// Health and Runners only read. Each button starts an ops run of the team, which the supervisor of the team runs.
 // The buttons are disabled when that supervisor has no current report, and while an op of the team is active.
 function OpsTeam({ team }: { team: string }) {
   const id = useId();

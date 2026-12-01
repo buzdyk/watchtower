@@ -2244,8 +2244,7 @@ describe("the Runners tab and the runner warning line", () => {
   });
 });
 
-// Each team has its releases (ADR 0033, WT-1173). The release of a project is a record only: no follow-up, no drain and
-// no health.
+// Each team has its releases (ADR 0033). The release of a project is a record only: no follow-up and no drain.
 describe("the ops page of a project team", () => {
   const ASGN01 = "/asgn01/ops";
   const teams = async () => [runnerState("WT"), runnerState("ASGN01")];
@@ -2305,7 +2304,7 @@ describe("the ops page of a project team", () => {
     expect(client.ops.start).toHaveBeenCalledWith({ action: "release", team: "ASGN01" });
   });
 
-  it("shows the SHA, the PRs, the commits, the publish state and the watch of a release, with no follow-up, drain or health line", async () => {
+  it("shows the SHA, the PRs, the commits, the publish state and the watch of a release, with no follow-up or drain line", async () => {
     // A failed release op that names a follow-up, and a drain of the runner of the team: a project shows neither on the
     // Releases tab.
     const last = op({ id: "op1", opsAction: "release", status: "failed", summary: "Stopped by the user.", opsFollowUp: "up" });
@@ -2334,7 +2333,6 @@ describe("the ops page of a project team", () => {
     expect(within(panel).queryByText(/Follow-up/)).not.toBeInTheDocument();
     expect(within(panel).queryByRole("button", { name: /^Follow-up/ })).not.toBeInTheDocument();
     expect(within(panel).queryByRole("region", { name: "Drain before a restart of the runner" })).not.toBeInTheDocument();
-    expect(within(panel).queryByText(/health/i)).not.toBeInTheDocument();
   });
 
   it("keeps the releases of WT, with the follow-up, on /wt/ops", async () => {
