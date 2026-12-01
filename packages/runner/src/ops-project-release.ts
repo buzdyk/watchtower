@@ -192,7 +192,7 @@ export function createProjectReleaseTools({
     if (executed) return failedReleaseLine(null, clause(`the supervisor cannot read the sha of origin/main after the fetch: ${executed.shaError ?? "git gave none"}`), "");
     if (executeError !== null) return failedReleaseLine(OP_EXECUTE, clause(`op_execute failed in this turn: ${executeError}`), "fix the cause, then start a new release");
     if (blocker) return failedReleaseLine(null, clause(blocker), "");
-    return failedReleaseLine(null, noFinish ? "the ops agent ended the turn with no op_finish" : "op_execute did not run", "");
+    return failedReleaseLine(null, noFinish ? "the ops agent ended the turn with no op_finish" : "op_execute gave no result in this turn", "");
   }
 
   return {

@@ -107,6 +107,14 @@ describe("the tools of a release of a project", () => {
     expect(finished.summary).toContain("fatal: could not read from remote repository");
   });
 
+  // A fresh toolset, as after a restart: op_execute can have run in the last turn, so the line does not say that it
+  // did not run.
+  it("op_finish failed with no op_execute in this turn says that op_execute gave no result in this turn", async () => {
+    const { call, tools } = await setup();
+    await call(OP_FINISH, { status: "failed", summary: "The supervisor restarted." });
+    expect(tools.finished()!.summary.split("\n")[0]).toBe("Failed: op_execute gave no result in this turn. Open the watch for the cause.");
+  });
+
   it("op_finish failed after a fetch that exited 0 refuses: the release succeeded", async () => {
     const { call } = await setup();
     await call(OP_EXECUTE);

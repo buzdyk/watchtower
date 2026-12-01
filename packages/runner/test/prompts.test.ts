@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PROJECT_RELEASE_STEPS } from "../src/ops-project-release.ts";
-import { answerPrompt, answersPrompt, checkSystemAppend, handoffPrompt, issuePrompt, mergePrompt, opsPrompt, opsSystemPrompt, prNumber, resolverPrompt, resumePrompt, skillPrompt, systemAppend, chatPrompt, chatReplyPrompt } from "../src/prompts.ts";
+import { answerPrompt, answersPrompt, checkSystemAppend, handoffPrompt, issuePrompt, mergePrompt, OPS_RESTART_PROMPT, opsPrompt, opsRestartPrompt, opsSystemPrompt, prNumber, resolverPrompt, resumePrompt, skillPrompt, systemAppend, chatPrompt, chatReplyPrompt } from "../src/prompts.ts";
 import { TEAM_AGENTS_HEADING, teamAgentsLines } from "../src/team-agents.ts";
 import { fakeClient, issue, question, review, verdictOf, wakeup } from "./fakes.ts";
 
@@ -790,6 +790,13 @@ describe("ops prompts", () => {
     expect(release).toContain("The command is `git fetch origin main`");
     for (const absent of ["op_health", "op_resolve", "git merge", "make install", "make up"]) expect(release, absent).not.toContain(absent);
     expect(opsPrompt("release", "WT")).not.toBe(release);
+  });
+
+  it("restart: a release of a project gets its own steps, and each other action the prompt of WT", () => {
+    for (const [action, team] of [["release", "WT"], ["up", "WT"], ["pull", "WT"], ["runner", "WT"], ["runner", "NS"]] as const) expect(opsRestartPrompt(action, team), `${action} ${team}`).toBe(OPS_RESTART_PROMPT);
+    const release = opsRestartPrompt("release", "NS");
+    for (const absent of ["op_health", "op_resolve", "does not run again"]) expect(release, absent).not.toContain(absent);
+    for (const step of ["1. Call op_check.", "3. Call op_execute.", "4. Call op_finish.", "op_execute runs it again"]) expect(release, step).toContain(step);
   });
 
   // The refusal of op_finish while op_execute runs is not a reason to end the run failed (WT-800).

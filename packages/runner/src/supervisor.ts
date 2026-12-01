@@ -22,7 +22,7 @@ import { OPS_TOOL_NAMES, opsServer, SERVER } from "./mcp-servers.ts";
 import { createOpsTools, isProject, OP_FINISH, OP_RESOLVE, OPS_TOOLS, type OpsToolset, projectRestartLine, type ResolveState } from "./ops-tools.ts";
 import { CONTRACT_PATTERN, type ExecuteResult, type OpsPort, projectRunnerSteps, tail } from "./ops.ts";
 import { noAnswer, retryPost } from "./post.ts";
-import { answersPrompt, OPS_RESTART_PROMPT, opsPrompt, opsSystemPrompt } from "./prompts.ts";
+import { answersPrompt, opsPrompt, opsRestartPrompt, opsSystemPrompt } from "./prompts.ts";
 import type { QueryFn } from "./runner.ts";
 import { createResolveSession, type ResolveSession } from "./resolver.ts";
 import { masked, sessionEnv } from "./run-env.ts";
@@ -547,7 +547,7 @@ export function createSupervisor({
     // A run with no Agent SDK session gets a new turn with the ops prompt. Example: patientClient tried a claim
     // again after the api claimed the run, and no turn started. The note check of op_execute keeps the command
     // to one run.
-    const first = found.sdkSessionId ? (restart ? [OPS_RESTART_PROMPT] : []) : [opsPrompt(action.data, team)];
+    const first = found.sdkSessionId ? (restart ? [opsRestartPrompt(action.data, team)] : []) : [opsPrompt(action.data, team)];
     const prompt = [...first, ...(answered ? [answered] : [])].join("\n\n");
     // patientClient sends the change again after a lost response: the api gives the run as it is for the same
     // wakeup and runner. wakeupIds: the batch, for the input of the exchange.
