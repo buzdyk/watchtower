@@ -79,7 +79,7 @@ describe("createPrFlow", () => {
   });
 
   // WT-1172: the runner of each team polls the waiting checks of its team, and publishes the releases of its team.
-  it.each(["WT", "NS"] as const)("polls the waiting checks and publishes the releases of its team in the runner of %s", async (team) => {
+  it.each(["WT", "NS"] as const)("polls the waiting checks and reads the unpublished releases of its team in the runner of %s", async (team) => {
     const { flow, client } = prFlowOf({ team, publishCwd: "/cli" });
     await flow.checkMergedPrs();
     await flow.checkPublishes();

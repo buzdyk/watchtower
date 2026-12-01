@@ -53,7 +53,7 @@ describe("the team of a team token", () => {
 });
 
 describe("isWatchTowerTeam", () => {
-  it("is true only for WT: only its check runs have a live stack and the test PR (ADR 0033)", () => {
+  it("is true only for WT", () => {
     expect(isWatchTowerTeam("WT")).toBe(true);
     expect(isWatchTowerTeam("NS")).toBe(false);
   });
