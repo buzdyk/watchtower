@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
+import type { Exec } from "../src/ops-exec.ts";
 import { OP_CHECK, OP_EXECUTE, OP_FINISH } from "../src/ops-names.ts";
 import { createProjectReleaseTools, PROJECT_RELEASE_NOTE, RECORD_LINE } from "../src/ops-project-release.ts";
-import { createReleaseGit } from "../src/ops-release-git.ts";
+import { createReleaseGit, REF_LOCK_RETRY_LINE } from "../src/ops-release-git.ts";
 import { FETCH_STEP, FETCH_TIMEOUT_MS, ORIGIN_READ } from "../src/ops-steps.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
 import { releaseItem } from "./fakes.ts";
@@ -14,6 +15,8 @@ const [M1, C2] = ["1".repeat(40), "2".repeat(40)];
 // The main line from PREV: a PR merge, then a direct commit.
 const LOG = `${M1}\x1f${PREV} ${"4".repeat(40)}\x1fMerge pull request #12 from acme/x\x1fShop: the cart\n\x1e\n${C2}\x1f${M1}\x1fdocs: a typo\x1f\x1e`;
 const FETCH_FAILED = { exitCode: 128, output: "fatal: could not read from remote repository\n" };
+// The fetch of the runner in another process holds the ref of origin/main.
+const REF_LOCKED = { exitCode: 1, output: "error: cannot lock ref 'refs/remotes/origin/main': Unable to create '/r/.git/refs/remotes/origin/main.lock': File exists.\n" };
 
 async function setup(prevSha: string | null = PREV, over: Parameters<typeof opsSetup>[1] = {}) {
   const s = await opsSetup("release", { log: LOG, ...over }, { team: "NS" });
@@ -126,6 +129,30 @@ describe("the tools of a release of a project", () => {
     expect(end.first).toBe("Failed at op_execute: op_execute failed in this turn: the note did not post. Next: fix the cause, then start a new release.");
   });
 
+  it("a fetch that fails on a ref lock runs once more, and the release ends done", async () => {
+    const { client, exec, run } = await setup();
+    const fetchOnce = vi.fn<Exec>(async () => REF_LOCKED);
+    const locked: Exec = (file, args, options) => ([file, ...args].join(" ") === FETCH_STEP && fetchOnce.mock.calls.length === 0 ? fetchOnce(file, args, options) : exec.exec(file, args, options));
+    const git = createReleaseGit({ exec: locked, repo: async () => "/r", env: {}, origin: vi.fn(), exists: async () => true, retryMs: 0, sleep: async () => {} });
+    const tools = createProjectReleaseTools({ client, run: { ...run, opsAction: "release" }, git });
+    expect((await callTool(tools, OP_EXECUTE)).json).toMatchObject({ exitCode: 0, failedStep: null, sha: ORIGIN_MAIN });
+    expect(fetchOnce).toHaveBeenCalledTimes(1);
+    expect(exec.lines()).toEqual([FETCH_STEP, ORIGIN]);
+    expect((await callTool(tools, OP_FINISH, { status: "done", summary: "Released." })).error).toBe(false);
+    expect(tools.finished()).toMatchObject({ status: "done", release: { status: "done", sha: ORIGIN_MAIN } });
+  });
+
+  it("a later op_execute that does not read the release names the refusal, not the earlier note failure", async () => {
+    const { call, fake, tools } = await setup();
+    fake.runs.addMessage.mockRejectedValueOnce(new Error("the note did not post"));
+    await expect(call(OP_EXECUTE)).rejects.toThrow("the note did not post");
+    fake.releases.list.mockRejectedValueOnce(new Error("HTTP 503"));
+    expect((await call(OP_EXECUTE)).text).toContain("cannot read the release");
+    const end = await tools.failedRelease();
+    expect(end.first).not.toContain("the note did not post");
+    expect(end.first).toBe("Failed: The supervisor cannot read the release of the run: HTTP 503. Open the watch for the cause.");
+  });
+
   // git does not run with no repo of the runner, so the line names the cause and no exit code.
   for (const [name, repo, cause] of [
     ["a repo path that does not read", async () => Promise.reject(new Error("WATCHTOWER_HOME is not absolute")), "the supervisor cannot find the repo of the runner: WATCHTOWER_HOME is not absolute"],
@@ -192,6 +219,30 @@ describe("createReleaseGit", () => {
     expect(origin).toHaveBeenCalledWith("/home/x/repos/shop");
     expect(new Set(f.calls.map((c) => c.cwd))).toEqual(new Set(["/home/x/repos/shop"]));
     expect(f.lines().slice(0, 2)).toEqual([FETCH_STEP, `git ${ORIGIN_READ.join(" ")}`]);
+  });
+
+  // The fetch of the runner in another process can hold a ref lock: only a ref lock failure runs once more.
+  for (const [name, results, calls, exitCode] of [
+    ["a ref lock, then a fetch that exits 0, gives exit 0", [REF_LOCKED, { exitCode: 0, output: "" }], 2, 0],
+    ["a .lock file that exists, then a fetch that exits 0, gives exit 0", [{ exitCode: 128, output: "fatal: Unable to create '/r/.git/shallow.lock': File exists.\n" }, { exitCode: 0, output: "" }], 2, 0],
+    ["a failure that is not a ref lock runs once", [FETCH_FAILED], 1, 128],
+    ["a ref lock twice gives the second failure", [REF_LOCKED, REF_LOCKED], 2, 1],
+  ] as const) {
+    it(`fetch: ${name}`, async () => {
+      const exec = vi.fn<Exec>();
+      for (const r of results) exec.mockResolvedValueOnce(r);
+      const sleep = vi.fn(async () => {});
+      const git = createReleaseGit({ exec, repo: async () => "/r", env: {}, origin: vi.fn(), exists: async () => true, retryMs: 1500, sleep });
+      expect(await git.fetch()).toMatchObject({ exitCode });
+      expect(exec).toHaveBeenCalledTimes(calls);
+      expect(sleep.mock.calls).toEqual(calls === 2 ? [[1500]] : []);
+    });
+  }
+
+  it("a ref lock twice keeps the output of the two tries", async () => {
+    const exec = vi.fn<Exec>().mockResolvedValueOnce(REF_LOCKED).mockResolvedValueOnce({ exitCode: 1, output: "second\n" });
+    const git = createReleaseGit({ exec, repo: async () => "/r", env: {}, origin: vi.fn(), exists: async () => true, retryMs: 0, sleep: async () => {} });
+    expect(await git.fetch()).toEqual({ exitCode: 1, output: `${REF_LOCKED.output}${REF_LOCK_RETRY_LINE}\nsecond\n` });
   });
 
   it("a repo that does not read is a fetch that did not run, with the reason, and runs no git", async () => {

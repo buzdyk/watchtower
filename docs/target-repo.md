@@ -109,4 +109,4 @@ target repo: The Makefile of /workspace/repos/side misses the make targets down.
 - A stack that does not start through `make`.
 - The skills, the docs of a run and the scripts that the prompts name, for example `scripts/open-threads`.
 - `make prune` of the disk hold, which runs in the checkout of the runner.
-- The ops actions `up`, `pull` and `release`, which exist only for `WT`.
+- The ops actions `up` and `pull`, which exist only for `WT`. A release of a project runs no make target.

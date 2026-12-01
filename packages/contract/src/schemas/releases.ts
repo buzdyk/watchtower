@@ -125,7 +125,7 @@ export const PutRelease = z
   });
 
 // GET /releases?unpublished=1: only the done releases with no publishedAt, oldest first. team: only the releases of
-// the runs of the team.
+// the team.
 export const ReleaseListQuery = z.object({ unpublished: z.literal("1").optional() }).extend(TeamFilter.shape);
 
 // The body of PUT /releases/:id/publish: the publish check of the runner reports each step (ADR 0026). A null tag or

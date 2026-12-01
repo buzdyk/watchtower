@@ -180,10 +180,10 @@ export const Run = z.object({
   // and the paths of the line that its files overlap. Empty when the run is not held for an overlap. The claim skips a
   // run with a non-empty heldByPaths that is not forced, as it skips a run with a non-empty heldBy.
   heldByPaths: z.array(HeldByPaths),
-  // The active check run that a queued check run waits for: a check run other than this run that is running,
-  // waiting or interrupted. The claim skips the queued check run until that run ends (ADR 0027). Computed on read.
-  // release: the release that started the active check run, null when no check of the run names one. Null for each
-  // other run.
+  // The active check run that a queued check run waits for: a check run of the team of its watch, other than this
+  // run, that is running, waiting or interrupted. The claim skips the queued check run until that run ends (ADR
+  // 0027). Computed on read. release: the release that started the active check run, null when no check of the run
+  // names one. Null for each other run.
   waitsForCheck: z
     .object({ runId: Id, watchId: Id, release: z.object({ id: Id, sha: Sha.nullable() }).nullable() })
     .nullable(),

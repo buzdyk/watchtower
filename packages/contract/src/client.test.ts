@@ -448,10 +448,14 @@ describe("runs.addUsage and usage.prs", () => {
     expect(fetch.mock.calls.map((c) => [c[0], c[1]?.method])).toEqual([["http://api/usage/prs", "GET"]]);
   });
 
-  it("gets the merged PRs of the team with the team in the query", async () => {
+  it.each([
+    ["the merged PRs", (api: Client) => api.usage.prs({ team: "NS" }), "http://api/usage/prs?team=NS"],
+    ["the unpublished releases", (api: Client) => api.releases.unpublished({ team: "WT" }), "http://api/releases?unpublished=1&team=WT"],
+    ["the waiting checks", (api: Client) => api.checks.waiting({ team: "WT" }), "http://api/checks/waiting?team=WT"],
+  ])("gets %s of the team with the team in the query", async (_name, get, url) => {
     const { fetch, api } = client(200, []);
-    expect(await api.usage.prs({ team: "NS" })).toEqual([]);
-    expect(fetch.mock.calls.map((c) => [c[0], c[1]?.method])).toEqual([["http://api/usage/prs?team=NS", "GET"]]);
+    expect(await get(api)).toEqual([]);
+    expect(fetch.mock.calls.map((c) => [c[0], c[1]?.method])).toEqual([[url, "GET"]]);
   });
 
   it("gets the merged PRs of the metrics with the team and the range in the query", async () => {

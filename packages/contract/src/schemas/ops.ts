@@ -34,8 +34,8 @@ export const ClaimQuery = z.object({
 });
 
 // The body of POST /ops: the action and the team of the ops run (ADR 0033). The API gives
-// 400 for pull, up and release of a team other than WT. It also gives 400 for a team other than WT with no current
-// supervisor report: only a supervisor claims an ops run. Strict: any other field gives 400.
+// 400 for pull and up of a team other than WT. It also gives 400 for a team other than WT with no current supervisor
+// report: only a supervisor claims an ops run. Strict: any other field gives 400.
 export const StartOps = z.object({ action: OpsAction, team: Team }).strict();
 
 // The body of PUT /supervisor.
