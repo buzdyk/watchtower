@@ -1,6 +1,6 @@
 # 0026. The runner process publishes each done release to GitHub and Linear
 
-[ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md) gives each team its own runner. Releases exist only for `WT`, so only the runner of the `WT` team runs the publish check.
+[ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md) gives each team its own runner and its own releases. Each runner publishes the releases of its team to the repo of its team and to the Linear team of its team. The tag `release-<n>` is unique in each team. In a project repo, the GitHub release (tag, title, notes) does not name Watch Tower.
 
 [ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves `merge_hold_paths` to the runner settings of the team in the store.
 

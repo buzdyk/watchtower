@@ -1,6 +1,6 @@
 # 0027. A check run writes to one test PR through the runner
 
-[ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md) gives each team its own runner. Only the runner of the `WT` team starts check runs and writes to the test PR.
+[ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md) gives each team its own runner, and each runner starts the check runs of its team. The test PR exists only in the `WT` repo: only the runner of the `WT` team writes to it, and a check run of a project gets no test tools.
 
 [ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves `release_check_writes` and `merge_hold_paths` to the runner settings of the team in the store.
 
