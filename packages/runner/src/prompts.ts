@@ -243,10 +243,10 @@ const LINEAR_READ_LINES = [
 // project: the run is of a team other than WT. It has no live stack and no test tools (ADR 0033).
 export function checkSystemAppend(
   linear: boolean,
-  test: number | { error: string } | null = null,
-  bundle: string | null = null,
-  agents: string | null = null,
-  project = false,
+  test: number | { error: string } | null,
+  bundle: string | null,
+  agents: string | null,
+  project: boolean,
 ): string {
   const testPr = project || typeof test !== "number" ? null : test;
   return [

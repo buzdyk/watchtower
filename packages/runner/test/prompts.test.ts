@@ -145,7 +145,7 @@ describe("record_ask in the prompts", () => {
 
 describe("record_check_result in the prompts", () => {
   it("tells a check run to give the URL of the page of the action of a needs-user result", () => {
-    for (const append of [checkSystemAppend(false), checkSystemAppend(true, 12)]) {
+    for (const append of [checkSystemAppend(false, null, null, null, false), checkSystemAppend(true, 12, null, null, false)]) {
       expect(append).toContain(
         "For needs-user, the body gives the steps of the user. When the action of the user has a page, give its URL in url and a short label in urlLabel.",
       );
@@ -340,8 +340,8 @@ describe("bundle lines", () => {
       systemAppend(true, true, { pr: 42, merge: true }, false, false, dir),
       systemAppend(true, true, undefined, false, true, dir),
       systemAppend(true, false, undefined, true, true, dir),
-      checkSystemAppend(true, null, dir),
-      checkSystemAppend(true, 7, dir),
+      checkSystemAppend(true, null, dir, null, false),
+      checkSystemAppend(true, 7, dir, null, false),
     ];
     for (const append of sessions) expect(append.split("\n").filter((l) => l === line)).toHaveLength(1);
     expect(systemAppend(true, true)).not.toContain("plugin directory");
@@ -909,8 +909,8 @@ describe("the rule of no load in the prompts", () => {
     "skim handoff": systemAppend(true, true, { pr: 42, shape: { proof: "output", review: "skim" } }),
     merge: systemAppend(true, true, { pr: 42, merge: true }),
     answer: systemAppend(true, true, { pr: 42, answer: true }, false, false, "/b/x"),
-    check: checkSystemAppend(true),
-    "check with the test tools": checkSystemAppend(true, 7, "/b/x"),
+    check: checkSystemAppend(true, null, null, null, false),
+    "check with the test tools": checkSystemAppend(true, 7, "/b/x", null, false),
   };
 
   it.each(Object.entries(runs))("gives the rule to a %s run", (_kind, append) => {
@@ -966,8 +966,8 @@ describe("the AGENTS.md of the team in the system prompt", () => {
     ["answer", true, (a) => systemAppend(true, true, { pr: 12, answer: true }, false, false, "/b", true, a)],
     ["answer with no plugin directory", false, (a) => systemAppend(true, true, { pr: 12, answer: true }, false, false, null, true, a)],
     ["chat", false, (a) => systemAppend(true, false, undefined, true, true, "/b", true, a)],
-    ["check", false, (a) => checkSystemAppend(true, 12, "/b", a)],
-    ["check with a test PR error", false, (a) => checkSystemAppend(false, { error: "no PR" }, "/b", a)],
+    ["check", false, (a) => checkSystemAppend(true, 12, "/b", a, false)],
+    ["check with a test PR error", false, (a) => checkSystemAppend(false, { error: "no PR" }, "/b", a, false)],
   ])("the %s append ends with the section, has the subagent line: %s, and has neither with no content or only whitespace", (_name, subagent, build) => {
     const lines = build(agents).split("\n");
     expect(build(agents).endsWith(`\n${section}`)).toBe(true);

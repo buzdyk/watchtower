@@ -36,7 +36,7 @@ export type CheckOfRun = Pick<Check, "id" | "title" | "body"> & { prUrl: string 
 
 // The first message of a check run of the team: the release and each of its checks (ADR 0024). The release of a team
 // other than WT is the SHA of main in its repo. No live stack runs it (ADR 0033).
-export function checkPrompt(sha: string | null, checks: CheckOfRun[], team: Team = "WT"): string {
+export function checkPrompt(sha: string | null, checks: CheckOfRun[], team: Team): string {
   const release = `Do the release checks of release ${sha ?? "with an unknown sha"}.`;
   return [
     ...(isWatchTowerTeam(team)
