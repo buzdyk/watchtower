@@ -3158,6 +3158,24 @@ describe("watch checks", () => {
     expectWatchIcon(card, "Open the watch of the check", "/watches/w9");
   });
 
+  // A release of a project is a record of main in its repo, not a release of Watch Tower or a deploy (ADR 0033).
+  it.for([
+    ["waiting", "/wt/watches/w1", "WT", "Waits for a release of Watch Tower that brings the PR of the watch, or that starts after its merge."],
+    ["waiting", "/ns/watches/w1", "NS", "Waits for a release of NS that brings the PR of the watch, or that starts after its merge."],
+    ["passed", "/wt/watches/w1", "WT", "The check passed on the live stack."],
+    ["passed", "/ns/watches/w1", "NS", "The check passed on the SHA of main of the release of NS."],
+  ] as const)("names the release of the team in the text of a %s check on %s", async ([status, path, team, text], { signal }) => {
+    const user = setupUser(signal);
+    const client = fakeClient({
+      runners: async () => [runnerState("WT"), runnerState("NS")],
+      getWatch: async () => ({ ...withRuns(run({ ...started, issue: `${team}-1` })), team, issue: `${team}-1` }),
+      checks: async () => [check({ id: "c1", status })],
+    });
+    const v = view(client, path);
+    await user.click(await v.findByRole("tab", { name: "Checks" }));
+    expect(panel(v).getByRole("article", { name: "The Asks page lists the asks" })).toHaveTextContent(text);
+  });
+
   it("has no Checks tab when the watch has no release checks", async () => {
     const { client, v } = checks(async () => []);
     await v.findByRole("log", { name: "Messages" });

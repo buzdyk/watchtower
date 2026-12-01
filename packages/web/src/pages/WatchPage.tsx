@@ -621,7 +621,7 @@ function WatchChat({ watchId }: { watchId: string }) {
       </div>
       <div id={`${id}-checks`} role="tabpanel" aria-labelledby={`${id}-checks-tab`} hidden={tab !== "checks"}>
         <LoadState state={checks} />
-        {checks.data && <CheckList checks={checks.data} watchId={watchId} />}
+        {checks.data && <CheckList checks={checks.data} watchId={watchId} team={team} />}
       </div>
       <div id={`${id}-searches`} role="tabpanel" aria-labelledby={`${id}-searches-tab`} hidden={tab !== "searches"}>
         {state.data && <SearchList searches={state.data.watch.searches} />}
