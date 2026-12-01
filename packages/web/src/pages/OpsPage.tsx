@@ -45,7 +45,8 @@ const COMMANDS: OpsAction[] = ["runner", "pull", "up"];
 // The list shows this number of the newest releases, and Load more shows this number more.
 export const RELEASES_PAGE = 10;
 
-// The rows of the Commands tab of a team other than WT: its supervisor has only the runner action (ADR 0033).
+// The rows of the Commands tab of a team other than WT. Its supervisor also runs release, as a record only, but the
+// Release button is in the Releases tab (ADR 0033).
 const TEAM_COMMANDS: OpsAction[] = ["runner"];
 
 type Tab = "releases" | "commands" | "stacks" | "health" | "runners";
