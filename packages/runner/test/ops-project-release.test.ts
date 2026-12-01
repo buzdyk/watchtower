@@ -142,6 +142,17 @@ describe("the tools of a release of a project", () => {
     expect(tools.finished()).toMatchObject({ status: "done", release: { status: "done", sha: ORIGIN_MAIN } });
   });
 
+  it("a later op_execute that does not read the release names the refusal, not the earlier note failure", async () => {
+    const { call, fake, tools } = await setup();
+    fake.runs.addMessage.mockRejectedValueOnce(new Error("the note did not post"));
+    await expect(call(OP_EXECUTE)).rejects.toThrow("the note did not post");
+    fake.releases.list.mockRejectedValueOnce(new Error("HTTP 503"));
+    expect((await call(OP_EXECUTE)).text).toContain("cannot read the release");
+    const end = await tools.failedRelease();
+    expect(end.first).not.toContain("the note did not post");
+    expect(end.first).toBe("Failed: The supervisor cannot read the release of the run: HTTP 503. Open the watch for the cause.");
+  });
+
   // git does not run with no repo of the runner, so the line names the cause and no exit code.
   for (const [name, repo, cause] of [
     ["a repo path that does not read", async () => Promise.reject(new Error("WATCHTOWER_HOME is not absolute")), "the supervisor cannot find the repo of the runner: WATCHTOWER_HOME is not absolute"],
