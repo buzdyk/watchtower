@@ -1058,8 +1058,6 @@ describe("watches that the merge of their PR ends", () => {
       });
     });
 
-    // WT-1172: the runner of a project polls the waiting checks of its team, and drops other-repo against the origin of
-    // its WATCHTOWER_REPO.
     it("poll the waiting checks of its team in the runner of a project, and drop the checks of a PR in another repo than its target repo", async () => {
       const ctx = open([], fixedRepos("buzdyk/hapsland"), undefined, "NS");
       const own = "https://github.com/buzdyk/hapsland/pull/3";

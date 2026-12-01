@@ -153,7 +153,7 @@ describe("record_check_result in the prompts", () => {
   });
 });
 
-// WT-1172: the runner of each team records the release checks. No team gets the line of record_ask for a check.
+// No team gets the line of record_ask for a check that needs main.
 describe("record_check in the prompts", () => {
   it.each([
     ["dev", systemAppend(true, true)],

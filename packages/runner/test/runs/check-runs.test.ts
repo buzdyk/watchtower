@@ -618,7 +618,6 @@ describe("check runs", () => {
       expect(lines.filter((l) => l.startsWith("repo:"))).toEqual([]);
     });
 
-    // WT-1172: the runner of each team records the release checks of its team.
     it("gives record_check and its line, and no line of record_ask for a check that needs main, in the runner of a project", async () => {
       const { runner, calls } = setup({ env, team: "NS", repos: fixedRepos("buzdyk/hapsland") });
       await runner.claim();
@@ -652,7 +651,7 @@ describe("check runs", () => {
       expect(lines.filter((l) => l.startsWith("release_check_writes:"))).toEqual([]);
     });
 
-    // WT-1172: a check run of a project only reads. The test PR exists only in the WT repo (ADR 0027, ADR 0033).
+    // The test PR exists only in the WT repo (ADR 0027, ADR 0033).
     it("gives a check run of a project the tools of ADR 0024 and no test tools with release_check_writes on, and opens no test PR", async () => {
       const { fake, runner, calls, github } = setup({ queue: [checkRun()], env, team: "NS", repos: fixedRepos("buzdyk/hapsland"), releaseCheckWrites: true, script: passAll });
       withChecks(fake);

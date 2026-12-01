@@ -49,7 +49,6 @@ function setup(rows: Release[], { publish = true, team = "WT", cwd = "/cli", rep
 }
 
 describe("the publish check", () => {
-  // WT-1172: the runner of each team publishes the releases of its team in its checkout (ADR 0026, ADR 0033).
   it("publishes the releases of its team in its checkout in the runner of a project", async () => {
     const projectUrl = "https://github.com/buzdyk/hapsland/releases/tag/release-3";
     const projectPr = { number: 4, title: "Add the map", url: "https://github.com/buzdyk/hapsland/pull/4", issue: "NS-7" };
