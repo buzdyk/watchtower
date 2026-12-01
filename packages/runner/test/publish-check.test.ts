@@ -3,10 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Release } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
+import { createGitHub } from "../src/github.ts";
 import { publishCwdFromCheckout } from "../src/publish-check.ts";
+import type { ExecFn } from "../src/worktree.ts";
 import { fixedSettings } from "../src/config.ts";
 import { createRunner } from "../src/runner.ts";
-import { deferred, linearComment, fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, MAIN_SHA, release, type Script, memoryBundleFs, fakeProcesses } from "./fakes.ts";
+import { deferred, linearComment, fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, fixedRepos, MAIN_SHA, release, type Script, memoryBundleFs, fakeProcesses } from "./fakes.ts";
 
 const idle: Script = async function* () {};
 const url = "https://github.com/buzdyk/watchtower/releases/tag/release-3";
@@ -17,7 +19,7 @@ const done = (over: Partial<Release> = {}): Release =>
   release({ id: "rel3", status: "done", sha: MAIN_SHA, number: 3, finishedAt: "2026-10-28T10:05:00.000Z", ...over });
 
 // A runner with a clock that the test moves. Only the publish check runs: no tick runs.
-function setup(rows: Release[], { publish = true, team = "WT" } = {}) {
+function setup(rows: Release[], { publish = true, team = "WT", cwd = "/cli", repos = undefined as ReturnType<typeof fixedRepos> | undefined } = {}) {
   let now = 0;
   const lines: string[] = [];
   const { fake, client } = fakeClient();
@@ -35,7 +37,8 @@ function setup(rows: Release[], { publish = true, team = "WT" } = {}) {
     github,
     worktrees: fakeWorktrees(),
     settings: fixedSettings(team, { mergeMain: "never" }),
-    ...(publish && { publishCwd: "/cli" }),
+    ...(publish && { publishCwd: cwd }),
+    ...(repos && { repos }),
     now: () => now,
     log: (line) => lines.push(line),
   });
@@ -46,12 +49,86 @@ function setup(rows: Release[], { publish = true, team = "WT" } = {}) {
 }
 
 describe("the publish check", () => {
-  // ADR 0033: only the runner of WT publishes, also with the checkout of its cli.
-  it("publishes nothing in the runner of another team", async () => {
-    const { fake, github, runner } = setup([done()], { team: "NS" });
+  it("publishes the releases of its team in its checkout in the runner of a project", async () => {
+    const projectUrl = "https://github.com/buzdyk/hapsland/releases/tag/release-3";
+    const projectPr = { number: 4, title: "Add the map", url: "https://github.com/buzdyk/hapsland/pull/4", issue: "NS-7" };
+    const repos = fixedRepos("buzdyk/hapsland");
+    const { fake, github, linear, runner, bodies } = setup([done({ team: "NS", prs: [projectPr] })], { team: "NS", cwd: "/workspace", repos });
+    github.createRelease.mockResolvedValue(projectUrl);
     await runner.checkPublishes();
-    expect(fake.releases.unpublished).not.toHaveBeenCalled();
+    expect(fake.releases.unpublished).toHaveBeenCalledWith({ team: "NS" });
+    expect(repos.origin).toHaveBeenCalledWith("/workspace");
+    expect(github.tagCommit).toHaveBeenCalledWith({ cwd: "/workspace", tag: "release-3" });
+    expect(github.createRelease).toHaveBeenCalledWith({ cwd: "/workspace", tag: "release-3", sha: MAIN_SHA, notes: "- #4 Add the map (NS-7)", latest: true });
+    expect(linear.comment).toHaveBeenCalledWith("NS-7", `Live in release-3 (\`${MAIN_SHA.slice(0, 7)}\`): ${projectUrl}. PRs: #4`);
+    expect(bodies().at(-1)).toMatchObject({ tag: "release-3", githubUrl: projectUrl, commentedIssues: ["NS-7"], done: true });
+  });
+
+  // A project runner can run from a checkout of another repo, for example the devcontainer of Watch Tower with
+  // WATCHTOWER_TEAM=NS. Its release must not take the tags and the Latest release of that repo.
+  it.each([
+    {
+      name: "the origin of the checkout is another repo than the target",
+      target: "buzdyk/hapsland",
+      error: "the origin of the checkout /workspace (buzdyk/watchtower) is not the repo of the runner (buzdyk/hapsland): it publishes no release",
+    },
+    {
+      name: "the runner cannot read its target",
+      target: null,
+      error: "the runner cannot read the repo of the origin of WATCHTOWER_REPO, so it cannot compare it with the origin of the checkout /workspace (buzdyk/watchtower): it publishes no release",
+    },
+  ])("publishes nothing in the runner of a project when $name, and sets publishError and logs once", async ({ target, error }) => {
+    const repos = fixedRepos(target);
+    repos.origin.mockResolvedValue("buzdyk/watchtower");
+    const { fake, github, linear, runner, bodies, lines, later } = setup([done({ team: "NS", prs: [pr(4, "NS-7")] })], { team: "NS", cwd: "/workspace", repos });
+    await runner.checkPublishes();
+    expect(github.tagCommit).not.toHaveBeenCalled();
+    expect(github.latestRelease).not.toHaveBeenCalled();
     expect(github.createRelease).not.toHaveBeenCalled();
+    expect(linear.comment).not.toHaveBeenCalled();
+    expect(bodies()).toEqual([{ id: "rel3", tag: null, githubUrl: null, commentedIssues: [], done: false, error }]);
+    const publishLines = () => lines.filter((l) => l.startsWith("publish"));
+    expect(publishLines()).toEqual([`publish: ${error}`]);
+    // The next pass gets the release with its publishError: no second report and no second line.
+    fake.releases.unpublished.mockResolvedValue([done({ team: "NS", prs: [pr(4, "NS-7")], publishError: error })]);
+    later();
+    await runner.checkPublishes();
+    expect(bodies()).toHaveLength(1);
+    expect(publishLines()).toHaveLength(1);
+    expect(github.createRelease).not.toHaveBeenCalled();
+  });
+
+  it("does not compare the origin of its checkout in the runner of WT", async () => {
+    const repos = fixedRepos("buzdyk/watchtower");
+    repos.origin.mockResolvedValue("buzdyk/other");
+    const { github, runner } = setup([done()], { repos });
+    await runner.checkPublishes();
+    expect(repos.origin).not.toHaveBeenCalled();
+    expect(github.createRelease).toHaveBeenCalledOnce();
+  });
+
+  // ADR 0026: in a project repo, the GitHub release (tag, title, notes) does not name Watch Tower.
+  it("names no Watch Tower in the tag, the title or the notes of the GitHub release of a project", async () => {
+    const projectUrl = "https://github.com/buzdyk/hapsland/releases/tag/release-3";
+    const sha = (c: string) => c.repeat(40);
+    const commit = { sha: sha("d"), subject: "Fix the legend", url: `https://github.com/buzdyk/hapsland/commit/${sha("d")}` };
+    const prs = [
+      { number: 4, title: "Add the map", url: "https://github.com/buzdyk/hapsland/pull/4", issue: "NS-7" },
+      { number: 5, title: "Bump the deps", url: "https://github.com/buzdyk/hapsland/pull/5", issue: null },
+    ];
+    const { github, runner } = setup([done({ team: "NS", prs, commits: [commit] })], { team: "NS", cwd: "/workspace", repos: fixedRepos("buzdyk/hapsland") });
+    github.createRelease.mockResolvedValue(projectUrl);
+    await runner.checkPublishes();
+    // The gh command of the port with the input that the publish check gave it.
+    const exec = vi.fn<ExecFn>(async (file) => ({ stdout: file === "git" ? "git@github.com:buzdyk/hapsland.git\n" : `${projectUrl}\n`, stderr: "" }));
+    await createGitHub({ env: {}, exec }).createRelease(github.createRelease.mock.calls[0]![0]);
+    const args = exec.mock.calls.find(([file]) => file === "gh")![1];
+    const value = (flag: string) => args[args.indexOf(flag) + 1]!;
+    const [, , tag] = args;
+    expect(tag).toBe("release-3");
+    expect(value("--title")).toBe("release-3");
+    expect(value("--notes")).toBe(`- #4 Add the map (NS-7)\n- #5 Bump the deps\n- ${"d".repeat(12)} Fix the legend`);
+    for (const text of [tag, value("--title"), value("--notes")]) expect(text).not.toMatch(/watch ?tower/i);
   });
 
   it("makes the GitHub release in the checkout of the runner, with a line for each PR in the notes, and reports the tag and the URL", async () => {
@@ -91,14 +168,16 @@ describe("the publish check", () => {
     expect(github.createRelease).toHaveBeenCalledWith(expect.objectContaining({ tag: "release-3", latest: false }));
   });
 
-  it("makes the GitHub release Latest when the Latest release on GitHub has a lower number or is not a release-<N> tag, also for each release of one pass, oldest first", async () => {
-    const { github, runner } = setup([done({ id: "rel3", number: 3 }), done({ id: "rel4", number: 4 }), done({ id: "rel5", number: 5 })]);
-    github.latestRelease.mockResolvedValueOnce("release-2").mockResolvedValueOnce("release-3").mockResolvedValueOnce("v1.0");
+  it("makes the GitHub release Latest only when GitHub has no Latest release or a release-<M> with a lower number, for each release of one pass, oldest first", async () => {
+    const { github, runner } = setup([done({ id: "rel3", number: 3 }), done({ id: "rel4", number: 4 }), done({ id: "rel5", number: 5 }), done({ id: "rel6", number: 6 })]);
+    // A Latest release with another tag, for example v1.0 of a project, stays Latest.
+    github.latestRelease.mockResolvedValueOnce("release-2").mockResolvedValueOnce("release-3").mockResolvedValueOnce("v1.0").mockResolvedValueOnce(null);
     await runner.checkPublishes();
     expect(github.createRelease.mock.calls.map(([input]) => [input.tag, input.latest])).toEqual([
       ["release-3", true],
       ["release-4", true],
-      ["release-5", true],
+      ["release-5", false],
+      ["release-6", true],
     ]);
   });
 
@@ -383,28 +462,10 @@ describe("publishCwdFromCheckout", () => {
       await mkdir(primary);
       await writeFile(join(worktree, ".git"), `gitdir: ${join(primary, ".git", "worktrees", "x")}\n`);
       const lines: string[] = [];
-      expect(publishCwdFromCheckout(worktree, "WT", (line) => lines.push(line))).toBeUndefined();
+      expect(publishCwdFromCheckout(worktree, (line) => lines.push(line))).toBeUndefined();
       expect(lines).toEqual([`publish: the runner runs from the worktree ${worktree}: it publishes no release. Only the primary runner publishes.`]);
-      expect(publishCwdFromCheckout(primary, "WT", (line) => lines.push(line))).toBe(primary);
+      expect(publishCwdFromCheckout(primary, (line) => lines.push(line))).toBe(primary);
       expect(lines).toHaveLength(1);
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
-  });
-
-  // ADR 0033: only the runner of WT publishes, so a runner of another team logs no publish line.
-  it("gives no checkout and logs nothing for a runner of a team other than WT, in a worktree and in a primary checkout", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "publish-"));
-    try {
-      const worktree = join(dir, "wt");
-      const primary = join(dir, "primary");
-      await mkdir(worktree);
-      await mkdir(primary);
-      await writeFile(join(worktree, ".git"), `gitdir: ${join(primary, ".git", "worktrees", "x")}\n`);
-      const lines: string[] = [];
-      expect(publishCwdFromCheckout(worktree, "NS", (line) => lines.push(line))).toBeUndefined();
-      expect(publishCwdFromCheckout(primary, "NS", (line) => lines.push(line))).toBeUndefined();
-      expect(lines).toEqual([]);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

@@ -618,14 +618,15 @@ describe("check runs", () => {
       expect(lines.filter((l) => l.startsWith("repo:"))).toEqual([]);
     });
 
-    it("gives no record_check, and the line of record_ask, in the runner of another team, also in the Watch Tower repo", async () => {
-      const { runner, calls } = setup({ env, team: "NS", repos: fixedRepos("buzdyk/watchtower") });
+    it("gives record_check and its line, and no line of record_ask for a check that needs main, in the runner of a project", async () => {
+      const { runner, calls } = setup({ env, team: "NS", repos: fixedRepos("buzdyk/hapsland") });
       await runner.claim();
       await runner.idle();
-      expect(calls[0]!.options.allowedTools).not.toContain(CHECK);
+      expect(calls[0]!.options.allowedTools).toContain(CHECK);
       expect(calls[0]!.options.allowedTools).toContain("mcp__watchtower__record_ask");
-      expect(append(calls[0]!.options)).toContain(ASK_LINE);
-      expect(append(calls[0]!.options)).not.toContain("call record_check");
+      expect(append(calls[0]!.options)).toContain("call record_check with a short title");
+      expect(append(calls[0]!.options)).toContain("Do not call record_ask for it");
+      expect(append(calls[0]!.options)).not.toContain(ASK_LINE);
     });
 
     it("gives record_check in the runner of WT also when it cannot read its repo, with one line and the reason", async () => {
@@ -641,20 +642,74 @@ describe("check runs", () => {
       ]);
     });
 
-    it("says only the report in the line of a runner of another team, which polls no check", () => {
+    it("says the report and the poll in the line of the runner of a project, which polls its checks too", () => {
       const lines: string[] = [];
       setup({ env, team: "NS", repos: fixedRepos(null), log: (l) => lines.push(l) });
       expect(lines.filter((l) => l.startsWith("repo:"))).toEqual([
-        "repo: the runner cannot read the GitHub repo of the origin of WATCHTOWER_REPO, so until a later read works the runner report has no repo",
+        "repo: the runner cannot read the GitHub repo of the origin of WATCHTOWER_REPO, so until a later read works the runner report has no repo, and the poll drops no check of another repo",
       ]);
+      expect(lines.filter((l) => l.startsWith("release_check_writes:"))).toEqual([]);
     });
 
-    it("gives a check run no test tools in the runner of another team", async () => {
-      const { fake, runner, calls } = setup({ queue: [checkRun()], env, team: "NS", repos: fixedRepos("buzdyk/watchtower"), releaseCheckWrites: true });
+    // The test PR exists only in the WT repo (ADR 0027, ADR 0033).
+    it("gives a check run of a project the tools of ADR 0024 and no test tools with release_check_writes on, and opens no test PR", async () => {
+      const { fake, runner, calls, github } = setup({ queue: [checkRun()], env, team: "NS", repos: fixedRepos("buzdyk/hapsland"), releaseCheckWrites: true, script: passAll });
       withChecks(fake);
       await runner.claim();
       await runner.idle();
-      expect(calls[0]!.options.allowedTools).not.toContain("mcp__watchtower__test_post");
+      expect(calls[0]!.options.allowedTools).toEqual([
+        "Read",
+        "Glob",
+        "Grep",
+        ...["ask_question", "record_extraction", "record_ask", "record_check_result", "live_get", "drain_stop"].map((t) => `mcp__watchtower__${t}`),
+      ]);
+      expect(calls[0]!.options.tools).toEqual(["Read", "Glob", "Grep"]);
+      expect(github.findOpenPr).not.toHaveBeenCalledWith(expect.objectContaining({ branch: "watchtower/release-checks" }));
+      expect(github.openDraftPr).not.toHaveBeenCalled();
+      expect(github.push).not.toHaveBeenCalled();
+      expect(fake.watches.create).not.toHaveBeenCalled();
+      expect(append(calls[0]!.options)).not.toContain("test tools");
+    });
+
+    it("gives a check run of a project the SHA of main as its release, with no live stack, and needs-user for a check that needs the host", async () => {
+      const { fake, runner, calls } = setup({ queue: [checkRun()], env, team: "NS", repos: fixedRepos("buzdyk/hapsland"), script: passAll });
+      withChecks(fake);
+      await runner.claim();
+      await runner.idle();
+      const { prompt, options } = calls[0]!;
+      expect(prompt).toContain(`Do the release checks of release ${MAIN_SHA}. This sha is the SHA of main in the repo, not a deploy: no live stack runs it.`);
+      expect(prompt).toContain("A check that needs the host, for example a rebuild, a browser or a login, ends needs-user, with the steps of the user in the body.");
+      expect(prompt).not.toContain("The live stack runs this sha.");
+      expect(prompt).toContain("Check ID: c1");
+      expect(append(options)).toContain("This is a check run. It does the release checks of a release of main in the repo, and it only reads.");
+      expect(append(options)).toContain("needs-user when only the user can do the check, for example because it needs a write, or the host: a rebuild, a browser or a login.");
+      expect(append(options)).not.toContain("live Watch Tower api");
+    });
+
+    it("gives a check run of a project the HEAD commit of the checkout and the rule of needs-user when the update leaves HEAD behind the release", async () => {
+      const behind = "b".repeat(40);
+      const checkout = fakeCheckout(async () => ({ status: "skipped", reason: "the checkout has changes to tracked files", commit: behind.slice(0, 11), behind: 2 }));
+      const { fake, runner, calls, github } = setup({ queue: [checkRun()], checkout, env, team: "NS", repos: fixedRepos("buzdyk/hapsland"), script: passAll });
+      github.head.mockImplementation(async ({ ref }) => (ref === "HEAD" ? behind : MAIN_SHA));
+      withChecks(fake);
+      await runner.claim();
+      await runner.idle();
+      expect(checkout.update).toHaveBeenCalledTimes(1);
+      expect(github.head).toHaveBeenCalledWith({ cwd: "/repo", ref: "HEAD" });
+      const { prompt } = calls[0]!;
+      expect(prompt).toContain(`Do the release checks of release ${MAIN_SHA}.`);
+      expect(prompt).toContain(`The HEAD commit of the primary checkout of the runner is ${behind}, not this sha.`);
+      expect(prompt).toContain(`A check that depends on code newer than ${behind} ends needs-user, with the steps of the user in the body.`);
+    });
+
+    it("gives a check run of WT the live stack in its prompt", async () => {
+      const { fake, runner, calls } = setup({ queue: [checkRun()], env, script: passAll });
+      withChecks(fake);
+      await runner.claim();
+      await runner.idle();
+      expect(calls[0]!.prompt).toContain("The live stack runs this sha.");
+      expect(calls[0]!.prompt).not.toContain("not a deploy");
+      expect(append(calls[0]!.options)).toContain("This is a check run. It does the release checks of a release that is live, and it only reads.");
     });
   });
 });

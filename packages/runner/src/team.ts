@@ -49,8 +49,8 @@ type TeamCalls = {
   // The team of the sighting, not the prefix of its key (WT-1076).
   sightings: "pendingHints";
   chats: "pendingTitles";
-  // The publish check and the merged-PR poll of the runner of WT. With no team, the api gives the rows of each team
-  // (WT-1170).
+  // The publish check and the merged-PR poll of the runner of each team. With no team, the api gives the rows of each
+  // team (WT-1170).
   releases: "unpublished";
   checks: "waiting";
 };
@@ -146,10 +146,9 @@ function withCalls<T extends object, C extends object>(target: T | undefined, ca
   }) as unknown as Omit<T, keyof C> & C;
 }
 
-// The team whose runner records release checks, starts check runs and runs the publish check (ADR 0033): only a
-// release of Watch Tower runs a check, and the WT runner works in the Watch Tower repo.
-export const CHECKS_TEAM = "WT";
+// The team of Watch Tower (ADR 0033). Only its check runs have a live stack and the test PR of ADR 0027.
+export const WATCH_TOWER_TEAM = "WT";
 
-export function isChecksTeam(team: Team): boolean {
-  return team === CHECKS_TEAM;
+export function isWatchTowerTeam(team: Team): boolean {
+  return team === WATCH_TOWER_TEAM;
 }

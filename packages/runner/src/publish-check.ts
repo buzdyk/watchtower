@@ -1,18 +1,14 @@
 import { type Client, GithubReleaseUrl, type PutPublish, type Release, type Team } from "@watchtower/contract";
 import type { GitHubPort } from "./github.ts";
 import type { LinearPort } from "./linear.ts";
+import type { RunnerRepos } from "./repos.ts";
 import { isWorktreeCheckout } from "./stacks.ts";
-import { isChecksTeam } from "./team.ts";
+import { isWatchTowerTeam } from "./team.ts";
 
-// The checkout that gh of the publish check runs in, or undefined: no publish. Only the runner of WT publishes (ADR
-// 0033), and a runner of another team logs nothing. A WT runner that runs from a git worktree has its own database, so
-// its releases are not the releases of the primary runner. It publishes no release, and logs one line.
-export function publishCwdFromCheckout(
-  checkout: string,
-  team: Team,
-  log: (message: string) => void = console.error,
-): string | undefined {
-  if (!isChecksTeam(team)) return undefined;
+// The checkout that gh of the publish check runs in, or undefined: no publish. The runner of each team publishes the
+// releases of its team in its checkout (ADR 0033). A runner that runs from a git worktree has its own database, so its
+// releases are not the releases of the primary runner. It publishes no release, and logs one line.
+export function publishCwdFromCheckout(checkout: string, log: (message: string) => void = console.error): string | undefined {
   if (!isWorktreeCheckout(checkout)) return checkout;
   log(`publish: the runner runs from the worktree ${checkout}: it publishes no release. Only the primary runner publishes.`);
   return undefined;
@@ -21,37 +17,50 @@ export function publishCwdFromCheckout(
 // The publish check (ADR 0026): for each done release with no publishedAt, oldest first, the runner makes the GitHub
 // release with the tag release-<number> on the sha of the release, and then one Linear comment on each distinct issue
 // of its PRs. It reports each step with PUT /releases/:id/publish. gh runs in the checkout of the runner process with
-// its GH_TOKEN, and Linear gets the LINEAR_TOKEN of the runner. No agent publishes.
+// its GH_TOKEN, and Linear gets the LINEAR_TOKEN of the runner. No agent publishes. Only the releases of the team of the
+// runner (ADR 0033). The tag, the title and the notes name no Watch Tower: in a project repo, the GitHub release is of
+// the project. The runner of a project publishes only when the origin of its checkout is its target repo (repoError).
 export function createPublishCheck({
   client,
+  team,
   github,
   linear,
   root,
+  repos,
   stopped,
   log,
 }: {
   client: Client;
+  team: Team;
   github: GitHubPort;
   linear: LinearPort;
   // The checkout of the runner process, not WATCHTOWER_REPO: the GitHub release goes to its repo.
   root: string;
+  // The target repo of the runner: the origin of WATCHTOWER_REPO. The runner of a project compares it with the origin
+  // of root.
+  repos: RunnerRepos | undefined;
   stopped: () => boolean;
   log: (message: string) => void;
 }) {
   // The last error line of each release. The same line logs once.
   const lines = new Map<string, string>();
+  // The last line of repoError. The same line logs once.
+  let repoLine: string | null = null;
 
   // One pass over the unpublished releases. An error on one release does not stop the pass, and the next pass tries
   // again.
   async function check(): Promise<void> {
-    const releases = await client.releases.unpublished();
+    const releases = await client.releases.unpublished({ team });
     const ids = new Set(releases.map((r) => r.id));
     for (const id of lines.keys()) if (!ids.has(id)) lines.delete(id);
+    const repo = releases.length ? await repoError() : null;
+    if (repo && repoLine !== repo) log(`publish: ${repo}`);
+    repoLine = repo;
     for (const r of releases) {
       if (stopped()) return;
       let line: string | null;
       try {
-        line = await publish(r);
+        line = repo === null ? await publish(r) : await skip(r, repo);
       } catch (err) {
         line = `publish release ${r.id}: ${err}`;
       }
@@ -59,6 +68,26 @@ export function createPublishCheck({
       if (line) lines.set(r.id, line);
       else lines.delete(r.id);
     }
+  }
+
+  // Null when the runner can publish in root. The runner of WT publishes in its checkout (ADR 0026). The runner of a
+  // project can run from a checkout of another repo, for example the devcontainer of Watch Tower with
+  // WATCHTOWER_TEAM=NS: a release there would take the tags and the Latest release of that repo. So it publishes only
+  // when the origin of root is its target repo, else the error names the two repos. Each pass reads the origin again.
+  async function repoError(): Promise<string | null> {
+    if (isWatchTowerTeam(team)) return null;
+    const target = repos?.target() ?? null;
+    const origin = repos ? await repos.origin(root) : null;
+    const of = `the origin of the checkout ${root} (${origin ?? "unknown"})`;
+    if (target === null) return `the runner cannot read the repo of the origin of WATCHTOWER_REPO, so it cannot compare it with ${of}: it publishes no release`;
+    if (origin !== target) return `${of} is not the repo of the runner (${target}): it publishes no release`;
+    return null;
+  }
+
+  // Publishes nothing for the release, and sets publishError once. Check logs the line once for the pass.
+  async function skip(r: Release, error: string): Promise<null> {
+    if (r.publishError !== error) await report(r, { tag: null, githubUrl: null, commentedIssues: [], done: false, error });
+    return null;
   }
 
   // The line to log when the publish failed, else null. A stop between two steps returns null: the next pass goes on.
@@ -131,12 +160,15 @@ export function createPublishCheck({
     return url;
   }
 
-  // False when the Latest release on GitHub is release-<M> with M higher than the number: an older release that
-  // publishes late does not become Latest. GitHub, not the API, has the Latest release: a GitHub release with no report
-  // in the API counts too.
+  // True when GitHub has no Latest release, or the Latest release is release-<M> with M at most the number: an older
+  // release that publishes late does not become Latest. A Latest release with another tag, for example v3.2.0 of a
+  // project, stays Latest. GitHub, not the API, has the Latest release: a GitHub release with no report in the API
+  // counts too.
   async function isLatest(number: number): Promise<boolean> {
-    const match = /^release-(\d+)$/.exec((await github.latestRelease({ cwd: root })) ?? "");
-    return !match || Number(match[1]) <= number;
+    const latest = await github.latestRelease({ cwd: root });
+    if (latest === null) return true;
+    const match = /^release-(\d+)$/.exec(latest);
+    return match !== null && Number(match[1]) <= number;
   }
 
   // A comment that starts with "Live in <tag> (" is the comment of the release: the issue gets no second one. The

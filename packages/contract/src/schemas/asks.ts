@@ -90,7 +90,8 @@ export const RecordAsk = z
 // or that starts after the merge of the PR. That release starts one check run, which does each check of the
 // release and records a result for each. waiting: no done release started it yet. running: a check run has it.
 // passed, failed, needs-user: the result of the check run. dropped: no release can bring the PR: the watch closed
-// with no PR, the PR closed without a merge, or the PR is in another repo than Watch Tower. resultBody says why.
+// with no PR, the PR closed without a merge, or the PR is in another repo than the repo of the runner of its team.
+// resultBody says why.
 export const CheckStatus = z.enum(["waiting", "running", "passed", "failed", "needs-user", "dropped"]);
 
 // The result that a check run gives for a check.
@@ -154,7 +155,8 @@ export const WaitingChecks = z.object({
 });
 
 // Why the runner drops the waiting checks of a watch. closed: the PR of the done watch closed without a merge.
-// other-repo: the PR is in another repo than Watch Tower, and only a release of Watch Tower runs a check.
+// other-repo: the PR is in another repo than the repo of the runner of its team, and only a release of that repo runs
+// the check.
 export const DropReason = z.enum(["closed", "other-repo"]);
 
 // The body of POST /watches/:id/checks/drop. prUrl: the PR that the runner read. The API drops only while it is the

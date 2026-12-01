@@ -949,7 +949,7 @@ describe("watches that the merge of their PR ends", () => {
         ["w6", { prUrl: other, reason: "other-repo" }],
       ]);
       expect(fake.watches.merged).not.toHaveBeenCalled();
-      expect(lines).toEqual([`merged check watch w5: ${other} is in another repo than Watch Tower, so the runner dropped 1 waiting release check`]);
+      expect(lines).toEqual([`merged check watch w5: ${other} is in another repo than the origin of WATCHTOWER_REPO, so the runner dropped 1 waiting release check`]);
     });
 
     // A deleted repo, a repo that the token cannot read, or a wrong owner: a check of that PR must not wait forever (WT-691).
@@ -1058,13 +1058,14 @@ describe("watches that the merge of their PR ends", () => {
       });
     });
 
-    it("poll no waiting check in the runner of a team other than WT", async () => {
-      const ctx = open([], repos, undefined, "NS");
-      ctx.fake.checks.waiting.mockResolvedValue([waiting({ prUrl: "https://github.com/buzdyk/hapsland/pull/3" }), waiting()]);
+    it("poll the waiting checks of its team in the runner of a project, and drop the checks of a PR in another repo than its target repo", async () => {
+      const ctx = open([], fixedRepos("buzdyk/hapsland"), undefined, "NS");
+      const own = "https://github.com/buzdyk/hapsland/pull/3";
+      const wt = "https://github.com/buzdyk/watchtower/pull/7";
+      ctx.fake.checks.waiting.mockResolvedValue([waiting({ prUrl: own, doneAt: null }), waiting({ watchId: "w6", prUrl: wt })]);
       await ctx.runner.checkMergedPrs();
-      expect(ctx.fake.checks.waiting).not.toHaveBeenCalled();
-      expect(ctx.fake.watches.dropChecks).not.toHaveBeenCalled();
-      expect(ctx.github.prState).not.toHaveBeenCalled();
+      expect(ctx.fake.checks.waiting).toHaveBeenCalledExactlyOnceWith({ team: "NS" });
+      expect(ctx.fake.watches.dropChecks.mock.calls).toEqual([["w6", { prUrl: wt, reason: "other-repo" }]]);
     });
 
     // Each pass reads the target again after its list, not only at startup (WT-900).

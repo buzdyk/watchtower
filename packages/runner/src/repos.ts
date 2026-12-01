@@ -16,11 +16,14 @@ export const TARGET_REFRESH_MS = 60_000;
 // 0033). target(): the last name read, owner/repo in lower case, or null when the runner cannot read the origin. why:
 // the reason of a null at startup, for the startup line. pass(name): a pass of a check over a list of watches, made at
 // the start of the pass. Its read gives the target after one read of the origin (readOrigin, not the cache of
-// repoInfo), so that a rename of the target while the runner runs gives the new target (WT-900).
+// repoInfo), so that a rename of the target while the runner runs gives the new target (WT-900). origin(cwd): the repo
+// of the origin of another checkout, read as the target is read, so that the two names compare. Null when the runner
+// cannot read it.
 export type RunnerRepos = {
   target(): string | null;
   why?: string;
   pass(name: string): TargetPass;
+  origin(cwd: string): Promise<string | null>;
 };
 
 // The read of the origin for one pass. read() reads at its first call, after the pass lists its watches, and each
@@ -104,6 +107,7 @@ export async function runnerRepos(
   return {
     target: () => target,
     ...(first.why && { why: first.why }),
+    origin: (cwd) => originRepo(cwd, exec),
     pass(name) {
       const at = now();
       const last = starts.get(name);

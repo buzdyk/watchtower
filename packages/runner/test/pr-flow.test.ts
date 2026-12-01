@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ApiRequestError, DEFAULT_TEAM_SETTINGS, type MergeMain } from "@watchtower/contract";
+import { ApiRequestError, DEFAULT_TEAM_SETTINGS, type MergeMain, type Team } from "@watchtower/contract";
 import { createFetchQueue } from "../src/fetch-queue.ts";
 import type { GitHubPort } from "../src/github.ts";
 import { createPrFlow } from "../src/pr-flow.ts";
@@ -13,6 +13,7 @@ function prFlowOf({
   publishCwd = undefined as string | undefined,
   leaseGone = (): boolean => false,
   now = Date.now,
+  team = "WT" as Team,
 } = {}) {
   const client = {
     inProgress: { list: vi.fn(async () => []) },
@@ -35,7 +36,7 @@ function prFlowOf({
   };
   let stopped = false;
   const logs: string[] = [];
-  const flow = createPrFlow(fakeContext({ client, github, now, log: (line: string) => logs.push(line), lifecycle: { stopped: () => stopped, leaseGone } }), {
+  const flow = createPrFlow(fakeContext({ client, team, github, now, log: (line: string) => logs.push(line), lifecycle: { stopped: () => stopped, leaseGone } }), {
     queue,
     repos: undefined,
     samePrOfRepo: createSamePrOfRepo({ github: github as unknown as GitHubPort, cwd: "/repo" }),
@@ -75,6 +76,14 @@ describe("createPrFlow", () => {
     await flow.checkMergedPrs();
     expect(client.inProgress.list).toHaveBeenCalledOnce();
     expect(client.checks.waiting).toHaveBeenCalledOnce();
+  });
+
+  it.each(["WT", "NS"] as const)("polls the waiting checks and reads the unpublished releases of its team in the runner of %s", async (team) => {
+    const { flow, client } = prFlowOf({ team, publishCwd: "/cli" });
+    await flow.checkMergedPrs();
+    await flow.checkPublishes();
+    expect(client.checks.waiting).toHaveBeenCalledExactlyOnceWith({ team });
+    expect(client.releases.unpublished).toHaveBeenCalledExactlyOnceWith({ team });
   });
 
   it("polls the waiting checks also after the merged check fails", async () => {

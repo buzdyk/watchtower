@@ -1,6 +1,6 @@
 import { type Client, makeTeamToken } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
-import { isChecksTeam, teamClient, teamFromEnv, teamIfSet } from "../src/team.ts";
+import { isWatchTowerTeam, teamClient, teamFromEnv, teamIfSet } from "../src/team.ts";
 import { fakeClient } from "./fakes.ts";
 
 describe("teamFromEnv", () => {
@@ -52,10 +52,10 @@ describe("the team of a team token", () => {
   });
 });
 
-describe("isChecksTeam", () => {
-  it("is true only for WT: only its runner records release checks, starts check runs and publishes (ADR 0033)", () => {
-    expect(isChecksTeam("WT")).toBe(true);
-    expect(isChecksTeam("NS")).toBe(false);
+describe("isWatchTowerTeam", () => {
+  it("is true only for WT", () => {
+    expect(isWatchTowerTeam("WT")).toBe(true);
+    expect(isWatchTowerTeam("NS")).toBe(false);
   });
 });
 

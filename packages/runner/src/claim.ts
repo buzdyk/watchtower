@@ -39,13 +39,13 @@ import { OpenWorkReadError, type createOrder } from "./order.ts";
 import {
   answerPrompt,
   chatPrompt,
-  checkPrompt,
   handoffPrompt,
   issuePrompt,
   mergePrompt,
   prNumber,
   withUserMessage,
 } from "./prompts.ts";
+import { checkRunPrompt } from "./check-run-prompts.ts";
 import { epicMember } from "./publish.ts";
 import { openPrWatches } from "./pr-limit.ts";
 import { masked } from "./run-env.ts";
@@ -312,9 +312,11 @@ export function createClaim(
         return;
       }
       if (r.kind === "check") {
-        // A check run reads the primary checkout and the live api, and writes nothing (ADR 0024).
+        // A check run reads the primary checkout and the live api, and writes nothing (ADR 0024). The prompt of a project
+        // gives the HEAD commit of the checkout after its update: the update can skip or fail.
         await step("the update of the checkout", updateCheckout(true));
-        const prompt = withUserMessage(await step("the read of the checks", checkRunPrompt(r)), r.prompt);
+        const head = () => github.head({ cwd: root, ref: "HEAD" }).catch(() => null);
+        const prompt = withUserMessage(await step("the read of the checks", checkRunPrompt({ client, team, head }, r)), r.prompt);
         await start(r, { kind: "check", prompt, cwd: root, branch: null, worktree: null }, stopBeats);
         return;
       }
@@ -554,17 +556,6 @@ export function createClaim(
         log(`run ${r.id}: the user stopped the run before its turn. The runner starts no turn.`);
       }
     }
-  }
-
-  // The first message of a check run: the sha of its release, and each check of the run with the PR of its watch.
-  async function checkRunPrompt(r: Run): Promise<string> {
-    const checks = (await client.watches.checks(r.watchId!)).filter((c) => c.checkRunId === r.id);
-    if (checks.length === 0) throw new Error("The check run has no checks.");
-    const release = checks[0]!.releaseId ? await client.releases.get(checks[0]!.releaseId) : null;
-    const withPr = await Promise.all(
-      checks.map(async (c) => ({ id: c.id, title: c.title, body: c.body, prUrl: (await client.watches.get(c.watchId)).prUrl })),
-    );
-    return checkPrompt(release?.sha ?? null, withPr);
   }
 
   // signal: aborts at the signal of serve or at a lost lease. After each await, the claim returns when the signal

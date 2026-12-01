@@ -214,8 +214,8 @@ async function serve(): Promise<void> {
     // The runner report sends the host and the code version of the runner.
     identity: await readRunnerIdentity(),
     settings,
-    // Only the primary runner of WT publishes (ADR 0033).
-    publishCwd: publishCwdFromCheckout(cliCheckout(), team),
+    // The primary runner of each team publishes the releases of its team in its checkout (ADR 0033).
+    publishCwd: publishCwdFromCheckout(cliCheckout()),
     jev: jevFromEnv(process.env),
     changes: sseChanges(api),
     pollMs: FALLBACK_POLL_MS,

@@ -1,5 +1,7 @@
-import { type Check, type Client, drainedNote, type Finding, type FindingAnswer, type HandoffConfig, type OpsAction, type Question, type Review, type RunKind, type Team, type Wakeup } from "@watchtower/contract";
+import { type Client, drainedNote, type Finding, type FindingAnswer, type HandoffConfig, type OpsAction, type Question, type Review, type RunKind, type Team, type Wakeup } from "@watchtower/contract";
 import { PLUGIN } from "./bundle.ts";
+import { checkRunLine, checkRunLines } from "./check-run-prompts.ts";
+export { checkPrompt, type CheckOfRun } from "./check-run-prompts.ts";
 import { testPrErrorLines, testPrLines } from "./check-test-pr.ts";
 import { DISK_PATHS } from "./disk.ts";
 import { handoffMessage, type CappedShape, type Shape } from "./handoff/blocks.ts";
@@ -53,27 +55,9 @@ const ASK_LINES = [
 ];
 
 // A check that needs the change on main and live waits for a release with record_check, and is no ask (ADR 0024). A
-// chat has no record_check. A run of a runner of a team other than WT has none too: no release runs its check, so
-// it is an ask.
+// chat has no record_check. The runner of each team records the checks of its team (ADR 0033).
 const CHECK_LINE =
   "When a check can be done only after the change is on main and live, call record_check with a short title, what to check and what shows that it passed. Do not call record_ask for it: the first release that brings the PR, or that starts after its merge, runs the check.";
-const CHECK_ASK_LINE =
-  "When a check can be done only after the change is on main and live, call record_ask with a short title, what to check and what shows that it passed.";
-
-// The lines of a check run: it does the release checks of a live release, and only reads (ADR 0024). With the test
-// tools, it also writes to the test PR (ADR 0027).
-const CHECK_RUN_LINE = "This is a check run. It does the release checks of a release that is live, and it only reads.";
-const CHECK_RUN_TEST_LINE =
-  "This is a check run. It does the release checks of a release that is live. It reads, and it writes only through the test tools.";
-// testTools: the run has the test tools. A write that they cover is then not a reason for needs-user.
-function checkRunLines(testTools: boolean): string[] {
-  const write = testTools ? "a write that the test tools do not cover, or a browser" : "a write or a browser";
-  return [
-    "You have Read, Glob and Grep on the primary checkout of the runner, live_get for a GET on the live Watch Tower api, and the Linear read tools. You have no Bash, Edit, Write or Agent, and no GitHub token. Do not try to change the live stack.",
-    `Call record_check_result once for each check: passed when what you saw shows that it passed, failed when it does not, and needs-user when only the user can do the check, for example because it needs ${write}. The body says what you saw. For needs-user, the body gives the steps of the user. When the action of the user has a page, give its URL in url and a short label in urlLabel.`,
-    "A failed check becomes an extraction and a needs-user check becomes an ask, with the check and the PR. Do not also call record_extraction or record_ask for them.",
-  ];
-}
 
 // A full disk stops the step. The agent does not work around it with files of other runs.
 const DF_COMMAND = `df -h ${DISK_PATHS.join(" ")}`;
@@ -203,7 +187,6 @@ function answerLines(pr: number, bundle: string | null, agents: string | null): 
 // is the stored shape of a handoff run, null when it has none (ADR 0031).
 // `chat` is true for a chat run. Its linear server is the server of .mcp.json with LINEAR_TOKEN of the
 // devcontainer, not the read proxy.
-// `checks` is false when the run has no record_check: in the runner of a team other than WT (ADR 0033).
 // `search` is true for a scoping run and a chat: they have search_web (ADR 0030).
 // `bundle` is the plugin directory of the turn (ADR 0034). Null: the session loads no bundle.
 // `bash` is false for a run with no Bash: a scoping run. A chat has no Bash either (ADR 0019).
@@ -213,7 +196,6 @@ export function systemAppend(
   issue = true,
   handoff?: OnPr,
   chat = false,
-  checks = true,
   search = false,
   bundle: string | null = null,
   bash = true,
@@ -221,7 +203,7 @@ export function systemAppend(
 ): string {
   const decide = chat
     ? [CHAT_ASK_LINE, ...(!issue && linear ? [SUGGEST_LINE] : [])]
-    : [...DECIDE_LINES, RECORD_BAR, ...ASK_LINES, checks ? CHECK_LINE : CHECK_ASK_LINE, ENOSPC_LINE];
+    : [...DECIDE_LINES, RECORD_BAR, ...ASK_LINES, CHECK_LINE, ENOSPC_LINE];
   const read = linear && !chat ? LINEAR_READ_LINES : [];
   return [
     "You run inside Watch Tower. Use the mcp__watchtower__ tools to reach it.",
@@ -258,33 +240,28 @@ const LINEAR_READ_LINES = [
 // testPr: the number of the test PR when the run has the test tools (ADR 0027), the error of its setup when the runner
 // could not find or open it, else null.
 // bundle: the plugin directory of the turn (ADR 0034). agents: the content of the AGENTS.md of the team (teamAgentsLines).
-export function checkSystemAppend(linear: boolean, test: number | { error: string } | null = null, bundle: string | null = null, agents: string | null = null): string {
-  const testPr = typeof test === "number" ? test : null;
+// project: the run is of a team other than WT. It has no live stack and no test tools (ADR 0033).
+export function checkSystemAppend(
+  linear: boolean,
+  test: number | { error: string } | null,
+  bundle: string | null,
+  agents: string | null,
+  project: boolean,
+): string {
+  const testPr = project || typeof test !== "number" ? null : test;
   return [
     "You run inside Watch Tower. Use the mcp__watchtower__ tools to reach it.",
     ...(bundle ? [bundleLine(bundle)] : []),
     ...DECIDE_LINES,
     ...ASK_LINES,
     ...EXTRACTION_LINES,
-    testPr !== null ? CHECK_RUN_TEST_LINE : CHECK_RUN_LINE,
-    ...checkRunLines(testPr !== null),
+    checkRunLine(testPr !== null, project),
+    ...checkRunLines(testPr !== null, project),
     ...LOAD_LINES,
     ...(testPr !== null ? testPrLines(testPr) : []),
-    ...(test !== null && typeof test === "object" ? testPrErrorLines(test.error) : []),
+    ...(!project && test !== null && typeof test === "object" ? testPrErrorLines(test.error) : []),
     ...(linear ? LINEAR_READ_LINES : []),
     ...teamAgentsLines(agents),
-  ].join("\n");
-}
-
-// A check of a check run, with the PR of its watch.
-export type CheckOfRun = Pick<Check, "id" | "title" | "body"> & { prUrl: string | null };
-
-// The first message of a check run: the release and each of its checks (ADR 0024).
-export function checkPrompt(sha: string | null, checks: CheckOfRun[]): string {
-  return [
-    `Do the release checks of release ${sha ?? "with an unknown sha"}. The live stack runs this sha. The primary checkout of the runner can be behind this sha: get the live facts with live_get.`,
-    "Do each check on the live stack, then call record_check_result for it with its check ID.",
-    ...checks.flatMap((c) => ["", `## ${c.title}`, "", `Check ID: ${c.id}`, `PR: ${c.prUrl ?? "none"}`, "", c.body.trim()]),
   ].join("\n");
 }
 

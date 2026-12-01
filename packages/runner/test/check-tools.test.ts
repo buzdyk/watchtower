@@ -50,14 +50,6 @@ describe("record_check", () => {
     expect(find("record_ask")).toBeUndefined();
   });
 
-  it("is not a tool of a run whose target repo is not the repo of Watch Tower (WT-656)", () => {
-    const { client } = fakeClient();
-    const toolset = createToolset({ client, runId: "run1", issue: "WT-12", kind: "dev", checks: false });
-    const names = toolset.tools.map((t) => t.name);
-    expect(names).not.toContain("record_check");
-    expect(names).toContain("record_ask");
-  });
-
   it("gives a 409 of the api back to the agent as a tool error", async () => {
     const { fake, call } = setup("dev");
     fake.checks.record.mockRejectedValueOnce(new ApiRequestError(409, { error: "the watch is done" }));
