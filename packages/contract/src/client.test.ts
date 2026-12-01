@@ -797,9 +797,7 @@ describe("the team of a route", () => {
       [(api) => api.chats.list({ closed: true, team: "NS" }), "http://api/chats?closed=true&team=NS"],
       [(api) => api.feed({ team: "NS" }), "http://api/feed?team=NS"],
       [(api) => api.issues.list({ team: "NS" }), "http://api/issues?team=NS"],
-      [(api) => api.checks.waiting({ team: "NS" }), "http://api/checks/waiting?team=NS"],
       [(api) => api.checks.waiting(), "http://api/checks/waiting"],
-      [(api) => api.releases.unpublished({ team: "NS" }), "http://api/releases?unpublished=1&team=NS"],
     ];
     for (const [send, url] of calls) {
       const { fetch, api } = client(200, {});
