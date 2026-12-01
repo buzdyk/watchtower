@@ -696,7 +696,8 @@ const CONFLICT_STEPS = [
   "   When conflictCheck has error, say that the check failed and that the conflict is not known. Do not say that the merge has a conflict.",
 ];
 
-// A merge that fails with "unable to unlink": most likely the race of the watchers of the stack (WATCHERS, ops-steps.ts).
+// A merge that fails with "unable to unlink": most likely the race of the watchers of the stack (WATCHERS of
+// ops-steps.ts).
 const UNLINK_STEP =
   "   When the merge failed with `unable to unlink`, do not tell the user to fix the file permissions unless root owns the file: most likely a process had the file open during the merge. The supervisor adds the facts.";
 
