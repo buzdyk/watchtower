@@ -247,7 +247,7 @@ async function supervise(): Promise<void> {
   } catch (err) {
     fail(`supervise: ${(err as Error).message}`);
   }
-  const [{ query }, { createOps, spawnExec }, { patientClient, superviseFromEnv }, { repoRoot }] = await Promise.all([
+  const [{ query }, { createOps, spawnExec }, { patientClient, superviseFromEnv }, { releaseRepo }] = await Promise.all([
     import("@anthropic-ai/claude-agent-sdk"),
     import("./ops.ts"),
     import("./supervisor.ts"),
@@ -267,8 +267,8 @@ async function supervise(): Promise<void> {
       client: patientClient(client, { signal: shutdown.signal }),
       probe: client,
       query,
-      // A release of a project fetches in the repo of the runner, whose origin the runner reads (WT-1171).
-      ops: createOps({ exec: spawnExec, cwd: checkout, releaseRepo: () => repoRoot() }),
+      // A release of a project fetches in the repo of the runner, whose origin the runner reads.
+      ops: createOps({ exec: spawnExec, cwd: checkout, releaseRepo: releaseRepo() }),
       cwd: checkout,
       team,
       packageDigest,

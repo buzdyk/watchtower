@@ -7,6 +7,7 @@ import { BLOCKS, type Shape, handoffSkills } from "../src/handoff/blocks.ts";
 import {
   CHECKOUT_PATHS,
   OPS_RESTART_PROMPT,
+  PROJECT_RELEASE_RESTART_PROMPT,
   PROMPT_BUNDLE_PATHS,
   RESTART_PROMPT,
   USAGE_LIMIT_PROMPT,
@@ -63,6 +64,7 @@ function promptTexts(): string[] {
     RESTART_PROMPT,
     USAGE_LIMIT_PROMPT,
     OPS_RESTART_PROMPT,
+    PROJECT_RELEASE_RESTART_PROMPT,
   ];
 }
 

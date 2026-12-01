@@ -28,7 +28,7 @@ import { createOps, type OpsPort } from "../src/ops.ts";
 import { PACKAGE_DIGEST_FILE, readPackageDigest } from "../src/package-digest.ts";
 import type { ResolveSession } from "../src/resolver.ts";
 import { noAnswer, POST_TIMEOUT_MS, POST_WAITS_MS, retryPost } from "../src/post.ts";
-import { OPS_RESTART_PROMPT, opsPrompt } from "../src/prompts.ts";
+import { OPS_RESTART_PROMPT, opsPrompt, opsRestartPrompt } from "../src/prompts.ts";
 import type { QueryFn } from "../src/runner.ts";
 import {
   createSupervisor,
@@ -2598,11 +2598,11 @@ describe("the supervisor of a team", () => {
     });
   }
 
-  it("NOT_WT_ACTION names only pull and up (WT-1171)", () => {
+  it("NOT_WT_ACTION names only pull and up", () => {
     expect(NOT_WT_ACTION).toBe("Only the supervisor of WT runs pull and up.");
   });
 
-  // A project runs release as a record only (WT-1171): a fetch in the repo of the runner, then the report.
+  // A project runs release as a record only: a fetch in the repo of the runner, then the report.
   describe("a release of a project", () => {
     const ORIGIN_MAIN = "b".repeat(40);
     const fetchTurn: Turn = async function* ({ call }) {
@@ -2631,6 +2631,25 @@ describe("the supervisor of a team", () => {
       const claims = s.fake.runs.claim.mock.calls.length;
       await tickAndWait(s.supervisor);
       expect(s.fake.runs.claim.mock.calls.length).toBeGreaterThan(claims);
+    });
+
+    it("resumes an interrupted release after a restart with the prompt of a project release: no op_health and no op_resolve, and the fetch runs again", async () => {
+      const s = await setup([
+        async function* ({ call, prompt, options }) {
+          expect(prompt).toBe(opsRestartPrompt("release", "NS"));
+          for (const absent of ["op_health", "op_resolve", "does not run again"]) expect(prompt, absent).not.toContain(absent);
+          expect(options.resume).toBe("sdk-ops");
+          expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, sha: ORIGIN_MAIN });
+          await call(OP_FINISH, { status: "done", summary: "Released." });
+          yield result();
+        },
+      ], { team: "NS" });
+      s.fake.releases.list.mockResolvedValue([releaseItem({ team: "NS" })]);
+      s.fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk2", runId: "ops1", reason: "runner-restarted", refId: "ops1" })]);
+      s.fake.runs.get.mockResolvedValue(opsRun({ opsAction: "release", status: "interrupted", sdkSessionId: "sdk-ops" }));
+      await tickAndWait(s.supervisor);
+      expect(s.exec.lines().filter((l) => !isRead(l))).toEqual(["git fetch origin main"]);
+      expect(s.fake.releases.finish).toHaveBeenCalledWith("ops1", expect.objectContaining({ status: "done", sha: ORIGIN_MAIN }), { timeoutMs: POST_TIMEOUT_MS });
     });
 
     it("a failed fetch ends the run failed with no report, and the first line names the fetch", async () => {

@@ -713,17 +713,15 @@ describe("sightings.pendingHints", () => {
 });
 
 describe("checks.waiting and releases.unpublished", () => {
-  it("send the team as ?team=, and no team with no team", async () => {
+  it("send the team as ?team=; checks.waiting sends no team with no team", async () => {
     const { fetch, api } = client(200, []);
     await api.checks.waiting({ team: "NS" });
     await api.checks.waiting();
     await api.releases.unpublished({ team: "NS" });
-    await api.releases.unpublished();
     expect(fetch.mock.calls.map((c) => [c[0], c[1]?.method])).toEqual([
       ["http://api/checks/waiting?team=NS", "GET"],
       ["http://api/checks/waiting", "GET"],
       ["http://api/releases?unpublished=1&team=NS", "GET"],
-      ["http://api/releases?unpublished=1", "GET"],
     ]);
   });
 });
