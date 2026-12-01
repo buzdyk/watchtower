@@ -13,10 +13,10 @@ const commit = (c: string) => ({ sha: c.repeat(40), subject: `Commit ${c}`, url:
 const TAG_URL = (n: number) => `https://github.com/buzdyk/watchtower/releases/tag/release-${n}`;
 
 // A release run that the supervisor claimed, with its release as GET /releases/:id gives it: no summary.
-async function startRelease(client: Client) {
-  const { started, run } = await client.ops.start({ action: "release", team: "WT" });
+async function startRelease(client: Client, team = "WT") {
+  const { started, run } = await client.ops.start({ action: "release", team });
   expect(started).toBe(true);
-  await client.runs.claim({ kind: "ops", team: "WT" });
+  await client.runs.claim({ kind: "ops", team });
   const { summary: _, ...release } = (await client.releases.list()).find((r) => r.runId === run.id)!;
   return { run, release };
 }
@@ -44,6 +44,7 @@ describe("releases", () => {
       {
         id: expect.any(String),
         runId: run.id,
+        team: "WT",
         status: "running",
         sha: null,
         prevSha: null,
@@ -425,6 +426,34 @@ describe("releases", () => {
     const { run, release } = await startRelease(client);
     await client.runs.update(run.id, { status: "done" });
     expect(await client.releases.get(release.id)).toMatchObject({ status: "failed", number: null });
+  });
+
+  it("gives prevSha and number of the releases of the team: 1 and no prevSha for the first release of a team", async () => {
+    const { client } = await setup();
+    await client.supervisor.report({ pid: 42 }, { team: "AB" });
+    const wt1 = await startRelease(client);
+    expect(await endRelease(client, wt1.run.id, "done", SHA1)).toMatchObject({ team: "WT", number: 1 });
+    const ab1 = await startRelease(client, "AB");
+    expect(ab1.release).toMatchObject({ team: "AB", prevSha: null });
+    expect(await endRelease(client, ab1.run.id, "done", SHA2)).toMatchObject({ team: "AB", number: 1 });
+    const wt2 = await startRelease(client);
+    expect(wt2.release.prevSha).toBe(SHA1);
+    expect(await endRelease(client, wt2.run.id, "done", SHA3)).toMatchObject({ number: 2 });
+    const ab2 = await startRelease(client, "AB");
+    expect(ab2.release.prevSha).toBe(SHA2);
+    expect(await endRelease(client, ab2.run.id, "done", SHA1)).toMatchObject({ number: 2 });
+  });
+
+  it("GET /releases?unpublished=1 with team gives only the releases of the team", async () => {
+    const { call, client } = await setup();
+    await client.supervisor.report({ pid: 42 }, { team: "AB" });
+    const wt = await endRelease(client, (await startRelease(client)).run.id, "done", SHA1);
+    const ab = await endRelease(client, (await startRelease(client, "AB")).run.id, "done", SHA2);
+    const ids = async (path: string) => ((await call("GET", path)).body as Release[]).map((r) => r.id);
+    // Both have number 1.
+    expect((await ids("/releases?unpublished=1")).toSorted()).toEqual([wt.id, ab.id].toSorted());
+    expect(await ids("/releases?unpublished=1&team=AB")).toEqual([ab.id]);
+    expect(await ids("/releases?unpublished=1&team=WT")).toEqual([wt.id]);
   });
 
   it("keeps the number on a retry of the PUT with the same body", async () => {

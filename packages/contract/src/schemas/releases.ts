@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { Id, IssueKey, TeamFilter, Timestamp } from "./base.ts";
+import { Id, IssueKey, Team, TeamFilter, Timestamp } from "./base.ts";
 import { Sha } from "./activity.ts";
 import { ExtractionStatus } from "./reviews.ts";
 import { SetWatchPr } from "./runs.ts";
@@ -58,10 +58,12 @@ export const GithubReleaseUrl = z
 export const Release = z.object({
   id: Id,
   runId: Id,
+  // The team of the run (ADR 0033). prevSha and number are of the releases of the team.
+  team: Team,
   status: ReleaseStatus,
   // The SHA of HEAD at op_finish. Null while running, and when the run ended with no op_finish.
   sha: Sha.nullable(),
-  // The sha of the newest done release when the release started. Null for the first release.
+  // The sha of the newest done release of the team when the release started. Null for the first release of the team.
   prevSha: Sha.nullable(),
   // The step that did not exit 0, or op_health when each step exited 0 and the health was not healthy. Null while
   // running, for a done release, and when the supervisor has no result of op_execute: op_execute did not run, or a
@@ -78,8 +80,8 @@ export const Release = z.object({
   testFailures: z.array(ReleaseTestFailure),
   startedAt: Timestamp,
   finishedAt: Timestamp.nullable(),
-  // The publish of the release (ADR 0026). number: set when the release becomes done, the highest number + 1. Null
-  // for a running or failed release.
+  // The publish of the release (ADR 0026). number: set when the release becomes done, the highest number of the team
+  // + 1. Null for a running or failed release.
   number: z.number().int().positive().nullable(),
   // "release-<number>" after the GitHub release exists.
   tag: ReleaseTag.nullable(),
@@ -123,7 +125,7 @@ export const PutRelease = z
   });
 
 // GET /releases?unpublished=1: only the done releases with no publishedAt, oldest first. team: only the releases of
-// the runs of the team.
+// the team.
 export const ReleaseListQuery = z.object({ unpublished: z.literal("1").optional() }).extend(TeamFilter.shape);
 
 // The body of PUT /releases/:id/publish: the publish check of the runner reports each step (ADR 0026). A null tag or

@@ -27,17 +27,17 @@ async function merge(client: Client, run: { watchId: string | null }, mergedAt =
 const checkRuns = async (client: Client) => (await client.runs.list()).filter((r) => r.kind === "check");
 
 // A release that the supervisor ends with the status and these PRs. The ops run ends too.
-async function release(client: Client, status: "done" | "failed", prs: number[]) {
-  const { run } = await client.ops.start({ action: "release", team: "WT" });
-  await client.runs.claim({ kind: "ops", team: "WT" });
+async function release(client: Client, status: "done" | "failed", prs: number[], team = "WT") {
+  const { run } = await client.ops.start({ action: "release", team });
+  await client.runs.claim({ kind: "ops", team });
   const ended = await client.releases.finish(run.id, { status, sha: SHA, failedStep: status === "failed" ? "make up" : null, prs: prs.map(pr) });
   await client.runs.update(run.id, { status });
   return ended;
 }
 
 // The check run of the checks: claimed by the runner and running.
-async function claimCheckRun(client: Client) {
-  const run = (await client.runs.claim({ team: "WT" }))!;
+async function claimCheckRun(client: Client, team = "WT") {
+  const run = (await client.runs.claim({ team }))!;
   expect(run.kind).toBe("check");
   return run;
 }
@@ -128,6 +128,26 @@ describe("release checks", () => {
     for (const x of list) expect(x).toMatchObject({ status: "running", releaseId: rel.id, checkRunId: checkRun.id });
     // The watch of a check also lists it.
     expect((await client.watches.checks(one.watchId!)).map((x) => x.status)).toEqual(["running", "running"]);
+  });
+
+  it("a live release of a team starts only the waiting checks of the watches of the team, with a check watch and run of the team", async () => {
+    const { client } = await setup();
+    await client.runner.report({ claimStop: null, usageLimit: null }, { team: "NS" });
+    await client.supervisor.report({ pid: 42 }, { team: "NS" });
+    const wt = await runWithPr(client, "WT-1", 7);
+    const ab = await runWithPr(client, "NS-1", 8);
+    const wtCheck = await client.checks.record({ runId: wt.id, ...check });
+    const abCheck = await client.checks.record({ runId: ab.id, ...check });
+    // The release lists both PRs, so only the team keeps the check of WT waiting.
+    const rel = await release(client, "done", [7, 8], "NS");
+    expect(rel.team).toBe("NS");
+    const [checkRun, ...more] = await checkRuns(client);
+    expect(more).toEqual([]);
+    expect(await client.watches.get(checkRun!.watchId!)).toMatchObject({ issue: null, team: "NS" });
+    expect((await client.watches.checks(checkRun!.watchId!)).map((x) => x.id)).toEqual([abCheck.id]);
+    expect((await client.watches.checks(wt.watchId!)).map((x) => [x.id, x.status])).toEqual([[wtCheck.id, "waiting"]]);
+    expect(await client.runs.claim({ team: "WT" })).toBeNull();
+    expect(await client.runs.claim({ team: "NS" })).toMatchObject({ id: checkRun!.id, status: "running" });
   });
 
   it("a live release with no matching waiting check makes no watch and no run, and a check whose PR it does not bring stays waiting", async () => {
@@ -275,10 +295,11 @@ describe("release checks", () => {
   it("the extraction of a failed check has the team of the issue of the watch of the check", async () => {
     const { client } = await setup();
     await client.runner.report({ claimStop: null, usageLimit: null }, { team: "NS" });
+    await client.supervisor.report({ pid: 42 }, { team: "NS" });
     const source = await runWithPr(client, "NS-4", 7);
     const recorded = await client.checks.record({ runId: source.id, ...check });
-    await release(client, "done", [7]);
-    const checkRun = await claimCheckRun(client);
+    await release(client, "done", [7], "NS");
+    const checkRun = await claimCheckRun(client, "NS");
     await client.checks.result(recorded.id, { runId: checkRun.id, result: "failed", body: "GET /asks gave 500." });
     const [extraction] = await client.watches.extractions(checkRun.watchId!);
     expect(extraction).toMatchObject({ team: "NS", title: `Release check failed: ${check.title}` });
@@ -287,10 +308,11 @@ describe("release checks", () => {
   it("the extraction of a failed check has the team of the issue of any team with a runner report", async () => {
     const { client } = await setup({ teams: ["OPS"] });
     await client.runner.report({ claimStop: null, usageLimit: null }, { team: "OPS" });
+    await client.supervisor.report({ pid: 42 }, { team: "OPS" });
     const source = await runWithPr(client, "OPS-4", 7);
     const recorded = await client.checks.record({ runId: source.id, ...check });
-    await release(client, "done", [7]);
-    const checkRun = await claimCheckRun(client);
+    await release(client, "done", [7], "OPS");
+    const checkRun = await claimCheckRun(client, "OPS");
     await client.checks.result(recorded.id, { runId: checkRun.id, result: "failed", body: "GET /asks gave 500." });
     const [extraction] = await client.watches.extractions(checkRun.watchId!);
     expect(extraction).toMatchObject({ team: "OPS", title: `Release check failed: ${check.title}` });
@@ -501,6 +523,38 @@ describe("release checks", () => {
     expect(await waitsOf(client, second)).toBeNull();
     // The second check run runs: it waits for nothing.
     expect(await client.runs.claim({ team: "WT" })).toMatchObject({ id: second.id, waitsForCheck: null });
+  });
+
+  it("gives a queued check run of a team while a check run of another team is active, and waits only for its own team", async () => {
+    const { call, client, db } = await setup();
+    await client.runner.report({ claimStop: null, usageLimit: null }, { team: "NS" });
+    await client.supervisor.report({ pid: 42 }, { team: "NS" });
+    const { first, second } = await twoCheckRuns(client);
+    const ab = await runWithPr(client, "NS-1", 9);
+    await client.checks.record({ runId: ab.id, ...check });
+    await client.runs.update(ab.id, { status: "done" });
+    const abRelease = await release(client, "done", [9], "NS");
+    const abRun = (await checkRuns(client)).find((r) => r.id !== first.id && r.id !== second.id)!;
+    expect(await client.runs.claim({ team: "WT" })).toMatchObject({ id: first.id, status: "running" });
+    // The check run of WT is active: the queued check run of WT waits for it, the one of NS does not.
+    expect(await waitsOf(client, second)).toMatchObject({ runId: first.id });
+    expect((await client.runs.get(abRun.id)).waitsForCheck).toBeNull();
+    const rows = await selectRuns(db).where(sql`${runs.kind} = 'check'`);
+    const read = new Map((await toRuns(db, rows)).map((r) => [r.id, r.waitsForCheck]));
+    expect([read.get(second.id)?.runId, read.get(abRun.id)]).toEqual([first.id, null]);
+    expect(await client.runs.claim({ team: "NS" })).toMatchObject({ id: abRun.id, status: "running", waitsForCheck: null });
+    // Now each team has an active check run: the queued check run of WT waits for the one of WT, not of NS.
+    expect(await waitsOf(client, second)).toMatchObject({ runId: first.id, release: { id: expect.any(String) } });
+    expect((await waitsOf(client, second))!.release!.id).not.toBe(abRelease.id);
+    expect(await call("PATCH", `/runs/${second.id}`, { status: "running" })).toEqual({
+      status: 409,
+      body: { error: `another check run is active: ${first.id}` },
+    });
+    // The check run of NS goes to waiting and back to running while the check run of WT is still active.
+    expect((await call("PATCH", `/runs/${abRun.id}`, { status: "waiting" })).status).toBe(200);
+    expect((await call("PATCH", `/runs/${abRun.id}`, { status: "running" })).status).toBe(200);
+    await client.runs.update(first.id, { status: "done" });
+    expect(await client.runs.claim({ team: "WT" })).toMatchObject({ id: second.id, status: "running" });
   });
 
   // A route reads a check run while it is queued, and a claim then makes it running before the route reads the

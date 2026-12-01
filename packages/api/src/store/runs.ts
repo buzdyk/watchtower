@@ -28,6 +28,7 @@ import {
   runs,
   teamSettingsVersions,
   wakeups,
+  watches,
   worktreeName,
 } from "../db/schema.ts";
 import { conflict, HttpError, issueHasActiveRun, notFound, now, watchHasActiveRun } from "../http.ts";
@@ -178,20 +179,21 @@ export function toRun(
   return { ...run, stack: report satisfies RunStack };
 }
 
-// A check run is active: running, waiting or interrupted. A queued check run does not count. The check runs
-// share the one test watch, so the claim skips a queued check run while one is active (ADR 0027).
+// A check run is active: running, waiting or interrupted. A queued check run does not count. The check runs of a
+// team share the one test watch of the team, so the claim skips a queued check run of the team while one of the team
+// is active (ADR 0027, ADR 0033).
 const activeCheck = and(eq(runs.kind, "check"), inArray(runs.status, active.filter((s) => s !== "queued")));
 
-// The active check run, other than exceptId, with the release of its checks, or null. The oldest one when there are
-// more. The checks of a check run all have the release that started the run (startChecks).
-export async function activeCheckRun(store: Reader, exceptId?: string): Promise<CheckWait> {
+// The active check run of the team, other than exceptId, with the release of its checks, or null. The oldest one when
+// there are more. The checks of a check run all have the release that started the run (startChecks).
+export async function activeCheckRun(store: Reader, team: Team, exceptId?: string): Promise<CheckWait> {
   const row = await first(
     store
       .select({ runId: runs.id, watchId: runs.watchId, releaseId: releases.id, sha: releases.sha })
       .from(runs)
       .leftJoin(checks, eq(checks.checkRunId, runs.id))
       .leftJoin(releases, eq(releases.id, checks.releaseId))
-      .where(and(activeCheck, exceptId ? ne(runs.id, exceptId) : undefined))
+      .where(and(activeCheck, ofTeam(team), exceptId ? ne(runs.id, exceptId) : undefined))
       .orderBy(asc(runs.createdAt), asc(runs.seq), asc(checks.seq))
       .limit(1),
   );
@@ -201,10 +203,40 @@ export async function activeCheckRun(store: Reader, exceptId?: string): Promise<
   return { ...run, watchId: watchId!, release: releaseId === null ? null : { id: releaseId, sha } };
 }
 
-// The runs, each with its waitsForCheck. One read of the active check run, and only when a row is a queued check run.
+// Throws 409 that names the active check run of the team when the run is another check run of the team: a check run
+// does not start while another check run of its team is active, as in the claim (ADR 0027, ADR 0033). A check run is
+// a run of a check watch.
+export async function requireNoOtherCheckRun(store: Reader, run: RunRow): Promise<void> {
+  if (run.kind !== "check" || run.watchId === null) return;
+  const team = (await teamsOf(store, [run.watchId])).get(run.watchId);
+  const check = team ? await activeCheckRun(store, team, run.id) : null;
+  if (check) throw conflict(`another check run is active: ${check.runId}`);
+}
+
+// The team of each of the watches.
+async function teamsOf(store: Reader, watchIds: string[]): Promise<Map<string, Team>> {
+  if (watchIds.length === 0) return new Map();
+  const rows = await store.select({ id: watches.id, team: watches.team }).from(watches).where(inArray(watches.id, watchIds));
+  return new Map(rows.map((r) => [r.id, r.team]));
+}
+
+// The wait of a queued check run: the active check run of the team of its watch. Null for each other run.
+async function checkWaitOf(store: Reader, row: RunRow): Promise<CheckWait> {
+  if (!isQueuedCheck(row) || row.watchId === null) return null;
+  const team = (await teamsOf(store, [row.watchId])).get(row.watchId);
+  return team ? activeCheckRun(store, team) : null;
+}
+
+// The runs, each with its waitsForCheck. One read of the active check run for each team of a queued check run.
 export async function toRuns(store: Reader, rows: RunRead[]): Promise<Run[]> {
-  const wait = rows.some((r) => isQueuedCheck(r.run)) ? await activeCheckRun(store) : null;
-  return rows.map((r) => toRun(r, wait));
+  const queued = rows.filter((r) => isQueuedCheck(r.run) && r.run.watchId !== null);
+  const teamOfWatch = await teamsOf(store, [...new Set(queued.map((r) => r.run.watchId!))]);
+  const waits = new Map<Team, CheckWait>();
+  for (const team of new Set(teamOfWatch.values())) waits.set(team, await activeCheckRun(store, team));
+  return rows.map((r) => {
+    const team = r.run.watchId === null ? undefined : teamOfWatch.get(r.run.watchId);
+    return toRun(r, team === undefined ? null : (waits.get(team) ?? null));
+  });
 }
 
 // The runner sends the stack report of a worktree to the newest run of the worktree, over all watches and chats
@@ -272,7 +304,7 @@ export const withStack = async (store: Reader, row: RunRow): Promise<Run> =>
       settings: await settingsRef(store, row.settingsVersionId),
       usage: await runUsageTotals(store, row.id),
     },
-    isQueuedCheck(row) ? await activeCheckRun(store) : null,
+    await checkWaitOf(store, row),
   );
 
 // Throws 409 when another active run exists for the issue, in the watch or in the chat. The store holds the rule:

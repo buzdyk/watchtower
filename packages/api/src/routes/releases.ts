@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, inArray, isNotNull, isNull, max, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, max } from "drizzle-orm";
 import { Hono } from "hono";
 import {
   PutPublish,
@@ -17,7 +17,6 @@ import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { extractions, fields, releases, runs, watches } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, teamQuery, validate } from "../http.ts";
 import { startChecks } from "./checks.ts";
-import { ownedByTeam } from "./owner.ts";
 import { pendingFiles } from "../store/extractions.ts";
 import { isEnded, requireRun } from "../store/runs.ts";
 
@@ -30,9 +29,6 @@ const selectWithSummary = (store: Reader) =>
     .select({ ...fields(releases), summary: runs.summary })
     .from(releases)
     .innerJoin(runs, eq(runs.id, releases.runId));
-
-// The releases of the runs of the team: a release is of the team of its run (docs/team-tokens.md).
-const ofTeam = (team: Team) => sql`exists (select 1 from ${runs} where ${runs.id} = ${releases.runId} and ${ownedByTeam(runs, team)})`;
 
 // The issue and the state of the extraction of each failed test file of the rows (WT-1154). issue: null until the
 // runner filed it. extraction: null with no extractionId, or when the API has no extraction with the ID.
@@ -76,20 +72,21 @@ async function requireRelease(store: Reader, id: string): Promise<Release> {
   return withIssuesOf(store, row);
 }
 
-// The release of a new release ops run (ADR 0023). prevSha: the sha of the newest done release, null for the first
-// release.
-export async function addRelease(tx: Store, runId: string, startedAt: string): Promise<void> {
+// The release of a new release ops run of the team (ADR 0023, ADR 0033). prevSha: the sha of the newest done release
+// of the team, null for the first release of the team.
+export async function addRelease(tx: Store, runId: string, team: Team, startedAt: string): Promise<void> {
   const prev = await first(
     tx
       .select({ sha: releases.sha })
       .from(releases)
-      .where(eq(releases.status, "done"))
+      .where(and(eq(releases.status, "done"), eq(releases.team, team)))
       .orderBy(desc(releases.startedAt), desc(releases.seq))
       .limit(1),
   );
   await tx.insert(releases).values({
     id: randomUUID(),
     runId,
+    team,
     status: "running",
     sha: null,
     prevSha: prev?.sha ?? null,
@@ -121,10 +118,10 @@ async function withIssues(store: Reader, prs: Omit<ReleasePr, "issue">[]): Promi
 export function releaseRoutes(db: Api) {
   return new Hono()
     // Newest first. With unpublished=1: the done releases with no publishedAt, oldest first (ADR 0026). With team: only
-    // the releases of the runs of the team.
+    // the releases of the team.
     .get("/", async (c) => {
       const { unpublished, team } = validate(ReleaseListQuery, teamQuery(c));
-      const byTeam = team ? ofTeam(team) : undefined;
+      const byTeam = team ? eq(releases.team, team) : undefined;
       const rows = unpublished
         ? await withTestIssues(db, await select(db)
             .where(and(eq(releases.status, "done"), isNotNull(releases.number), isNull(releases.publishedAt), byTeam))
@@ -185,9 +182,10 @@ async function publishRelease(tx: Store, id: string, input: PutPublish): Promise
   return withIssuesOf(tx, row);
 }
 
-// The number of the next done release: the highest number + 1, 1 for the first (ADR 0026).
-async function nextNumber(tx: Store): Promise<number> {
-  const row = await first(tx.select({ highest: max(releases.number) }).from(releases));
+// The number of the next done release of the team: the highest number of the team + 1, 1 for the first (ADR 0026,
+// ADR 0033).
+async function nextNumber(tx: Store, team: Team): Promise<number> {
+  const row = await first(tx.select({ highest: max(releases.number) }).from(releases).where(eq(releases.team, team)));
   return (row?.highest ?? 0) + 1;
 }
 
@@ -245,9 +243,9 @@ export async function finishRelease(tx: Store, runId: string, input: PutRelease)
   if (isEnded(run.status)) throw conflict(`the run is ${run.status}`);
   if (release.status !== "running") throw conflict(releaseIs(release.status));
   await requireRunExtractions(tx, run.id, input.testFailures ?? []);
-  // One ops run at a time, so two releases do not become done at the same time. The unique index is a second
-  // protection.
-  const number = input.status === "done" ? await nextNumber(tx) : null;
+  // One ops run of each team at a time, so two releases of a team do not become done at the same time. The unique
+  // index on team and number is a second protection.
+  const number = input.status === "done" ? await nextNumber(tx, release.team) : null;
   const [row] = await tx
     .update(releases)
     .set({ ...input, prs: await withIssues(tx, input.prs), finishedAt: now(), number })

@@ -8,6 +8,7 @@ import type {
   ReleaseStatus,
   ReplyRoundStatus,
   Severity,
+  Team,
   Triage,
   Verdict,
 } from "@watchtower/contract";
@@ -130,6 +131,8 @@ export const releases = pgTable(
     runId: text("run_id")
       .notNull()
       .references((): AnyPgColumn => runs.id),
+    // The team of the run (ADR 0033). number counts the done releases of each team.
+    team: text("team").$type<Team>().notNull(),
     status: text("status").$type<ReleaseStatus>().notNull(),
     sha: text("sha"),
     prevSha: text("prev_sha"),
@@ -141,8 +144,8 @@ export const releases = pgTable(
     testFailures: jsonb("test_failures").$type<PutTestFailure[]>().notNull().default([]),
     startedAt: timestamptz("started_at").notNull(),
     finishedAt: timestamptz("finished_at"),
-    // The publish of the release (ADR 0026). number: the highest number + 1 when the release becomes done, not a
-    // serial column, which numbers each row. The unique index allows many nulls.
+    // The publish of the release (ADR 0026). number: the highest number of the team + 1 when the release becomes done,
+    // not a serial column, which numbers each row. The unique index allows many nulls.
     number: integer("number"),
     tag: text("tag"),
     githubUrl: text("github_url"),
@@ -150,7 +153,7 @@ export const releases = pgTable(
     publishedAt: timestamptz("published_at"),
     publishError: text("publish_error"),
   },
-  (t) => [uniqueIndex("releases_run_unique").on(t.runId), uniqueIndex("releases_number_unique").on(t.number)],
+  (t) => [uniqueIndex("releases_run_unique").on(t.runId), uniqueIndex("releases_team_number_unique").on(t.team, t.number)],
 );
 
 // The seq keeps the order of the replies in the round.

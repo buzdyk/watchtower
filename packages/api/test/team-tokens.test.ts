@@ -507,7 +507,7 @@ async function rowsOfWt(ctx: Awaited<ReturnType<typeof withToken>>) {
   const finding = await client.reviews.addFinding(review.id, { ...findingInput("B1"), severity: "blocking" });
   const at = new Date().toISOString();
   const [wakeup] = await db.insert(wakeups).values({ id: crypto.randomUUID(), runId: run.id, reason: "question-answered", refId: question.id, createdAt: at }).returning();
-  const [release] = await db.insert(releases).values({ id: crypto.randomUUID(), runId: run.id, status: "running", prs: [], startedAt: at }).returning();
+  const [release] = await db.insert(releases).values({ id: crypto.randomUUID(), runId: run.id, team: "WT", status: "running", prs: [], startedAt: at }).returning();
   const [round] = await db
     .insert(replyRounds)
     .values({ id: crypto.randomUUID(), watchId: run.watchId!, runId: run.id, repo: "o/r", pr: 1, headSha: "a", pushSha: "b", status: "draft", createdAt: at })
@@ -768,7 +768,7 @@ async function bothTeams() {
   const at = new Date().toISOString();
   await db.update(watches).set({ prUrl: "https://github.com/buzdyk/ns/pull/1", prOpenedAt: at, prMergedAt: at }).where(eq(watches.id, nsRun.watchId!));
   await client.checks.record({ runId: nsRun.id, title: "Check the page", body: "It loads." });
-  await db.insert(releases).values({ id: crypto.randomUUID(), runId: nsRun.id, status: "done", sha: "b".repeat(40), prs: [], startedAt: at, finishedAt: at, number: 2 });
+  await db.insert(releases).values({ id: crypto.randomUUID(), runId: nsRun.id, team: "NS", status: "done", sha: "b".repeat(40), prs: [], startedAt: at, finishedAt: at, number: 1 });
   return { ...ctx, nsRun };
 }
 

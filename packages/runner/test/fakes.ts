@@ -626,6 +626,7 @@ export function release(over: Partial<Release> = {}): Release {
   return {
     id: "rel1",
     runId: "ops1",
+    team: "WT",
     status: "running",
     sha: null,
     prevSha: null,
@@ -1038,6 +1039,7 @@ export function fakeClient() {
       get: vi.fn(async (id: string): Promise<Release> => ({
         id,
         runId: "ops1",
+        team: "WT",
         status: "done",
         sha: MAIN_SHA,
         prevSha: null,
