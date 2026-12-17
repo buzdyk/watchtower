@@ -15,7 +15,7 @@ export class HeadMovedError extends Error {
 }
 
 // The async merge did not end in the time limit of the poll, or the runner does not know its result: a failed read,
-// a PUT with no HTTP response, or a pending merge with no uuid. The merge can still end, so this is no hold: the next
+// a PUT with no HTTP response or with a 5xx, or a pending merge with no uuid. The merge can still end, so this is no hold: the next
 // check sends the PUT again, and a 409 gives the uuid of the pending merge.
 export class MergePendingError extends Error {
   constructor(message: string) {
@@ -57,6 +57,7 @@ export function ghApi(exec: ExecFn, options: Parameters<ExecFn>[2]): GhApi {
 // The HTTP status in what gh printed on stderr for a response that is not 2xx.
 const HTTP_STATUS = /\bHTTP \d{3}\b/;
 const HTTP_409 = /\bHTTP 409\b/;
+const HTTP_5XX = /\bHTTP 5\d{2}\b/;
 
 type MergeResult = { status: unknown; uuid: unknown; expected: unknown; message: string | null };
 
@@ -177,9 +178,10 @@ export async function mergeStacked({
   const error = pending || put.ok ? null : put.error;
   // A status of the body that the runner knows wins over what gh printed: the merge failed, with the reason of GitHub.
   if (result.status === "failed") return failed(result.message ?? error ?? 'GitHub gave the status "failed"');
-  // GitHub can have the merge: a PUT with no HTTP response, or a pending merge with no uuid to read its result. gh
-  // prints "gh: HTTP 400" for a response with no top-level message, and "gh: <message> (HTTP 422)" for one with it.
-  const unknown = error !== null && !HTTP_STATUS.test(error) ? error : result.status === "pending" ? "GitHub gave the status pending with no uuid" : null;
+  // GitHub can have the merge: a PUT with no HTTP response or with a 5xx, or a pending merge with no uuid to read its
+  // result. gh prints "gh: HTTP 400" for a response with no top-level message, and "gh: <message> (HTTP 422)" for one
+  // with it.
+  const unknown = error !== null && (!HTTP_STATUS.test(error) || HTTP_5XX.test(error)) ? error : result.status === "pending" ? "GitHub gave the status pending with no uuid" : null;
   if (unknown !== null) throw new MergePendingError(`the runner does not know the result of the async merge of PR #${number}: ${unknown}`);
   return failed(result.message ?? error ?? `GitHub gave the status ${JSON.stringify(result.status)}`);
 }

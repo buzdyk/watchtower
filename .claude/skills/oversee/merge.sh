@@ -100,9 +100,10 @@ case $status in
   merged) echo "merged PR #$n"; exit 0 ;;
   enqueued) refuse "the async merge put the PR in a merge queue: PR #$n is not merged" ;;
 esac
-# GitHub can have the merge: a PUT with no HTTP response, or a pending merge with no uuid to read its result.
+# GitHub can have the merge: a PUT with no HTTP response or with a 5xx, or a pending merge with no uuid to read its
+# result. The status failed of the body wins: the merge failed, with the reason of GitHub.
 unknown="the result of the async merge of PR #$n is not known: call merge.sh again"
-if [ $put -ne 0 ] && ! grep -q 'HTTP [0-9][0-9][0-9]' <<<"$puterr"; then refuse "$unknown: $puterr"; fi
+if [ "$status" != failed ] && [ $put -ne 0 ] && { ! grep -q 'HTTP [0-9][0-9][0-9]' <<<"$puterr" || grep -q 'HTTP 5[0-9][0-9]' <<<"$puterr"; }; then refuse "$unknown: $puterr"; fi
 if [ "$status" = pending ]; then refuse "$unknown: GitHub gave the status pending with no uuid"; fi
 if [ "$message" != - ]; then failed "$message"; fi
 if [ $put -ne 0 ]; then failed "$puterr"; fi

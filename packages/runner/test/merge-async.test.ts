@@ -142,8 +142,6 @@ describe("mergePr of a PR of a stack", () => {
     // gh prints "gh: HTTP 409" for this body: the 409 has no uuid, so the runner cannot read a pending merge.
     ["PUT gives 409 with no uuid", { put: http(409, JSON.stringify({ details: {} })) }, "gh: HTTP 409"],
     ["PUT gives 403 with no result", { put: http(403, '{"message":"Resource not accessible by personal access token"}') }, "gh: Resource not accessible by personal access token (HTTP 403)"],
-    // A response with an HTTP status is not "no response": the reason is what gh printed.
-    ["PUT gives 502 with an HTML body", { put: http(502, BAD_GATEWAY) }, "gh: HTTP 502"],
     ["PUT gives a status that the runner does not know", { put: result("paused", {}) }, 'GitHub gave the status "paused"'],
     ["the pending merge of a 409 is for another head", { put: http(409, PENDING.replace(head, moved)) }, `a pending async merge (${uuid}) is for the head ${moved}`],
   ])("refuses with the reason of GitHub, or throws HeadMovedError when the head moved: %s", async (_name, replies, reason) => {
@@ -178,6 +176,8 @@ describe("mergePr of a PR of a stack", () => {
   // GitHub can have the merge: the result is not known, so this is no hold.
   it.each<[string, Parameters<typeof setup>[0], string]>([
     ["PUT gets no HTTP response", { put: Object.assign(new Error("exit 1"), { stderr: "timed out" }) }, "timed out"],
+    // A 5xx is as no response: GitHub can have the merge.
+    ["PUT gives 502 with an HTML body", { put: http(502, BAD_GATEWAY) }, "gh: HTTP 502"],
     ["PUT gives 202 with pending and no uuid", { put: result("pending", {}) }, "GitHub gave the status pending with no uuid"],
   ])("throws MergePendingError, and does not read the head, when %s", async (_name, replies, reason) => {
     const { sent, merge } = setup(replies);

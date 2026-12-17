@@ -382,7 +382,7 @@ The async merge of a PR of a stack also merges each open PR below it. A PR below
 | The same, and the head of the PR is not `<sha>` | No hold, as for a moved head of `gh pr merge`: the next check reads the new head. |
 | The pending merge of a 409 is for another head (`details.expected_head_sha`) | One of the two rows above, by the head of the PR. |
 | The read gives `enqueued` | Refused: "the async merge put the PR in a merge queue". The runner sends no merge to a merge queue. |
-| The status is still `pending` after 60 s, the read of the result fails, the `PUT` gets no HTTP response, or the `PUT` gives `pending` with no `details.uuid` | No hold and one log line. The next check sends the `PUT` again, and a 409 gives the uuid of the pending merge. |
+| The status is still `pending` after 60 s, the read of the result fails, the `PUT` gets no HTTP response or a 5xx with no status that the runner knows, or the `PUT` gives `pending` with no `details.uuid` | No hold and one log line. The next check sends the `PUT` again, and a 409 gives the uuid of the pending merge. |
 
 The shapes of the responses. The two reads are as GitHub gave them for a PR at position 2 of a stack of 2. The shapes of the merge are from the REST docs of GitHub (API version `2026-03-10`).
 
@@ -390,10 +390,10 @@ The shapes of the responses. The two reads are as GitHub gave them for a PR at p
 | --- | --- |
 | `GET repos/{repo}/pulls/{n}` | `stack` is `{"id":4384901,"number":11,"position":2,"size":2,"base":{"ref":"main","sha":null}}`. A PR in no stack has no `stack` key. |
 | `GET repos/{repo}/stacks/{number}` | `pull_requests` is a list from the bottom of the stack to its top. An item is `{"number":8,"state":"closed","merged_at":"2026-12-01T08:16:00Z",…}`. The `merged_at` of a PR that is not merged is null. |
-| `PUT repos/{repo}/pulls/{n}/merge-async` | 202, or 409 for the pending merge of an earlier `PUT`: `{"status":"pending","details":{"uuid":…,"expected_head_sha":…}}`. 200: `{"status":"merged","details":{"message":…,"sha":…}}` or `{"status":"enqueued","details":{"message":…}}`. 400: `{"status":"failed","details":{"message":…}}`. |
+| `PUT repos/{repo}/pulls/{n}/merge-async` | 202: `{"status":"pending","details":{"uuid":…,"expected_head_sha":…}}`. 409 for the pending merge of an earlier PUT: the same details, and the status can be absent. 200: `{"status":"merged","details":{"message":…,"sha":…}}` or `{"status":"enqueued","details":{"message":…}}`. 400: `{"status":"failed","details":{"message":…}}`. |
 | `GET repos/{repo}/pulls/{n}/merge-async/{uuid}` | `{"status":…,"details":{"message":…}}`. The status is `pending`, `merged`, `enqueued` or `failed`. |
 
-For a response that is not 2xx, `gh api` prints the body on stdout and one line on stderr, and exits with 1. When the body has a top-level `message`, the line is `gh: <message> (HTTP <status>)`, for example `gh: Not Found (HTTP 404)`. When the body has none, the line is `gh: HTTP <status>`, for example `gh: HTTP 400` for a failed merge. The runner reads the status of the body first: `failed` is a failed merge. A `PUT` got an HTTP response when the line has `HTTP` and a status of three digits. When the line has no such status, the result is not known.
+For a response that is not 2xx, `gh api` prints the body on stdout and one line on stderr, and exits with 1. When the body has a top-level `message`, the line is `gh: <message> (HTTP <status>)`, for example `gh: Not Found (HTTP 404)`. When the body has none, the line is `gh: HTTP <status>`, for example `gh: HTTP 400` for a failed merge. The runner reads the status of the body first: `failed` is a failed merge. A `PUT` got an HTTP response when the line has `HTTP` and a status of three digits. When the line has no such status, or the status is a 5xx, the result is not known.
 
 The merge check waits for the result of an async merge, so the checks of the other watches of the pass start after it. The overseer merges through `.claude/skills/oversee/merge.sh <N> <coversSha>`, which follows the same table: exit 0 is merged, and each other result is exit 1 with the reason on stderr.
 

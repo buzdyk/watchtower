@@ -220,6 +220,13 @@ check "merge.sh refuses a PR that the PUT put in a merge queue, and reads no res
 scene "$sha" '"2026-12-01T08:16:00Z"'; echo "timed out" >"$FAKE/put.fail"; merge_sh
 check "merge.sh says that the result is not known for a PUT with no HTTP response" \
   '[ "$code" -eq 1 ] && grep -qF "the result of the async merge of PR #9 is not known: call merge.sh again: timed out" "$FAKE/err" && [ "$(calls "head.sha")" -eq 0 ]'
+scene "$sha" '"2026-12-01T08:16:00Z"'; echo "<html>502 Bad Gateway</html>" >"$FAKE/put"; echo "gh: HTTP 502" >"$FAKE/put.fail"; merge_sh
+check "merge.sh says that the result is not known for a PUT that gives a 5xx" \
+  '[ "$code" -eq 1 ] && grep -qF "the result of the async merge of PR #9 is not known: call merge.sh again: gh: HTTP 502" "$FAKE/err" && [ "$(calls "head.sha")" -eq 0 ]'
+# The status failed of the body wins over a stderr with no HTTP status, as in the runner.
+scene "$sha" '"2026-12-01T08:16:00Z"'; echo "$failed" >"$FAKE/put"; echo "gh: exit" >"$FAKE/put.fail"; merge_sh
+check "merge.sh gives the reason of GitHub for a PUT that gives failed, for which gh prints no HTTP status" \
+  '[ "$code" -eq 1 ] && grep -qF "the async merge of PR #9 failed: Repository rule violations found" "$FAKE/err" && ! grep -qF "is not known" "$FAKE/err"'
 scene "$sha" '"2026-12-01T08:16:00Z"'; echo '{"status":"pending","details":{}}' >"$FAKE/put"; merge_sh
 check "merge.sh says that the result is not known for a pending merge with no uuid" \
   '[ "$code" -eq 1 ] && grep -qF "the result of the async merge of PR #9 is not known: call merge.sh again: GitHub gave the status pending with no uuid" "$FAKE/err" && [ "$(calls "head.sha")" -eq 0 ]'
