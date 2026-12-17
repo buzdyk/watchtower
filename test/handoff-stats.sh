@@ -363,9 +363,6 @@ const extractions = {
   w44: [{ id: "e7", createdAt: at(6, 10) }],
   w45: [{ id: "e8", createdAt: at(6, 10) }],
 };
-// The failed release checks of w1: e3 is on the check watch, e2 is the same extraction as above.
-const checks = { w1: [{ extractionId: "e3" }, { extractionId: "e2" }, { extractionId: null }] };
-const byId = { e3: { id: "e3", createdAt: at(7, 10) } };
 // Newest first, as the api. PR #386 is in a failed release and in the done release r2 after it, which ends at 21:00
 // on day 5. r2 starts before the merge of PR #386 in the script, 2026-11-10T07:15:57Z. r5 starts at that merge, and
 // r4 starts after it. With the second argument no-release, the api has no release. With no-prs, each release lists no
@@ -394,8 +391,6 @@ const routes = [
     .map(({ a }) => a)],
   [/^\/watches\/([^/]+)$/, ([id]) => ({ ...watches[id], runs: runs.filter((r) => r.watchId === id) })],
   [/^\/watches\/([^/]+)\/extractions$/, ([id]) => extractions[id] ?? []],
-  [/^\/watches\/([^/]+)\/checks$/, ([id]) => checks[id] ?? []],
-  [/^\/extractions\/([^/]+)$/, ([id]) => byId[id]],
 ];
 const server = createServer((req, res) => {
   for (const [pattern, handler] of routes) {
@@ -462,8 +457,8 @@ check "merged counts only the last handoff before the merge, which gets the extr
 check "an answer run after a handoff that the runner did not claim counts on the claimed handoff before it" \
   '[ "$(row output/light | cut -d" " -f6)" = 1 ]'
 check "a run with no activity gets a note" '[[ $out == *"1 run(s) with no activity"*"not in hours/h, subagents/h and tools/h"*h11* ]]'
-check "shots/full: 1 handoff, 2 h, 2 subagents, 2 tools, 1 answer run, 1 merged, 2 extractions after the merge" \
-  '[ "$(row shots/full)" = "shots/full 1 2.00 2.0 2.0 1 1 2" ]'
+check "shots/full: 1 handoff, 2 h, 2 subagents, 2 tools, 1 answer run, 1 merged, 1 extraction after the merge" \
+  '[ "$(row shots/full)" = "shots/full 1 2.00 2.0 2.0 1 1 1" ]'
 check "none: the run with no shape field, the run at the limit, h12 and h13, not the queued run, the running run or the run before the window" \
   '[ "$(row none)" = "none 4 8.83 0.0 252.0 0 0 0" ]'
 check "a gap that starts at or after the end of the release of PR #386 counts in full, a gap before it as 30 min at most" \
@@ -521,7 +516,7 @@ echo "$out"
 # empty line after it.
 table() { echo "$out" | awk -v t="$1" 'index($0, t) == 1 { on = 1; skip = 1; next } on && skip { skip = 0; next } on { if (NF == 0) exit; $1 = $1; print }'; }
 check "--buckets exits 0" '[ $rc -eq 0 ]'
-check "--buckets keeps the table of the shapes" '[ "$(row shots/full)" = "shots/full 2 2.00 2.0 2.0 1 1 2" ]'
+check "--buckets keeps the table of the shapes" '[ "$(row shots/full)" = "shots/full 2 2.00 2.0 2.0 1 1 1" ]'
 check "the pLight table: a bucket of 0.05 for each pLight, full, light and skim runs, the slice, re-grill and seat blockers, the answer runs and no outcome; a run with no outcome only in no-outcome" \
   '[ "$(table "pLight buckets")" = "pLight full full-slice full-regrill full-seat light light-regrill light-answers skim skim-regrill skim-answers no-outcome
 0.20-0.25+range 0 0 0 0 0 0 0 1 1 0 0
