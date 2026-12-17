@@ -35,6 +35,7 @@ tests=(
   "bash test/ci-runner.sh"
   "bash test/prose-lint.sh"
   "bash test/skills.sh"
+  "bash test/open-threads.sh"
   "bash test/vitest-cap.sh"
   "bash test/source-size.sh"
   "bash test/test-shell.sh"

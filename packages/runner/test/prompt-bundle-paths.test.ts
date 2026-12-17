@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import type { RunKind } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { ANSWER_SKILLS, HANDOFF_PR_SKILLS } from "../src/agent-turn.ts";
@@ -112,6 +112,23 @@ describe("PROMPT_BUNDLE_PATHS", () => {
 
   it("has the SKILL.md of each skill that the runner loads into a session", () => {
     expect(loadedPaths().filter((path) => !PROMPT_BUNDLE_PATHS.includes(path))).toEqual([]);
+  });
+
+  it("has only paths that the starter bundle of the repo has (bundles/starter/)", () => {
+    const starter = new URL("../../../bundles/starter/", import.meta.url);
+    expect(PROMPT_BUNDLE_PATHS.filter((path) => !existsSync(new URL(path, starter)))).toEqual([]);
+  });
+
+  // A text names a section of /answer-pr as §<number>: the source of the prompts and of the answer tools has each one.
+  it("names only sections of /answer-pr that the skill of the starter bundle has as a heading", () => {
+    const sections = ["prompts.ts", "answer-tools.ts"]
+      .flatMap((file) => readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8").split("\n"))
+      .filter((line) => line.includes(":answer-pr"))
+      .flatMap((line) => [...line.matchAll(/§(\d+)/g)].map((m) => m[1]!));
+    expect(sections.length).toBeGreaterThan(0);
+    const skill = readFileSync(new URL("../../../bundles/starter/docs/skills/answer-pr/SKILL.md", import.meta.url), "utf8");
+    const headings = [...skill.matchAll(/^## §(\d+) /gm)].map((m) => m[1]);
+    expect([...new Set(sections)].filter((section) => !headings.includes(section))).toEqual([]);
   });
 
   it("has only paths that a prompt names, and the skills that the runner loads", () => {
