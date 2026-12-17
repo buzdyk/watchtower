@@ -57,13 +57,20 @@ The CI job sets no `VITEST_MAX_WORKERS` and no `SHELL_TEST_JOBS`: it keeps 2 wor
 of 4.
 
 After `pnpm test`, the step "Test report" writes the cost of the tests to the job summary: the
-wall time of each package and its 10 slowest test files. `pnpm test` runs with
+wall time of each package, its 10 slowest test files and its 10 slowest tests. `pnpm test` runs with
 `VITEST_REPORT_DIR` set, so vitest also writes a time report of each package to that dir
 (`TimeReporter` in `vitest.shared.ts`). Vitest keeps its default reporters. The wall time of a
 package is from the start of vitest to the end of the run. The time of a test file is the sum of
 its environment setup, its `setupFiles`, its import and collection (top-level `await` included),
-and its tests and hooks (`beforeAll` and `afterAll` included). `scripts/test-report` reads the
-reports. A package with a vitest config and no report gets a "no report" row: `pnpm -r` stops
+and its tests and hooks (`beforeAll` and `afterAll` included). The report also holds the 10
+slowest tests of the package. Each test has its file, its full name with the names of its
+`describe` blocks, its time and its limit. The limit is the limit of the test itself, or
+`testTimeout` of the config. A skipped test is not in the report. `scripts/test-report` reads the
+reports. Below the table of files of a package, it prints a table of the slowest tests: the file,
+the test, the time, the limit, and the time as a percent of the limit. A test that passed its
+limit has a percent of 100 or more. The second argument of the script sets the number of files and
+the number of tests in the tables. A report of an older format, with no tests, gets no test
+table. A package with a vitest config and no report gets a "no report" row: `pnpm -r` stops
 after a failed package, and a vitest that crashes writes no report. When the dir does not exist
 (a failed typecheck skips `pnpm test`, or the first vitest crashes), each package gets a
 "no report" row. The step also runs after a failed test, and it cannot fail the job. The report
