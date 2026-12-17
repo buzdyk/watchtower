@@ -2,7 +2,7 @@ import { act, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, CANCELED_BY_USER } from "@watchtower/contract";
 import { issue, question, run, runnerState, watch } from "../test/fixtures.ts";
-import { changes, fakeClient, reload, setupUser, view, viewAt, type View } from "../test/render.tsx";
+import { changes, fakeClient, reload, renderApp, setupUser, view, viewAt, type View } from "../test/render.tsx";
 import { mockClipboard } from "../test/clipboard.ts";
 import { expectWatchIcon } from "../test/iconLinks.ts";
 
@@ -215,6 +215,18 @@ describe("issue page tabs", () => {
     await waitFor(() => expect(questions).toHaveTextContent(/^Questions 1 that waits$/));
     expect(questions).toHaveAttribute("aria-selected", "false");
     expect(v.getByRole("tab", { name: "Watches" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("selects the tab from the first load of a second mount, not from the saved data of the first mount", async () => {
+    let open = false;
+    const client = () => fakeClient({ open: async () => (open ? [question({ issue: "WT-86" })] : []), runs });
+    const first = renderApp(client(), "/wt/issues/WT-86");
+    expect(await within(first.container).findByRole("tab", { name: "Watches" })).toHaveAttribute("aria-selected", "true");
+    first.unmount();
+    open = true;
+    const v = view(client(), "/wt/issues/WT-86");
+    await waitFor(() => expect(v.getByRole("tab", { name: /^Questions/ })).toHaveAttribute("aria-selected", "true"));
+    expect(v.getByRole("tab", { name: "Watches" })).toHaveAttribute("aria-selected", "false");
   });
 
   it("moves between the tabs with the arrow keys, and wraps at the ends", async ({ signal }) => {

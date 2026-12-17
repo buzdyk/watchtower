@@ -50,12 +50,21 @@ type IssueData = { open: Question[]; answered: Question[]; runs: Run[]; watches:
 
 type Tab = "watches" | "questions" | "answers";
 
+// The open questions that wait (Question.waits).
+const waitingOf = (data: IssueData) => data.open.filter((q) => q.waits).length;
+// The tab that the data selects: Questions when a question of the issue waits.
+const tabOf = (data: IssueData): Tab => (waitingOf(data) > 0 ? "questions" : "watches");
+
 // The issue, its current watch and Start dev run in the header. The watches, the open questions and
 // the answered questions in tabs. The user answers a question on the page of its watch. row: the load of the issue for
 // the header.
 export function IssuePage({ issue, row }: { issue: string; row: IssueRow }) {
   const client = useClient();
   const id = useId();
+  // The tab of the first load of this mount that ends. A later load does not change it.
+  const [first, setFirst] = useState<Tab | null>(null);
+  // The tab that the user selected.
+  const [picked, setPicked] = useState<Tab | null>(null);
   const state = useLive(async (): Promise<IssueData> => {
     const [open, answered, runs, watches] = await Promise.all([
       client.questions.list({ status: "open", issue }),
@@ -67,15 +76,16 @@ export function IssuePage({ issue, row }: { issue: string; row: IssueRow }) {
     // (WT-796). So the runs of the issue have the run of each question, except in rows from before WT-796.
     // A run of an issue is a run of a watch: a chat has no issue.
     const watchOf = new Map(runs.flatMap((r) => (r.watchId === null ? [] : [[r.id, r.watchId] as const])));
-    return { open, answered: newestFirst(answered), runs, watches, watchOf };
+    const loaded = { open, answered: newestFirst(answered), runs, watches, watchOf };
+    setFirst((was) => was ?? tabOf(loaded));
+    return loaded;
   }, topicsOf("questions", "runs", "watches"), liveKey("issuePage", issue));
   const { data, error, loading } = state;
   // The open questions that wait (Question.waits): the count of the Questions tab. The tab lists each open question.
-  const waiting = data?.open.filter((q) => q.waits).length ?? 0;
-  // The first load selects the tab: Questions when a question of the issue waits. A later load does not change the
-  // tab.
-  const [tab, setTab] = useState<Tab | null>(null);
-  if (tab === null && data) setTab(waiting > 0 ? "questions" : "watches");
+  const waiting = data ? waitingOf(data) : 0;
+  // The first load selects the tab, until the user selects one. Before the first load ends, the saved data of an
+  // earlier mount (useLive) shows, and selects the tab.
+  const tab = picked ?? first ?? (data ? tabOf(data) : null);
 
   // The watch list gives the newest watch first.
   const current = data?.watches.find((w) => !w.doneAt) ?? null;
@@ -93,7 +103,7 @@ export function IssuePage({ issue, row }: { issue: string; row: IssueRow }) {
     { key: "answers", label: "Answers" },
   ];
   const selectTab = (next: Tab) => {
-    setTab(next);
+    setPicked(next);
     document.getElementById(`${id}-${next}-tab`)?.focus();
   };
   // Left and right arrows move between the tabs, and wrap at the ends.
@@ -140,7 +150,7 @@ export function IssuePage({ issue, row }: { issue: string; row: IssueRow }) {
                 aria-selected={tab === t.key}
                 aria-controls={`${id}-${t.key}`}
                 tabIndex={tab === t.key ? 0 : -1}
-                onClick={() => setTab(t.key)}
+                onClick={() => setPicked(t.key)}
               >
                 {t.label}
               </button>
