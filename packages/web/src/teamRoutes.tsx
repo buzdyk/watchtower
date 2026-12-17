@@ -154,7 +154,8 @@ function ToItemTeamOf({ kind, id }: { kind: "watches" | "chats" | "issues"; id: 
   const path = `/${kind}/${encodeURIComponent(id)}${search}${hash}`;
   if (data) return <Navigate to={teamPath(data.team, path)} replace />;
   if (error && last) return <Navigate to={teamPath(last, path)} replace />;
-  return <Loading />;
+  // The title that the URL gives, until the load ends.
+  return <Loading title={kind === "watches" ? "Watch" : kind === "chats" ? "Chat" : id} />;
 }
 
 // An old URL of an issue, or a link to an issue with no row in the titles: it loads the issue and goes to its page
@@ -172,9 +173,18 @@ export function ToTeamOfItem({ team, path }: { team: Team; path: string }) {
   return <Navigate to={`${teamPath(team, path)}${search}${hash}`} replace />;
 }
 
-function Loading() {
+// title: the title of the page of an item, from its URL. A redirect that does not know its page has no title. The
+// title is in the header of the page of an item, so the heading keeps its size when the page follows.
+function Loading({ title }: { title?: string }) {
   return (
-    <section className="page">
+    <section className="page" aria-labelledby={title === undefined ? undefined : "page-title"}>
+      {title !== undefined && (
+        <header className="watch-header">
+          <div className="title-line">
+            <h1 id="page-title">{title}</h1>
+          </div>
+        </header>
+      )}
       <LoadStrip />
     </section>
   );
