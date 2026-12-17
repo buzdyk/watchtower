@@ -21,6 +21,8 @@ The argument is the PR number. Work in the worktree of the branch of the PR. `do
 
 A thread with no open question still gets a reply.
 
+The script gives the oldest 100 comments of a thread. When a thread has more, its text ends with the line `(more comments: ...)`, and `more` is true in its JSON. Then read the last comments of the thread on its page: the `url` of a comment opens it.
+
 ## §3 Triage each thread
 
 Give each thread one of three types:

@@ -39,7 +39,7 @@ Work from the root of the checkout, on `main`. Do not edit code here. Code chang
 | A scoping run publishes a spec (issue in Todo) | Read the spec. The runner queues the dev run. Settle small Open items in a message to the watch. |
 | A scoping run splits the issue | The children get their own watches. Close the parent watch (`wt POST /watches/:id/done`) when nothing runs on it. |
 | A dev run ends done with a PR | The runner queues the handoff. Start one (`wt POST /watches/:id/runs '{"kind":"handoff"}'`) only when no closed round covers the head (see below), the watch has no active run and no queued handoff, and the PR has no hand back (see below). |
-| A handoff run ends done | The PR has a hand back (see below): do not merge, and start no handoff. Else read the cover of the head (see below). A closed round covers the head: check the PR (not a draft, mergeable, base `main`) and that the watch has no active run, then merge it: `gh pr merge N --merge --match-head-commit <coversSha>`. No closed round covers the head: do not merge. Start a handoff when the watch has no active run and no queued handoff. |
+| A handoff run ends done | The PR has a hand back (see below): do not merge, and start no handoff. Else read the cover of the head (see below). A closed round covers the head: check the PR (not a draft, mergeable, base `main`) and that the watch has no active run, then merge it: `.claude/skills/oversee/merge.sh N <coversSha>`. No closed round covers the head: do not merge. Start a handoff when the watch has no active run and no queued handoff. |
 | The PR conflicts with `main` | `wt POST /watches/:id/runs '{"kind":"merge"}'`. Do not merge when the merge run ends done: it pushed a head that no round covers. When the merge run made commits with changes of their own after the newest round (a conflict fix), the runner queues a handoff after it, which reviews only those commits. Merge only after that handoff ends done, by the row above. When the merge verdict at the head (see below) has the reason "pushed after review", the watch has no active run and no queued handoff, and the PR has no hand back (see below), start the handoff. When the merge was clean, the verdict has no such reason, and the runner queues no handoff: start none. The merge check of the runner merges the head. |
 | A push came after the review (the newest round covers an older head) | Do not merge. Read the merge verdict at the head (see below). When it has no "pushed after review" reason, the commits after the round are only a clean merge of `main`: start no handoff, and the merge check of the runner merges the head. Else, when the PR has no hand back (see below), start a handoff, so that a review round covers the head. |
 | A PR is stacked on another PR | Wait for the base PR. Then `gh pr edit N --base main` and start a merge run, or a handoff when the PR has no hand back (see below). |
@@ -53,8 +53,16 @@ head after a clean merge of `main` is for the merge check of the runner: its ver
 round, and passes a clean merge (ADR 0031, the range after a merge run). The merge verdict at the head:
 `mergeVerdict` of `wt GET /watches/:id`, with `headSha` the head of the PR. A verdict at an older head, or none, is
 not known yet: wait for the next merge check. Each merge
-names the covered head: `gh pr merge N --merge --match-head-commit <coversSha>`. When GitHub refuses the merge because
+names the covered head: `.claude/skills/oversee/merge.sh N <coversSha>`. Exit 0: the PR merged. Else the reason is on
+stderr. When GitHub refuses the merge because
 the head moved, a push came after the read: read the cover of the head again.
+
+Merge only through `merge.sh`. It merges a PR in no GitHub stack with a merge commit at `<coversSha>`. GitHub refuses
+that merge for a PR of a stack, so `merge.sh` sends the asynchronous merge of the REST API and reads its result. That
+merge also merges each open PR below in the stack. So a PR above an open PR of its stack waits for it: `merge.sh`
+refuses it with "is in a stack above PR #M, which is not merged". Merge the PR below first, by its own cover of the
+head, then call `merge.sh` again for the PR above. When `merge.sh` says "still pending" or "the result is not
+known", call it again: a second call is safe.
 
 A hand back: in `wt GET /watches/:id`, the last handoff run of the PR in `runs` has `handedBack: true`, and no dev run
 ended done after it. The issue is then in Scoping (`issueStatus`), and the PR is a draft (ADR 0039). After a hand back,

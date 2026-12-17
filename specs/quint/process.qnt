@@ -965,10 +965,10 @@ module process {
 
   // A merge by the overseer comes only after a handoff run of the PR ended done. A person can merge on GitHub at any
   // time. mergeAfterHandoff and overseerMergesReviewedHead are assumptions, not results: they restate the checks of
-  // canMerge for ByOverseer, so they cannot fail. The overseer merges with `gh pr merge`, which the api does not mark
-  // (ADR 0040), so only the prompt of the overseer keeps to them. The merge check of the runner merges only after the
-  // reviewer run of the newest round ended done, so a handoff run that closes its round and then fails holds the PR
-  // (runnerHoldsAfterFailedHandoffTest).
+  // canMerge for ByOverseer, so they cannot fail. The overseer merges on GitHub (`.claude/skills/oversee/merge.sh`),
+  // which the api does not mark (ADR 0040), so only the prompt of the overseer keeps to them. The merge check of the
+  // runner merges only after the reviewer run of the newest round ended done, so a handoff run that closes its round
+  // and then fails holds the PR (runnerHoldsAfterFailedHandoffTest).
   // runnerMergesAfterHandoff stays out of inv. Gap: the user merges the PR in a turn of the dev run, the turn opens a
   // new PR on the watch, and the done handoff run of the old PR reviews the new PR in a chat turn
   // (runnerMergesNewPrTest). The rule waits for a fix of the code: the merge check takes only a handoff run of the

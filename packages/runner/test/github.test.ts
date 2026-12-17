@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { DEFAULT_TEAM_SETTINGS, mergeVerdict } from "@watchtower/contract";
-import { createGitHub, HeadMovedError } from "../src/github.ts";
+import { createGitHub } from "../src/github.ts";
 import { afterRound, checkRange, reviewRange } from "../src/review-range.ts";
 import type { ExecFn } from "../src/worktree.ts";
 
@@ -811,6 +811,8 @@ describe("prMergeInput", () => {
       const path = args[2] ?? "";
       const out =
         args[1] === "view" ? pr
+        : args.at(-1) === ".stack" ? "\n"
+        : args.at(-1) === ".stack | tojson" ? "null\n"
         : path.includes("/actions/runs") ? runs
         : path.includes("/statuses") ? lines(checks.statuses)
         : args[1] === "--paginate" ? files
@@ -1073,32 +1075,6 @@ describe("prMergeInput", () => {
       await expect(setupInput({ pr: view(over) }).github.prMergeInput({ cwd: "/repo", url })).rejects.toThrow("gh pr view gave the");
     }
     await expect(setupInput({ repo: '["o/r",""]\n' }).github.prMergeInput({ cwd: "/repo", url })).rejects.toThrow("gh api gave no default branch for o/r");
-  });
-});
-
-describe("mergePr", () => {
-  const url = "https://github.com/o/r/pull/9";
-  const head = "c".repeat(40);
-
-  it("merges with a merge commit, only at the head that the rule read", async () => {
-    const exec = vi.fn<ExecFn>(async () => ({ stdout: "", stderr: "" }));
-    await createGitHub({ env, exec }).mergePr({ cwd: "/repo", url, headSha: head });
-    expect(exec).toHaveBeenCalledWith("gh", ["pr", "merge", url, "--merge", "--match-head-commit", head], { cwd: "/repo", env });
-  });
-
-  it("throws HeadMovedError when GitHub refuses a moved head, and a plain error for another failure", async () => {
-    const moved = vi.fn<ExecFn>(async () => {
-      throw Object.assign(new Error("exit 1"), { stderr: "GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)" });
-    });
-    const err = await createGitHub({ env, exec: moved }).mergePr({ cwd: "/repo", url, headSha: head }).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(HeadMovedError);
-    expect((err as Error).message).toBe(`the head of ${url} is not ${head}: GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)`);
-    const refused = vi.fn<ExecFn>(async () => {
-      throw Object.assign(new Error("exit 1"), { stderr: "Pull request is not mergeable: the base branch policy prohibits the merge." });
-    });
-    const other = await createGitHub({ env, exec: refused }).mergePr({ cwd: "/repo", url, headSha: head }).catch((e: unknown) => e);
-    expect(other).not.toBeInstanceOf(HeadMovedError);
-    expect((other as Error).message).toBe("gh pr merge failed: Pull request is not mergeable: the base branch policy prohibits the merge.");
   });
 });
 

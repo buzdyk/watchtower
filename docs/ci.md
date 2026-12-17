@@ -217,7 +217,8 @@ The script does these steps. Use them as a reference, or when the script fails.
 3. Install the tools of the job in the VM (`colima ssh --profile ci`). The VM image is a minimal
    Ubuntu image without the apt package lists:
    `sudo apt-get update && sudo apt-get install -y make git python3 jq`. `pnpm test` runs
-   `test/make.sh`, which calls `make` and `python3`, and `test/prose-lint.sh`, which calls `jq`.
+   `test/make.sh`, which calls `make` and `python3`, and `test/prose-lint.sh` and
+   `test/open-threads.sh`, which call `jq`.
    The shell tests call `git`. The script installs only the tools that are not in the VM.
 4. In the VM, make the dir of the runner:
    `sudo install -d -o $USER /opt/actions-runner`. When the VM has a local registration, first
