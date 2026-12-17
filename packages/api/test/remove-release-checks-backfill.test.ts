@@ -40,25 +40,48 @@ describe(`migration ${MIGRATION}`, { timeout: 60_000 }, () => {
     clients.push(client);
     const db = pgliteDb(client);
     await migrate(db, folder(false), () => {});
-    const watch = (id: string, over: { issue?: string; testPr?: boolean; done?: boolean } = {}) =>
+    const watch = (id: string, over: { issue?: string; testPr?: boolean; done?: boolean; prUrl?: string } = {}) =>
       db.execute(
-        sql`INSERT INTO watches (id, issue, team, created_at, test_pr, done_at, done_by) VALUES (${id}, ${over.issue ?? null}, 'WT', ${AT}, ${over.testPr ?? false}, ${over.done ? AT : null}, ${over.done ? "user" : null})`,
+        sql`INSERT INTO watches (id, issue, team, created_at, test_pr, done_at, done_by, pr_url) VALUES (${id}, ${over.issue ?? null}, 'WT', ${AT}, ${over.testPr ?? false}, ${over.done ? AT : null}, ${over.done ? "user" : null}, ${over.prUrl ?? null})`,
       );
-    const run = (id: string, watchId: string, kind: string, status: string) =>
+    // held: the run has a turn_runner, held_by, held_by_paths and exchange_head.
+    const run = (id: string, watchId: string, kind: string, status: string, held = false) =>
       db.execute(
-        sql`INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at, status_at) VALUES (${id}, ${watchId}, NULL, ${kind}, '', ${status}, ${AT}, ${AT}, ${AT})`,
+        sql`INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at, status_at, turn_runner, held_by, held_by_paths, exchange_head) VALUES (${id}, ${watchId}, NULL, ${kind}, '', ${status}, ${AT}, ${AT}, ${AT}, ${held ? "runner-1" : null}, ${held ? '["WT-9"]' : "[]"}::jsonb, ${held ? '[{"issue":"WT-9","paths":["a.ts"]}]' : "[]"}::jsonb, ${held ? "abc" : null})`,
       );
     const ask = (id: string, watchId: string, runId: string, status = "open") =>
       db.execute(sql`INSERT INTO asks (id, watch_id, run_id, title, body, status, created_at) VALUES (${id}, ${watchId}, ${runId}, 'T', 'B', ${status}, ${AT})`);
-    const wakeup = (id: string, runId: string, reason: string) =>
-      db.execute(sql`INSERT INTO wakeups (id, run_id, reason, ref_id, created_at) VALUES (${id}, ${runId}, ${reason}, ${runId}, ${AT})`);
+    const wakeup = (id: string, runId: string, reason: string, refId = runId) =>
+      db.execute(sql`INSERT INTO wakeups (id, run_id, reason, ref_id, created_at) VALUES (${id}, ${runId}, ${reason}, ${refId}, ${AT})`);
+    // An open turn 1 and an open exchange 1 of the run, with a part that runs since AT.
+    const openTurn = async (runId: string, watchId: string) => {
+      await db.execute(sql`INSERT INTO run_turns (run_id, n, queued_at, started_at) VALUES (${runId}, 1, ${AT}, ${AT})`);
+      await db.execute(
+        sql`INSERT INTO exchanges (id, run_id, watch_id, n, input, input_text, activity_seq, message_seq, question_seq, duration_ms, part_started_at, started_at) VALUES (${`x-${runId}`}, ${runId}, ${watchId}, 1, 'start', '', 0, 0, 0, 1000, ${AT}, ${AT})`,
+      );
+    };
+    const act = (id: string, runId: string, kind: string, tool: string | null, status: string | null, summary: string) =>
+      db.execute(
+        sql`INSERT INTO activity (id, run_id, kind, tool, status, summary, at, created_at) VALUES (${id}, ${runId}, ${kind}, ${tool}, ${status}, ${summary}, ${AT}, ${AT})`,
+      );
+    const message = (id: string, watchId: string, author: string, runId: string | null, text: string) =>
+      db.execute(sql`INSERT INTO messages (id, watch_id, author, run_id, text, created_at) VALUES (${id}, ${watchId}, ${author}, ${runId}, ${text}, ${AT})`);
 
-    // A queued check run, a running check run with a pending wakeup, a done check run on a done watch with an open ask,
-    // a dev watch with an open ask, an open test watch with a done run and a running run, and a done test watch.
+    // A queued check run, a waiting check run, a running check run with a pending wakeup, an open turn and an open
+    // exchange, a done check run on a done watch with an open ask, a dev watch with an open ask, an open test watch with
+    // a done run with a pending answer and a running run with an open turn, an open exchange and a Fix here message that
+    // waits, an open test watch with an interrupted run, and a done test watch.
     await watch("wq");
     await run("rq", "wq", "check", "queued");
+    await watch("ww");
+    await run("rw", "ww", "check", "waiting");
     await watch("wr");
-    await run("rr", "wr", "check", "running");
+    await run("rr", "wr", "check", "running", true);
+    await openTurn("rr", "wr");
+    await act("t1", "rr", "tool", "Edit", "ok", "a.ts");
+    await act("t2", "rr", "tool", "Bash", "error", "git push");
+    await act("t3", "rr", "subagent-start", null, null, "");
+    await message("m-reply", "wr", "agent", "rr", "Done.");
     await wakeup("k1", "rr", "chat-reply");
     await ask("a-run", "wr", "rr");
     await watch("wd", { done: true });
@@ -68,10 +91,19 @@ describe(`migration ${MIGRATION}`, { timeout: 60_000 }, () => {
     await watch("wdev", { issue: "WT-1" });
     await run("rdev", "wdev", "dev", "running");
     await ask("a-dev", "wdev", "rdev");
-    await watch("wt", { issue: "WT-2", testPr: true });
+    await watch("wt", { issue: "WT-2", testPr: true, prUrl: "https://github.com/o/r/pull/7" });
     await run("rt1", "wt", "handoff", "failed");
+    await wakeup("k3", "rt1", "question-answered");
     await run("rt2", "wt", "dev", "running");
     await wakeup("k2", "rt2", "chat-reply");
+    await openTurn("rt2", "wt");
+    await message("m-fix", "wt", "user", null, "Fix here");
+    await wakeup("k4", "rt2", "chat-reply", "m-fix");
+    await db.execute(
+      sql`INSERT INTO extractions (id, watch_id, run_id, title, body, team, status, fix_message_id, decided_by, created_at) VALUES ('x1', 'wt', 'rt1', 'T', 'B', 'WT', 'fixing', 'm-fix', 'user', ${AT})`,
+    );
+    await watch("wt2", { issue: "WT-4", testPr: true });
+    await run("rt3", "wt2", "dev", "interrupted", true);
     await watch("wtd", { issue: "WT-3", testPr: true, done: true });
     await db.execute(sql`INSERT INTO checks (id, watch_id, run_id, title, body, status, created_at) VALUES ('c1', 'wr', 'rr', 'T', 'B', 'waiting', ${AT})`);
 
@@ -86,18 +118,69 @@ describe(`migration ${MIGRATION}`, { timeout: 60_000 }, () => {
       ["a-run", "dismissed", true],
     ]);
 
-    const runs = (await db.execute(sql`SELECT id, status, error, stopped_by, stopped_at FROM runs ORDER BY id`)) as Rows<{
+    const runs = (await db.execute(
+      sql`SELECT id, status, error, stopped_by, stopped_at, turn_runner, held_by, held_by_paths, exchange_head FROM runs ORDER BY id`,
+    )) as Rows<{
       id: string;
       status: string;
       error: string | null;
       stopped_by: string | null;
       stopped_at: string | null;
+      turn_runner: string | null;
+      held_by: string[];
+      held_by_paths: unknown[];
+      exchange_head: string | null;
     }>;
     const of = (id: string) => runs.rows.find((r) => r.id === id)!;
-    for (const id of ["rq", "rr", "rt2"]) expect(of(id), id).toMatchObject({ status: "failed", error: ERROR, stopped_by: "watchtower", stopped_at: expect.anything() });
+    for (const id of ["rq", "rr", "rt2", "rt3", "rw"]) expect(of(id), id).toMatchObject({ status: "failed", error: ERROR, stopped_by: "watchtower", stopped_at: expect.anything() });
     expect(of("rd")).toMatchObject({ status: "done", error: null, stopped_by: null });
     expect(of("rdev")).toMatchObject({ status: "running", stopped_by: null });
     expect(of("rt1")).toMatchObject({ status: "failed", error: null, stopped_by: null });
+    // As stopRun: held_by and held_by_paths become empty, an interrupted run loses its turn_runner, a running run keeps
+    // it for the commits of its turn, and the close of the exchange clears exchange_head.
+    expect(of("rr")).toMatchObject({ turn_runner: "runner-1", held_by: [], held_by_paths: [], exchange_head: null });
+    expect(of("rt3")).toMatchObject({ turn_runner: null, held_by: [], held_by_paths: [], exchange_head: "abc" });
+
+    const turns = (await db.execute(sql`SELECT run_id, ended_at, end_status FROM run_turns ORDER BY run_id`)) as Rows<{
+      run_id: string;
+      ended_at: string | null;
+      end_status: string | null;
+    }>;
+    expect(turns.rows.map((t) => [t.run_id, t.ended_at !== null, t.end_status])).toEqual([
+      ["rr", true, "failed"],
+      ["rt2", true, "failed"],
+    ]);
+    const exchanges = (await db.execute(sql`SELECT run_id, reply_text, facts, "end", ended_at, duration_ms, part_started_at FROM exchanges ORDER BY run_id`)) as Rows<{
+      run_id: string;
+      reply_text: string | null;
+      facts: Record<string, unknown> | null;
+      end: string | null;
+      ended_at: string | null;
+      duration_ms: string | number;
+      part_started_at: string | null;
+    }>;
+    expect(exchanges.rows.map((x) => [x.run_id, x.end, x.ended_at !== null, x.part_started_at, Number(x.duration_ms) > 1000])).toEqual([
+      ["rr", "failed", true, null, true],
+      ["rt2", "failed", true, null, true],
+    ]);
+    expect(exchanges.rows[0]!.reply_text).toBe("Done.");
+    expect(exchanges.rows[0]!.facts).toEqual({
+      toolCalls: 2,
+      toolErrors: 1,
+      denied: 0,
+      filesEdited: ["a.ts"],
+      subagents: 1,
+      durationMs: Number(exchanges.rows[0]!.duration_ms),
+      trail: ["Edit a.ts", "Bash ✗ git push"],
+      commits: null,
+      partial: false,
+    });
+    expect(exchanges.rows[1]!).toMatchObject({ reply_text: "", facts: { toolCalls: 0, filesEdited: [], trail: [], commits: null } });
+
+    const fix = (await db.execute(
+      sql`SELECT x.status, x.decided_by, m.withdrawn_at FROM extractions x JOIN messages m ON m.id = x.fix_message_id WHERE x.id = 'x1'`,
+    )) as Rows<{ status: string; decided_by: string | null; withdrawn_at: string | null }>;
+    expect(fix.rows.map((r) => [r.status, r.decided_by, r.withdrawn_at !== null])).toEqual([["unfiled", null, true]]);
 
     const wakeups = (await db.execute(sql`SELECT id, run_id, reason, acked_at, delivered FROM wakeups ORDER BY run_id, reason`)) as Rows<{
       id: string;
@@ -107,8 +190,14 @@ describe(`migration ${MIGRATION}`, { timeout: 60_000 }, () => {
       delivered: boolean;
     }>;
     const pending = wakeups.rows.filter((w) => w.acked_at === null).map((w) => [w.run_id, w.reason]);
-    expect(pending).toEqual([["rq", "run-stopped"], ["rr", "run-stopped"], ["rt2", "run-stopped"]]);
-    expect(wakeups.rows.filter((w) => ["k1", "k2"].includes(w.id)).map((w) => [w.acked_at !== null, w.delivered])).toEqual([[true, false], [true, false]]);
+    expect(pending).toEqual([["rq", "run-stopped"], ["rr", "run-stopped"], ["rt2", "run-stopped"], ["rt3", "run-stopped"], ["rw", "run-stopped"]]);
+    // k3: a wakeup of a run of the test watch that is not active.
+    expect(wakeups.rows.filter((w) => ["k1", "k2", "k3", "k4"].includes(w.id)).map((w) => [w.id, w.acked_at !== null, w.delivered]).sort()).toEqual([
+      ["k1", true, false],
+      ["k2", true, false],
+      ["k3", true, false],
+      ["k4", true, false],
+    ]);
 
     const watches = (await db.execute(sql`SELECT id, done_at, done_by, done_via FROM watches ORDER BY id`)) as Rows<{
       id: string;
@@ -122,13 +211,18 @@ describe(`migration ${MIGRATION}`, { timeout: 60_000 }, () => {
       ["wq", true, "watchtower"],
       ["wr", true, "watchtower"],
       ["wt", true, "watchtower"],
+      ["wt2", true, "watchtower"],
       ["wtd", true, "user"],
+      ["ww", true, "watchtower"],
     ]);
     expect(watches.rows.every((w) => w.done_via === null)).toBe(true);
 
     expect(lines.filter((l) => l.startsWith("migration: ask ")).length).toBe(2);
-    expect(lines.filter((l) => l.startsWith("migration: release check run")).length).toBe(2);
-    expect(lines.filter((l) => /with a test PR becomes done/.test(l)).length).toBe(1);
+    expect(lines.filter((l) => l.startsWith("migration: release check run")).length).toBe(3);
+    expect(lines.filter((l) => /with a test PR becomes done/.test(l))).toEqual([
+      "migration: watch wt of WT-2 with a test PR becomes done: the runner does not merge its PR https://github.com/o/r/pull/7. Close the PR of the branch watchtower/release-checks by hand.",
+      "migration: watch wt2 of WT-4 with a test PR becomes done: the runner does not merge its PR. Close the PR of the branch watchtower/release-checks by hand.",
+    ]);
 
     const gone = (await db.execute(sql`SELECT to_regclass('public.checks') AS t, (SELECT count(*) FROM information_schema.columns WHERE table_name = 'watches' AND column_name = 'test_pr') AS c`)) as Rows<{
       t: string | null;
