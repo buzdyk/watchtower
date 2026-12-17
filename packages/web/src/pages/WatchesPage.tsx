@@ -302,6 +302,7 @@ function TeamStacksStillUp() {
 
 function TeamStacks({ team }: { team: string }) {
   const client = useClient();
+  // The load has a key: the line hides a saved snapshot that is old.
   const stacks = useLive(() => client.stacks.get({ team }), topicsOf("stacks"), liveKey("stacks", team));
   return <StacksStillUp team={team} snapshot={stacks.data} error={stacks.error} />;
 }

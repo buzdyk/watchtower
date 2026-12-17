@@ -121,9 +121,11 @@ function OpsTeam({ team }: { team: string }) {
   const runnersParams = new URLSearchParams(params);
   runnersParams.set("tab", "runners");
   const runnersLink = `?${runnersParams.toString()}`;
-  const state = useLive(() => client.ops.get({ team }), topicsOf("ops"), liveKey("ops", team));
+  // No key for the ops and the stacks: the page judges the supervisor report and the stack report by their age, and
+  // a saved report can be old before the load ends.
+  const state = useLive(() => client.ops.get({ team }), topicsOf("ops"));
   const releases = useLive(() => client.releases.list({ team }), topicsOf("releases"), liveKey("releases", team));
-  const stacks = useLive(() => client.stacks.get({ team }), topicsOf("stacks"), liveKey("stacks", team));
+  const stacks = useLive(() => client.stacks.get({ team }), topicsOf("stacks"));
   const health = useLive(() => client.teamHealth(team), topicsOf("health"), liveKey("teamHealth", team));
   const now = useNow();
   const [sending, setSending] = useState(false);

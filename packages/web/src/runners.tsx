@@ -26,7 +26,9 @@ const RunnersContext = createContext<Runners | null>(null);
 
 export function RunnersProvider({ children }: { children: ReactNode }) {
   const client = useClient();
-  const live = useLive(() => client.runners.list(), topicsOf("runner"), liveKey("runners"));
+  // No key: the pages judge the lease and the usage limit of a runner by the time now, and a saved list can be old
+  // before the load ends.
+  const live = useLive(() => client.runners.list(), topicsOf("runner"));
   const teams = useLive(() => client.teams.list(), topicsOf("teams"), liveKey("teams"));
   // No table holds the contract: it changes when the api starts again, and the stream is then ready again.
   const health = useLive<Health>(() => client.health(), [], liveKey("health"));
