@@ -42,7 +42,7 @@ import type { StackReportPort } from "./stack-report.ts";
 import type { StackSweepPort } from "./stacks.ts";
 import { createSlots } from "./slots.ts";
 import { createStacksJob } from "./stacks-job.ts";
-import { isWatchTowerTeam, teamClient } from "./team.ts";
+import { teamClient } from "./team.ts";
 import { createTurns } from "./turns.ts";
 import { createWakeupActions } from "./wakeup-actions.ts";
 import type { WorktreePort } from "./worktree.ts";
@@ -60,8 +60,8 @@ export type QueryFn = (params: { prompt: string; options: Options }) => AsyncIte
 export type RunnerDeps = {
   client: Client;
   // The Watch Tower team of the runner (ADR 0033), from teamFromEnv. The runner claims, syncs, hints and runs the PR flow
-  // only for this team, and sends it on each route that keeps one state for each team (teamClient). The runner records
-  // publishes its releases. Each turn loads the bundle of this team (ADR 0034).
+  // only for this team, and sends it on each route that keeps one state for each team (teamClient). The runner publishes
+  // the releases of its team. Each turn loads the bundle of this team (ADR 0034).
   team: Team;
   query: QueryFn;
   linear: LinearPort;

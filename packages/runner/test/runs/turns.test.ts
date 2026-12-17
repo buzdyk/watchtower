@@ -392,7 +392,6 @@ describe("search_web", () => {
     });
   }
 
-  // WT-1223: the runner starts no check run.
   it("a claimed check run fails with the error and starts no turn", async () => {
     const { runner, calls, runUpdates } = setup({ queue: [run({ id: "cr1", watchId: "wc1", issue: null, kind: "check", prompt: "" })] });
     await runner.claim();

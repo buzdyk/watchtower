@@ -22,7 +22,7 @@ export type RunnerContext = {
   team: Team;
   linear: LinearPort;
   github: GitHubPort;
-  // The primary checkout: a chat, a check run and a scoping run work there, and git and gh of the runner run there.
+  // The primary checkout: a chat and a scoping run work there, and git and gh of the runner run there.
   root: string;
   // The branch that dev PRs go into.
   prBase: string;

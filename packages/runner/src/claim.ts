@@ -243,8 +243,7 @@ export function createClaim(
   const skipUnreadable = unreadableSkipper(log, "runner");
   const failUnfailed = (stopped: () => boolean) => failUnreadable(client, unfailed, log, "runner", "claim", stopped);
 
-  // Moves the branch to origin/<branch>. A branch that is only ahead keeps its commits. A diverged branch is an error,
-  // for each branch.
+  // Moves the branch to origin/<branch>. A branch that is only ahead keeps its commits. A diverged branch is an error.
   async function fastForward(cwd: string, branch: string): Promise<void> {
     const { ahead, behind } = await github.fastForward({ cwd, branch });
     if (ahead > 0 && behind > 0) {

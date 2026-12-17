@@ -146,7 +146,7 @@ function withCalls<T extends object, C extends object>(target: T | undefined, ca
   }) as unknown as Omit<T, keyof C> & C;
 }
 
-// The team of Watch Tower (ADR 0033). Only its check runs have a live stack and the test PR of ADR 0027.
+// The team of Watch Tower (ADR 0033). Its runner publishes in its own checkout (ADR 0026).
 export const WATCH_TOWER_TEAM = "WT";
 
 export function isWatchTowerTeam(team: Team): boolean {

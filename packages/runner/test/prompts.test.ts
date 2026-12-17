@@ -143,7 +143,6 @@ describe("record_ask in the prompts", () => {
   });
 });
 
-// The runs get no line about a check that needs main (WT-1223).
 describe("no record_check in the prompts", () => {
   it.each([
     ["dev", systemAppend(true, true)],
