@@ -28,9 +28,9 @@ const plural = (count: number, one: string, more: string) => `${count} ${count =
 
 // The live work at the top of the Process page: one row for each watch that is not done, the stuck ones first. It
 // reads the data of the page and the clock of the page, so a mark and a time in a status change also when no load
-// ends. The rows have no actions: the Watches pages have them. stale: the last load failed, so the data is old. Then
-// the rows get no marks of time: the sort, the Only stuck filter, the count of the rows and the Marks cells all read the
-// marks of liveRows, and the Newest run cells show no heartbeat icon.
+// ends. The rows have no actions: the Watches pages have them. stale: the data is old: the last load failed, or the
+// data is the saved data of an earlier mount (Live.saved). Then the rows get no marks of time: the sort, the Only stuck filter, the count of the rows and the Marks cells all read the
+// marks of liveRows, and the Newest run cells show an empty space for the heartbeat icon.
 export function LiveWork({ watches, sightings, stale }: { watches: InProgressWatch[]; sightings: Sighting[]; stale: boolean }) {
   const pageTeam = useTeam();
   const now = useNow();
@@ -83,7 +83,7 @@ export function LiveWork({ watches, sightings, stale }: { watches: InProgressWat
 }
 
 // A row of the table. A narrow screen shows it as a card: each cell names its column. stale: the data is old, so the
-// row shows no heartbeat icon: the icon reads the clock of the page.
+// row shows an empty space for the heartbeat icon: the icon reads the clock of the page.
 function LiveRowView({ row, now, stale }: { row: LiveRow; now: number; stale: boolean }) {
   const { watch, marks } = row;
   const run = watch.latestRun;
@@ -114,13 +114,7 @@ function LiveRowView({ row, now, stale }: { row: LiveRow; now: number; stale: bo
       <td data-label="Newest run" className="live-run">
         {run ? (
           <>
-            {kindName(run)} · {runStatusName(run)} · <Since at={run.statusAt} now={now} />
-            {!stale && (
-              <>
-                {" "}
-                <RunHeartbeat run={run} />
-              </>
-            )}
+            {kindName(run)} · {runStatusName(run)} · <Since at={run.statusAt} now={now} /> <RunHeartbeat run={run} stale={stale} />
           </>
         ) : (
           "No run"

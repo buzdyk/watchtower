@@ -10,7 +10,7 @@ import { ownerPath } from "../owner.ts";
 import { Time } from "../components/Time.tsx";
 import { topicsOf } from "../topics.ts";
 import { useUnfiledExtractions, withChange } from "../unfiledExtractions.tsx";
-import { useLive } from "../useLive.ts";
+import { liveKey, loaded, useLive } from "../useLive.ts";
 import { ActivityList } from "./Activity.tsx";
 import { ExtractionList, unfiledCount } from "./Extractions.tsx";
 import { AgentWorking, StartNow, StopRun } from "./RunCard.tsx";
@@ -48,6 +48,9 @@ async function loadChat(client: WebClient, chatId: string, last: () => PickFacts
   return { chat, ...(await loadEntries(client, { runs: chat.runs, suggestions: chat.suggestions, messages, questions: false }, last)) };
 }
 
+// As on the watch page: the saved data of a chat keeps the number of its load, so the count goes on over each mount.
+const chatLoads = { current: 0 };
+
 function ChatView({ chatId }: { chatId: string }) {
   const team = useTeam();
   const client = useClient();
@@ -55,12 +58,11 @@ function ChatView({ chatId }: { chatId: string }) {
   const id = useId();
   const facts = useRef<PickFacts | null>(null);
   // As on the watch page: a one-off load that ends after a newer load, or that started before a write, is dropped.
-  const chatLoads = useRef(0);
   const chatWrites = useRef(0);
   const state = useLive(() => {
     const load = ++chatLoads.current;
     return loadChat(client, chatId, () => facts.current).then((loaded) => ({ ...loaded, chatLoad: load }));
-  }, topicsOf("chat", "messages"));
+  }, topicsOf("chat", "messages"), liveKey("chat", chatId));
   const reloadChat = () => {
     const load = ++chatLoads.current;
     const writes = chatWrites.current;
@@ -72,8 +74,8 @@ function ChatView({ chatId }: { chatId: string }) {
   useEffect(() => {
     facts.current = state.data?.facts ?? null;
   });
-  const extractions = useLive(() => client.chats.extractions(chatId), topicsOf("extractions"));
-  const activity = useLive(() => client.chats.activity(chatId), topicsOf("activity"));
+  const extractions = useLive(() => client.chats.extractions(chatId), topicsOf("extractions"), liveKey("chatExtractions", chatId));
+  const activity = useLive(() => client.chats.activity(chatId), topicsOf("activity"), liveKey("chatActivity", chatId));
   const [tab, setTab] = useState<Tab>("messages");
   const boxes = useChatBoxes();
   const chat = state.data?.chat;
@@ -197,7 +199,7 @@ function ChatView({ chatId }: { chatId: string }) {
           </>
         )}
       </header>
-      <ChatNews entries={state.data?.entries} />
+      <ChatNews entries={loaded(state)?.entries} />
       <div className="tabs" role="tablist" aria-label="Chat" onKeyDown={onKeyDown}>
         {tabs.map((t) => (
           <button
@@ -232,7 +234,7 @@ function ChatView({ chatId }: { chatId: string }) {
         {/* Stop or Cancel, and Start now, of the latest chat run, as icon buttons in the row of the agent status. After a
             stop or a cancel, Close gets the focus. */}
         {state.data && (
-          <AgentWorking run={state.data.chat.runs.at(-1)} withWaiting>
+          <AgentWorking run={state.data.chat.runs.at(-1)} withWaiting stale={state.saved}>
             {latest && <StopRun key={latest.id} run={latest} onStopped={runStopped} errorLine={`${id}-close`} timeLine="page-title" inline />}
             {latest && <StartNow key={`${latest.id}-start`} run={latest} onStarted={runStopped} inline />}
           </AgentWorking>

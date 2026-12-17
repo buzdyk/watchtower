@@ -2,7 +2,7 @@ import { createContext, useContext, type ReactNode } from "react";
 import type { OpenPrs, RunnerReport, RunnerState, TeamRow } from "@watchtower/contract";
 import { useClient } from "./client.tsx";
 import { leaseOver } from "./runnerWarnings.ts";
-import { useLive, useNow, type Live } from "./useLive.ts";
+import { liveKey, useLive, useNow, type Live } from "./useLive.ts";
 import { topicsOf } from "./topics.ts";
 
 // The team of the watchtower devcontainer (ADR 0033). It has the api, the releases and the ops actions other than
@@ -26,10 +26,12 @@ const RunnersContext = createContext<Runners | null>(null);
 
 export function RunnersProvider({ children }: { children: ReactNode }) {
   const client = useClient();
+  // No key: the pages judge the lease and the usage limit of a runner by the time now, and a saved list can be old
+  // before the load ends.
   const live = useLive(() => client.runners.list(), topicsOf("runner"));
-  const teams = useLive(() => client.teams.list(), topicsOf("teams"));
+  const teams = useLive(() => client.teams.list(), topicsOf("teams"), liveKey("teams"));
   // No table holds the contract: it changes when the api starts again, and the stream is then ready again.
-  const health = useLive<Health>(() => client.health(), []);
+  const health = useLive<Health>(() => client.health(), [], liveKey("health"));
   return <RunnersContext value={{ live, teams, contract: health.data?.contract }}>{children}</RunnersContext>;
 }
 

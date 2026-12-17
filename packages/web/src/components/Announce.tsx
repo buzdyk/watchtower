@@ -11,7 +11,8 @@ type Added<T> = {
 };
 
 // The items that a load added to a list: the IDs that no earlier list on the page had. The first list adds
-// nothing, so a page that opens announces nothing. A list that does not change keeps the state as it is.
+// nothing, so a page that opens announces nothing. The caller gives no list while its data is the saved data of an
+// earlier mount (loaded() of useLive.ts): the first list is then the first load, as on a first mount. A list that does not change keeps the state as it is.
 // A list that changes and adds nothing, for example a list that loses an item, clears the items and keeps seq:
 // the old text is not true now. A screen reader does not read the removal of text.
 export function useAdded<T>(list: readonly T[] | undefined, idOf: (item: T) => string): Added<T> {

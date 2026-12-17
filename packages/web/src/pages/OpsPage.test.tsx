@@ -21,8 +21,8 @@ import { RunnersProvider } from "../runners.tsx";
 import { run, runnerState, stackRow, stackRun, stacks } from "../test/fixtures.ts";
 import { mockClipboard } from "../test/clipboard.ts";
 import { OpsPage, RELEASES_PAGE } from "./OpsPage.tsx";
-import { STACK_REPORT_LIMIT_MS } from "./RunCard.tsx";
-import { changes, fakeClient, InTeam, reload, setupUser, view, type View } from "../test/render.tsx";
+import { STACK_REPORT_LIMIT_MS } from "./RunStack.tsx";
+import { changes, fakeClient, InTeam, reload, renderApp, setupUser, view, type View } from "../test/render.tsx";
 import { formatRelative } from "../time.ts";
 import { CLOCK_MS, FALLBACK_LOAD_MS } from "../useLive.ts";
 import { expectSmallIcons, expectWatchIcon } from "../test/iconLinks.ts";
@@ -2125,6 +2125,36 @@ describe("the Runners tab and the runner warning line", () => {
     await reload(60_000);
     await act(async () => {});
     expect(warning(v)).toBeNull();
+  });
+
+  // The loads of these reports have no key (useLive): the page judges each report by its age. A second mount shows
+  // nothing of the report of the first mount, which is old by then, while its load does not end.
+  const never = () => new Promise<never>(() => {});
+  it.each([
+    ["the supervisor report", { ops: never }, COMMANDS, /Supervisor not running/],
+    ["the stack report", { stacks: never }, STACKS, /The report is old/],
+    ["the checkout report", { checkout: never }, "/ops", /^Runner of /],
+    ["the disk report", { disk: never }, "/ops", /^Runner of /],
+    ["the lease of the runner", { runners: never }, "/ops", /^Runner of /],
+  ] as const)("does not judge %s of an earlier mount by its age", async (_, held, path, text) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const fresh = (over: Parameters<typeof fakeClient>[0] = {}) =>
+      healthy({
+        stacks: async () => stacks({ reportedAt: ago(0) }),
+        runners: async () => [runnerState("WT", { lease: { ...lease(), expiresAt: ago(-60_000) }, report: runnerReport() })],
+        ...over,
+      });
+    const first = fresh();
+    const { unmount } = renderApp(first, path);
+    await settled(first);
+    unmount();
+    vi.setSystemTime(Date.now() + 6 * 60_000);
+
+    const client = fresh(held);
+    const v = view(client, path);
+    await settled(client);
+    expect(within(page(v)).queryByText(text)).not.toBeInTheDocument();
+    for (const button of within(page(v)).queryAllByRole("button", { name: /^(Release|Restart the runner|Pull main|Docker up)$/ })) expect(button).toBeEnabled();
   });
 
   // An older runner, a runner with no answer of Linear yet, and a token that reads the Linear team: no state of Linear.

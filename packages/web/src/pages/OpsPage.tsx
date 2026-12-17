@@ -23,9 +23,9 @@ import { RunnerWarning } from "../components/RunnerWarning.tsx";
 import { MAIN_TEAM, useRunners } from "../runners.tsx";
 import { topicsOf } from "../topics.ts";
 import { Time } from "../components/Time.tsx";
-import { useLive, useNow } from "../useLive.ts";
+import { liveKey, useLive, useNow } from "../useLive.ts";
 import { HealthPanel } from "./HealthPanel.tsx";
-import { STACK_REPORT_LIMIT_MS } from "./RunCard.tsx";
+import { STACK_REPORT_LIMIT_MS } from "./RunStack.tsx";
 import { ownerPath, runPath, watchPath } from "../owner.ts";
 import { formatDuration } from "../time.ts";
 import { teamPath, useTeam } from "../team.tsx";
@@ -122,10 +122,12 @@ function OpsTeam({ team }: { team: string }) {
   const runnersParams = new URLSearchParams(params);
   runnersParams.set("tab", "runners");
   const runnersLink = `?${runnersParams.toString()}`;
+  // No key for the ops and the stacks: the page judges the supervisor report and the stack report by their age, and
+  // a saved report can be old before the load ends.
   const state = useLive(() => client.ops.get({ team }), topicsOf("ops"));
-  const releases = useLive(() => client.releases.list({ team }), topicsOf("releases"), team);
+  const releases = useLive(() => client.releases.list({ team }), topicsOf("releases"), liveKey("releases", team));
   const stacks = useLive(() => client.stacks.get({ team }), topicsOf("stacks"));
-  const health = useLive(() => client.teamHealth(team), topicsOf("health"));
+  const health = useLive(() => client.teamHealth(team), topicsOf("health"), liveKey("teamHealth", team));
   const now = useNow();
   const [sending, setSending] = useState(false);
   // The error of the last start that failed, with its action and the createdAt of the op that the row of the action
@@ -351,7 +353,7 @@ function DrainLine({
   const client = useClient();
   const { live } = useRunners();
   const now = useNow();
-  const runs = useLive(() => client.runs.list({ status: "running", team }), topicsOf("runs"));
+  const runs = useLive(() => client.runs.list({ status: "running", team }), topicsOf("runs"), liveKey("runningRuns", team));
   // True while a press of Force or Stop has no response: both buttons are disabled.
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

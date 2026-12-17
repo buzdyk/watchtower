@@ -17,7 +17,7 @@ import {
 import { useOpenPrs } from "../runners.tsx";
 import { topicsOf } from "../topics.ts";
 import { LiveWork } from "./LiveWork.tsx";
-import { useLive } from "../useLive.ts";
+import { liveKey, useLive } from "../useLive.ts";
 import { useTeam } from "../team.tsx";
 import { LoadStrip } from "../components/LoadStrip.tsx";
 
@@ -41,6 +41,7 @@ export function ProcessPage() {
       return { watches, issues, sightings };
     },
     topicsOf("inProgress", "issues", "sightings"),
+    liveKey("process", team),
   );
   const [selected, setSelected] = useState<Selection | null>(null);
   const items = state.data ? liveItems(MACHINES, state.data) : null;
@@ -59,7 +60,7 @@ export function ProcessPage() {
         </p>
       )}
       <OpenPrs />
-      {state.data && <LiveWork watches={state.data.watches} sightings={state.data.sightings} stale={state.error !== undefined} />}
+      {state.data && <LiveWork watches={state.data.watches} sightings={state.data.sightings} stale={state.saved || state.error !== undefined} />}
       {items && (
         <section className="process-model" aria-labelledby="process-model">
           <h2 id="process-model">Model</h2>

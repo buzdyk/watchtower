@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { ApiRequestError, type Issue } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
-import { useLive } from "../useLive.ts";
+import { liveKey, useLive } from "../useLive.ts";
 import { topicsOf } from "../topics.ts";
 import { Blockers } from "./Blockers.tsx";
 import { CopyButton } from "./CopyButton.tsx";
@@ -40,6 +40,7 @@ export function useIssueRow(issue: string): IssueRow {
         throw err;
       }),
     topicsOf("issues"),
+    liveKey("issue", issue),
   );
   return { data, error };
 }

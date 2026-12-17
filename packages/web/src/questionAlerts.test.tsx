@@ -96,6 +96,37 @@ describe("question alerts", () => {
     expect(shown).toEqual([]);
   });
 
+  // After the switch back, the saved list of WT shows at once. The first load of WT after the switch is the list that
+  // does not notify, not the saved list.
+  it("does not notify for a question that came while another team showed, and notifies for a later question", async ({ signal }) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = setupUser(signal, { advanceTimers: vi.advanceTimersByTime });
+    let list = [
+      question({ id: "q1", team: "WT", issue: "WT-1" }),
+      question({ id: "q2", team: "NS", issue: "NS-1" }),
+      question({ id: "q3", team: "NS", issue: "NS-2" }),
+    ];
+    const v = view(fakeClient({ open: async () => [...list], runners: async () => [runnerState("WT"), runnerState("NS")] }), "/wt/inbox/questions");
+    await waitFor(() => expect(document.title).toBe("(1) Watch Tower"));
+    const aside = within(v.getByRole("complementary"));
+    const switchTo = async (team: string) => {
+      await user.click(aside.getByRole("button", { name: /^Team [A-Z]+(\.|$)/ }));
+      await user.click(await within(aside.getByRole("dialog", { name: "Teams" })).findByRole("link", { name: new RegExp(`^${team},`) }));
+    };
+    await switchTo("NS");
+    await waitFor(() => expect(document.title).toBe("(2) Watch Tower"));
+    list = [...list, question({ id: "q4", team: "WT", issue: "WT-8" }), question({ id: "q5", team: "WT", issue: "WT-9" })];
+    await switchTo("WT");
+    await waitFor(() => expect(document.title).toBe("(3) Watch Tower"));
+    await tick();
+    expect(shown).toEqual([]);
+    expect(v.getByRole("status", { name: "New questions" })).toBeEmptyDOMElement();
+
+    list = [...list, question({ id: "q6", team: "WT", issue: "WT-10" })];
+    await tick();
+    expect(shown.map((n) => n.title)).toEqual(["WT-10 waits for an answer"]);
+  });
+
   it("notifies once for a new open question, and a click opens the questions", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { state, client } = loaded([question({ id: "q1" })]);

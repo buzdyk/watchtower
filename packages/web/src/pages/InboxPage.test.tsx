@@ -6,8 +6,8 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { ApiRequestError, type FeedPage } from "@watchtower/contract";
 import type { WebClient } from "../client.tsx";
-import { feedEvent, issue, question, run, runnerState, sighting, sightingHint, watch } from "../test/fixtures.ts";
-import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
+import { ask, extraction, feedEvent, issue, question, run, runnerState, sighting, sightingHint, watch } from "../test/fixtures.ts";
+import { changes, fakeClient, reload, renderApp, setupUser, view, type View } from "../test/render.tsx";
 import { formatDate, formatRelative } from "../time.ts";
 import { expectWatchIcon } from "../test/iconLinks.ts";
 
@@ -1658,6 +1658,33 @@ describe("the new count on the inbox pages", () => {
     await waitFor(() => expect(client.questions.list.mock.calls.length).toBeGreaterThan(loads));
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(changed()).toBe(0);
+  });
+
+  // The saved list of an earlier mount shows at once (useLive). The first load of the mount is the list that announces
+  // nothing, not the saved list.
+  it.each([
+    ["sightings", "/inbox/routing", "sightings", (n: number) => sighting({ id: `si${n}`, issue: `WT-3${n}` })],
+    ["questions", "/inbox/questions", "open", (n: number) => question({ id: `q${n}`, question: `Question ${n}?` })],
+    ["extractions", "/inbox/extractions", "allExtractions", (n: number) => extraction({ id: `e${n}`, title: `Extraction ${n}` })],
+    ["asks", "/inbox/asks", "allAsks", (n: number) => ask({ id: `k${n}`, title: `Ask ${n}` })],
+  ] as const)("announces no new %s for the difference between the saved list and the first load of a later mount", async (name, path, load, item) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let list: unknown[] = [item(1)];
+    const client = () => fakeClient({ runs: async () => runs, watches: async () => [watch()], [load]: async () => [...list] });
+    const first = renderApp(client(), path);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(within(first.container).getByRole("status", { name: `New ${name}` })).toBeEmptyDOMElement();
+    first.unmount();
+
+    list = [item(2), ...list];
+    const v = view(client(), path);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    const status = v.getByRole("status", { name: `New ${name}` });
+    expect(status).toBeEmptyDOMElement();
+
+    list = [item(3), ...list];
+    await reload();
+    await waitFor(() => expect(status).toHaveTextContent(/^3 .+, 1 new\.$/));
   });
 
   it("announces a new question again when the count is the same as in the last announcement", async () => {
