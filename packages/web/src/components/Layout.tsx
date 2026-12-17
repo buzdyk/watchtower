@@ -6,6 +6,7 @@ import { teamPath, useTeam } from "../team.tsx";
 import { LiveSign } from "./LiveSign.tsx";
 import { MobileMenu } from "./MobileMenu.tsx";
 import { NavLinks } from "./NavLinks.tsx";
+import { ScrollPosition } from "./ScrollPosition.tsx";
 import { TeamSwitcher } from "./TeamSwitcher.tsx";
 
 // The app name links to the Dashboard of the team, so the nav has no Dashboard item (ADR 0002). On the Dashboard,
@@ -42,6 +43,7 @@ export function Layout() {
   };
   return (
     <StartDraftProvider>
+      <ScrollPosition />
       <a className="skip-link" href="#main" onClick={skip}>
         Skip to main content
       </a>

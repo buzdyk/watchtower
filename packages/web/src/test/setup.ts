@@ -7,8 +7,8 @@ import { clearLive } from "../liveCache.ts";
 // goes past the 1 s default.
 configure({ asyncUtilTimeout: 5_000 });
 
-// jsdom has no matchMedia and no scrollIntoView. The stubs: no media query matches, and a scroll does nothing. A test
-// can replace them with vi.spyOn.
+// jsdom has no matchMedia, no scrollIntoView and a scrollTo that only logs an error. The stubs: no media query matches,
+// and a scroll does nothing. A test can replace them with vi.spyOn.
 if (typeof window !== "undefined") {
   window.matchMedia ??= (query: string) =>
     ({
@@ -22,6 +22,7 @@ if (typeof window !== "undefined") {
       dispatchEvent: () => false,
     }) satisfies MediaQueryList;
   Element.prototype.scrollIntoView ??= () => {};
+  window.scrollTo = () => {};
 }
 
 afterEach(() => {
