@@ -327,5 +327,5 @@ function decisionsSection(decisions: Question[]): string {
     const pick = q.options.find((o) => o.key === q.answer?.optionKey);
     return `- **${q.question}**: ${pick?.label ?? q.answer?.optionKey}. ${q.answer?.text ?? ""}`.trimEnd();
   });
-  return ["## Decisions made without asking", "", ...items].join("\n");
+  return ["## Decisions", "", ...items].join("\n");
 }
