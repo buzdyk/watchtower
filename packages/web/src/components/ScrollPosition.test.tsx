@@ -46,7 +46,9 @@ function app() {
       else if (step === "height") w.page.height = a;
       else if (step === "go" || step === "replace") void navigate(a, { replace: step === "replace" });
       else if (step === "pop") {
-        window.dispatchEvent(new PopStateEvent("popstate", { state: { key: keys.get(a) } }));
+        // As BrowserRouter: the entry that the app opened on has no key in its state.
+        const key = keys.get(a);
+        window.dispatchEvent(new PopStateEvent("popstate", { state: key === "default" ? { idx: 0 } : { key } }));
         scroll(b);
       } else void navigate(step === "back" ? -1 : 1);
     });
@@ -58,8 +60,8 @@ afterEach(() => {
 });
 
 describe("ScrollPosition", () => {
-  // y: the position after the steps. calls: the calls of scrollTo in the steps.
-  it.each<{ name: string; steps: Step[]; y: number; calls: number }>([
+  // y: the position after the steps. calls: the calls of scrollTo in the steps. last: the position of the last call.
+  it.each<{ name: string; steps: Step[]; y: number; calls: number; last?: number }>([
     { name: "a link to another path goes to the top", steps: [["scroll", 800], ["go", "/watch"]], y: 0, calls: 1 },
     { name: "a redirect to another path goes to the top", steps: [["scroll", 800], ["replace", "/watch"]], y: 0, calls: 1 },
     {
@@ -75,10 +77,11 @@ describe("ScrollPosition", () => {
       calls: 3,
     },
     {
-      name: "Back to a page that loads first stays at the top, also after the load",
-      steps: [["scroll", 800], ["go", "/watch"], ["height", 0], ["back"], ["height", 2000]],
+      name: "Back to a page that loads first asks for the position that the page had, and the short page stays at the top",
+      steps: [["scroll", 800], ["go", "/watch"], ["height", 0], ["back"]],
       y: 0,
       calls: 2,
+      last: 800,
     },
     { name: "a change of only the query does not scroll", steps: [["scroll", 800], ["go", "/list?tab=b"]], y: 800, calls: 0 },
     { name: "a change of only the hash does not scroll", steps: [["scroll", 800], ["replace", "/list#path"]], y: 800, calls: 0 },
@@ -89,16 +92,23 @@ describe("ScrollPosition", () => {
       calls: 0,
     },
     {
-      name: "a scroll of the browser at the start of a Back does not change the position of the page that the user leaves",
+      name: "a scroll of the browser at the start of a Back to the first entry does not change the position of the page that the user leaves",
       steps: [["scroll", 800], ["go", "/watch"], ["scroll", 300], ["pop", "/list", 800], ["back"], ["forward"]],
       y: 300,
       calls: 3,
     },
-  ])("$name", async ({ steps, y, calls }) => {
+    {
+      name: "a scroll of the browser at the start of a Back to a later entry does not change the position of the page that the user leaves",
+      steps: [["go", "/a"], ["scroll", 800], ["go", "/b"], ["scroll", 300], ["pop", "/a", 800], ["back"], ["forward"]],
+      y: 300,
+      calls: 4,
+    },
+  ])("$name", async ({ steps, y, calls, last }) => {
     const { page, scrollTo, run } = app();
     for (const step of steps) await run(step);
     expect(page.y).toBe(y);
     expect(scrollTo).toHaveBeenCalledTimes(calls);
+    if (last !== undefined) expect(scrollTo).toHaveBeenLastCalledWith(0, last);
   });
 
   it("does not scroll on the first render: the browser decides", () => {

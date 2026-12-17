@@ -1,14 +1,10 @@
 import { useLayoutEffect, useRef } from "react";
 import { useLocation, useNavigationType } from "react-router";
 
-// Sets the scroll position of the window on each move. BrowserRouter does no scroll management, and
-// <ScrollRestoration> of React Router needs a data router.
-// - A link or a redirect to another path: the top.
-// - Back or Forward to another path: the position that the page had when the user left it. The browser keeps the
-//   position in the page, so a page that loads first is short and stays at the top. The load does not scroll it.
-// - A change of only the query or the hash: no change.
-// - The first render, also after a reload, and Back or Forward to a location with no position: the browser decides.
-// The positions are in memory, by the key of the location.
+// Sets the scroll position of the window on each move: BrowserRouter does not, and <ScrollRestoration> needs a data
+// router. A link or a redirect to another path goes to the top. Back or Forward to another path goes to the position
+// that the page had, in memory by the key of the location. A page that loads first is short, so it stays at the top.
+// On a change of only the query or the hash, on the first render, and with no saved position, it does not scroll.
 export function ScrollPosition() {
   const { key, pathname } = useLocation();
   const type = useNavigationType();
@@ -28,11 +24,12 @@ export function ScrollPosition() {
       if (popTo.current !== undefined && popTo.current !== shown.current.key) return;
       y.current = window.scrollY;
     };
-    // The router keeps the key of a location in the state of its history entry.
+    // The router keeps the key of a location in the state of its history entry. The entry that the app opened on
+    // has no key in its state, and the router gives its location the key "default".
     const onPop = (event: PopStateEvent) => {
       const state: unknown = event.state;
       const to = typeof state === "object" && state !== null && "key" in state ? state.key : undefined;
-      popTo.current = typeof to === "string" ? to : undefined;
+      popTo.current = typeof to === "string" ? to : "default";
     };
     window.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("popstate", onPop);
