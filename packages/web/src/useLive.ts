@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ChangeTopic } from "@watchtower/contract";
 import { useChanges } from "./changes.tsx";
 import { savedLive, saveLive } from "./liveCache.ts";
@@ -45,7 +45,9 @@ export function useLive<T>(load: () => Promise<T>, topics?: readonly ChangeTopic
   const startedAt = useRef(0);
   const dataSeq = useRef(0);
   const errorSeq = useRef(0);
-  const mounted = useRef(false);
+  // True after the unmount. It is false before the first effect, so an update in a layout effect of the mount, or in
+  // an effect of a child, is an update of a mounted hook.
+  const unmounted = useRef(false);
   // The key of the data of the last render: undefined with no key, and before the data of the key.
   const dataKey = useRef<string | undefined>(undefined);
 
@@ -98,22 +100,28 @@ export function useLive<T>(load: () => Promise<T>, topics?: readonly ChangeTopic
     };
   }, [changes, topicsKey, key]);
 
+  // A layout effect, so an update in a later layout effect of the component reads the key of this render.
+  useLayoutEffect(() => {
+    dataKey.current = state.data === undefined ? undefined : state.key;
+  }, [state.key, state.data]);
+
   // Each new data of the key goes to the cache: the data of a load and the change of an update. A load that ends
   // after the unmount sets no state, so the cache keeps what it had.
   useEffect(() => {
-    dataKey.current = state.data === undefined ? undefined : state.key;
     if (state.key !== undefined && state.data !== undefined) saveLive(state.key, state.data);
   }, [state.key, state.data]);
 
+  // StrictMode runs the cleanup and then the effect again: the hook is mounted after it.
   useEffect(() => {
-    mounted.current = true;
-    return () => void (mounted.current = false);
+    unmounted.current = false;
+    return () => void (unmounted.current = true);
   }, []);
 
   const update = useCallback((change: (data: T) => T) => {
     version.current += 1;
-    if (mounted.current) return setState((prev) => (prev.data === undefined ? prev : { ...prev, data: change(prev.data) }));
-    // After the unmount, no state takes the change. It goes to the saved data of the key, so the next mount shows it.
+    if (!unmounted.current) setState((prev) => (prev.data === undefined ? prev : { ...prev, data: change(prev.data) }));
+    // The change also goes to the saved data of the key at once. After the unmount, no state takes the change. An
+    // unmount in the batch of the update drops the change of the state before the effect saves it.
     const key = dataKey.current;
     const data = saved<T>(key);
     if (key !== undefined && data !== undefined) saveLive(key, change(data));

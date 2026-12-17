@@ -392,6 +392,30 @@ describe("useLive with saved data", () => {
     expect(keyed(() => new Promise<string[]>(() => {}), "other").result.current.data).toBeUndefined();
   });
 
+  it("update in a layout effect of the mount changes the saved data that the hook shows", async () => {
+    await save("list", ["a"]);
+    const { result } = renderHook(
+      () => {
+        const state = useLive(() => new Promise<string[]>(() => {}), ["runs"], "list");
+        const { update } = state;
+        useLayoutEffect(() => update((list) => [...list, "b"]), [update]);
+        return state;
+      },
+      { wrapper },
+    );
+    expect(result.current.data).toEqual(["a", "b"]);
+  });
+
+  it("update and the unmount in one batch change the saved data", async () => {
+    const { result, unmount } = keyed(() => Promise.resolve(["a"]), "list");
+    await act(async () => {});
+    act(() => {
+      result.current.update((list) => [...list, "b"]);
+      unmount();
+    });
+    expect(keyed(() => new Promise<string[]>(() => {}), "list").result.current.data).toEqual(["a", "b"]);
+  });
+
   it("drops a load that ends after the unmount, and the cache keeps what it had", async () => {
     await save("done:WT:50", "old");
     const late = deferred<string>();
