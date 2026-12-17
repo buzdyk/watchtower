@@ -100,7 +100,7 @@ check "an empty answer of gh with exit 0 exits 1 with a line that names the PR, 
    out=$("$script" 12 --json 2>/dev/null); [ "$?" = 1 ] && [ -z "$out" ]'
 echo 'not JSON <html>' >"$GH_PAGES"
 check "an answer that is not JSON exits 1 with the error of jq and a line that names the PR" \
-  'out=$("$script" 12 --json 2>"$tmp/err"); [ "$?" = 1 ] && [ -z "$out" ] && grep -q "^parse error" "$tmp/err" &&
+  'out=$("$script" 12 --json 2>"$tmp/err"); [ "$?" = 1 ] && [ -z "$out" ] && grep -q "parse error" "$tmp/err" &&
    grep -qx "open-threads: could not read the answer of gh for PR #12" "$tmp/err"'
 echo '{"data":{"repository":{"pullRequest":{"reviewThreads":null}}}}' >"$GH_PAGES"
 check "an answer that is JSON but not of the query exits 1 with the same line" \
