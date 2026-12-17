@@ -923,7 +923,15 @@ describe("watches that the merge of their PR ends", () => {
     });
   });
 
-  // WT-1223: the poll no longer covers the watches with waiting checks.
+  it("read the target in a pass with a null target at the start, so that target() gives it to the runner report", async () => {
+    const r = fixedRepos(null);
+    const { runner } = open([watchRow()], r);
+    r.set("buzdyk/watchtower");
+    await runner.checkMergedPrs();
+    expect(r.read).toHaveBeenCalledTimes(1);
+    expect(r.target()).toBe("buzdyk/watchtower");
+  });
+
   it("the poll reads no waiting checks, drops no check and renames no PR URL of a done watch", async () => {
     const { fake, runner, github } = open([], fixedRepos("buzdyk/watchtower"));
     await runner.checkMergedPrs();

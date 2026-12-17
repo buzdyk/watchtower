@@ -1341,7 +1341,7 @@ export const claimReport = (report: Pick<ReportRunner, "claimStop" | "usageLimit
 export const WT = { team: "WT" } as const;
 
 // The claim stop and the usage limit of each runner report. The repo, the contract version and the team are the same on
-// each report: the tests of the report check them.
+// each report: runs/runner-team.test.ts checks them.
 export const claimCalls = (report: { mock: { calls: unknown[][] } }) =>
   report.mock.calls.map(([input]) => {
     const { claimStop, usageLimit } = input as ReportRunner;
