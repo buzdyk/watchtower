@@ -48,6 +48,7 @@ import { epicMember } from "./publish.ts";
 import { openPrWatches } from "./pr-limit.ts";
 import { masked } from "./run-env.ts";
 import { type Outcome, STOPPED } from "./agent-turn.ts";
+import { NO_CHECK_RUN } from "./check-run.ts";
 import type { StartInput } from "./turns.ts";
 import type { Place, Slots } from "./slots.ts";
 import type { RunnerContext } from "./context.ts";
@@ -303,7 +304,7 @@ export function createClaim(
         await start(r, { kind: "chat", prompt: chatPrompt(r.prompt), cwd: root, branch: null, worktree: null }, stopBeats);
         return;
       }
-      if (r.kind === "check") throw new Error("The runner does not start a check run.");
+      if (r.kind === "check") throw new Error(NO_CHECK_RUN);
       // Each watch has an issue apart from an ops or a check watch (ADR 0038), and the supervisor claims the ops runs.
       if (!r.issue) throw new Error(`The ${r.kind} run has no issue.`);
       const issue = await step("the Linear read of the issue", linear.getIssue(r.issue));
