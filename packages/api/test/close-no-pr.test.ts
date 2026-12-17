@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Client } from "@watchtower/contract";
-import { END_RUNNER, questionInput, setup, syncTodo } from "./helpers.ts";
+import { END_RUNNER, questionInput, setup, startChecks, syncTodo } from "./helpers.ts";
 
 // A watch with no PR closes when its work is over. A parent watch closes when its draft is published with a child. A
 // check, ops or parent watch that unfiled extractions kept open closes when the last one is filed or dropped.
@@ -73,7 +73,7 @@ async function failedCheck(client: Client) {
   const recorded = await client.checks.record({ runId: source.id, title: "The Asks page lists the asks", body: "GET /asks gives 200." });
   const { run: ops } = await client.ops.start({ action: "release", team: "WT" });
   await client.runs.claim({ kind: "ops", team: "WT" });
-  await client.releases.finish(ops.id, { status: "done", sha: SHA, failedStep: null, prs: [{ number: 7, title: "PR 7", url: PR(7) }] });
+  await startChecks(client, await client.releases.finish(ops.id, { status: "done", sha: SHA, failedStep: null, prs: [{ number: 7, title: "PR 7", url: PR(7) }] }));
   await client.runs.update(ops.id, { status: "done" });
   const checkRun = (await client.runs.claim({ team: "WT" }))!;
   expect(checkRun.kind).toBe("check");

@@ -16,7 +16,6 @@ import {
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { extractions, fields, releases, runs, watches } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, teamQuery, validate } from "../http.ts";
-import { startChecks } from "./checks.ts";
 import { pendingFiles } from "../store/extractions.ts";
 import { isEnded, requireRun } from "../store/runs.ts";
 
@@ -254,6 +253,5 @@ export async function finishRelease(tx: Store, runId: string, input: PutRelease)
   // The WHERE is a second protection.
   if (!row) throw conflict(releaseIs("not running"));
   const ended = await withIssuesOf(tx, row);
-  if (ended.status === "done") await startChecks(tx, ended);
   return ended;
 }
