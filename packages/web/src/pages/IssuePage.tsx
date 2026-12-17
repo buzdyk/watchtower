@@ -26,21 +26,16 @@ export function IssueRoute() {
 // The page of an issue whose row is of another team is under that team. The team is of the row, not the prefix of the
 // key: team NS can sync DEV-n issues. The route loads the row, not the titles: the titles are empty until their load
 // succeeds, and empty does not tell that the issue has no row. With no row (404), or when the load fails, the page stays
-// under the team of the path. The page gets the row for its header, so the issue loads once. The topics of the row
+// under the team of the path. Before the first answer, the page is pending: it shows only its header, with the key, and
+// with the title when the issue titles have it. The page gets the row for its header, so the issue loads once. The topics of the row
 // are the ones of the header: a change of the issues can move the row to another team, and a change of the blockers
 // loads the row again for the blockers of the header. A load keeps the last row, so a load does not unmount the page.
 function IssueOfTeam({ issue }: { issue: string }) {
   const team = useTeam();
   const row = useIssueRow(issue);
   const { data, error } = row;
-  if (data === undefined && !error)
-    return (
-      <section className="page">
-        <LoadStrip />
-      </section>
-    );
   if (data && data.team !== team) return <ToTeamOfItem team={data.team} path={`/issues/${encodeURIComponent(issue)}`} />;
-  return <IssuePage issue={issue} row={row} />;
+  return <IssuePage issue={issue} row={row} pending={data === undefined && !error} />;
 }
 
 // runs: newest first. The page shows no run list: the runs give the status of each watch. watchOf maps
@@ -56,8 +51,9 @@ const tabOf = (data: IssueData): Tab => (waitingOf(data) > 0 ? "questions" : "wa
 
 // The issue, its current watch and Start dev run in the header. The watches, the open questions and
 // the answered questions in tabs. The user answers a question on the page of its watch. row: the load of the issue for
-// the header.
-export function IssuePage({ issue, row }: { issue: string; row: IssueRow }) {
+// the header. pending: the route waits for the row, which can be of another team. The page then shows the heading and
+// starts no load. The key of the load starts it when the wait ends. The heading is the same element before and after.
+export function IssuePage({ issue, row, pending = false }: { issue: string; row: IssueRow; pending?: boolean }) {
   const client = useClient();
   const id = useId();
   // The tab of the first load of this mount that ends. A later load does not change it.
@@ -66,6 +62,7 @@ export function IssuePage({ issue, row }: { issue: string; row: IssueRow }) {
   // the tab from under the focus.
   const [picked, setPicked] = useState<Tab | null>(null);
   const state = useLive(async (): Promise<IssueData> => {
+    if (pending) return new Promise<never>(() => {});
     const [open, answered, runs, watches] = await Promise.all([
       client.questions.list({ status: "open", issue }),
       client.questions.list({ status: "answered", issue }),
@@ -79,7 +76,7 @@ export function IssuePage({ issue, row }: { issue: string; row: IssueRow }) {
     const loaded = { open, answered: newestFirst(answered), runs, watches, watchOf };
     setFirst((was) => was ?? tabOf(loaded));
     return loaded;
-  }, topicsOf("questions", "runs", "watches"), liveKey("issuePage", issue));
+  }, topicsOf("questions", "runs", "watches"), pending ? "pending" : liveKey("issuePage", issue));
   const { data, error, loading } = state;
   // The open questions that wait (Question.waits): the count of the Questions tab. The tab lists each open question.
   const waiting = data ? waitingOf(data) : 0;
@@ -117,19 +114,23 @@ export function IssuePage({ issue, row }: { issue: string; row: IssueRow }) {
   return (
     <section className="page" aria-labelledby="page-title">
       <IssueHeader issue={issue} row={row}>
-        <p className="card-meta">
-          <a href={issueUrl(issue)} target="_blank" rel="noreferrer">
-            Open in Linear
-          </a>
-        </p>
-        <div className="issue-actions">
-          {current && data && (
+        {!pending && (
+          <>
             <p className="card-meta">
-              <WatchItem watch={current} run={latestRun(data.runs, current)} />
+              <a href={issueUrl(issue)} target="_blank" rel="noreferrer">
+                Open in Linear
+              </a>
             </p>
-          )}
-          <StartDevRun issue={issue} />
-        </div>
+            <div className="issue-actions">
+              {current && data && (
+                <p className="card-meta">
+                  <WatchItem watch={current} run={latestRun(data.runs, current)} />
+                </p>
+              )}
+              <StartDevRun issue={issue} />
+            </div>
+          </>
+        )}
       </IssueHeader>
       {loading && <LoadStrip />}
       {error && (

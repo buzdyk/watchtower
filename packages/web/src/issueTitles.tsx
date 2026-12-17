@@ -24,6 +24,11 @@ export function useIssueTitle(key: string): string | undefined {
   return titles.get(key)?.title;
 }
 
+// The title of the issue, as useIssueTitle gives it. Out of an IssueTitlesProvider, undefined.
+export function useListedIssueTitle(key: string): string | undefined {
+  return useContext(IssueTitlesContext)?.get(key)?.title;
+}
+
 // The team of the row of the issue: not the prefix of the key, as an issue can move to another team with its key.
 // Undefined until a load of the list succeeds, or when the store has no row for the key. Out of an IssueTitlesProvider
 // too: a link then takes the path with no team, whose route loads the issue.

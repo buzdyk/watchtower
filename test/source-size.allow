@@ -37,7 +37,7 @@
 820 packages/web/src/pages/RunCard.tsx
 844 packages/web/src/pages/Settings.tsx
 366 packages/web/src/pages/Settings.tsx:SettingsForm
-678 packages/web/src/pages/WatchPage.tsx
-548 packages/web/src/pages/WatchPage.tsx:WatchChat
+637 packages/web/src/pages/WatchPage.tsx
+514 packages/web/src/pages/WatchPage.tsx:WatchChat
 666 packages/web/src/test/fixtures.ts
 425 packages/web/src/test/render.tsx:fakeClient

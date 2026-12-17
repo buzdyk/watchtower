@@ -21,16 +21,13 @@ import { MessageBox } from "../components/chat/MessageBox.tsx";
 import { noWaitText, QuestionList } from "../components/chat/QuestionList.tsx";
 import { DiskHold } from "../components/DiskHold.tsx";
 import { FailedMark } from "../components/FailedMark.tsx";
-import { IssueHeader } from "../components/IssueHeader.tsx";
 import { LoadState } from "../components/LoadState.tsx";
 import { TeamLine } from "../components/TeamLine.tsx";
 import { TestWatchNote } from "../components/TestWatch.tsx";
 import { UsageLine } from "../components/UsageLine.tsx";
 import { MergeVerdict } from "../components/MergeVerdict.tsx";
 import { LivePath } from "../components/WatchPath.tsx";
-import { PrMergedBadge } from "../components/PrMergedBadge.tsx";
 import { CopyValue } from "../components/CopyButton.tsx";
-import { PrIconLink } from "../components/IconLinks.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { Time } from "../components/Time.tsx";
 import { liveKey, loaded, useLive } from "../useLive.ts";
@@ -49,12 +46,12 @@ import type { PickFacts } from "./Suggestions.tsx";
 import { DraftTab } from "./watch/DraftTab.tsx";
 import { IssueRuns } from "./watch/IssueRuns.tsx";
 import { MarkDone } from "./watch/MarkDone.tsx";
+import { WatchHeader } from "./watch/WatchHeader.tsx";
 import { RunList } from "./watch/RunList.tsx";
 import { isActive, isOps } from "./watch/runs.ts";
 import { loadChat, loadExchanges } from "./watch/watch-data.ts";
 import { WatchPr } from "./watch/WatchPr.tsx";
 import { chatPath, ownerPath } from "../owner.ts";
-import { startedWords } from "../writer.ts";
 import { teamPath, useTeam } from "../team.tsx";
 import { ToTeamOfItem } from "../teamRoutes.tsx";
 import { LoadStrip } from "../components/LoadStrip.tsx";
@@ -399,8 +396,6 @@ function WatchChat({ watchId }: { watchId: string }) {
   };
   // The PR of the watch shows in the header as an icon link, not on its run rows.
   const prUrl = state.data?.watch.prUrl ?? null;
-  // A watch can stay open after the merge of its PR. A done watch shows the done line instead.
-  const prMerged = Boolean(state.data?.watch.prMergedAt && !state.data.watch.doneAt);
   // Mark done and Resume are in the Actions tab, so the header tells on each tab that the watch is done.
   // The line gets the focus after Mark done.
   const doneAt = state.data?.watch.doneAt ?? null;
@@ -415,9 +410,6 @@ function WatchChat({ watchId }: { watchId: string }) {
     const watch = await client.watches.setPr(watchId, { prUrl: url });
     flushSync(() => changeWatch(watch));
   };
-  // Null: the header shows no start actor.
-  const startedBy = state.data?.watch.startedBy ?? null;
-  const startedVia = state.data?.watch.startedVia ?? null;
   // The branch of the watch is the branch of its latest run that has one.
   const branch = state.data?.watch.runs.findLast((r) => r.branch)?.branch ?? null;
   const branchLine = branch && (
@@ -439,41 +431,12 @@ function WatchChat({ watchId }: { watchId: string }) {
   if (state.data && state.data.watch.team !== team) return <ToTeamOfItem team={state.data.watch.team} path={`/watches/${encodeURIComponent(watchId)}`} />;
   return (
     <section className="page" aria-labelledby="page-title">
-      {/* A new header for each key, so the data of an old key does not show. */}
-      {issue ? (
-        <IssueHeader key={issue} issue={issue} titleLine prUrl={prUrl} prMerged={prMerged} underTitle={doneLine}>
-          {startedBy && (
-            <p className="card-meta">
-              <span>Started {startedWords(startedBy, startedVia)}</span>
-            </p>
-          )}
-          {testLine}
-          {teamLine}
-          {branchLine}
-          {usageLine}
-        </IssueHeader>
-      ) : (
-        <header className="watch-header">
-          <div className="title-line">
-            <h1 id="page-title">Watch</h1>
-            {prUrl && <PrIconLink url={prUrl} />}
-            {prUrl && prMerged && <PrMergedBadge />}
-          </div>
-          {doneLine}
-          {state.data && (
-            <p className="card-meta">
-              <span>
-                Started {startedBy && <>{startedWords(startedBy, startedVia)} </>}
-                <Time at={state.data.watch.createdAt} />
-              </span>
-            </p>
-          )}
-          {testLine}
-          {teamLine}
-          {branchLine}
-          {usageLine}
-        </header>
-      )}
+      <WatchHeader watchId={watchId} watch={state.data?.watch} doneLine={doneLine}>
+        {testLine}
+        {teamLine}
+        {branchLine}
+        {usageLine}
+      </WatchHeader>
       {/* The status is in the page before the hold, so a screen reader reads the line when the hold starts.
           The hold loads the disks only after the watch loads, and not on a done watch. */}
       <div role="status">{state.data && !state.data.watch.doneAt && <DiskHold team={state.data.watch.team} />}</div>
