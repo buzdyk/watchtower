@@ -2,7 +2,7 @@ import { act, waitFor, within } from "@testing-library/react";
 import { ApiRequestError, type Chat, type Run } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
 import { activity, ask, chatListItem, chatWithRuns, extraction, feedEvent, message, question, run, search, suggestion } from "../test/fixtures.ts";
-import { fakeClient, findNoOpenChats, setupUser, view, type View } from "../test/render.tsx";
+import { changes, fakeClient, findNoOpenChats, renderApp, setupUser, view, type View } from "../test/render.tsx";
 
 // A chat is its own entity, not a watch (ADR 0038).
 
@@ -459,6 +459,30 @@ describe("Run again", () => {
 
     expect(v.queryByRole("button", { name: "Run again" })).not.toBeInTheDocument();
     expect(tab).toHaveFocus();
+  });
+
+  // As on the watch page: the saved chat of the first mount has the number of its third load, and the number of a
+  // load on the second mount is higher.
+  it("shows after a sent message on a second mount, while the load of the page does not end", async ({ signal }) => {
+    const user = setupUser(signal);
+    const first = fakeClient({ getChat: async () => chatWithRuns({ runs: [failed] }) });
+    const { unmount } = renderApp(first, "/wt/chats/c1");
+    for (const loads of [1, 2, 3]) {
+      await waitFor(() => expect(first.chats.get).toHaveBeenCalledTimes(loads));
+      await act(async () => changes.ready());
+    }
+    unmount();
+
+    let calls = 0;
+    const client = fakeClient({
+      getChat: () => (++calls === 1 ? new Promise(() => {}) : Promise.resolve(chatWithRuns(stuck))),
+      sendChat: async () => message({ id: "m3", watchId: null, chatId: "c1", text: "Go on" }),
+    });
+    const v = view(client, "/wt/chats/c1");
+    await user.type(await v.findByRole("textbox", { name: "Message" }), "Go on");
+    await user.click(v.getByRole("button", { name: "Send" }));
+    expect(await v.findByRole("button", { name: "Run again" })).toBeInTheDocument();
+    expect(client.chats.get).toHaveBeenCalledTimes(2);
   });
 
   it.each([

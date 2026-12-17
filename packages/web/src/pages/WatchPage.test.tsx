@@ -7,7 +7,7 @@ import { ClientProvider, type WebClient } from "../client.tsx";
 import { activity, ask, check, draft, draftDoc, extraction, finding, findingAnswer, findingVerdict, issue, message, question, review, run, runDocument, runnerState, search, usage, watch } from "../test/fixtures.ts";
 import { mockClipboard } from "../test/clipboard.ts";
 import { headingFaults, mockOverflow } from "../test/a11y.ts";
-import { changes, fakeClient, InTeam, reload, setupUser, type View, view } from "../test/render.tsx";
+import { changes, fakeClient, InTeam, reload, renderApp, setupUser, type View, view } from "../test/render.tsx";
 import { formatRelative } from "../time.ts";
 import { expectSmallIcons, expectWatchIcon } from "../test/iconLinks.ts";
 import { actions, card, chat, css, inbox, openActions, openInbox, openRuns, rulesOf, started, type User, withRuns } from "../test/watchPage.ts";
@@ -2859,6 +2859,32 @@ describe("a load of the watch that ends after a write of the page", () => {
     await act(async () => held.resolve());
     await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
     expect(mergeMain(v)).toBeDisabled();
+  });
+
+  // The saved watch of the first mount has the number of its third load. The number of a load on the second mount is
+  // higher, so the load after a sent message is not dropped as older than the saved watch.
+  it("takes the load after a sent message on a second mount, while the load of the page does not end", async ({ signal }) => {
+    const user = setupUser(signal);
+    const more = { getIssue: async () => issue({ key: "WT-7", title: "Retry the sync" }), extractions: async () => [] };
+    const first = fakeClient({ getWatch: async () => onIssue(), ...more });
+    const { unmount } = renderApp(first, "/wt/watches/w1");
+    for (const loads of [1, 2, 3]) {
+      await waitFor(() => expect(first.watches.get).toHaveBeenCalledTimes(loads));
+      await act(async () => changes.ready());
+    }
+    unmount();
+
+    let calls = 0;
+    const client = fakeClient({
+      getWatch: () => (++calls === 1 ? new Promise(() => {}) : Promise.resolve({ ...onIssue(), messageWaits: true })),
+      addMessage: async () => message({ id: "m9", author: "user", runId: null, text: "Go on." }),
+      ...more,
+    });
+    const v = view(client, "/wt/watches/w1");
+    await send(user, v);
+    const markDone = actions(v).getByRole("button", { name: /^Mark done/ });
+    await waitFor(() => expect(markDone).toHaveAccessibleDescription("Mark done waits for the reply to the message."));
+    expect(client.watches.get).toHaveBeenCalledTimes(2);
   });
 
   // The load after Run again does not end, so the page has no newer load when the load after a sent message ends.
