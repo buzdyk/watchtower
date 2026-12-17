@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import type { RunKind } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { ANSWER_SKILLS, HANDOFF_PR_SKILLS } from "../src/agent-turn.ts";
@@ -112,6 +112,11 @@ describe("PROMPT_BUNDLE_PATHS", () => {
 
   it("has the SKILL.md of each skill that the runner loads into a session", () => {
     expect(loadedPaths().filter((path) => !PROMPT_BUNDLE_PATHS.includes(path))).toEqual([]);
+  });
+
+  it("has only paths that the starter bundle of the repo has (bundles/starter/)", () => {
+    const starter = new URL("../../../bundles/starter/", import.meta.url);
+    expect(PROMPT_BUNDLE_PATHS.filter((path) => !existsSync(new URL(path, starter)))).toEqual([]);
   });
 
   it("has only paths that a prompt names, and the skills that the runner loads", () => {

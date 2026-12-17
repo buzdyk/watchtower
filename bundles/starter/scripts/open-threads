@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# open-threads: prints the open review threads of a PR of the repo of the current directory.
+#
+# Usage: open-threads <pr> [--json]
+#
+# It reads the threads with one GraphQL query of gh, page by page, and keeps the threads that are not resolved.
+# With no flag, each thread is a block of text: its ID, its place in the diff, then each comment with its author.
+# With --json, the output is one JSON array. Each item has id (the node ID of the thread, PRRT_...), path, line,
+# outdated, and comments: the author, the body and the url of each comment, the oldest first.
+# Exit 0 also with no open thread. Exit 2 for bad arguments. Exit 1 when gh or jq fails or is missing.
+set -euo pipefail
+
+usage() {
+  echo "usage: open-threads <pr> [--json]" >&2
+  exit 2
+}
+
+pr=
+json=0
+for arg in "$@"; do
+  case "$arg" in
+    --json) json=1 ;;
+    -*) usage ;;
+    *) [ -z "$pr" ] || usage; pr=$arg ;;
+  esac
+done
+[[ $pr =~ ^[1-9][0-9]*$ ]] || usage
+
+for tool in gh jq; do
+  command -v "$tool" >/dev/null || { echo "open-threads: $tool is missing" >&2; exit 1; }
+done
+
+# gh puts the owner and the name of the repo in place of {owner} and {repo}, and gives $endCursor to each next page.
+query='
+query($owner: String!, $name: String!, $pr: Int!, $endCursor: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $pr) {
+      reviewThreads(first: 50, after: $endCursor) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          id
+          isResolved
+          isOutdated
+          path
+          line
+          originalLine
+          comments(first: 100) {
+            nodes { author { login } body url }
+          }
+        }
+      }
+    }
+  }
+}'
+
+pages=$(gh api graphql --paginate -F owner='{owner}' -F name='{repo}' -F pr="$pr" -f query="$query") || {
+  echo "open-threads: gh could not read the threads of PR #$pr" >&2
+  exit 1
+}
+
+# gh prints one JSON document for each page.
+threads=$(jq -s '
+  [ .[]
+    | (.data.repository.pullRequest // error("no PR")).reviewThreads.nodes[]
+    | select(.isResolved | not)
+    | { id,
+        path,
+        line: (.line // .originalLine),
+        outdated: .isOutdated,
+        comments: [ .comments.nodes[] | { author: (.author.login // "ghost"), body, url } ] } ]
+' <<<"$pages" 2>/dev/null) || {
+  echo "open-threads: the answer of gh has no PR #$pr" >&2
+  exit 1
+}
+
+if [ "$json" = 1 ]; then
+  printf '%s\n' "$threads"
+  exit 0
+fi
+
+count=$(jq 'length' <<<"$threads")
+if [ "$count" = 0 ]; then
+  echo "PR #$pr has no open review thread."
+  exit 0
+fi
+echo "PR #$pr: $count open review threads"
+jq -r '
+  .[]
+  | "",
+    "\(.id)  \(.path):\(.line // "?")\(if .outdated then "  (outdated)" else "" end)",
+    (.comments[] | "  @\(.author): \(.body | gsub("\n"; "\n    "))")
+' <<<"$threads"
