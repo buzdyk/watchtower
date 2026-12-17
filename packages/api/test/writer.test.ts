@@ -130,6 +130,23 @@ describe.each(WRITERS)("the writes of table 2 with $name", ({ headers, actor, vi
     expect(event).toMatchObject({ actor, via, kind: "watch-started" });
   });
 
+  it.each([
+    ["scope", "Backlog"],
+    ["dev", "Todo"],
+  ] as const)("POST /sightings/:id/decision with %s: the started watch has the writer, and watch-started", async (action, status) => {
+    const { app, client } = await setup();
+    const writer = clientWith(app, headers);
+    // The first sync of WT, then a new issue that waits for work: a sighting.
+    await client.issues.upsert([issueInput({ key: "WT-1" })]);
+    await client.issues.upsert([issueInput({ key: "WT-2", status, updatedAt: new Date(Date.now() + 60_000).toISOString() })]);
+    const [sighting] = await client.sightings.list({ status: "open" });
+    const decided = await writer.sightings.decide(sighting!.id, { action, message: null });
+    expect(await client.watches.get(decided.watchId!)).toMatchObject({ issue: "WT-2", startedBy: actor, startedVia: via });
+    const id = `watch:${decided.watchId}-started`;
+    expect((await feed(client)).find((e) => e.id === id)).toMatchObject({ actor, via, kind: "watch-started" });
+    expect((await feed(client, "watchtower")).find((e) => e.id === id)).toBeUndefined();
+  });
+
   it("POST /watches/:id/messages and POST /chats/:id/messages: the message event, and the author stays user", async () => {
     const { app, client } = await setup();
     const writer = clientWith(app, headers);

@@ -6,6 +6,7 @@ import { testPrErrorLines, testPrLines } from "./check-test-pr.ts";
 import { DISK_PATHS } from "./disk.ts";
 import { handoffMessage, type CappedShape, type Shape } from "./handoff/blocks.ts";
 import type { LinearIssue } from "./linear.ts";
+import { LOAD_LINES, subagentLoadLine, SUITE_LINES } from "./load-prompts.ts";
 import { PROJECT_RUNNER_COMMAND } from "./ops.ts";
 import { PROJECT_RELEASE_STEPS } from "./ops-project-release.ts";
 import { RESOLVE_STOP, STOPPED_SUMMARY } from "./ops-tools.ts";
@@ -62,19 +63,6 @@ const CHECK_LINE =
 // A full disk stops the step. The agent does not work around it with files of other runs.
 const DF_COMMAND = `df -h ${DISK_PATHS.join(" ")}`;
 const ENOSPC_LINE = `On ENOSPC ("no space left on device"), stop the step. Do not copy files from other runs, worktrees or /tmp. Run \`${DF_COMMAND}\` and call ask_question with its output. After the answer, do the step again from the start.`;
-
-// Load on the host stops no flaky test: it makes the host slow for each run and stack on it. The rule protects the host,
-// not one repo, so each run with Bash gets it from the runner package, also with a bundle that does not have it.
-const LOAD_LINES = [
-  "Do not prove or reproduce a flaky test by load: no loops of a test suite, no runs of it in parallel, no stress-ng or other load tools. Load on the host makes it slow for all runs and stacks on it.",
-  "Run a test once and read its output. A flaky test goes to the user as a question or an extraction, with the output of the failed run.",
-  "Start a long check once and wait for its exit. Do not poll its log in a loop.",
-];
-
-// The system prompt goes only to the main agent: a subagent that runs tests gets the rule from it.
-function subagentLoadLine(pr: number): string {
-  return `Tell each subagent that runs tests: do not prove or reproduce a flaky test by load (no loops of a test suite, no runs of it in parallel, no stress-ng or other load tools). Run a test once, and for a flaky test stop with \`QUESTIONS — PR #${pr} <step>\` and put the output of the failed run in its report.`;
-}
 
 const OPEN_FINDING_LINE =
   "A finding of a grill or a review that you do not fix is an extraction: call record_extraction for it. Do not put it only in the PR body.";
@@ -210,7 +198,7 @@ export function systemAppend(
     ...decide,
     ...(chat ? CHAT_EXTRACTION_LINES : EXTRACTION_LINES),
     ...(chat ? CHAT_LINES : []),
-    ...(bash && !chat ? LOAD_LINES : []),
+    ...(bash && !chat ? [...LOAD_LINES, ...SUITE_LINES] : []),
     ...(bundle ? [bundleLine(bundle)] : []),
     ...(handoff ? onPrLines(handoff, bundle, agents) : []),
     ...(search ? SEARCH_LINES : []),

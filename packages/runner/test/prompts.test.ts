@@ -933,19 +933,36 @@ describe("the rule of no load in the prompts", () => {
     "check with the test tools": checkSystemAppend(true, 7, "/b/x", null, false),
   };
 
+  // A run that changes code runs a whole suite two times, and only the failing test files between them (WT-1101).
+  const suite = [
+    /^For the first check of a change, run the tests of each changed package once\. AGENTS\.md of the repo names the command\.$/m,
+    /^When tests fail, rerun only the failing test files \(`vitest run <file> …`, or `-t <name>` for one test\), until they pass\. Do not run the whole suite again to check a fix\.$/m,
+    /^For the last check, run the tests of each changed package once more, after the fixes\.$/m,
+    /^Do not run a whole suite in a loop, for any reason: no `for` or `while` loop, no script that runs the suite again, and no rerun of the same suite with no change of code between\.$/m,
+  ];
+  const checks = ["check", "check with the test tools"];
+
   it.each(Object.entries(runs))("gives the rule to a %s run", (_kind, append) => {
     for (const line of lines) expect(append).toMatch(line);
   });
 
+  it.each(Object.entries(runs).filter(([kind]) => !checks.includes(kind)))("gives the rule of the failing test files to a %s run", (_kind, append) => {
+    for (const line of suite) expect(append).toMatch(line);
+  });
+
+  it("gives no rule of the failing test files to a check run: it changes no code", () => {
+    for (const kind of checks) for (const line of suite) expect(runs[kind as keyof typeof runs]).not.toMatch(line);
+  });
+
   it("gives no rule to a chat or a scoping run: they have no Bash", () => {
     for (const append of [systemAppend(true, false, undefined, true, true, "/b/x"), systemAppend(true, true, undefined, false, true, "/b/x", false)]) {
-      for (const line of lines) expect(append).not.toMatch(line);
+      for (const line of [...lines, ...suite]) expect(append).not.toMatch(line);
     }
   });
 
   it("tells a handoff and an answer run to pass the rule to each subagent that runs tests", () => {
     const subagent =
-      /^Tell each subagent that runs tests: do not prove or reproduce a flaky test by load \(no loops of a test suite, no runs of it in parallel, no stress-ng or other load tools\)\. Run a test once, and for a flaky test stop with `QUESTIONS — PR #42 <step>` and put the output of the failed run in its report\.$/m;
+      /^Tell each subagent that runs tests: do not prove or reproduce a flaky test by load \(no loops of a test suite, no runs of it in parallel, no stress-ng or other load tools\)\. Run the tests of each changed package once, then rerun only the failing test files \(`vitest run <file> …`, or `-t <name>` for one test\), until they pass, then run the tests of each changed package once more\. Do not run a whole suite in a loop, for any reason \(no `for` or `while` loop, no script that runs the suite again, and no rerun of the same suite with no change of code between\)\. Run a test once, and for a flaky test stop with `QUESTIONS — PR #42 <step>` and put the output of the failed run in its report\.$/m;
     expect(runs.handoff).toMatch(subagent);
     expect(runs.answer).toMatch(subagent);
     for (const append of [runs["skim handoff"], runs.merge, runs.dev]) expect(append).not.toContain("Tell each subagent that runs tests");

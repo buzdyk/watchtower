@@ -81,13 +81,16 @@ describe("watches.started_by", () => {
     expect(await startedBy(client, linked.startedWatchId!)).toBe("user");
   });
 
-  it("a sighting starts a watch: watchtower", async () => {
+  it("the user starts a watch with Scope on a sighting: user, and the start is not in the feed of watchtower", async () => {
     const { client } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-1" })]);
     await client.issues.upsert([issueInput({ key: "WT-2", status: "Backlog", updatedAt: new Date(Date.now() + 60_000).toISOString() })]);
     const [sighting] = await client.sightings.list({ status: "open" });
     const decided = await client.sightings.decide(sighting!.id, { action: "scope", message: null });
-    expect(await startedBy(client, decided.watchId!)).toBe("watchtower");
+    expect(await startedBy(client, decided.watchId!)).toBe("user");
+    const id = `watch:${decided.watchId}-started`;
+    expect(byId(await all(client, "user"), id)).toMatchObject({ actor: "user", via: null, kind: "watch-started" });
+    expect(byId(await all(client, "watchtower"), id)).toBeUndefined();
   });
 
   it("Jev or the runner starts a watch (POST /watches with startedBy, a release check): watchtower", async () => {
