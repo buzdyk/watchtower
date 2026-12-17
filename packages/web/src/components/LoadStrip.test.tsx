@@ -28,7 +28,8 @@ describe("LoadStrip", () => {
     expect(strip).toMatch(/\n  opacity: 0;/);
     expect(strip.match(/\b150ms\b/g)).toHaveLength(2);
     expect(strip).toMatch(/load-strip-in [^,;]*\b150ms forwards[,;]/);
-    expect(css).toMatch(/@keyframes load-strip-in \{\s*to \{\s*opacity: 1;\s*\}\s*\}/);
+    const fade = css.slice(css.indexOf("@keyframes load-strip-in"), css.indexOf("@keyframes load-strip-move"));
+    expect(fade).toMatch(/@keyframes load-strip-in \{\s*to \{\s*opacity: 1;\s*\}\s*\}/);
   });
 
   it("shows after the same delay, stays visible and does not move with reduced motion", () => {
