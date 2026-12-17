@@ -14,6 +14,7 @@ import { NotFoundPage } from "./NotFoundPage.tsx";
 import { watchPath } from "../owner.ts";
 import { useTeam } from "../team.tsx";
 import { ToTeamOfItem } from "../teamRoutes.tsx";
+import { LoadStrip } from "../components/LoadStrip.tsx";
 
 // The key resets the page state, so a move to another issue does not show the data of the last one.
 export function IssueRoute() {
@@ -35,9 +36,7 @@ function IssueOfTeam({ issue }: { issue: string }) {
   if (data === undefined && !error)
     return (
       <section className="page">
-        <p className="state" role="status">
-          Loading…
-        </p>
+        <LoadStrip />
       </section>
     );
   if (data && data.team !== team) return <ToTeamOfItem team={data.team} path={`/issues/${encodeURIComponent(issue)}`} />;
@@ -121,7 +120,7 @@ export function IssuePage({ issue, row }: { issue: string; row: IssueRow }) {
           <StartDevRun issue={issue} />
         </div>
       </IssueHeader>
-      {loading && <p className="state" role="status">Loading…</p>}
+      {loading && <LoadStrip />}
       {error && (
         <p className="state state-error" role="alert">
           {data ? "Could not refresh. Showing the last data." : `Could not load: ${error.message}`}

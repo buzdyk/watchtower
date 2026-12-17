@@ -2,6 +2,7 @@ import { useClient } from "../client.tsx";
 import { TeamRunnerRow } from "../components/RunnerRow.tsx";
 import { useTeam } from "../team.tsx";
 import { useLive } from "../useLive.ts";
+import { LoadStrip } from "../components/LoadStrip.tsx";
 
 // The days of the chart, today included.
 export const MERGED_DAYS = 30;
@@ -30,7 +31,7 @@ export function DashboardPage() {
       ) : live.data ? (
         <MergedChart counts={counts} />
       ) : (
-        <p className="state-muted">Loading…</p>
+        <LoadStrip />
       )}
     </section>
   );
