@@ -158,15 +158,13 @@ describe("color tokens", () => {
 
 describe("status roles", () => {
   it.each([
-    // CI passed, run done
-    [".badge-passed", "success"],
+    // run done
     [".badge-done", "success"],
     // CI failed, run failed, merge verdict hold (the "no" of the verdict)
     [".badge-failed", "danger"],
-    // waiting, queued, needs answer
+    // waiting, queued
     [".badge-waiting", "attention"],
     [".badge-queued", "attention"],
-    [".badge-needs-user", "attention"],
     // PR merged, watch done
     [".badge-merged", "done"],
     [".badge-watch-done", "done"],

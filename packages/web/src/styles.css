@@ -1480,7 +1480,6 @@ button.icon-button:disabled {
 }
 
 .badge-waiting,
-.badge-needs-user,
 .badge-queued,
 .badge-publishing {
   color: var(--attention-fg);
@@ -1488,7 +1487,6 @@ button.icon-button:disabled {
 }
 
 .badge-done,
-.badge-passed,
 .badge-published {
   color: var(--success-fg);
   background: var(--success-muted);
