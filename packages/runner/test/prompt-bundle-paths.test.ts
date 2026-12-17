@@ -119,6 +119,18 @@ describe("PROMPT_BUNDLE_PATHS", () => {
     expect(PROMPT_BUNDLE_PATHS.filter((path) => !existsSync(new URL(path, starter)))).toEqual([]);
   });
 
+  // A text names a section of /answer-pr as §<number>: the source of the prompts and of the answer tools has each one.
+  it("names only sections of /answer-pr that the skill of the starter bundle has as a heading", () => {
+    const sections = ["prompts.ts", "answer-tools.ts"]
+      .flatMap((file) => readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8").split("\n"))
+      .filter((line) => line.includes(":answer-pr"))
+      .flatMap((line) => [...line.matchAll(/§(\d+)/g)].map((m) => m[1]!));
+    expect(sections.length).toBeGreaterThan(0);
+    const skill = readFileSync(new URL("../../../bundles/starter/docs/skills/answer-pr/SKILL.md", import.meta.url), "utf8");
+    const headings = [...skill.matchAll(/^## §(\d+) /gm)].map((m) => m[1]);
+    expect([...new Set(sections)].filter((section) => !headings.includes(section))).toEqual([]);
+  });
+
   it("has only paths that a prompt names, and the skills that the runner loads", () => {
     const named = namedPaths(promptTexts().join("\n"), new RegExp(`/${PLUGIN}:([\\w-]+)`, "g"));
     expect([...PROMPT_BUNDLE_PATHS].sort()).toEqual([...new Set([...named, ...loadedPaths()])].sort());
