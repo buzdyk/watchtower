@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { RecordAsk, RecordCheckResult } from "./asks.ts";
+import { RecordAsk } from "./asks.ts";
 
 describe("record ask", () => {
   const ask = { runId: "r1", title: "Merge PR #12", body: "The checks pass." };
@@ -43,24 +43,5 @@ describe("record ask", () => {
     expect(RecordAsk.safeParse({ ...ask, url: "https://admin@github.com/" }).error?.issues[0]?.message).toContain("no user name or password");
     expect(RecordAsk.safeParse({ ...ask, urlLabel: "PR #12" }).success).toBe(false);
     for (const urlLabel of [" ", "a".repeat(41)]) expect(RecordAsk.safeParse({ ...ask, url: "https://a.io", urlLabel }).success).toBe(false);
-  });
-});
-
-describe("record check result", () => {
-  const result = { runId: "r1", result: "needs-user", body: "Open the release." } as const;
-
-  it("takes the url and the label of the page of the action as record ask does", () => {
-    expect(RecordCheckResult.parse({ ...result, url: " http:github.com/x ", urlLabel: " Release " })).toMatchObject({
-      url: "http://github.com/x",
-      urlLabel: "Release",
-    });
-    expect(RecordCheckResult.parse(result)).not.toHaveProperty("url");
-  });
-
-  it("refuses a url that record ask refuses, and a label without a url", () => {
-    for (const url of ["javascript:alert(1)", "https://admin:s3cret@github.com/"]) {
-      expect(RecordCheckResult.safeParse({ ...result, url }).success).toBe(false);
-    }
-    expect(RecordCheckResult.safeParse({ ...result, urlLabel: "Release" }).success).toBe(false);
   });
 });

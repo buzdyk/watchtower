@@ -6,7 +6,6 @@ import {
   CreateWatch,
   DEV_STATUSES,
   DigestQuery,
-  DropChecks,
   MergedWatch,
   PutMergeVerdict,
   SetFullHandoff,
@@ -18,7 +17,6 @@ import {
   samePr,
   type Activity,
   type Ask,
-  type Check,
   type Digest,
   type Extraction,
   type MergedWatchResult,
@@ -50,7 +48,6 @@ import { issueTeam } from "../row-team.ts";
 import { startedBy, writerOf } from "../writer.ts";
 import { ACTIVITY_RETENTION_DAYS, listWatchActivity } from "./activity.ts";
 import { listAsks } from "./asks.ts";
-import { dropChecks, dropChecksOfPr, listChecks } from "./checks.ts";
 import { watchDigest } from "./digest.ts";
 import { listExtractions, unfixMerged } from "../store/extractions.ts";
 import { addUserMessage, latestRunUnstarted, listMessages, messageWaits } from "./messages.ts";
@@ -88,8 +85,7 @@ async function requireIssueInTeam(store: Reader, issue: string) {
 
 // The user or the overseer (by) ends the watch, after the checks of doneBlocker. A done watch stays as it is. A run
 // that waits only for the publish of its draft (draftWaitRun) ends done with the watch, and the draft stays
-// unpublished. A watch with no PR drops its waiting checks (ADR 0024). A watch with a PR keeps them for the merged-PR
-// poll of the runner.
+// unpublished.
 async function markDone(store: Store, id: string, by: DoneBy): Promise<Watch> {
   const watch = await requireWatch(store, id);
   if (watch.doneAt) return watch;
@@ -103,7 +99,6 @@ async function markDone(store: Store, id: string, by: DoneBy): Promise<Watch> {
       .set({ status: "done", turnWakeupId: null, heldBy: [], heldByPaths: [], forcedAt: null, updatedAt: at, statusAt: at })
       .where(eq(runs.id, draftWait));
   }
-  await dropChecks(store, watch);
   const [done] = await store
     .update(watches)
     .set({ doneAt: now(), doneBy: by.actor, doneVia: by.via, doneReason: null })
@@ -174,15 +169,13 @@ async function startRun(store: Store, id: string, input: { kind: StartKind; prom
 // A done watch takes it too: it starts no run. The time is openedAt, else the time of the call.
 // With expectedPrUrl, it writes only while the stored URL is exactly expectedPrUrl, else it gives the stored watch:
 // a PR that another call set after the caller's read stays. A null expectedPrUrl writes only while the watch has no PR.
-// testPr: the PR is the test PR of the release checks, and the watch gets testPr (ADR 0027), also with the same URL.
 async function setPr(
   store: Store,
   id: string,
-  { prUrl, openedAt, expectedPrUrl, testPr }: { prUrl: string; openedAt?: string; expectedPrUrl?: string | null; testPr?: true },
+  { prUrl, openedAt, expectedPrUrl }: { prUrl: string; openedAt?: string; expectedPrUrl?: string | null },
 ): Promise<Watch> {
-  const stored = await requireWatch(store, id);
-  if (expectedPrUrl !== undefined && stored.prUrl !== expectedPrUrl) return stored;
-  const watch = testPr && !stored.testPr ? await markTestPr(store, stored.id) : stored;
+  const watch = await requireWatch(store, id);
+  if (expectedPrUrl !== undefined && watch.prUrl !== expectedPrUrl) return watch;
   if (watch.prUrl === prUrl) return watch;
   const merge = watch.prUrl && samePr(watch.prUrl, prUrl) ? {} : { prMergedAt: null, mergeDoneAt: null, mergeVerdict: null };
   const [row] = await store
@@ -193,12 +186,6 @@ async function setPr(
   if (!row) return requireWatch(store, id);
   await logPr(store, row.id, watch.prUrl, prUrl, row.prOpenedAt!);
   return row;
-}
-
-// Gives the watch testPr (ADR 0027). Nothing clears it.
-async function markTestPr(store: Store, id: string): Promise<Watch> {
-  const [row] = await store.update(watches).set({ testPr: true }).where(eq(watches.id, id)).returning(watchFields);
-  return row!;
 }
 
 // The condition of the expectedPrUrl of setPr on the stored PR URL: none for undefined, no PR for null.
@@ -315,7 +302,7 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
         .orderBy(asc(runs.createdAt), asc(runs.seq));
       return c.json({
         ...watch,
-        runs: await toRuns(db, list),
+        runs: toRuns(list),
         suggestions: await listSuggestions(db, ofWatch(watch.id)),
         messageWaits: await messageWaits(db, ofWatch(watch.id)),
         answerWaits: await answerWaits(db, watch.id),
@@ -368,19 +355,9 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
       const watch = await requireWatch(db, c.req.param("id"));
       return c.json((await listAsks(db, watch.id)) satisfies Ask[]);
     })
-    .get("/:id/checks", async (c) => {
-      const watch = await requireWatch(db, c.req.param("id"));
-      return c.json((await listChecks(db, watch.id)) satisfies Check[]);
-    })
     .get("/:id/documents", async (c) => {
       const watch = await requireWatch(db, c.req.param("id"));
       return c.json((await listWatchDocuments(db, watch.id)) satisfies RunDocument[]);
-    })
-    // The runner drops the waiting checks of the watch (ADR 0024): see dropChecksOfPr.
-    .post("/:id/checks/drop", async (c) => {
-      const { prUrl, reason } = await readBody(c, DropChecks);
-      const dropped = await db.write(async (tx) => dropChecksOfPr(tx, await requireWatch(tx, c.req.param("id")), prUrl, reason));
-      return c.json(dropped satisfies Check[]);
     })
     .get("/:id/path", async (c) => c.json((await watchPath(db, c.req.param("id"))) satisfies WatchPath))
     .get("/:id/reply-rounds", async (c) => {

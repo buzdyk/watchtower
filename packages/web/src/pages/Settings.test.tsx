@@ -73,24 +73,23 @@ describe("settings page", () => {
     expect(client.settings.versions).not.toHaveBeenCalledWith("WT");
   });
 
-  it("the form has a group with a heading for Merge, Flow, Review, Capacity, Release checks, Models and Linear, each with its fields", async () => {
+  it("the form has a group with a heading for Merge, Flow, Review, Capacity, Models and Linear, each with its fields", async () => {
     const v = view(wt(), "/settings/WT");
     const f = within(await form(v));
     const groups = f.getAllByRole("group");
-    expect(f.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Merge", "Flow", "Review", "Capacity", "Release checks", "Models", "Linear"]);
+    expect(f.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Merge", "Flow", "Review", "Capacity", "Models", "Linear"]);
     const labels = (g: HTMLElement) => [...g.querySelectorAll<HTMLInputElement>("select, textarea, input")].map((c) => c.labels?.[0]?.textContent);
-    expect(groups.map((g) => g.querySelector("legend")?.textContent)).toEqual(["Merge", "Flow", "Review", "Capacity", "Release checks", "Models", "Linear"]);
-    expect(labels(groups[6]!)).toEqual(["Linear team", "Linear project"]);
-    expect(groups.slice(0, 5).map(labels)).toEqual([
+    expect(groups.map((g) => g.querySelector("legend")?.textContent)).toEqual(["Merge", "Flow", "Review", "Capacity", "Models", "Linear"]);
+    expect(labels(groups[5]!)).toEqual(["Linear team", "Linear project"]);
+    expect(groups.slice(0, 4).map(labels)).toEqual([
       ["Merge main", "Auto merge", "Merge hold paths"],
       ["Handoff after dev", "Dev after scoping"],
       ["Full review paths", "Test paths", "Output proof threshold", "Light review threshold", "Skim size limit", "Max handoff rounds"],
       ["Max runs", "Max open PRs"],
-      ["Check run writes"],
     ]);
     // Models: a table with a model and an effort for each run kind of the runner.
-    const table = within(groups[5]!).getByRole("table");
-    expect(within(table).getAllByRole("rowheader").map((h) => h.textContent)).toEqual(["scoping", "dev", "handoff", "merge", "answer", "chat", "check"]);
+    const table = within(groups[4]!).getByRole("table");
+    expect(within(table).getAllByRole("rowheader").map((h) => h.textContent)).toEqual(["scoping", "dev", "handoff", "merge", "answer", "chat"]);
     expect(within(table).getByRole("textbox", { name: "Model of dev runs" })).toHaveValue("");
     expect(within(table).getByRole("combobox", { name: "Effort of dev runs" })).toHaveValue("");
   });
@@ -165,10 +164,6 @@ describe("settings page", () => {
       ["never", "Never"],
       ["rules", "By the merge rule"],
     ]);
-    expect(options("Check run writes")).toEqual([
-      ["off", "Off: a check run only reads"],
-      ["on", "On: a check run writes to the test PR"],
-    ]);
     for (const name of ["Handoff after dev", "Dev after scoping"])
       expect(options(name)).toEqual([
         ["auto", "Automatic"],
@@ -216,7 +211,6 @@ describe("settings page", () => {
     expect(f.getByRole("textbox", { name: "Full review paths" })).toHaveValue(DEFAULT_TEAM_SETTINGS.fullReviewPaths.join("\n"));
     expect(f.getByRole("textbox", { name: "Test paths" })).toHaveValue(DEFAULT_TEAM_SETTINGS.testPaths.join("\n"));
     expect(f.getByRole("textbox", { name: "Max runs" })).toHaveValue("5");
-    expect(f.getByRole("combobox", { name: "Check run writes" })).toHaveValue("off");
     expect(main(v).queryByText("default")).not.toBeInTheDocument();
     const list = await main(v).findByRole("list", { name: "Versions" });
     const rows = within(list).getAllByRole("listitem");
@@ -277,21 +271,20 @@ describe("settings page", () => {
     expect(save(v)).toBeDisabled();
   });
 
-  it("Edit and Save sends one POST with base the current number, the note and all seventeen keys; on 201 the page shows the new version as current", async ({ signal }) => {
+  it("Edit and Save sends one POST with base the current number, the note and all sixteen keys; on 201 the page shows the new version as current", async ({ signal }) => {
     const user = setupUser(signal);
-    const v3 = settingsVersion({ id: "sv3", number: 3, note: "Fewer runs", settings: { ...v2.settings, maxRuns: 3, releaseCheckWrites: true } });
+    const v3 = settingsVersion({ id: "sv3", number: 3, note: "Fewer runs", settings: { ...v2.settings, maxRuns: 3 } });
     const writeSettings = vi.fn(async () => v3);
     const v = view(wt({ writeSettings }), "/settings/WT");
     const f = within(await form(v));
     await user.clear(f.getByRole("textbox", { name: "Max runs" }));
     await user.type(f.getByRole("textbox", { name: "Max runs" }), "3");
-    await user.selectOptions(f.getByRole("combobox", { name: "Check run writes" }), "on");
     await user.type(f.getByRole("textbox", { name: "Note" }), "Fewer runs");
     await user.click(save(v));
     expect(writeSettings).toHaveBeenCalledTimes(1);
-    expect(writeSettings).toHaveBeenCalledWith("WT", { base: 2, note: "Fewer runs", settings: { ...v2.settings, maxRuns: 3, releaseCheckWrites: true } });
+    expect(writeSettings).toHaveBeenCalledWith("WT", { base: 2, note: "Fewer runs", settings: { ...v2.settings, maxRuns: 3 } });
     expect(Object.keys((writeSettings.mock.calls[0] as unknown[])[1] as object)).toEqual(["base", "note", "settings"]);
-    expect(Object.keys(((writeSettings.mock.calls[0] as unknown[])[1] as { settings: object }).settings)).toHaveLength(17);
+    expect(Object.keys(((writeSettings.mock.calls[0] as unknown[])[1] as { settings: object }).settings)).toHaveLength(16);
     expect(await saveStatus(v)).toHaveTextContent("Saved version 3.");
     const current = main(v).getByRole("region", { name: "Current settings" });
     expect(within(current).getByText("current")).toHaveClass("badge");
@@ -301,7 +294,7 @@ describe("settings page", () => {
     const rows = within(main(v).getByRole("list", { name: "Versions" })).getAllByRole("listitem");
     expect(rows).toHaveLength(3);
     expect(rows[0]).toHaveTextContent(/^v3current/);
-    expect(rows[0]).toHaveTextContent("Changed: Max runs, Check run writes");
+    expect(rows[0]).toHaveTextContent("Changed: Max runs");
   });
 
   // max_open_prs: empty is no limit, and a value under 1 is an error.
@@ -536,14 +529,14 @@ describe("settings page", () => {
       throw new ApiRequestError(400, {
         error: "validation failed",
         issues: [
-          { path: "settings.releaseCheckWrites", message: "Invalid input" },
+          { path: "settings.linearTeam", message: "Invalid input" },
           { path: "settings.maxRuns", message: "Too big" },
         ],
       });
     });
     const v = view(wt({ writeSettings }), "/settings/WT");
     const f = within(await form(v));
-    await user.selectOptions(f.getByRole("combobox", { name: "Check run writes" }), "on");
+    await user.selectOptions(f.getByRole("combobox", { name: "Handoff after dev" }), "manual");
     await user.click(save(v));
     await waitFor(() => expect(f.getByRole("textbox", { name: "Max runs" })).toHaveFocus());
   });
@@ -791,15 +784,6 @@ describe("settings page", () => {
   it("the hint of Max runs tells that the --max-runs flag of serve goes over it", async () => {
     const field = within(await form(view(wt(), "/settings/WT"))).getByRole("textbox", { name: "Max runs" });
     expect(field).toHaveAccessibleDescription(expect.stringContaining("The --max-runs flag of serve goes over it."));
-  });
-
-  it("releaseCheckWrites of a team that is not WT has the note that only the WT runner uses it; the hint names the branch", async () => {
-    const ns = view(fakeClient({ runners: async () => [runnerState("NS")] }), "/settings/NS");
-    const nsField = within(await form(ns, "NS")).getByRole("combobox", { name: "Check run writes" });
-    expect(nsField).toHaveAccessibleDescription(expect.stringContaining("Only the WT runner uses this setting."));
-    const wtField = within(await form(view(wt(), "/settings/WT"))).getByRole("combobox", { name: "Check run writes" });
-    expect(wtField).toHaveAccessibleDescription(expect.stringContaining("the open PR of the branch watchtower/release-checks"));
-    expect(wtField).not.toHaveAccessibleDescription(expect.stringContaining("Only the WT runner"));
   });
 });
 
@@ -1223,7 +1207,6 @@ describe("settings version page", () => {
     expect(meta).toHaveTextContent(/^current.*Merge by the rules$/);
     const values = main(v).getByRole("region", { name: "Values" });
     expect(values).toHaveTextContent("Max runs5");
-    expect(values).toHaveTextContent("Check run writesoff");
     expect(values).toHaveTextContent("Output proof threshold0.8");
     expect(values).toHaveTextContent("Light review threshold0.8");
     expect(values).toHaveTextContent("Skim size limit50");
@@ -1256,15 +1239,14 @@ describe("settings version page", () => {
   });
 
   // Null of maxOpenPrs means no limit.
-  it("shows no limit for a null max open PRs, and on for check run writes", async () => {
-    const v3 = settingsVersion({ id: "sv3", number: 3, settings: { ...v2.settings, maxOpenPrs: null, releaseCheckWrites: true } });
+  it("shows no limit for a null max open PRs", async () => {
+    const v3 = settingsVersion({ id: "sv3", number: 3, settings: { ...v2.settings, maxOpenPrs: null } });
     const v = view(
       wt({ settingsVersions: async () => [v3, v2, v1], settingsVersion: async (_team, number) => ({ 1: v1, 2: v2, 3: v3 })[number]! }),
       "/wt/settings/versions/3",
     );
     const values = await main(v).findByRole("region", { name: "Values" });
     expect(values).toHaveTextContent("Max open PRsno limit");
-    expect(values).toHaveTextContent("Check run writeson");
   });
 
   it("version 1 shows all keys, with only the new value", async () => {
@@ -1284,7 +1266,6 @@ describe("settings version page", () => {
       "Max handoff rounds",
       "Max runs",
       "Max open PRs",
-      "Check run writes",
       "Run models",
       "Linear team",
       "Linear project",
@@ -1298,7 +1279,7 @@ describe("run models of a version", () => {
     const v3 = settingsVersion({
       id: "sv3",
       number: 3,
-      settings: { ...v2.settings, runModels: { dev: { model: "claude-opus-5-5", effort: "xhigh" }, chat: { model: null, effort: "low" }, check: { model: "claude-haiku-5-5", effort: null } } },
+      settings: { ...v2.settings, runModels: { dev: { model: "claude-opus-5-5", effort: "xhigh" }, chat: { model: null, effort: "low" }, merge: { model: "claude-haiku-5-5", effort: null } } },
     });
     const v = view(
       wt({ settingsVersions: async () => [v3, v2, v1], settingsVersion: async (_team, number) => ({ 1: v1, 2: v2, 3: v3 })[number]! }),
@@ -1306,7 +1287,7 @@ describe("run models of a version", () => {
     );
     const changes = await main(v).findByRole("list", { name: "Changed keys" });
     expect(within(changes).getByRole("listitem", { name: "Run models" })).toHaveTextContent(
-      "Run modelsOldnoneNewdev: claude-opus-5-5, extra high effortchat: default model, low effortcheck: claude-haiku-5-5, default effort",
+      "Run modelsOldnoneNewdev: claude-opus-5-5, extra high effortmerge: claude-haiku-5-5, default effortchat: default model, low effort",
     );
   });
 
@@ -1316,7 +1297,7 @@ describe("run models of a version", () => {
       number: 3,
       settings: {
         ...v2.settings,
-        runModels: { check: { model: "claude-haiku-5-5", effort: null }, handoff: { model: null, effort: "high" }, scoping: { model: "claude-opus-5-5", effort: null } },
+        runModels: { merge: { model: "claude-haiku-5-5", effort: null }, handoff: { model: null, effort: "high" }, scoping: { model: "claude-opus-5-5", effort: null } },
       },
     });
     const v = view(
@@ -1325,7 +1306,7 @@ describe("run models of a version", () => {
     );
     const kinds = (box: HTMLElement) => within(box).getAllByText(/^(scoping|dev|handoff|merge|answer|chat|check):/).map((c) => c.textContent!.split(":")[0]);
     const changes = await main(v).findByRole("list", { name: "Changed keys" });
-    expect(kinds(within(changes).getByRole("listitem", { name: "Run models" }))).toEqual(["scoping", "handoff", "check"]);
-    expect(kinds(main(v).getByRole("region", { name: "Values" }))).toEqual(["scoping", "handoff", "check"]);
+    expect(kinds(within(changes).getByRole("listitem", { name: "Run models" }))).toEqual(["scoping", "handoff", "merge"]);
+    expect(kinds(main(v).getByRole("region", { name: "Values" }))).toEqual(["scoping", "handoff", "merge"]);
   });
 });

@@ -5,7 +5,7 @@ import { type Api, first } from "../db/index.ts";
 import { fields, runs, watches } from "../db/schema.ts";
 import { now, readBody, teamQuery, validate } from "../http.ts";
 import { requireRowTeam } from "../row-team.ts";
-import { activeCheckRun, insertRun, ofClaimer, ofTeam, requireRun, requireRunFits, selectRuns, toRuns, withHead, withStack } from "../store/runs.ts";
+import { insertRun, ofClaimer, ofTeam, requireRun, requireRunFits, selectRuns, toRuns, withHead, withStack } from "../store/runs.ts";
 import { issueOf, requireDevStatus, requireNotDone, requireOpenIssue, requireWatch } from "../store/watches.ts";
 import { ACTIVITY_RETENTION_DAYS } from "./activity.ts";
 import { runReportRoutes } from "./run-reports.ts";
@@ -53,15 +53,13 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
       const rows = await selectRuns(db)
         .where(and(issue ? onIssue(issue) : undefined, status ? eq(runs.status, status) : undefined, team ? ofTeam(team) : undefined))
         .orderBy(desc(runs.createdAt), desc(runs.seq));
-      return c.json((await toRuns(db, rows)) satisfies Run[]);
+      return c.json(toRuns(rows) satisfies Run[]);
     })
     // The write lock comes before the select of the oldest queued run, so two claims never get the same run.
     // The WHERE also checks that the run is still queued, as a second check on the claim. A held run waits for
     // its blockers: the claim skips it until the runner clears heldBy. A run held for an overlap of paths waits for the
     // open work that changes its paths: the claim skips it until the runner clears heldByPaths, apart from a forced run
-    // (ADR 0042), and the claim of a forced run clears it. A queued check run waits while another
-    // check run of the team is running, waiting or interrupted: the check runs of a team share the one test watch of
-    // the team (ADR 0027, ADR 0033). The claim
+    // (ADR 0042), and the claim of a forced run clears it. The claim
     // gives the turn to the runner of the query. Only a run of a watch of the team of the query (ADR 0033). The claim
     // clears the bundle version and the settings version of an earlier turn: the runner of the turn sets the versions
     // that it loads with a write of bundleVersionId and settingsVersionId alone (ADR 0034, ADR 0036). The forced runs
@@ -72,7 +70,6 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
       const { kind, runner = null, team, forced, chat, skipDev } = validate(ClaimQuery, teamQuery(c));
       const run = await db.write(async (tx) => {
         const at = now();
-        const checkBusy = await activeCheckRun(tx, team);
         const oldest = await first(
           tx
             .select({ id: runs.id, statusAt: runs.statusAt })
@@ -84,7 +81,6 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
                 or(sql`${runs.heldByPaths} = '[]'::jsonb`, isNotNull(runs.forcedAt)),
                 ofClaimer(kind),
                 ofTeam(team),
-                checkBusy ? sql`${runs.kind} is distinct from 'check'` : undefined,
                 forced ? isNotNull(runs.forcedAt) : undefined,
                 chat ? eq(runs.kind, "chat") : sql`${runs.kind} is distinct from 'chat'`,
                 skipDev ? sql`(${runs.kind} is distinct from 'dev' or ${runs.forcedAt} is not null)` : undefined,

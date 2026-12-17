@@ -9,7 +9,6 @@ import {
   Effort,
   HandoffAfterDev,
   MergeMain,
-  RELEASE_TEST_BRANCH,
   type SettingsVersion,
   type TeamSettings,
   UnreadableBodyError,
@@ -108,7 +107,6 @@ type Fields = {
   testPaths: string;
   maxRuns: string;
   maxOpenPrs: string;
-  releaseCheckWrites: "off" | "on";
   outputProofThreshold: string;
   lightReviewThreshold: string;
   skimMaxLines: string;
@@ -133,7 +131,6 @@ const fieldsOf = (s: TeamSettings): Fields => ({
   testPaths: s.testPaths.join("\n"),
   maxRuns: String(s.maxRuns),
   maxOpenPrs: s.maxOpenPrs === null ? "" : String(s.maxOpenPrs),
-  releaseCheckWrites: s.releaseCheckWrites ? "on" : "off",
   outputProofThreshold: String(s.outputProofThreshold),
   lightReviewThreshold: String(s.lightReviewThreshold),
   skimMaxLines: String(s.skimMaxLines),
@@ -186,7 +183,6 @@ const settingsOf = (fields: Fields): TeamSettings => ({
   testPaths: holdGlobs(fields.testPaths),
   maxRuns: wholeNumber(fields.maxRuns, 1)!,
   maxOpenPrs: wholeNumber(fields.maxOpenPrs, 1),
-  releaseCheckWrites: fields.releaseCheckWrites === "on",
   outputProofThreshold: threshold(fields.outputProofThreshold),
   lightReviewThreshold: threshold(fields.lightReviewThreshold),
   skimMaxLines: wholeNumber(fields.skimMaxLines, 0)!,
@@ -215,7 +211,6 @@ const HINTS: Record<SettingKey, string> = {
   maxRuns: "The most agent turns of the runner at a time, besides the forced slot and the chat turns. The --max-runs flag of serve goes over it.",
   maxOpenPrs:
     "The most open PRs of the team: the PRs that are not merged and not closed, and the dev runs that run or are interrupted and have no PR yet. At the limit, the runner starts no new dev run: the open PRs get the runs for their handoffs and merges. A dev run that a person forces does not wait. Empty: no limit.",
-  releaseCheckWrites: `On: a check run gets the test tools. They write only to the test PR, the open PR of the branch ${RELEASE_TEST_BRANCH}. The runner opens the PR, its issue and its watch when there is none, and never merges it. Off: a check run only reads.`,
   outputProofThreshold:
     "From 0 to 1. A handoff run gets output proof, with no screenshots, when Jev gives output proof a probability at or above it. With output proof, the size rule gives skim review to a branch with no more changed lines in its code files than the skim size limit, when the PR touches no full review path.",
   lightReviewThreshold:
@@ -240,7 +235,6 @@ const CHOICES = {
   handoffAfterDev: HandoffAfterDev.options,
   devAfterScoping: DevAfterScoping.options,
   autoMerge: AutoMerge.options,
-  releaseCheckWrites: ["off", "on"],
 } as const;
 
 const isChoice = (key: SettingKey): key is keyof typeof CHOICES => key in CHOICES;
@@ -405,7 +399,6 @@ function SettingsForm({
     "aria-describedby": [
       `${id}-${key}-hint`,
       shown[key] && `${id}-${key}-error`,
-      key === "releaseCheckWrites" && team !== MAIN_TEAM && `${id}-${key}-note`,
       warningOf(key) != null && `${id}-${key}-warning`,
     ]
       .filter(Boolean)
@@ -570,7 +563,6 @@ function SettingsForm({
                 hint={hintOf(team, key)}
                 error={shown[key]}
                 warning={warningOf(key)}
-                note={key === "releaseCheckWrites" && team !== MAIN_TEAM ? `Only the ${MAIN_TEAM} runner uses this setting.` : undefined}
               >
                 {input(key)}
               </Field>
@@ -632,8 +624,8 @@ async function currentVersion(client: ReturnType<typeof useClient>, team: string
   }
 }
 
-// A label, the control, a hint, a note, the error and a warning. The control has the id and its aria-describedby names
-// the hint, the error, the note and the warning by the id with -hint, -error, -note and -warning. A field that can warn
+// A label, the control, a hint, the error and a warning. The control has the id and its aria-describedby names
+// the hint, the error and the warning by the id with -hint, -error and -warning. A field that can warn
 // has warning null while it has no warning: its status stays in the page, so that a screen reader reads a warning that
 // a later report brings.
 function Field({
@@ -641,7 +633,6 @@ function Field({
   label,
   hint,
   error,
-  note,
   warning,
   children,
 }: {
@@ -649,7 +640,6 @@ function Field({
   label: string;
   hint: string;
   error?: string;
-  note?: string;
   warning?: ReactNode;
   children: ReactNode;
 }) {
@@ -660,11 +650,6 @@ function Field({
       <span id={`${id}-hint`} className="field-hint">
         {hint}
       </span>
-      {note && (
-        <span id={`${id}-note`} className="field-hint">
-          {note}
-        </span>
-      )}
       {error && (
         <span id={`${id}-error`} className="field-error">
           {error}

@@ -5,7 +5,6 @@ import {
   DEV_STATUSES,
   DONE_WAITS,
   isClosed,
-  TEST_WATCH_FIRST_RUN,
   unfiledBlock,
   type Actor,
   type StartedWatch,
@@ -18,7 +17,6 @@ import { first, type Reader, type Store } from "../db/index.ts";
 import { type DoneReason, draftDocs, drafts, extractions, findings, issues, questions, reviews, runs, sightings, wakeups, watchFields, watches } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now } from "../http.ts";
 import { issueTeam } from "../row-team.ts";
-import { dropChecks } from "../routes/checks.ts";
 import { messageWaits } from "../routes/messages.ts";
 import { ofWatch } from "../routes/owner.ts";
 import { requireRunnerTeam } from "../routes/runner.ts";
@@ -100,8 +98,7 @@ async function hasRunOfKind(store: Reader, watchId: string, kind: "ops" | "check
 // a watch is the team of the row of its issue (WT-1076). With no row: team, the team of the request, and 400 with no
 // team. Each watch of a team other than WT gets 400
 // while the team has no runner report: no runner claims its runs (ADR 0033). A watch always has an issue: a chat
-// starts at POST /chats (ADR 0038). branch: the branch of the first run. stopFirstRun: the first run stops at once, so
-// the watch is open with no active run (the watch of the test PR, ADR 0027).
+// starts at POST /chats (ADR 0038). branch: the branch of the first run.
 export async function startWatch(
   store: Store,
   input: {
@@ -113,7 +110,6 @@ export async function startWatch(
     startedBy: Actor;
     startedVia?: Via;
     branch?: string;
-    stopFirstRun?: boolean;
   },
 ): Promise<StartedWatch> {
   const team = (await issueTeam(store, input.issue)) ?? input.team;
@@ -134,15 +130,9 @@ export async function startWatch(
       createdAt: at,
       startedBy: input.startedBy,
       startedVia: input.startedVia ?? null,
-      testPr: input.stopFirstRun === true,
     })
     .returning(watchFields);
-  const queued = await insertRun(store, watch!, input.kind, input.prompt, { branch: input.branch ?? null, fromSighting: input.fromSighting });
-  // The watch of the test PR (ADR 0027): the first run only holds the branch, and stops in the same write, so no claim
-  // takes it.
-  const run = input.stopFirstRun
-    ? await withStack(store, await stopRun(store, await requireRun(store, queued.id), TEST_WATCH_FIRST_RUN, { actor: "watchtower", via: null }))
-    : queued;
+  const run = await insertRun(store, watch!, input.kind, input.prompt, { branch: input.branch ?? null, fromSighting: input.fromSighting });
   await store
     .update(sightings)
     .set({ status: "watched", message: input.prompt.trim() ? input.prompt : null, watchId: watch!.id, decidedAt: at })
@@ -281,7 +271,7 @@ export async function closeWaits(store: Store, watchId: string) {
 export type DoneBy = { actor: Actor; via: Via };
 
 // The watch closes with no PR after the checks of Mark done (doneBlocker), with the close steps of Mark done: the
-// waits close (closeWaits), and a watch with no PR drops its waiting checks (dropChecks). A done watch keeps its
+// waits close (closeWaits). A done watch keeps its
 // doneAt. A blocker keeps the watch open: a later event tries the close again. True when the watch closed.
 // The close is a close of Watch Tower (ADR 0040): doneBy is watchtower and doneVia is null. The act that comes
 // before it, for example the Drop of the user, keeps its own writer. reason: the doneReason of the close, null by
@@ -290,7 +280,6 @@ export async function closeIfNoBlocker(tx: Store, watchId: string, at: string, r
   const watch = await requireWatch(tx, watchId);
   if (watch.doneAt || (await doneBlocker(tx, watch))) return false;
   await closeWaits(tx, watch.id);
-  await dropChecks(tx, watch);
   await tx
     .update(watches)
     .set({ doneAt: at, doneBy: "watchtower", doneVia: null, doneReason: reason })

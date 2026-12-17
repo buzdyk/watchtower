@@ -16,7 +16,6 @@ describe("the watch rows", () => {
     startedBy: null,
     startedVia: null,
     fullHandoff: false,
-    testPr: false,
   };
   const inProgress = {
     ...watch,

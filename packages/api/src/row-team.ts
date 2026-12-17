@@ -7,7 +7,6 @@ import { first, type Reader } from "./db/index.ts";
 import {
   asks,
   chats,
-  checks,
   drafts,
   exchanges,
   extractions,
@@ -35,7 +34,6 @@ export type RowKind =
   | "question"
   | "wakeup"
   | "ask"
-  | "check"
   | "search"
   | "suggestion"
   | "release"
@@ -56,7 +54,6 @@ const routeKinds: Record<string, RowKind> = {
   questions: "question",
   wakeups: "wakeup",
   asks: "ask",
-  checks: "check",
   releases: "release",
   "reply-rounds": "replyRound",
   replies: "reply",
@@ -72,7 +69,6 @@ const routeKinds: Record<string, RowKind> = {
 const runRows = {
   question: questions,
   ask: asks,
-  check: checks,
   search: searches,
   suggestion: suggestions,
   release: releases,

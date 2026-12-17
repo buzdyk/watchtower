@@ -9,7 +9,7 @@ import {
   RUN_TURN_OF_OTHER_RUNNER,
   WAKEUP_NOT_PENDING,
 } from "@watchtower/contract";
-import { END_RUNNER, agentRun, questionInput, setup, startRun, syncTodo } from "./helpers.ts";
+import { END_RUNNER, agentRun, insertCheckRun, questionInput, setup, startRun, syncTodo } from "./helpers.ts";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 
@@ -316,6 +316,20 @@ describe("runs", () => {
     expect(await client.runs.claim({ team: "WT" })).toBeNull();
 
     expect(await client.runs.update(run.id, { status: "failed", error: "Stopped." })).toMatchObject({ heldBy: [] });
+  });
+
+  // WT-1220: a check run of an old store has no rule: the claim takes each queued one, and a change to running gives no
+  // 409 for another active check run.
+  it("claims queued check runs one after the other, and gives no 409 for another active check run", async () => {
+    const { client, db } = await setup();
+    const first = await insertCheckRun(db, { status: "queued", watchDone: false });
+    const second = await insertCheckRun(db, { status: "queued", watchDone: false });
+    const claimed = [await client.runs.claim({ team: "WT" }), await client.runs.claim({ team: "WT" })];
+    expect(claimed.map((r) => [r!.kind, r!.status]).sort()).toEqual([["check", "running"], ["check", "running"]]);
+    expect(new Set(claimed.map((r) => r!.id))).toEqual(new Set([first.runId, second.runId]));
+    await client.runs.update(first.runId, { status: "waiting", runner: END_RUNNER });
+    expect(await client.runs.update(first.runId, { status: "running" })).toMatchObject({ status: "running" });
+    expect("waitsForCheck" in (await client.runs.get(second.runId))).toBe(false);
   });
 
   // The hold check of the runner reads the queue, and the claim of another runner can take the run before

@@ -26,9 +26,8 @@
 //   merged     the handoff runs that can have extraction misses: on a watch with a merged PR, the last handoff of
 //              the watch before the merge, on that PR, with no range. When each such handoff has a range, the last
 //              handoff before the merge.
-//   extractions  the misses: the extractions tied to the PR after its merge. These are the extractions of the
-//              watch, and the extractions of the failed release checks of the watch, which are on the check watch.
-//              They count on the merged handoff of the watch.
+//   extractions  the misses: the extractions of the watch tied to the PR after its merge. They count on the merged
+//              handoff of the watch.
 //
 // With --buckets, two more tables calibrate the thresholds of ADR 0031. Each counted handoff run goes in a bucket of
 // 0.05 by its pLight, and again by its pOutput: 0.80-0.85 holds 0.80 and up to but not 0.85, and 0.95-1.00 holds 1. A
@@ -322,11 +321,6 @@ for (const [watchId, ofWatch] of byWatch) {
       rows.get(shapeOf(handoff)).merged++;
       const extractions = new Map();
       for (const e of await get(`/watches/${encodeURIComponent(watchId)}/extractions`)) extractions.set(e.id, e);
-      for (const check of await get(`/watches/${encodeURIComponent(watchId)}/checks`)) {
-        if (check.extractionId && !extractions.has(check.extractionId)) {
-          extractions.set(check.extractionId, await get(`/extractions/${encodeURIComponent(check.extractionId)}`));
-        }
-      }
       const misses = [...extractions.values()].filter((e) => time(e.createdAt) > mergedAt).length;
       rows.get(shapeOf(handoff)).extractions += misses;
       mergedOf.set(handoff.id, { prUrl: watch.prUrl, extractions: misses });

@@ -112,7 +112,6 @@ export function run(overrides: Partial<Run> = {}): Run {
     opsFollowUp: null,
     heldBy: [],
     heldByPaths: [],
-    waitsForCheck: null,
     fromSighting: false,
     stoppedAt: null,
     bundleVersionId: null,
@@ -159,7 +158,6 @@ export function watch(overrides: Partial<Watch> = {}): Watch {
     mergeVerdict: null,
     startedBy: null,
     fullHandoff: false,
-    testPr: false,
     ...overrides,
   });
 }

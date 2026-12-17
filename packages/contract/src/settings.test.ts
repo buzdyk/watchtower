@@ -20,21 +20,20 @@ describe("settings.ts", () => {
       autoMerge: "rules",
     });
     expect(StoredTeamSettings.parse({}).mergeHoldPaths).not.toBe(DEFAULT_TEAM_SETTINGS.mergeHoldPaths);
-    expect(Object.keys(StoredTeamSettings.out.shape)).toEqual(Object.keys(TeamSettings.shape));
+    expect(Object.keys(StoredTeamSettings.shape)).toEqual(Object.keys(TeamSettings.shape));
     expect(WriteSettingsVersion.safeParse({ base: null, note: "", settings: missing }).success).toBe(false);
     expect(WriteSettingsVersion.safeParse({ base: null, note: "", settings: { ...DEFAULT_TEAM_SETTINGS, extra: 1 } }).success).toBe(false);
   });
 
-  // WT-926: a version from before releaseCheckWrites has releaseTestPr. A number there turned the test tools on.
-  it("reads a version with releaseTestPr and no releaseCheckWrites as on for a number and off for null, and drops releaseTestPr", () => {
-    const { releaseCheckWrites: _, ...old } = DEFAULT_TEAM_SETTINGS;
-    expect(StoredTeamSettings.parse({ ...old, releaseTestPr: 469 })).toEqual({ ...DEFAULT_TEAM_SETTINGS, releaseCheckWrites: true });
-    expect(StoredTeamSettings.parse({ ...old, releaseTestPr: null })).toEqual({ ...DEFAULT_TEAM_SETTINGS, releaseCheckWrites: false });
-    expect(StoredTeamSettings.parse({ releaseTestPr: 469 }).releaseCheckWrites).toBe(true);
-    expect(StoredTeamSettings.parse({}).releaseCheckWrites).toBe(false);
-    expect(StoredTeamSettings.parse({ releaseTestPr: 469, releaseCheckWrites: false }).releaseCheckWrites).toBe(false);
-    expect(StoredTeamSettings.parse({ releaseTestPr: null, releaseCheckWrites: true }).releaseCheckWrites).toBe(true);
-    expect(StoredTeamSettings.safeParse({ releaseTestPr: 469, releaseCheckWrites: "yes" }).success).toBe(false);
+  // WT-1220: the setting releaseCheckWrites and its old key releaseTestPr are gone. A read drops them, as each key that
+  // the schema does not name, and a write refuses them.
+  it("a read drops releaseCheckWrites and releaseTestPr, and a write refuses them", () => {
+    const stored = { ...DEFAULT_TEAM_SETTINGS, releaseCheckWrites: true, releaseTestPr: 469 };
+    expect(StoredTeamSettings.parse(stored)).toEqual(DEFAULT_TEAM_SETTINGS);
+    for (const key of ["releaseCheckWrites", "releaseTestPr"]) {
+      const res = WriteSettingsVersion.safeParse({ base: null, note: "", settings: { ...DEFAULT_TEAM_SETTINGS, [key]: true } });
+      expect(res.success, key).toBe(false);
+    }
   });
 
   // max_open_prs: a version from before the key reads with the limit 4. Null is no limit.
@@ -104,9 +103,6 @@ describe("settings.ts", () => {
       "packages/runner/src/issue-tools.ts",
       "packages/runner/src/scoping-tools.ts",
       "packages/runner/src/ops-tools.ts",
-      "packages/runner/src/test-tools.ts",
-      "packages/runner/src/test-pr.ts",
-      "packages/runner/src/pr-url.ts",
     ]);
     expect(StoredTeamSettings.parse(old).fullReviewPaths).toEqual(DEFAULT_TEAM_SETTINGS.fullReviewPaths);
     expect(StoredTeamSettings.parse(old).fullReviewPaths).not.toBe(DEFAULT_TEAM_SETTINGS.fullReviewPaths);
@@ -203,7 +199,7 @@ describe("settings.ts", () => {
   // WT-954: the model kinds are the kinds whose turns read run_models. The supervisor does not read run_models, and
   // the runner does not start a review run.
   it("a write refuses an entry of ops or review, and the index exports MODEL_KINDS", () => {
-    expect(MODEL_KINDS).toEqual(["scoping", "dev", "handoff", "merge", "answer", "chat", "check"]);
+    expect(MODEL_KINDS).toEqual(["scoping", "dev", "handoff", "merge", "answer", "chat"]);
     expect(index.MODEL_KINDS).toBe(MODEL_KINDS);
     const write = (settings: unknown) => WriteSettingsVersion.safeParse({ base: null, note: "", settings });
     for (const kind of ["ops", "review"]) {
@@ -231,7 +227,7 @@ describe("settings.ts", () => {
     expect(StoredTeamSettings.parse({ runModels: { gone: { model: "x", effort: null }, dev } }).runModels).toEqual({ dev });
     expect(
       StoredTeamSettings.parse({
-        runModels: { ops: { model: "x", effort: null }, chat: { model: null, effort: null }, check: { model: "", effort: "low" }, merge: "x", dev },
+        runModels: { ops: { model: "x", effort: null }, chat: { model: null, effort: null }, check: { model: "x", effort: "low" }, merge: "x", dev },
       }).runModels,
     ).toEqual({ dev });
     const version = { id: "v", team: "WT", number: 1, note: "", createdAt: "2026-11-14T00:00:00.000Z" };

@@ -14,13 +14,9 @@ export const DevAfterScoping = z.enum(["auto", "manual"]);
 // Whether the runner merges a PR that passes the merge rule (ADR 0021).
 export const AutoMerge = z.enum(["never", "rules"]);
 
-// The branch of the test PR of the release checks in the target repo (ADR 0027). The runner owns it: it pushes the
-// branch and opens the PR when the branch has no open PR. The merge check never merges a PR of this branch.
-export const RELEASE_TEST_BRANCH = "watchtower/release-checks";
-
 // The run kinds whose turns read run_models. Not ops: the supervisor runs it, and it does not read run_models. Not
 // review: the runner does not start a review run.
-export const ModelKind = RunKind.extract(["scoping", "dev", "handoff", "merge", "answer", "chat", "check"]);
+export const ModelKind = RunKind.extract(["scoping", "dev", "handoff", "merge", "answer", "chat"]);
 export const MODEL_KINDS = ModelKind.options;
 // The model and the effort of the runs of one kind. Null: the runner does not pass that option, so the run gets the
 // default of the SDK. The model is the model option of query(): the SDK checks the name, and a turn with a model that
@@ -79,9 +75,6 @@ export const TeamSettings = z.strictObject({
   // have no PR yet. At the limit, the runner claims no dev run that is not forced: the open PRs get the slots for their
   // handoffs and merges. Null: no limit.
   maxOpenPrs: z.number().int().min(1).max(INT4_MAX).nullable(),
-  // True: a check run gets the test tools, which write only to the test PR of the release checks, the open PR of
-  // RELEASE_TEST_BRANCH, and its watch (ADR 0027). False: a check run only reads.
-  releaseCheckWrites: z.boolean(),
   // The thresholds of the pick of the shape of a handoff run (ADR 0031, rule 3). At or above it, the pOutput of Jev
   // gives output proof, and the pLight of Jev gives light review, unless the size rule gives skim review: with output
   // proof, a branch of at most skimMaxLines changed lines in its code files gets skim. Each pick reads them.
@@ -124,9 +117,6 @@ export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
     "packages/runner/src/config.ts",
     "packages/runner/src/merge-check.ts",
     "packages/runner/src/publish-check.ts",
-    "packages/runner/src/test-tools.ts",
-    "packages/runner/src/test-pr.ts",
-    "packages/runner/src/pr-url.ts",
     "packages/runner/src/search.ts",
     "packages/runner/src/tools.ts",
     "packages/runner/src/handoff-tools.ts",
@@ -158,14 +148,10 @@ export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
     "packages/runner/src/issue-tools.ts",
     "packages/runner/src/scoping-tools.ts",
     "packages/runner/src/ops-tools.ts",
-    "packages/runner/src/test-tools.ts",
-    "packages/runner/src/test-pr.ts",
-    "packages/runner/src/pr-url.ts",
   ],
   testPaths: ["**/test/**", "**/tests/**", "**/__tests__/**", "**/spec/**", "**/*.test.*", "**/*.spec.*", "**/*_test.*", "**/test_*.*"],
   maxRuns: 5,
   maxOpenPrs: 4,
-  releaseCheckWrites: false,
   outputProofThreshold: 0.8,
   lightReviewThreshold: 0.8,
   skimMaxLines: 50,
@@ -223,9 +209,8 @@ export const NO_SETTINGS_VERSION_ERROR = "settings of the team not found";
 // The settings of a stored version (ADR 0036, Read). A version does not change, so a version from before a new key
 // has no value for it: the read gives the value of DEFAULT_TEAM_SETTINGS. storedTeamSettings and SettingsVersion first
 // fill in the TEAM_DEFAULT_KEYS with the defaults of the team of the version. The read drops a key that the schema does
-// not name. A write uses the strict TeamSettings. StoredTeamSettings is a preprocess with no shape: read one key
-// through the shape of this object.
-export const StoredTeamSettingsObject = z.object({
+// not name. A write uses the strict TeamSettings.
+export const StoredTeamSettings = z.object({
   mergeMain: MergeMain.default(DEFAULT_TEAM_SETTINGS.mergeMain),
   handoffAfterDev: HandoffAfterDev.default(DEFAULT_TEAM_SETTINGS.handoffAfterDev),
   devAfterScoping: DevAfterScoping.default(DEFAULT_TEAM_SETTINGS.devAfterScoping),
@@ -235,7 +220,6 @@ export const StoredTeamSettingsObject = z.object({
   testPaths: TeamSettings.shape.testPaths.default(() => [...DEFAULT_TEAM_SETTINGS.testPaths]),
   maxRuns: TeamSettings.shape.maxRuns.default(DEFAULT_TEAM_SETTINGS.maxRuns),
   maxOpenPrs: TeamSettings.shape.maxOpenPrs.default(DEFAULT_TEAM_SETTINGS.maxOpenPrs),
-  releaseCheckWrites: TeamSettings.shape.releaseCheckWrites.default(DEFAULT_TEAM_SETTINGS.releaseCheckWrites),
   outputProofThreshold: TeamSettings.shape.outputProofThreshold.default(DEFAULT_TEAM_SETTINGS.outputProofThreshold),
   lightReviewThreshold: TeamSettings.shape.lightReviewThreshold.default(DEFAULT_TEAM_SETTINGS.lightReviewThreshold),
   skimMaxLines: TeamSettings.shape.skimMaxLines.default(DEFAULT_TEAM_SETTINGS.skimMaxLines),
@@ -244,14 +228,6 @@ export const StoredTeamSettingsObject = z.object({
   linearProject: TeamSettings.shape.linearProject.default(DEFAULT_TEAM_SETTINGS.linearProject),
   linearTeam: TeamSettings.shape.linearTeam.default(DEFAULT_TEAM_SETTINGS.linearTeam),
 });
-
-// A version from before releaseCheckWrites (WT-926) has releaseTestPr in its place: a number turned the test tools on.
-// Such a version reads releaseCheckWrites as true when releaseTestPr is a number, else false. A version with
-// releaseCheckWrites keeps its value. The read then drops releaseTestPr, as each key that the schema does not name.
-export const StoredTeamSettings = z.preprocess((stored) => {
-  if (typeof stored !== "object" || stored === null || Array.isArray(stored) || "releaseCheckWrites" in stored) return stored;
-  return { ...stored, releaseCheckWrites: typeof (stored as { releaseTestPr?: unknown }).releaseTestPr === "number" };
-}, StoredTeamSettingsObject);
 
 // The keys whose default depends on the team (defaultTeamSettings).
 const TEAM_DEFAULT_KEYS = ["mergeHoldPaths", "fullReviewPaths"] as const;

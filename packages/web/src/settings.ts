@@ -7,7 +7,6 @@ export const SETTING_GROUPS = [
   { title: "Flow", keys: ["handoffAfterDev", "devAfterScoping"] },
   { title: "Review", keys: ["fullReviewPaths", "testPaths", "outputProofThreshold", "lightReviewThreshold", "skimMaxLines", "maxHandoffRounds"] },
   { title: "Capacity", keys: ["maxRuns", "maxOpenPrs"] },
-  { title: "Release checks", keys: ["releaseCheckWrites"] },
   { title: "Models", keys: ["runModels"] },
   { title: "Linear", keys: ["linearTeam", "linearProject"] },
 ] as const satisfies readonly { title: string; keys: readonly (keyof TeamSettings)[] }[];
@@ -27,7 +26,6 @@ export const SETTING_LABELS: Record<SettingKey, string> = {
   testPaths: "Test paths",
   maxRuns: "Max runs",
   maxOpenPrs: "Max open PRs",
-  releaseCheckWrites: "Check run writes",
   outputProofThreshold: "Output proof threshold",
   lightReviewThreshold: "Light review threshold",
   skimMaxLines: "Skim size limit",
@@ -49,10 +47,7 @@ export const CHOICE_LABELS = {
   handoffAfterDev: { auto: "Automatic", manual: "Manual" },
   devAfterScoping: { auto: "Automatic", manual: "Manual" },
   autoMerge: { never: "Never", rules: "By the merge rule" },
-  releaseCheckWrites: { off: "Off: a check run only reads", on: "On: a check run writes to the test PR" },
-} as const satisfies { [K in "mergeMain" | "handoffAfterDev" | "devAfterScoping" | "autoMerge"]: Record<TeamSettings[K], string> } & {
-  releaseCheckWrites: Record<"off" | "on", string>;
-};
+} as const satisfies { [K in "mergeMain" | "handoffAfterDev" | "devAfterScoping" | "autoMerge"]: Record<TeamSettings[K], string> };
 
 export const settingsPath = (team: string) => teamPath(team, "/settings");
 export const settingsVersionPath = (team: string, number: number) => `${settingsPath(team)}/versions/${number}`;

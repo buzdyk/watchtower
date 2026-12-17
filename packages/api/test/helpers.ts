@@ -1,14 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
-import { and, eq, inArray, isNotNull, type Logger } from "drizzle-orm";
+import { eq, type Logger } from "drizzle-orm";
 import { afterAll, afterEach, inject } from "vitest";
-import { createClient, type Client, type Release, type Run, type UpsertIssue } from "@watchtower/contract";
+import { createClient, type Client, type Run, type Team, type UpsertIssue } from "@watchtower/contract";
 import { createApp } from "../src/app.ts";
 import { ChangeFeed, CHANGES_CHANNEL, type Listen } from "../src/changes.ts";
 import type { Store } from "../src/db/index.ts";
-import { checks, fields, runs, teams as teamRows, watchFields, watches } from "../src/db/schema.ts";
-import { samePrOfRepo } from "../src/routes/checks.ts";
+import { fields, runs, teams as teamRows, watchFields, watches } from "../src/db/schema.ts";
 import { pgliteDb } from "./pglite.ts";
 
 export const TOKEN = "test-token";
@@ -169,7 +168,6 @@ export async function setup({
     fetch: (input, init) => Promise.resolve(app.request(input instanceof Request ? input : String(input), init)),
   });
 
-  dbOf.set(client, db);
   return { app, db, call, client, changes, listener };
 }
 
@@ -263,35 +261,27 @@ export const syncTodo = async (client: Client, issue = "WT-1") => {
   await client.issues.upsert([issueInput({ key: issue, status: "Todo" })]);
 };
 
-// The store of the client that setup made.
-const dbOf = new WeakMap<Client, Store>();
-
-// The start of the checks that the api no longer does at the end of a release: a fixture for the tests of the check
-// routes. A waiting check of the team with a PR that the release brings, or that merged before it started, becomes
-// running, with one watch without an issue and one queued check run.
-export async function startChecks(client: Client, release: Release): Promise<void> {
-  const db = dbOf.get(client)!;
-  if (release.prs.length === 0) return;
-  const repo = (url: string) => /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/pull\//.exec(url)?.[1]!.toLowerCase();
-  const repos = new Set(release.prs.map((pr) => repo(pr.url)));
-  const started = Date.parse(release.startedAt);
-  const waiting = await db
-    .select({ id: checks.id, prUrl: watches.prUrl, prMergedAt: watches.prMergedAt })
-    .from(checks)
-    .innerJoin(watches, eq(watches.id, checks.watchId))
-    .where(and(eq(checks.status, "waiting"), isNotNull(watches.prUrl), eq(watches.team, release.team)));
-  const ids = waiting
-    .filter(
-      ({ prUrl, prMergedAt }) =>
-        release.prs.some((pr) => samePrOfRepo(pr.url, prUrl!)) || (prMergedAt !== null && Date.parse(prMergedAt) <= started && repos.has(repo(prUrl!))),
-    )
-    .map((c) => c.id);
-  if (ids.length === 0) return;
+// A check run of a watch that has no issue, as the release checks wrote it before WT-1220: the api has no route that
+// makes one. A test of the history of a done check watch and of the migration of the removed feature uses it.
+export async function insertCheckRun(
+  db: Store,
+  { team = "WT", status = "done", watchDone = true }: { team?: Team; status?: Run["status"]; watchDone?: boolean } = {},
+): Promise<{ watchId: string; runId: string }> {
   const at = new Date().toISOString();
-  const [watch] = await db.insert(watches).values({ id: randomUUID(), issue: null, team: release.team, createdAt: at, startedBy: "watchtower" }).returning(watchFields);
+  const [watch] = await db
+    .insert(watches)
+    .values({
+      id: randomUUID(),
+      issue: null,
+      team,
+      createdAt: at,
+      startedBy: "watchtower",
+      ...(watchDone ? { doneAt: at, doneBy: "watchtower" as const, doneReason: "run-end" as const } : {}),
+    })
+    .returning(watchFields);
   const [run] = await db
     .insert(runs)
-    .values({ id: randomUUID(), watchId: watch!.id, issue: null, kind: "check", prompt: "", status: "queued", createdAt: at, updatedAt: at, statusAt: at })
+    .values({ id: randomUUID(), watchId: watch!.id, issue: null, kind: "check", prompt: "", status, createdAt: at, updatedAt: at, statusAt: at })
     .returning(fields(runs));
-  await db.update(checks).set({ status: "running", releaseId: release.id, checkRunId: run!.id }).where(and(inArray(checks.id, ids), eq(checks.status, "waiting")));
+  return { watchId: watch!.id, runId: run!.id };
 }

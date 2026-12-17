@@ -52,7 +52,6 @@ type TeamCalls = {
   // The publish check and the merged-PR poll of the runner of each team. With no team, the api gives the rows of each
   // team (WT-1170).
   releases: "unpublished";
-  checks: "waiting";
 };
 
 // The call with no team in its last argument: the client of the team sends it.
@@ -127,9 +126,6 @@ export function teamClient(client: Client, team: Team): TeamClient {
     },
     releases: {
       unpublished: (params = {}) => client.releases.unpublished({ ...params, team }),
-    },
-    checks: {
-      waiting: (params = {}) => client.checks.waiting({ ...params, team }),
     },
   };
   const groups = Object.fromEntries(

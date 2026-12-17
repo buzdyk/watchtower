@@ -136,9 +136,8 @@ export const MergedWatch = z.object({ prUrl: SetWatchPr.shape.prUrl, mergedAt: T
 // closed with no merge. closedAt is the close time of GitHub. A closedAt that a runner before WT-1056 wrote is the
 // time of its check. closedAt goes back to null when the PR opens again. The runner checks only the PR of the watch: a
 // null mergedAt or closedAt of a PR that a later PR replaced is not known.
-// The runner reports the close or merge of a done watch while the watch has waiting release checks, and once at each
-// start of the runner for its current PR (UnsettledPr): a null mergedAt or closedAt of a done watch with no waiting
-// release checks is known only as of the last start of the runner.
+// The runner reports the close or merge of a done watch once at each start of the runner for its current PR
+// (UnsettledPr): a null mergedAt or closedAt of a done watch is known only as of the last start of the runner.
 export const WatchPr = z.object({
   url: SetWatchPr.shape.prUrl,
   openedAt: Timestamp,
@@ -392,9 +391,6 @@ export const HANDOFF_SHAPE_NOT_SET = "the run has no handoff shape";
 export const STOPPED_BY_USER = "Stopped by the user.";
 // The error of a run that the overseer stopped for itself (ADR 0040).
 export const STOPPED_BY_OVERSEER = "Stopped by the overseer.";
-// The error of the first run of the watch of the test PR (ADR 0027): the runner starts the watch with stopFirstRun, so
-// that the run only holds the branch of the watch.
-export const TEST_WATCH_FIRST_RUN = "The runner started the watch of the test PR of the release checks. This run only holds the branch of the watch.";
 // The error of a queued run that the user canceled (POST /runs/:id/cancel), also through the overseer on behalf of the
 // user (ADR 0040). A canceled run is a stopped run that never had a turn.
 export const CANCELED_BY_USER = "Canceled by the user.";
