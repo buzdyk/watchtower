@@ -637,12 +637,17 @@ describe("done list", () => {
 
   it("shows more rows on Show more, and hides the button when the list has no more", async ({ signal }) => {
     const user = setupUser(signal);
-    const client = fakeClient({ done: rowsOf(DONE_LIMIT + 10) });
+    const rows = rowsOf(DONE_LIMIT + 10);
+    // The load of the list with the new limit does not end: the list shows the rows of Show more.
+    const done = vi.fn(rows).mockImplementationOnce(rows).mockImplementationOnce(rows).mockReturnValue(new Promise(() => {}));
+    const client = fakeClient({ done });
     const v = view(client, "/watches/done");
     expect(await v.findAllByRole("article")).toHaveLength(DONE_LIMIT);
     await user.click(v.getByRole("button", { name: "Show more" }));
+    await waitFor(() => expect(v.getAllByRole("article")).toHaveLength(DONE_LIMIT + 10));
+    expect(client.done.list).toHaveBeenCalledTimes(3);
     expect(client.done.list).toHaveBeenLastCalledWith({ limit: 2 * DONE_LIMIT, team: "WT" });
-    expect(await v.findAllByRole("article")).toHaveLength(DONE_LIMIT + 10);
+    expect(v.queryByText("Loading…")).not.toBeInTheDocument();
     expect(v.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
   });
 
@@ -667,7 +672,6 @@ describe("done list", () => {
     await user.click(await v.findByRole("link", { name: "WT-2: Not synced from Linear yet" }));
     expect(await v.findByRole("heading", { level: 1, name: "WT-2" })).toBeInTheDocument();
 
-    if (!v.queryByRole("link", { name: "Done" })) await user.click(v.getByRole("button", { name: "More" }));
     await user.click(v.getByRole("link", { name: "Done" }));
     expect(v.getByRole("heading", { level: 1, name: "Done" })).toBeInTheDocument();
     expect(v.queryByText("Loading…")).not.toBeInTheDocument();
