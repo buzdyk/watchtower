@@ -25,15 +25,13 @@ import { liveKey, saveLive, type Live, useLive, useNow } from "../useLive.ts";
 import { useOpenWatches } from "../openWatches.tsx";
 import { topicsOf } from "../topics.ts";
 import { doneStillUp, OPS_ACTIONS, stacksAreOld } from "./OpsPage.tsx";
-import { HeldBy, HeldByPaths, RunHeartbeat, WaitsForCheck, WaitsForPrs } from "./RunCard.tsx";
+import { HeldBy, HeldByPaths, RunHeartbeat, WaitsForPrs } from "./RunCard.tsx";
 import { inStage, STAGES, type Stage } from "../stages.ts";
-import { TestWatchBadge, TestWatchLine } from "../components/TestWatch.tsx";
 import { watchPath } from "../owner.ts";
 import { teamPath, useTeam } from "../team.tsx";
 
 // The watches of one section that are not done, newest first. The API picks the rows and their order.
-// The page reads the shared load of the nav counts, so a bulk action changes the page and the counts at once. The watch
-// of the test PR of the release checks is in no section: each section shows it in one line above its watches.
+// The page reads the shared load of the nav counts, so a bulk action changes the page and the counts at once.
 export function StagePage({ stage }: { stage: Stage }) {
   const open = useOpenWatches();
   const data = useMemo(() => open.data?.filter((w) => inStage(w, stage)), [open.data, stage]);
@@ -49,7 +47,6 @@ export function StagePage({ stage }: { stage: Stage }) {
       empty={empty}
       intro={
         <>
-          {open.data && <TestWatchLine watches={open.data} />}
           {result && <BulkMessage result={result} />}
         </>
       }
@@ -452,7 +449,6 @@ function InProgressCard({ watch, stale }: { watch: InProgressWatch; stale: boole
       {run && <HeldBy run={run} />}
       {run && <HeldByPaths run={run} />}
       {run && <WaitsForPrs run={run} />}
-      {run && <WaitsForCheck run={run} />}
     </article>
   );
 }
@@ -478,7 +474,6 @@ function DoneWatchCard({ watch }: { watch: DoneWatch }) {
       <div className="card-meta">
         <IssueLink issue={watch.issue} />
         <RowTitle watch={facts} />
-        {watch.testPr && <TestWatchBadge />}
         {watch.issueStatus && (
           <span className="badge">
             <span className="visually-hidden">Linear status </span>

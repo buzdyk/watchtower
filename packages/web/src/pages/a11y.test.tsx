@@ -10,7 +10,6 @@ import {
   bundle,
   bundleSummary,
   bundleVersion,
-  check,
   doneWatch,
   draft,
   draftDoc,
@@ -157,8 +156,7 @@ const states: Record<State, Overrides> = {
     extractions: async () => [extraction()],
     allAsks: async () => [ask()],
     asks: async () => [ask()],
-    // The Markdown of a check result, a reply and a draft doc go below the headings above them.
-    checks: async () => [check({ status: "passed", doneAt: "2026-10-21T10:00:00.000Z", resultBody: "# Seen\n\nThe list shows." })],
+    // The Markdown of a reply and a draft doc go below the headings above them.
     documents: async () => [runDocument()],
     path: async () => ({
       from: "2026-10-20T09:00:00.000Z",
@@ -260,7 +258,6 @@ const states: Record<State, Overrides> = {
     extractions: down,
     allAsks: down,
     asks: down,
-    checks: down,
     documents: down,
     path: down,
     replyRounds: down,
@@ -400,11 +397,6 @@ const tabs: Record<string, Record<State, (panel: HTMLElement) => Promise<unknown
     data: (p) => within(p).findAllByRole("article"),
     error: (p) => within(p).findAllByRole("alert"),
   },
-  Checks: {
-    empty: (p) => within(p).findByText(/^No /),
-    data: (p) => within(p).findByRole("region", { name: "Result" }),
-    error: (p) => within(p).findAllByRole("alert"),
-  },
   Searches: {
     empty: (p) => within(p).findByText(/^No /),
     data: (p) => within(p).findAllByRole("article"),
@@ -427,12 +419,12 @@ const tabs: Record<string, Record<State, (panel: HTMLElement) => Promise<unknown
   },
 };
 
-// The tabs of the watch page in each state. The data state has each tab. A watch with no items has no Checks
-// and no Searches tab. A watch that does not load has no Draft tab, and a Checks tab with the error.
+// The tabs of the watch page in each state. The data state has each tab. A watch with no items has no Searches
+// tab. A watch that does not load has no Draft tab.
 const tabsOf: Record<State, string[]> = {
   empty: ["Messages", "Runs", "Path", "Inbox", "Activity", "Draft", "Actions"],
   data: Object.keys(tabs),
-  error: ["Messages", "Runs", "Path", "Inbox", "Checks", "Activity", "Actions"],
+  error: ["Messages", "Runs", "Path", "Inbox", "Activity", "Actions"],
 };
 
 // A .stack has no gap, so each of its items is a row: the item has the padding and the rule of a row, or holds an

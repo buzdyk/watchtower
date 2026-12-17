@@ -37,7 +37,6 @@ export const READS = {
   extractions: ["extractions", "extraction_hints", "wakeups", "chats"],
   allExtractions: ["extractions", "extraction_hints", "wakeups", "chats"],
   asks: ["asks", "watches", "issues", "chats"],
-  checks: ["checks"],
   documents: ["run_documents"],
   replyRounds: ["reply_rounds", "replies"],
   // GET /reviews gives the status of the extraction of a filed finding, and its Linear issue once the user files it.

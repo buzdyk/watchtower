@@ -39,16 +39,13 @@ type RunCardProps = {
   // The PR URL of the watch of the run. The range of a handoff run links to the compare view of its repo. A handoff run
   // opens no PR, so its own prUrl is always null.
   prUrl?: string | null;
-  // The first run of the watch of the test PR of the release checks (holdsBranch): it shows as a run that holds the
-  // branch, in a neutral color, not as failed.
-  holdsBranch?: boolean;
   // The data is old (Live.saved): the card shows an empty space for the heartbeat icon and no state of the stack.
   stale?: boolean;
 };
 
 // The error of an interrupted run is a reason, not a failure: the runner resumes the run. It shows muted. A run that the
 // user canceled while it was queued shows as canceled, not failed, and its error shows muted too.
-export function RunCard({ run, onStopped, prUrl = null, holdsBranch = false, stale = false }: RunCardProps) {
+export function RunCard({ run, onStopped, prUrl = null, stale = false }: RunCardProps) {
   const kind = run.kind ?? "from status";
   const status = isCanceled(run) ? "canceled" : run.status;
   const lineId = useId();
@@ -59,20 +56,19 @@ export function RunCard({ run, onStopped, prUrl = null, holdsBranch = false, sta
       <p className="card-meta">
         <IssueLink issue={run.issue} withTitle />
         <span>{kind}</span>
-        {holdsBranch ? <span className="badge">Holds the branch</span> : <span className={`badge badge-${status}`}>{status}</span>}
+        <span className={`badge badge-${status}`}>{status}</span>
         <RunHeartbeat run={run} stale={stale} />
       </p>
       <RunIds run={run} />
-      {!holdsBranch && <RunTime run={run} id={timeLine} />}
+      <RunTime run={run} id={timeLine} />
       <UsageLine usage={run.usage} label="Tokens" />
       <HandoffShapeLine run={run} prUrl={prUrl} />
       <HeldBy run={run} />
       <HeldByPaths run={run} />
       <WaitsForPrs run={run} />
-      <WaitsForCheck run={run} />
       <RunStackLine run={run} stale={stale} />
       {run.error && (
-        <p id={errorLine} className={run.status === "interrupted" || status === "canceled" || holdsBranch ? "run-reason" : "run-error"} tabIndex={-1}>
+        <p id={errorLine} className={run.status === "interrupted" || status === "canceled" ? "run-reason" : "run-error"} tabIndex={-1}>
           {run.error}
         </p>
       )}
@@ -627,37 +623,6 @@ function CopyCommand({ command }: { command: string }) {
   );
 }
 
-// The active check run that a queued check run waits for: the claim gives one check run at a time (ADR 0027).
-// Null when the run waits for no check run.
-export function WaitsForCheck({ run }: { run: Run }) {
-  if (!run.waitsForCheck) return null;
-  return (
-    <p className="run-held copy-row">
-      <WaitsForCheckText wait={run.waitsForCheck} />
-    </p>
-  );
-}
-
-// The release shows as its short SHA with a copy button, as on the ops page, or as its id before the release has a SHA.
-// The line around it is a .copy-row, so the button shows on hover and on focus of the line.
-function WaitsForCheckText({ wait }: { wait: NonNullable<Run["waitsForCheck"]> }) {
-  const { release } = wait;
-  return (
-    <>
-      Waiting for the check run of{" "}
-      {release ? (
-        <>
-          release {release.sha ? <CopySha sha={release.sha} /> : <code title={release.id}>{release.id}</code>}
-        </>
-      ) : (
-        "another release"
-      )}
-      .{" "}
-      <WatchIconLink to={watchPath(wait.watchId)} label="Open the watch of the check run" />
-    </>
-  );
-}
-
 // The heartbeat icon of a running or waiting run. Null for another status, or before the first heartbeat.
 // stale: the data is old (Live.saved), so the icon has no state to show. An empty element of the size of the icon
 // keeps its space: the text next to it does not move when the icon comes.
@@ -706,11 +671,7 @@ export function AgentWorking({ run, withWaiting = false, stale = false, children
     <span>Agent</span>
   );
   const text =
-    run.status === "queued" && run.waitsForCheck ? (
-      <span className="working-text copy-row">
-        Queued. <WaitsForCheckText wait={run.waitsForCheck} />
-      </span>
-    ) : isHeldBy(run) ? (
+    isHeldBy(run) ? (
       <span className="working-text">
         Queued. <HeldByText run={run} />
       </span>

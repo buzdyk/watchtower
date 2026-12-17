@@ -6,8 +6,8 @@ import { MACHINES, prState, specState, type Machine, type MachineId } from "./pr
 // unhealthy. Before the first heartbeat, the claim time counts, as in the runner. A waiting run gets no heartbeats.
 export const HEARTBEAT_LIMIT_MS = 2 * 60_000;
 
-// A queued run that no blocker and no check run holds waits long after this time. A queued run that waits for a free
-// slot of max_runs also gets the mark.
+// A queued run that no blocker holds waits long after this time, when no overlap of its paths holds it or the user
+// forced it. A queued run that waits for a free slot of max_runs also gets the mark.
 export const QUEUED_LIMIT_MS = 30 * 60_000;
 
 // A waiting run waits long after this time: its question has had no answer for a day.
@@ -35,7 +35,7 @@ export function marksOf(watch: InProgressWatch, now: number | null, machines: Ma
     // The last sign of life of a running run. A run with no claim time has its status time.
     if (run.status === "running" && !healthy(run.lastHeartbeatAt ?? run.claimedAt ?? run.statusAt, now))
       marks.push({ kind: "stale-heartbeat", text: "Stale heartbeat" });
-    if (run.status === "queued" && run.heldBy.length === 0 && (run.heldByPaths.length === 0 || run.forcedAt !== null) && run.waitsForCheck === null && since(run.statusAt) > QUEUED_LIMIT_MS)
+    if (run.status === "queued" && run.heldBy.length === 0 && (run.heldByPaths.length === 0 || run.forcedAt !== null) && since(run.statusAt) > QUEUED_LIMIT_MS)
       marks.push({ kind: "waits-long", text: "Waits long" });
     if (run.status === "waiting" && since(run.statusAt) > WAITING_LIMIT_MS) marks.push({ kind: "waits-long", text: "Waits long" });
   }

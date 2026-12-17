@@ -23,7 +23,6 @@ import { DiskHold } from "../components/DiskHold.tsx";
 import { FailedMark } from "../components/FailedMark.tsx";
 import { LoadState } from "../components/LoadState.tsx";
 import { TeamLine } from "../components/TeamLine.tsx";
-import { TestWatchNote } from "../components/TestWatch.tsx";
 import { UsageLine } from "../components/UsageLine.tsx";
 import { MergeVerdict } from "../components/MergeVerdict.tsx";
 import { LivePath } from "../components/WatchPath.tsx";
@@ -36,7 +35,6 @@ import { openCount, useOpenAsks, withAskChange } from "../openAsks.tsx";
 import { useUnfiledExtractions, withChange } from "../unfiledExtractions.tsx";
 import { ActivityList } from "./Activity.tsx";
 import { AskList } from "./Asks.tsx";
-import { CheckList } from "./Checks.tsx";
 import { DocumentList } from "./Documents.tsx";
 import { SearchList } from "./Searches.tsx";
 import { ExtractionList, fixesHere, unfiledCount } from "./Extractions.tsx";
@@ -119,7 +117,7 @@ function MovedChat({ id }: { id: string }) {
   );
 }
 
-type Tab = "messages" | "runs" | "path" | "review" | "inbox" | "checks" | "searches" | "activity" | "draft" | "actions";
+type Tab = "messages" | "runs" | "path" | "review" | "inbox" | "searches" | "activity" | "draft" | "actions";
 
 // Each load of a watch gets a number when it starts: the loads of the page and the one-off loads after an action. A
 // one-off load that ends after a newer load is dropped. The saved data (useLive) keeps its number over each mount.
@@ -157,8 +155,6 @@ function WatchChat({ watchId }: { watchId: string }) {
   });
   const extractions = useLive(() => client.watches.extractions(watchId), topicsOf("extractions"), liveKey("watchExtractions", watchId));
   const asks = useLive(() => client.watches.asks(watchId), topicsOf("asks"), liveKey("watchAsks", watchId));
-  // The release checks and their check runs: each team has them (ADR 0033).
-  const checks = useLive(() => client.watches.checks(watchId), topicsOf("checks"), liveKey("watchChecks", watchId));
   const documents = useLive(() => client.watches.documents(watchId), topicsOf("documents"), liveKey("watchDocuments", watchId));
   const activity = useLive(() => client.watches.activity(watchId), topicsOf("activity"), liveKey("watchActivity", watchId));
   const rounds = useLive(() => client.watches.replyRounds(watchId), topicsOf("replyRounds"), liveKey("watchReplyRounds", watchId));
@@ -287,20 +283,6 @@ function WatchChat({ watchId }: { watchId: string }) {
         </>
       ),
     },
-    // Only a watch with release checks, or whose list did not load, has the tab (ADR 0024).
-    ...(checks.data?.length || (!checks.data && checks.error)
-      ? [
-          {
-            key: "checks" as const,
-            label: (
-              <>
-                Checks
-                {!checks.data && checks.error && <FailedMark />}
-              </>
-            ),
-          },
-        ]
-      : []),
     // Only a watch with searches has the tab. The searches come in the watch read, so the panel has no load state of its own.
     ...(state.data?.watch.searches.length ? [{ key: "searches" as const, label: "Searches" }] : []),
     {
@@ -421,8 +403,6 @@ function WatchChat({ watchId }: { watchId: string }) {
   );
   // Only the runner of the team of the watch claims its runs (ADR 0033).
   const teamLine = state.data && <TeamLine team={state.data.watch.team} />;
-  // The watch of the test PR of the release checks (ADR 0027).
-  const testLine = state.data?.watch.testPr && <TestWatchNote />;
   // The sums of all the runs of the watch. Each load of the watch reads them again.
   const usageLine = <UsageLine usage={state.data?.watch.usage ?? null} label="Tokens of all runs" />;
   // A chat moved from the watches to its own page (ADR 0038): the watch id of a moved chat is its chat id.
@@ -432,7 +412,6 @@ function WatchChat({ watchId }: { watchId: string }) {
   return (
     <section className="page" aria-labelledby="page-title">
       <WatchHeader watchId={watchId} watch={state.data?.watch} doneLine={doneLine}>
-        {testLine}
         {teamLine}
         {branchLine}
         {usageLine}
@@ -506,7 +485,6 @@ function WatchChat({ watchId }: { watchId: string }) {
         {state.data && (
           <RunList
             runs={state.data.watch.runs}
-            testPr={state.data.watch.testPr}
             prUrl={prUrl}
             rounds={rounds.data ?? []}
             onRound={(round) => rounds.update((list) => list.map((r) => (r.id === round.id ? round : r)))}
@@ -578,10 +556,6 @@ function WatchChat({ watchId }: { watchId: string }) {
           <LoadState state={asks} />
           {asks.data && <AskList asks={asks.data} onChange={askChanged} />}
         </section>
-      </div>
-      <div id={`${id}-checks`} role="tabpanel" aria-labelledby={`${id}-checks-tab`} hidden={tab !== "checks"}>
-        <LoadState state={checks} />
-        {checks.data && <CheckList checks={checks.data} watchId={watchId} team={team} />}
       </div>
       <div id={`${id}-searches`} role="tabpanel" aria-labelledby={`${id}-searches-tab`} hidden={tab !== "searches"}>
         {state.data && <SearchList searches={state.data.watch.searches} />}

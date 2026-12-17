@@ -49,9 +49,6 @@ describe("marksOf", () => {
     // A forced run does not wait for the open work on its paths.
     const forced = run({ ...overlap, forcedAt: ago(QUEUED_LIMIT_MS + 1000) });
     expect(marksOf(inProgressWatch({ latestRun: forced }), NOW)).toEqual([{ kind: "waits-long", text: "Waits long" }]);
-    // A queued check run that another check run holds (ADR 0027) does not wait long.
-    const held = run({ status: "queued", statusAt: ago(QUEUED_LIMIT_MS + 1000), waitsForCheck: { runId: "r9", watchId: "w9", release: null } });
-    expect(kinds(inProgressWatch({ latestRun: held }))).toEqual([]);
   });
 
   it("marks a waiting run after 24 h", () => {

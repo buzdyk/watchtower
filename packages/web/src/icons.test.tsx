@@ -10,7 +10,7 @@ import { IssueIconLink, PrIconLink } from "./components/IconLinks.tsx";
 import { MergeVerdict } from "./components/MergeVerdict.tsx";
 import { RUN_STATUS_ICONS, RunStatusIcon } from "./components/RunStatusIcon.tsx";
 import { MARK_ICONS } from "./pages/LiveWork.tsx";
-import { RunHeartbeat, WaitsForCheck } from "./pages/RunCard.tsx";
+import { RunHeartbeat } from "./pages/RunCard.tsx";
 import { run } from "./test/fixtures.ts";
 import { InTeam } from "./test/render.tsx";
 
@@ -135,19 +135,6 @@ describe("copy button size", () => {
     expect(button.querySelector("svg")).toHaveAttribute("width", "14");
   });
 
-  it("gives the copy icon 16 px in a row at --text-sm", () => {
-    const waitsForCheck = { runId: "r0", watchId: "w0", release: { id: "rel1", sha } };
-    render(
-      <MemoryRouter>
-        <InTeam>
-          <WaitsForCheck run={run({ kind: "check", issue: null, waitsForCheck })} />
-        </InTeam>
-      </MemoryRouter>,
-    );
-    const button = screen.getByRole("button", { name: "Copy SHA" });
-    expect(button.closest(".run-held")).not.toBeNull();
-    expect(button.querySelector("svg")).toHaveAttribute("width", "16");
-  });
 });
 
 describe("icon with no text", () => {
