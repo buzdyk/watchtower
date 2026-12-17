@@ -189,39 +189,16 @@ describe("watch messages", () => {
     expect(client.watches.messages).toHaveBeenCalledTimes(1);
   });
 
-  // The watch of the test PR of the release checks (ADR 0027): its first run only holds the branch, and the api stops it
-  // as failed. Nothing failed, so the card shows it in a neutral color. Each other failed run is a failure.
-  it("shows the label and the line of the test watch, its first run as Holds the branch, and each other failed run as failed", async ({ signal }) => {
-    const user = setupUser(signal);
-    const holder = run({ id: "r1", kind: "handoff", status: "failed", error: TEST_WATCH_FIRST_RUN, createdAt: "2026-10-20T09:00:00.000Z" });
-    const failed = run({ id: "r2", kind: "answer", status: "failed", error: "The agent crashed.", createdAt: "2026-10-20T10:00:00.000Z" });
-    const client = fakeClient({ getWatch: async () => ({ ...withRuns(holder, failed), testPr: true }) });
-    const v = view(client, "/wt/watches/w1");
-    expect(await v.findByText(/When this watch is done, the runner makes a new watch\./)).toBeInTheDocument();
-    expect(v.getAllByText("Release checks: test PR, keep open").length).toBeGreaterThan(0);
-    await openRuns(user, v);
-    const list = v.getByRole("list", { name: "Runs" });
-    const [answer, handoff] = within(list).getAllByRole("article") as [HTMLElement, HTMLElement];
-    const held = within(handoff).getByText("Holds the branch");
-    expect(held).toHaveClass("badge");
-    expect(held.className).not.toMatch(/badge-failed/);
-    expect(within(handoff).queryByText("failed")).not.toBeInTheDocument();
-    expect(within(handoff).getByText(TEST_WATCH_FIRST_RUN)).toHaveClass("run-reason");
-    expect(within(handoff).queryByText(/Failed after/)).not.toBeInTheDocument();
-    expect(within(answer).getByText("failed")).toHaveClass("badge-failed");
-    expect(within(answer).getByText(/Failed after/)).toBeInTheDocument();
-    expect(within(answer).queryByText("Holds the branch")).not.toBeInTheDocument();
-  });
-
-  it("shows the first run of a watch with no testPr as failed, also with the error of the test watch, and no line of the test watch", async ({ signal }) => {
+  it("shows no line of the test watch and no Holds the branch on the first run of a watch with testPr", async ({ signal }) => {
     const user = setupUser(signal);
     const holder = run({ id: "r1", kind: "handoff", status: "failed", error: TEST_WATCH_FIRST_RUN });
-    const v = view(fakeClient({ getWatch: async () => withRuns(holder) }), "/wt/watches/w1");
+    const v = view(fakeClient({ getWatch: async () => ({ ...withRuns(holder), testPr: true }) }), "/wt/watches/w1");
     await openRuns(user, v);
     const list = v.getByRole("list", { name: "Runs" });
     expect(await within(list).findByText("failed")).toHaveClass("badge-failed");
     expect(within(list).queryByText("Holds the branch")).not.toBeInTheDocument();
     expect(v.queryByText("Release checks: test PR, keep open")).not.toBeInTheDocument();
+    expect(v.queryByText(/When this watch is done, the runner makes a new watch\./)).not.toBeInTheDocument();
   });
 
   it("shows the stack of a run on its card, and loads again when a stack report changes", async ({ signal }) => {
@@ -1522,52 +1499,18 @@ describe("the merge verdict on the watch page", () => {
 
 });
 
-// ADR 0024: the release checks of a watch, and of the watch of a check run.
+// The checks tab went (WT-1224): the page shows no Checks tab, also when the store has checks, and loads none.
 describe("watch checks", () => {
-  const panel = (v: View) => within(v.getByRole("tabpanel", { name: /^Checks/ }));
-
-  function checks(list: () => Promise<ReturnType<typeof check>[]>) {
-    const client = fakeClient({ getWatch: async () => withRuns(started), checks: list });
-    const v = view(client, "/wt/watches/w1");
-    return { client, v };
-  }
-
-  // Each team has its release checks and check runs (ADR 0033): a watch of a project shows them as a watch of WT does.
-  it("loads and shows the checks and the check runs on a watch of a project team", async ({ signal }) => {
-    const user = setupUser(signal);
+  it("has no Checks tab and loads no checks for a watch with checks in the store", async () => {
     const client = fakeClient({
-      runners: async () => [runnerState("WT"), runnerState("NS")],
-      getWatch: async () => ({ ...withRuns(run({ ...started, issue: "NS-1" })), team: "NS", issue: "NS-1" }),
-      checks: async () => [check({ id: "c1", watchId: "w9", status: "running", releaseId: "rel1", checkRunId: "r1" })],
+      getWatch: async () => withRuns(started),
+      checks: async () => [check({ watchId: "w9", status: "running", releaseId: "rel1", checkRunId: "r1" })],
     });
-    const v = view(client, "/ns/watches/w1");
-    await user.click(await v.findByRole("tab", { name: "Checks" }));
-    expect(client.watches.checks).toHaveBeenCalledWith("w1");
-    const card = panel(v).getByRole("article", { name: "The Asks page lists the asks" });
-    expect(within(card).getByText("running")).toBeInTheDocument();
-    expectWatchIcon(card, "Open the watch of the check", "/watches/w9");
-  });
-
-  it("has no Checks tab when the watch has no release checks", async () => {
-    const { client, v } = checks(async () => []);
+    const v = view(client, "/wt/watches/w1");
     await v.findByRole("log", { name: "Messages" });
-    await waitFor(() => expect(client.watches.checks).toHaveBeenCalledWith("w1"));
     expect(v.queryByRole("tab", { name: /^Checks/ })).not.toBeInTheDocument();
+    expect(client.watches.checks).not.toHaveBeenCalled();
   });
-
-  it("links each check on the watch of a check run to the watch that recorded it, and updates on a change", async ({ signal }) => {
-    const user = setupUser(signal);
-    let list = [check({ watchId: "w9", status: "running", releaseId: "rel1", checkRunId: "r1" })];
-    const { v } = checks(async () => list);
-    await user.click(await v.findByRole("tab", { name: "Checks" }));
-    const card = await panel(v).findByRole("article", { name: "The Asks page lists the asks" });
-    expectWatchIcon(card, "Open the watch of the check", "/watches/w9");
-    list = [{ ...list[0]!, status: "passed", resultBody: "It gave 200.", doneAt: "2026-10-21T10:00:00.000Z" }];
-    await act(async () => changes.change("checks"));
-    expect(await panel(v).findByText("passed")).toBeInTheDocument();
-    expect(panel(v).getByText("The check passed on the live stack.")).toBeInTheDocument();
-  });
-
 });
 
 // The Linear documents that the runs of a watch saved show under the header on each tab.
