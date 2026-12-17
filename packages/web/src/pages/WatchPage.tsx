@@ -33,7 +33,7 @@ import { CopyValue } from "../components/CopyButton.tsx";
 import { PrIconLink } from "../components/IconLinks.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { Time } from "../components/Time.tsx";
-import { useLive } from "../useLive.ts";
+import { liveKey, useLive } from "../useLive.ts";
 import { topicsOf } from "../topics.ts";
 import { openCount, useOpenAsks, withAskChange } from "../openAsks.tsx";
 import { useUnfiledExtractions, withChange } from "../unfiledExtractions.tsx";
@@ -127,6 +127,10 @@ function MovedChat({ id }: { id: string }) {
 
 type Tab = "messages" | "runs" | "path" | "review" | "inbox" | "checks" | "searches" | "activity" | "draft" | "actions";
 
+// Each load of a watch gets a number when it starts: the loads of the page and the one-off loads after an action. A
+// one-off load that ends after a newer load is dropped. The saved data (useLive) keeps its number over each mount.
+const watchLoads = { current: 0 };
+
 function WatchChat({ watchId }: { watchId: string }) {
   const team = useTeam();
   const client = useClient();
@@ -136,16 +140,13 @@ function WatchChat({ watchId }: { watchId: string }) {
   const id = useId();
   // The facts on the page. A load reads them when it ends, so loads that overlap keep the newest facts.
   const facts = useRef<PickFacts | null>(null);
-  // Each load of the watch gets a number when it starts: the loads of the page and the one-off loads after an action.
-  // A one-off load that ends after a newer load is dropped, so it does not put an older watch on the page.
-  const watchLoads = useRef(0);
   // Each direct write of the watch on the page. A one-off load that started before a write is dropped, so it
   // does not put the watch from before the write on the page.
   const watchWrites = useRef(0);
   const state = useLive(() => {
     const load = ++watchLoads.current;
     return loadChat(client, watchId, () => facts.current).then((chat) => ({ ...chat, watchLoad: load }));
-  }, topicsOf("watch", "messages", "questions"));
+  }, topicsOf("watch", "messages", "questions"), liveKey("watchChat", watchId));
   const reloadWatch = () => {
     const load = ++watchLoads.current;
     const writes = watchWrites.current;
@@ -160,18 +161,18 @@ function WatchChat({ watchId }: { watchId: string }) {
   useEffect(() => {
     facts.current = state.data?.facts ?? null;
   });
-  const extractions = useLive(() => client.watches.extractions(watchId), topicsOf("extractions"));
-  const asks = useLive(() => client.watches.asks(watchId), topicsOf("asks"));
+  const extractions = useLive(() => client.watches.extractions(watchId), topicsOf("extractions"), liveKey("watchExtractions", watchId));
+  const asks = useLive(() => client.watches.asks(watchId), topicsOf("asks"), liveKey("watchAsks", watchId));
   // The release checks and their check runs: each team has them (ADR 0033).
-  const checks = useLive(() => client.watches.checks(watchId), topicsOf("checks"));
-  const documents = useLive(() => client.watches.documents(watchId), topicsOf("documents"));
-  const activity = useLive(() => client.watches.activity(watchId), topicsOf("activity"));
-  const rounds = useLive(() => client.watches.replyRounds(watchId), topicsOf("replyRounds"));
-  const path = useLive(() => client.watches.path(watchId), topicsOf("path"));
+  const checks = useLive(() => client.watches.checks(watchId), topicsOf("checks"), liveKey("watchChecks", watchId));
+  const documents = useLive(() => client.watches.documents(watchId), topicsOf("documents"), liveKey("watchDocuments", watchId));
+  const activity = useLive(() => client.watches.activity(watchId), topicsOf("activity"), liveKey("watchActivity", watchId));
+  const rounds = useLive(() => client.watches.replyRounds(watchId), topicsOf("replyRounds"), liveKey("watchReplyRounds", watchId));
+  const path = useLive(() => client.watches.path(watchId), topicsOf("path"), liveKey("watchPath", watchId));
   // The closed exchanges of the runs of the watch and their labels, for the mark controls. The key loads them
   // again for a new run.
   const runIds = state.data?.watch.runs.map((r) => r.id) ?? [];
-  const exchanges = useLive(() => loadExchanges(client, runIds), topicsOf("labels"), runIds.join(","));
+  const exchanges = useLive(() => loadExchanges(client, runIds), topicsOf("labels"), liveKey("exchanges", ...runIds));
   const marks = state.data && exchanges.data ? markTargets(state.data.entries, exchanges.data) : undefined;
   // A press on the current value clears the mark. The labels of the page take the result of the write.
   const mark = async (exchangeId: string, value: LabelValue | null) => {
@@ -185,7 +186,7 @@ function WatchChat({ watchId }: { watchId: string }) {
   const reviews = useLive(
     () => (pr ? client.reviews.list({ repo: pr.repo, pr: pr.pr }) : Promise.resolve([])),
     topicsOf("reviews"),
-    pr ? `${pr.repo}#${pr.pr}` : "",
+    liveKey("reviews", pr?.repo, pr?.pr),
   );
   // #path in the URL opens the Path tab.
   const { hash } = useLocation();

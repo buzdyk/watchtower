@@ -38,7 +38,7 @@ import { pickerTeams, useRunnerTeams, useRunnerTeamsFailed } from "../runners.ts
 import { topicsOf } from "../topics.ts";
 import { useTeam } from "../team.tsx";
 import { useUnfiledExtractions, withChange } from "../unfiledExtractions.tsx";
-import { useLive } from "../useLive.ts";
+import { liveKey, useLive } from "../useLive.ts";
 import { chatPath, ownerPath, watchPath } from "../owner.ts";
 
 export const unfiledCount = (list: Extraction[]) => list.filter((e) => e.status === "unfiled").length;
@@ -189,7 +189,7 @@ function ExtractionPage({ status, cursor, empty, drafts, onDraft, onOlder, onNew
     for (const r of runs) if (r.watchId !== null && !latest.has(r.watchId)) latest.set(r.watchId, fixesHere(r));
     // load: a new object for each load. A change of one row keeps it.
     return { list: toWatched(page.items, done, latest, merged), next: page.next, load: {} };
-  }, topicsOf("allExtractions", "watches", "runs"));
+  }, topicsOf("allExtractions", "watches", "runs"), liveKey("extractions", team, status.join(","), cursor));
   // The rows with an open form, each with its last known extraction. A load can push such a row off the page,
   // for example when a new extraction comes on page 1. The page then keeps the row at the end of the list until
   // the form closes, so the form keeps its text. The key of the row does not change, so React keeps its state.

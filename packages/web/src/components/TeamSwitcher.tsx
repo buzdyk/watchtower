@@ -6,7 +6,7 @@ import { runnerDot, type RunnerDot } from "../runnerWarnings.ts";
 import { useRunners, useTeams } from "../runners.tsx";
 import { switchPath, useTeam } from "../team.tsx";
 import { topicsOf } from "../topics.ts";
-import { useLive, useNow } from "../useLive.ts";
+import { liveKey, useLive, useNow } from "../useLive.ts";
 import { FailedMark } from "./FailedMark.tsx";
 import { Modal } from "./Modal.tsx";
 
@@ -57,7 +57,7 @@ export function TeamSwitcher({ onNavigate }: { onNavigate?: () => void }) {
   const { pathname, search } = useLocation();
   const { live, contract } = useRunners();
   const client = useClient();
-  const questions = useLive(() => client.questions.list({ waits: true }), topicsOf("questions"));
+  const questions = useLive(() => client.questions.list({ waits: true }), topicsOf("questions"), liveKey("waitingQuestions"));
   const now = useNow();
   const known = live.data !== undefined && live.error === undefined;
   // Before the load of the questions, and after a failed load, which keeps an old list, the count is unknown.

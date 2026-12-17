@@ -291,6 +291,100 @@ describe("useLive", () => {
   });
 });
 
+// The cache of the keyed loads (liveCache.ts). The setup of the web tests clears it after each test.
+describe("useLive with saved data", () => {
+  beforeEach(() => void (source = fakeChanges()));
+
+  const keyed = <T>(load: () => Promise<T>, key?: string) =>
+    renderHook((props: { key?: string }) => useLive(load, ["runs"], props.key), { wrapper, initialProps: { key } });
+  // Mounts a load of the key that ends with the data, then unmounts it: the cache has the data.
+  const save = async <T>(key: string, data: T) => {
+    const first = keyed(() => Promise.resolve(data), key);
+    await act(async () => {});
+    first.unmount();
+  };
+
+  it("shows the saved data of the key from the first render, starts a load, and saves the new data", async () => {
+    await save("done:WT:50", "old");
+    const next = deferred<string>();
+    const load = vi.fn(() => next.promise);
+    const renders: { data: string | undefined; loading: boolean }[] = [];
+    const { result, unmount } = renderHook(
+      () => {
+        const { data, loading } = useLive(load, ["runs"], "done:WT:50");
+        renders.push({ data, loading });
+        return { data, loading };
+      },
+      { wrapper },
+    );
+    expect(renders[0]).toEqual({ data: "old", loading: false });
+    expect(load).toHaveBeenCalledTimes(1);
+    await act(async () => next.resolve("new"));
+    expect(result.current.data).toBe("new");
+    unmount();
+    const again = keyed(() => new Promise<string>(() => {}), "done:WT:50");
+    expect(again.result.current.data).toBe("new");
+  });
+
+  it("keeps the saved data and sets the error when the load fails", async () => {
+    await save("done:WT:50", "old");
+    const { result } = keyed(() => Promise.reject(new Error("down")), "done:WT:50");
+    await act(async () => {});
+    expect(result.current).toMatchObject({ data: "old", loading: false });
+    expect(result.current.error?.message).toBe("down");
+  });
+
+  it.each([
+    ["a key that has no saved data", "done:WT:100"],
+    ["the same load of another team", "done:NS:50"],
+    ["no key", undefined],
+  ])("loads with no data on a mount with %s", async (_, key) => {
+    await save("done:WT:50", "old");
+    const { result } = keyed(() => Promise.resolve("new"), key);
+    expect(result.current).toMatchObject({ data: undefined, loading: true });
+    await act(async () => {});
+    expect(result.current).toMatchObject({ data: "new", loading: false });
+  });
+
+  it("saves nothing with no key", async () => {
+    const first = keyed(() => Promise.resolve("old"));
+    await act(async () => {});
+    first.unmount();
+    expect(keyed(() => new Promise<string>(() => {})).result.current.loading).toBe(true);
+  });
+
+  it("a change of key drops the data of the old key and shows the saved data of the new key", async () => {
+    await save("B", "saved B");
+    const load = vi.fn().mockResolvedValueOnce("A").mockReturnValue(new Promise(() => {}));
+    const { result, rerender } = keyed(load, "A");
+    await act(async () => {});
+    expect(result.current.data).toBe("A");
+    rerender({ key: "B" });
+    expect(result.current).toMatchObject({ data: "saved B", loading: false });
+    expect(load).toHaveBeenCalledTimes(2);
+    rerender({ key: "C" });
+    expect(result.current).toMatchObject({ data: undefined, loading: true });
+  });
+
+  it("update changes the state and the saved data", async () => {
+    const { result, unmount } = keyed(() => Promise.resolve(["a"]), "list");
+    await act(async () => {});
+    act(() => result.current.update((list) => [...list, "b"]));
+    expect(result.current.data).toEqual(["a", "b"]);
+    unmount();
+    expect(keyed(() => new Promise<string[]>(() => {}), "list").result.current.data).toEqual(["a", "b"]);
+  });
+
+  it("drops a load that ends after the unmount, and the cache keeps what it had", async () => {
+    await save("done:WT:50", "old");
+    const late = deferred<string>();
+    const { unmount } = keyed(() => late.promise, "done:WT:50");
+    unmount();
+    await act(async () => late.resolve("late"));
+    expect(keyed(() => new Promise<string>(() => {}), "done:WT:50").result.current.data).toBe("old");
+  });
+});
+
 describe("useNow", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());

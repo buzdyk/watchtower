@@ -21,7 +21,7 @@ import { PrMergedBadge } from "../components/PrMergedBadge.tsx";
 import { RunStatusIcon } from "../components/RunStatusIcon.tsx";
 import { formatDate, formatDuration } from "../time.ts";
 import { Time } from "../components/Time.tsx";
-import { type Live, useLive, useNow } from "../useLive.ts";
+import { liveKey, saveLive, type Live, useLive, useNow } from "../useLive.ts";
 import { useOpenWatches } from "../openWatches.tsx";
 import { topicsOf } from "../topics.ts";
 import { doneStillUp, OPS_ACTIONS, stacksAreOld } from "./OpsPage.tsx";
@@ -223,6 +223,9 @@ function BulkMessage({ result }: { result: BulkResult }) {
   );
 }
 
+// The key of the load of the done list (useLive).
+const doneKey = (team: string, limit: number) => liveKey("done", team, limit);
+
 // The done watches, and the closed issues that have no watch, of the team of the context, newest first. The API picks the rows and
 // their order, and sends the limit newest. Show more adds DONE_LIMIT to the limit, and the load keeps it.
 export function DonePage() {
@@ -231,16 +234,17 @@ export function DonePage() {
   const [limit, setLimit] = useState(DONE_LIMIT);
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreError, setMoreError] = useState<string>();
-  const state = useLive((): Promise<DoneRow[]> => client.done.list({ limit, team }), topicsOf("done"));
+  const state = useLive((): Promise<DoneRow[]> => client.done.list({ limit, team }), topicsOf("done"), doneKey(team, limit));
   const showMore = async () => {
     const next = Math.min(limit + DONE_LIMIT, DONE_MAX);
     setLoadingMore(true);
     setMoreError(undefined);
     try {
       const rows = await client.done.list({ limit: next, team });
+      // The limit is in the key of the load, so the rows go to the cache of the new key: the list shows them at
+      // once. The change of key drops a load with the old limit that is still loading.
+      saveLive(doneKey(team, next), rows);
       setLimit(next);
-      // Also drops a load with the old limit that is still loading.
-      state.update(() => rows);
     } catch (err) {
       setMoreError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -298,7 +302,7 @@ function TeamStacksStillUp() {
 
 function TeamStacks({ team }: { team: string }) {
   const client = useClient();
-  const stacks = useLive(() => client.stacks.get({ team }), topicsOf("stacks"));
+  const stacks = useLive(() => client.stacks.get({ team }), topicsOf("stacks"), liveKey("stacks", team));
   return <StacksStillUp team={team} snapshot={stacks.data} error={stacks.error} />;
 }
 

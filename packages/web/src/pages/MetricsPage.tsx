@@ -29,7 +29,7 @@ import {
 } from "../metrics.ts";
 import { formatMs } from "../time.ts";
 import { shortTokens } from "../usage.ts";
-import { useLive } from "../useLive.ts";
+import { liveKey, useLive } from "../useLive.ts";
 import { watchPath } from "../owner.ts";
 import { useTeam } from "../team.tsx";
 
@@ -248,7 +248,7 @@ export function MetricsPage() {
 
 function MetricsBody({ team, from, to, tab, by }: { team: string; from: string; to: string; tab: Exclude<Tab, "jev">; by: GroupBy }) {
   const client = useClient();
-  const live = useLive(() => client.metrics.prs({ team, from: `${from}T00:00:00.000Z`, to: `${to}T23:59:59.999Z` }));
+  const live = useLive(() => client.metrics.prs({ team, from: `${from}T00:00:00.000Z`, to: `${to}T23:59:59.999Z` }), undefined, liveKey("metricsPrs", team, from, to));
   if (live.error && !live.data)
     return (
       <p className="state state-error" role="alert">
@@ -708,7 +708,7 @@ const share = <T extends { count: number }>(rows: T[], pass: (row: T) => boolean
 
 function JevBody({ team, from, to }: { team: string; from: string; to: string }) {
   const client = useClient();
-  const live = useLive(() => client.metrics.jev({ team, from: `${from}T00:00:00.000Z`, to: `${to}T23:59:59.999Z` }));
+  const live = useLive(() => client.metrics.jev({ team, from: `${from}T00:00:00.000Z`, to: `${to}T23:59:59.999Z` }), undefined, liveKey("metricsJev", team, from, to));
   if (live.error && !live.data)
     return (
       <p className="state state-error" role="alert">

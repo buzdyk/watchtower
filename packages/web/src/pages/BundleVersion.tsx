@@ -7,7 +7,7 @@ import { BundlesBack } from "../components/SettingsTabs.tsx";
 import { useScrollBox } from "../components/scrollBox.ts";
 import { Time } from "../components/Time.tsx";
 import { topicsOf } from "../topics.ts";
-import { useLive } from "../useLive.ts";
+import { liveKey, useLive } from "../useLive.ts";
 import { useTeam } from "../team.tsx";
 
 export function BundleVersionRoute() {
@@ -20,8 +20,8 @@ export function BundleVersionRoute() {
 function BundleVersionPage({ name, number }: { name: string; number: number }) {
   const team = useTeam();
   const client = useClient();
-  const version = useLive(() => client.bundles.version(name, number).then((v) => [v]));
-  const versions = useLive(() => client.bundles.versions(name), topicsOf("bundleVersions"));
+  const version = useLive(() => client.bundles.version(name, number).then((v) => [v]), undefined, liveKey("bundleVersion", name, number));
+  const versions = useLive(() => client.bundles.versions(name), topicsOf("bundleVersions"), liveKey("bundleVersions", name));
   const current = versions.data?.[0]?.number;
   const edit = editPath(team, name);
   return (

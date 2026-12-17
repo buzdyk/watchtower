@@ -646,6 +646,39 @@ describe("done list", () => {
     expect(v.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
   });
 
+  it("shows the saved rows with no load status after a move to a watch and back, then the rows of the new load", async ({ signal }) => {
+    const user = setupUser(signal);
+    const rows = (title: string) => [
+      watchRow({ id: "w2", issue: "WT-2", doneAt: "2026-10-20T12:00:00.000Z" }),
+      issueRow({ key: "WT-50", title, closedAt: "2026-10-20T09:00:00.000Z" }),
+    ];
+    // The test ends the load of the list after the move back by hand.
+    let loadAfterBack!: (rows: DoneRow[]) => void;
+    const done = vi
+      .fn<() => Promise<DoneRow[]>>()
+      .mockResolvedValueOnce(rows("Old title"))
+      .mockReturnValueOnce(new Promise((resolve) => void (loadAfterBack = resolve)));
+    const client = fakeClient({
+      done,
+      getWatch: async () => ({ ...watch({ id: "w2", issue: "WT-2" }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], usage: null, runs: [] }),
+    });
+    const v = view(client, "/watches/done");
+    expect(v.getByText("Loading…")).toBeInTheDocument();
+    await user.click(await v.findByRole("link", { name: "WT-2: Not synced from Linear yet" }));
+    expect(await v.findByRole("heading", { level: 1, name: "WT-2" })).toBeInTheDocument();
+
+    if (!v.queryByRole("link", { name: "Done" })) await user.click(v.getByRole("button", { name: "More" }));
+    await user.click(v.getByRole("link", { name: "Done" }));
+    expect(v.getByRole("heading", { level: 1, name: "Done" })).toBeInTheDocument();
+    expect(v.queryByText("Loading…")).not.toBeInTheDocument();
+    expect(v.getByRole("article", { name: "WT-50" })).toHaveTextContent("Old title");
+    expect(done).toHaveBeenCalledTimes(2);
+
+    await act(async () => loadAfterBack(rows("New title")));
+    expect(v.getByRole("article", { name: "WT-50" })).toHaveTextContent("New title");
+    expect(v.queryByText("Old title")).not.toBeInTheDocument();
+  });
+
   it("keeps the raised limit in the next load", async ({ signal }) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = setupUser(signal, { advanceTimers: vi.advanceTimersByTime });

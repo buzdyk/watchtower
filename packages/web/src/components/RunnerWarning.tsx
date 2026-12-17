@@ -13,7 +13,7 @@ import {
   usagePaused,
 } from "../runnerWarnings.ts";
 import { topicsOf } from "../topics.ts";
-import { useLive, useNow } from "../useLive.ts";
+import { liveKey, useLive, useNow } from "../useLive.ts";
 
 // The states of the runner of the team that need action, in the order of the lines of the runner row. The line uses
 // the tests of the row, so it warns in the same cases, apart from the target repo line. A failed load gives no state of
@@ -21,8 +21,8 @@ import { useLive, useNow } from "../useLive.ts";
 function useRunnerStates(team: string): string[] {
   const client = useClient();
   const { live, contract } = useRunners();
-  const checkout = useLive(() => client.checkout.get({ team }), topicsOf("checkout"));
-  const disk = useLive(() => client.disk.get({ team }), topicsOf("disk"));
+  const checkout = useLive(() => client.checkout.get({ team }), topicsOf("checkout"), liveKey("checkout", team));
+  const disk = useLive(() => client.disk.get({ team }), topicsOf("disk"), liveKey("disk", team));
   const now = useNow();
   const states: string[] = [];
   if (live.data && live.error === undefined) {

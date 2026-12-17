@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChangeTopic } from "@watchtower/contract";
 import { useChanges } from "./changes.tsx";
+import { savedLive, saveLive } from "./liveCache.ts";
+
+// The call sites take the key of a load and the direct write of the cache from here.
+export { liveKey, saveLive } from "./liveCache.ts";
 
 // The interval of the clock of the page.
 export const CLOCK_MS = 5000;
@@ -16,19 +20,24 @@ export type Live<T> = {
   update: (change: (data: T) => T) => void;
 };
 
+const saved = <T>(key: string | undefined): T | undefined => (key === undefined ? undefined : savedLive<T>(key));
+
 // Loads once on mount. With topics, it loads again on each ready or loss of the stream of GET /events,
 // on each change of one of the topics, and after FALLBACK_LOAD_MS with no load. A load can take longer
 // than the next signal, so loads overlap and can finish out of order. Each load gets a number. Data from
 // a load older than the data on the page is dropped, and so is an error older than the data or the error.
 // A change of key drops the data and the error of the old key, and loads again. A load of the old key that ends after
 // the render with the new key is dropped, also before the cleanup of its effect.
+// key: the name of the load and each of its parameters (team, ID, filters), for example "done:WT:50": see liveKey.
+// It is unique in the web app. The cache (liveCache.ts) saves the last data of the key. A mount with the key, or a
+// change to it, shows the saved data at once, and the load replaces it. With no key, the load saves nothing.
 export function useLive<T>(load: () => Promise<T>, topics?: readonly ChangeTopic[], key?: string): Live<T> {
   const changes = useChanges();
   // The effect runs again when the topics change, not when the array is a new one with the same topics.
   const topicsKey = topics?.join(",");
   // The state records the key of its data and its error. A load sets the state only for the key that it started with.
-  const [state, setState] = useState<{ key?: string; data?: T; error?: Error }>({ key });
-  if (state.key !== key) setState({ key });
+  const [state, setState] = useState<{ key?: string; data?: T; error?: Error }>(() => ({ key, data: saved<T>(key) }));
+  if (state.key !== key) setState({ key, data: saved<T>(key) });
   const loadRef = useRef(load);
   const version = useRef(0);
   const started = useRef(0);
@@ -85,6 +94,12 @@ export function useLive<T>(load: () => Promise<T>, topics?: readonly ChangeTopic
       unsubscribe();
     };
   }, [changes, topicsKey, key]);
+
+  // Each new data of the key goes to the cache: the data of a load and the change of an update. A load that ends
+  // after the unmount sets no state, so the cache keeps what it had.
+  useEffect(() => {
+    if (state.key !== undefined && state.data !== undefined) saveLive(state.key, state.data);
+  }, [state.key, state.data]);
 
   const update = useCallback((change: (data: T) => T) => {
     version.current += 1;

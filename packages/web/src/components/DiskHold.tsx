@@ -1,6 +1,6 @@
 import { Link } from "react-router";
 import { useClient } from "../client.tsx";
-import { useNow, useLive } from "../useLive.ts";
+import { liveKey, useNow, useLive } from "../useLive.ts";
 import { topicsOf } from "../topics.ts";
 import { diskReportOld, opsOf } from "../runnerWarnings.ts";
 import { LowDisks } from "./DiskLine.tsx";
@@ -12,7 +12,7 @@ import { LowDisks } from "./DiskLine.tsx";
 // disks of the runner of the team (ADR 0033). A page with the holds of more than one team names the team in the line.
 export function DiskHold({ team, named = false }: { team: string; named?: boolean }) {
   const client = useClient();
-  const { data } = useLive(() => client.disk.get({ team }), topicsOf("disk"));
+  const { data } = useLive(() => client.disk.get({ team }), topicsOf("disk"), liveKey("disk", team));
   const now = useNow();
   const report = data?.report;
   const held = report?.held && !diskReportOld(report, now) ? report : null;

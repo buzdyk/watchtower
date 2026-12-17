@@ -7,7 +7,7 @@ import { IssueHeader, useIssueRow, type IssueRow } from "../components/IssueHead
 import { WatchIconLink } from "../components/IconLinks.tsx";
 import { issueUrl } from "../components/IssueLink.tsx";
 import { Time } from "../components/Time.tsx";
-import { useLive } from "../useLive.ts";
+import { liveKey, useLive } from "../useLive.ts";
 import { topicsOf } from "../topics.ts";
 import { Decision, newestFirst } from "./Decision.tsx";
 import { NotFoundPage } from "./NotFoundPage.tsx";
@@ -68,7 +68,7 @@ export function IssuePage({ issue, row }: { issue: string; row: IssueRow }) {
     // A run of an issue is a run of a watch: a chat has no issue.
     const watchOf = new Map(runs.flatMap((r) => (r.watchId === null ? [] : [[r.id, r.watchId] as const])));
     return { open, answered: newestFirst(answered), runs, watches, watchOf };
-  }, topicsOf("questions", "runs", "watches"));
+  }, topicsOf("questions", "runs", "watches"), liveKey("issuePage", issue));
   const { data, error, loading } = state;
   // The open questions that wait (Question.waits): the count of the Questions tab. The tab lists each open question.
   const waiting = data?.open.filter((q) => q.waits).length ?? 0;

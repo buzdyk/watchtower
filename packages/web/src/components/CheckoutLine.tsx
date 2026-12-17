@@ -1,5 +1,5 @@
 import { useClient } from "../client.tsx";
-import { useNow, useLive } from "../useLive.ts";
+import { liveKey, useNow, useLive } from "../useLive.ts";
 import { CopyButton } from "./CopyButton.tsx";
 import { Time } from "./Time.tsx";
 import { topicsOf } from "../topics.ts";
@@ -10,7 +10,7 @@ import { checkoutReportOld, checkoutSkipped } from "../runnerWarnings.ts";
 // the state, not the time of the check, which changes each minute. Each team has its own checkout (ADR 0033).
 export function CheckoutLine({ team }: { team: string }) {
   const client = useClient();
-  const { data, error } = useLive(() => client.checkout.get({ team }), topicsOf("checkout"));
+  const { data, error } = useLive(() => client.checkout.get({ team }), topicsOf("checkout"), liveKey("checkout", team));
   const now = useNow();
   if (!data) {
     return error ? (

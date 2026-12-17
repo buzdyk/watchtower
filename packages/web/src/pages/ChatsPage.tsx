@@ -9,7 +9,7 @@ import { PageState } from "../components/PageBody.tsx";
 import { StartWatchDialog } from "../components/StartWatchDialog.tsx";
 import { Time } from "../components/Time.tsx";
 import { topicsOf } from "../topics.ts";
-import { useLive } from "../useLive.ts";
+import { liveKey, useLive } from "../useLive.ts";
 import { chatPath } from "../owner.ts";
 import { useTeam } from "../team.tsx";
 
@@ -45,7 +45,7 @@ export function ChatsPage() {
 function ChatList({ closed }: { closed: boolean }) {
   const client = useClient();
   const team = useTeam();
-  const state = useLive(() => client.chats.list({ closed, team }), topicsOf("chats"));
+  const state = useLive(() => client.chats.list({ closed, team }), topicsOf("chats"), liveKey("chats", team, closed));
   const mounted = useRef(false);
   useEffect(() => {
     mounted.current = true;

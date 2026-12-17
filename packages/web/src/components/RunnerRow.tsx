@@ -5,7 +5,7 @@ import { useClient } from "../client.tsx";
 import { useRunners } from "../runners.tsx";
 import { leaseOver, olderContract } from "../runnerWarnings.ts";
 import { topicsOf } from "../topics.ts";
-import { useLive, useNow } from "../useLive.ts";
+import { liveKey, useLive, useNow } from "../useLive.ts";
 import { CheckoutLine } from "./CheckoutLine.tsx";
 import { ClaimLine } from "./ClaimLine.tsx";
 import { CopySha } from "./CopyButton.tsx";
@@ -76,7 +76,7 @@ const nameOf = (run: Run) => (run.chatId !== null ? `Chat ${run.chatId}` : undef
 // last load is old, so the line does not show it.
 function RunningRuns({ team }: { team: Team }) {
   const client = useClient();
-  const runs = useLive(() => client.runs.list({ team, status: "running" }), topicsOf("runs"));
+  const runs = useLive(() => client.runs.list({ team, status: "running" }), topicsOf("runs"), liveKey("runningRuns", team));
   const running = runs.data?.filter((run) => run.kind !== "ops");
   if (!running)
     return runs.error ? (

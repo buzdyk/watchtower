@@ -1,6 +1,7 @@
 import { act, screen, within } from "@testing-library/react";
 import type { DiskReport, DiskState } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { clearLive } from "../liveCache.ts";
 import { fakeClient, renderApp, reload } from "../test/render.tsx";
 
 afterEach(() => {
@@ -131,6 +132,8 @@ describe("the disks of the runner on the Ops page", () => {
     await reload();
     expect(await line()).toHaveTextContent("40.0 of 100.0 GiB free");
     unmount();
+    // As a reload of the browser tab: no saved data of the first mount.
+    clearLive();
 
     render(down);
     expect(await screen.findByText("Could not load the free space of the disks.")).toHaveAttribute("role", "alert");

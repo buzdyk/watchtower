@@ -3,6 +3,7 @@ import type { CheckoutReport, LinearCheck, RunnerReport, RunnerState, TargetRepo
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { clearLive } from "../liveCache.ts";
 import { fakeClient, renderApp as renderAt, reload } from "../test/render.tsx";
 import { mockClipboard } from "../test/clipboard.ts";
 import { watchAdditions } from "../test/a11y.ts";
@@ -211,6 +212,8 @@ describe("the primary checkout", () => {
     await reload();
     expect(outsideHead(rowStatuses())[0]).toHaveTextContent("Checkout at abc1234, current with origin/main.");
     unmount();
+    // As a reload of the browser tab: no saved data of the first mount.
+    clearLive();
 
     renderApp(fakeClient({ checkout: down }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the state of the checkout.");

@@ -11,7 +11,7 @@ import { useOpenSightings } from "../openSightings.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { PrIconLink, WatchIconLink } from "../components/IconLinks.tsx";
 import { PageBody, PageState } from "../components/PageBody.tsx";
-import { useLive } from "../useLive.ts";
+import { liveKey, useLive } from "../useLive.ts";
 import { Time } from "../components/Time.tsx";
 import { topicsOf } from "../topics.ts";
 import { type Drafts, QuestionCard } from "./QuestionCard.tsx";
@@ -135,7 +135,7 @@ function LastSync() {
 // also when a load does not end.
 function TeamSync({ team }: { team: string }) {
   const client = useClient();
-  const { data, error } = useLive(() => client.issues.syncStatus({ team }), topicsOf("syncStatus"));
+  const { data, error } = useLive(() => client.issues.syncStatus({ team }), topicsOf("syncStatus"), liveKey("syncStatus", team));
   if (!data) {
     return error ? (
       <p className="last-sync" role="alert">
@@ -169,7 +169,7 @@ export function QuestionsPage() {
   const client = useClient();
   const team = useTeam();
   const shared = useOpenQuestions();
-  const runs = useLive(() => client.runs.list({ team }), topicsOf("runs"));
+  const runs = useLive(() => client.runs.list({ team }), topicsOf("runs"), liveKey("runs", team));
   const watchFor = new Map(runs.data?.map((r) => [r.id, r.watchId] as const));
   // The questions of the user first, then the questions of the overseer: each part newest first.
   const shown = shared.data
@@ -339,7 +339,7 @@ type EventPageProps = {
 function EventPage({ actor, cursor, earlier, empty, onSeen, onOlder, onNewer }: EventPageProps) {
   const client = useClient();
   const team = useTeam();
-  const state = useLive(() => client.feed({ before: cursor, actor: actor ?? undefined, team }), topicsOf("feed"));
+  const state = useLive(() => client.feed({ before: cursor, actor: actor ?? undefined, team }), topicsOf("feed"), liveKey("feed", team, actor, cursor));
   const page = state.data;
   const events = page?.events.filter((e, at, all) => !earlier.has(e.id) && all.findIndex((o) => o.id === e.id) === at);
   useEffect(() => {

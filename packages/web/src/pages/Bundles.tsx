@@ -7,7 +7,7 @@ import { PageState } from "../components/PageBody.tsx";
 import { BundlesBack, SettingsTabs } from "../components/SettingsTabs.tsx";
 import { Time } from "../components/Time.tsx";
 import { topicsOf } from "../topics.ts";
-import { useLive } from "../useLive.ts";
+import { liveKey, useLive } from "../useLive.ts";
 import { useTeam } from "../team.tsx";
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
@@ -16,7 +16,7 @@ const errorText = (err: unknown) => (err instanceof Error ? err.message : String
 // bundle of the team of the context, and a form for a new bundle.
 export function BundlesPage() {
   const client = useClient();
-  const state = useLive(() => client.bundles.list(), topicsOf("bundles"));
+  const state = useLive(() => client.bundles.list(), topicsOf("bundles"), liveKey("bundles"));
   // The team moves to the bundle of the response, so the list shows it before the next load.
   const moved = (bundle: Bundle) =>
     state.update((list) =>

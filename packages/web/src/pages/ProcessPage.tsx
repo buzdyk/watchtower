@@ -17,7 +17,7 @@ import {
 import { useOpenPrs } from "../runners.tsx";
 import { topicsOf } from "../topics.ts";
 import { LiveWork } from "./LiveWork.tsx";
-import { useLive } from "../useLive.ts";
+import { liveKey, useLive } from "../useLive.ts";
 import { useTeam } from "../team.tsx";
 
 // The specs on GitHub: the intro of the Model section links to them.
@@ -40,6 +40,7 @@ export function ProcessPage() {
       return { watches, issues, sightings };
     },
     topicsOf("inProgress", "issues", "sightings"),
+    liveKey("process", team),
   );
   const [selected, setSelected] = useState<Selection | null>(null);
   const items = state.data ? liveItems(MACHINES, state.data) : null;
