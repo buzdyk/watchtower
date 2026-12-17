@@ -762,8 +762,8 @@ a {
   color: var(--danger-fg);
 }
 
-/* The placeholder of a first load, in place of a .state box: as wide as the box and about half as high. It holds its
-   space from the first render. It shows after 150 ms, so a fast load shows no strip, and a slow load has no jump. */
+/* The placeholder of a first load: as wide as its box and about half as high as a .state box. The 150 ms delay hides
+   it on a fast load. */
 .load-strip {
   position: relative;
   height: 2.25rem;
@@ -801,6 +801,14 @@ a {
 @media (prefers-reduced-motion: reduce) {
   .load-strip {
     animation: load-strip-in 0s 150ms forwards;
+  }
+}
+
+/* In forced-colors mode the browser removes the background colors, and the strip does not show. The border shows it.
+   The height stays the same, because the box-sizing is border-box. */
+@media (forced-colors: active) {
+  .load-strip {
+    border: 1px solid CanvasText;
   }
 }
 

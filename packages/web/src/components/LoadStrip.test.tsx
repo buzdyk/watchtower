@@ -37,4 +37,10 @@ describe("LoadStrip", () => {
     expect(strip).toMatch(/animation: load-strip-in [^,;]*\b150ms forwards;/);
     expect(strip).not.toContain("load-strip-move");
   });
+
+  it("has a border in forced-colors mode, where the browser removes its background", () => {
+    const forced = css.slice(css.indexOf("@keyframes load-strip-move"));
+    const strip = rule(".load-strip", forced.slice(forced.indexOf("@media (forced-colors: active)")));
+    expect(strip).toMatch(/\n    border: 1px solid CanvasText;/);
+  });
 });
