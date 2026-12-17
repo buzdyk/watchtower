@@ -4,7 +4,6 @@ import { describe, expect, it, vi } from "vitest";
 import { POST_TIMEOUT_MS } from "../../src/post.ts";
 import type { QueryUsage } from "../../src/usage.ts";
 import {
-  check as checkOf,
   deferred,
   draft,
   init,
@@ -393,16 +392,13 @@ describe("search_web", () => {
     });
   }
 
-  it("a check run has no search_web, disallows WebSearch and WebFetch, and the gate denies them", async () => {
-    const checkRun = run({ id: "cr1", watchId: "wc1", issue: null, kind: "check", prompt: "" });
-    const { fake, runner, calls } = setup({ queue: [checkRun], webSearch: fakeSearch() });
-    fake.watches.checks.mockResolvedValue([checkOf({ id: "c1", watchId: "w1", status: "running", releaseId: "rel1", checkRunId: "cr1" })]);
+  // WT-1223: the runner starts no check run.
+  it("a claimed check run fails with the error and starts no turn", async () => {
+    const { runner, calls, runUpdates } = setup({ queue: [run({ id: "cr1", watchId: "wc1", issue: null, kind: "check", prompt: "" })] });
     await runner.claim();
     await runner.idle();
-    const { options } = calls[0]!;
-    expect(options.allowedTools).not.toContain("mcp__watchtower__search_web");
-    expect(options.disallowedTools).toEqual(expect.arrayContaining(["WebSearch", "WebFetch"]));
-    for (const name of ["WebSearch", "WebFetch"]) expect(await gateReason(options, name)).toMatchObject({ permissionDecision: "deny" });
+    expect(calls).toHaveLength(0);
+    expect(runUpdates()[0]).toEqual(["cr1", { status: "failed", error: "The runner does not start a check run.", runner: RUNNER_ID }]);
   });
 });
 

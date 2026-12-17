@@ -10,11 +10,8 @@ import {
   FixedExtraction,
   HandoffOutcome,
   Id,
-  isLivePath,
   ListReviews,
   RecordAsk,
-  RecordCheck,
-  RecordCheckResult,
   RecordDecision,
   RecordExtraction,
   SuggestIssues,
@@ -36,7 +33,6 @@ import type { LinearPort } from "./linear.ts";
 import { describeError } from "./post.ts";
 import { createScopingTools, type ScopingToolContext } from "./scoping-tools.ts";
 import { SEARCH_WEB, SearchQuestion } from "./search.ts";
-import { createTestTools, type TestToolContext } from "./test-tools.ts";
 import { maskStrings } from "./run-env.ts";
 
 export type ToolContext = {
@@ -64,14 +60,11 @@ export type ToolContext = {
   scoping?: Omit<ScopingToolContext, "client" | "runId" | "root">;
   // Applied to each string of each tool input before the tool runs.
   mask?: (text: string) => string;
-  // The kind of the run. A chat and a check run get no record_check, and a check run gets only its own tools (ADR 0024).
+  // The kind of the run: it decides which tools the run gets.
   kind?: RunKind | null;
   // The teams of GET /runners (ADR 0033). record_extraction takes only them. With no team, it takes any team key,
   // and the API checks it.
   teams?: readonly Team[];
-  // The test PR, the open PR of RELEASE_TEST_BRANCH: with release_check_writes, a check run also gets the test tools,
-  // which write only to it and its watch (ADR 0027). Another run ignores it.
-  test?: Omit<TestToolContext, "client">;
   // search_web: the fence with the findings of a search session (ADR 0030). Only a scoping run and a chat get the
   // tool, also when the context of another run has `search`. signal: the abort of the turn or of the tool call.
   search?: (question: string, signal?: AbortSignal) => Promise<string>;
@@ -114,17 +107,11 @@ export const RECORD_ASK = "record_ask";
 export const FIX_EXTRACTION = "fix_extraction";
 export const SUGGEST_ISSUES = "suggest_issues";
 export const LINK_ADR = "link_adr";
-export const RECORD_CHECK = "record_check";
-export const RECORD_CHECK_RESULT = "record_check_result";
-export const LIVE_GET = "live_get";
 export const RECORD_HANDOFF_OUTCOME = "record_handoff_outcome";
 export const DRAIN_STOP = "drain_stop";
 
 // The text of drain_stop when no drain names the runner of the run.
 export const NO_DRAIN = "No drain names the runner of this run. Do not stop: go on with the work.";
-
-// The most characters of a live_get body that the agent gets.
-export const LIVE_GET_MAX = 50_000;
 
 type CallToolResult = Awaited<ReturnType<SdkMcpToolDefinition["handler"]>>;
 
@@ -152,8 +139,6 @@ const { authorRunId: _c, ...closeShape } = CloseReview.shape;
 const { runId: _es, toolCallId: _et, ...extractionShape } = RecordExtraction.shape;
 const { runId: _fs, ...fixedShape } = FixedExtraction.shape;
 const { runId: _ks, toolCallId: _kt, ...askShape } = RecordAsk.shape;
-const { runId: _cs, toolCallId: _ct, ...checkShape } = RecordCheck.shape;
-const { runId: _rs, ...resultShape } = RecordCheckResult.shape;
 
 // Claude Code puts the ID of the tool_use block in the meta of each MCP tool call. The API stores
 // one row for each ID, so a call that the agent sends again after a lost response is no new row.
@@ -211,7 +196,6 @@ export function createToolset(context: ToolContext): Toolset {
     mask,
     kind = null,
     teams,
-    test,
     search,
     secrets,
     prCheck,
@@ -228,7 +212,6 @@ export function createToolset(context: ToolContext): Toolset {
       github: guard(context.work.github),
       base: guard({ base: context.work.base }).base,
     },
-    test: context.test && { ...context.test, github: guard(context.test.github) },
     prCheck: context.prCheck && { ...context.prCheck, github: guard(context.prCheck.github) },
   };
   let asked = false;
@@ -322,45 +305,8 @@ export function createToolset(context: ToolContext): Toolset {
     };
   }
 
-  // A check run does the checks of a live release (ADR 0024). It gets no other watchtower tool, but the test tools of
-  // the test PR when release_check_writes is on (ADR 0027).
-  if (kind === "check") {
-    const tools = [
-      askQuestionTool(client, runId, () => (asked = true)),
-      recordExtraction,
-      recordAsk,
-      ...checkRunTools(client, runId),
-      ...(test ? createTestTools({ ...test, client }, call) : []),
-      drainStop,
-    ];
-    return {
-      tools: mask ? tools.map((t) => masking(t, mask)) : tools,
-      asked: () => asked,
-      handedBack: () => false,
-      handBack: () => null,
-      drained: () => drained,
-      pr: () => null,
-      documented: () => false,
-      replies: () => null,
-    };
-  }
-
   const tools: SdkMcpToolDefinition<any>[] = questionTools();
   tools.push(recordExtraction, recordAsk);
-  // A check that needs the change on main and live. A run of the runner of each team records one: the first release of
-  // the team that brings the PR runs it (ADR 0024, ADR 0033).
-  tools.push(
-    tool(
-      RECORD_CHECK,
-      "Record a release check: a check that you can do only after the PR of this watch is on main and live. Give a short title, and in the body what to check and what shows that it passed. The first release that brings the PR, or that starts after its merge, runs it, and only reads. The run goes on.",
-      checkShape,
-      (args, extra) =>
-        call(RecordCheck, { ...args, runId, toolCallId: toolCallId(extra) }, async (input) => {
-          const check = await client.checks.record(input);
-          return { checkId: check.id, status: check.status };
-        }),
-    ),
-  );
   tools.push(
     // The user picked Fix here on an extraction. The api checks that the extraction is fixing and that the
     // run is a run of its watch. The api stores the merge only at the next poll of the runner, so the tool
@@ -566,36 +512,6 @@ function recordHandoffOutcomeTool(client: Client, runId: string, runner: string)
         return { runId: updated.id, handoffOutcome: updated.handoffOutcome };
       }),
   );
-}
-
-// A path of the api from its root, not GET /events (isLivePath).
-const LiveGet = z.object({ path: z.string().refine(isLivePath, "a path of the api that starts with one /, and not /events") });
-
-// The tools of a check run only: the result of each check, and a GET on the live api.
-function checkRunTools(client: Client, runId: string): SdkMcpToolDefinition<any>[] {
-  return [
-    tool(
-      RECORD_CHECK_RESULT,
-      "Record the result of a check of this release: passed, failed, or needs-user when only the user can do the check, for example because it needs a write. The body says what you saw. For needs-user, the body gives the steps of the user. When the action of the user has a page, give its http or https URL with no user name or password in url, and a short label of 1 to 40 characters in urlLabel, as in record_ask. The ask of the check gets them. One result for each check.",
-      { checkId: Id, ...resultShape },
-      ({ checkId, ...args }) =>
-        call(RecordCheckResult, { ...args, runId }, async (input) => {
-          const check = await client.checks.result(checkId, input);
-          return { checkId: check.id, status: check.status };
-        }),
-    ),
-    tool(
-      LIVE_GET,
-      'Send a GET to the live Watch Tower api and get the JSON body. path: a path from the root of the api, such as "/releases" or "/watches/<id>/checks", and not /events. Only GET: nothing changes.',
-      LiveGet.shape,
-      (args) =>
-        call(LiveGet, args, async ({ path }) => {
-          const body = await client.live.get(path);
-          const text = JSON.stringify(body) ?? "null";
-          return text.length > LIVE_GET_MAX ? `${text.slice(0, LIVE_GET_MAX)} [cut at ${LIVE_GET_MAX} characters]` : (body ?? null);
-        }),
-    ),
-  ];
 }
 
 // A search of the web through a search session that only reads (ADR 0030). The result is the fence as text, not JSON.

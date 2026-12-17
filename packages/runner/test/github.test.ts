@@ -177,35 +177,6 @@ describe("createGitHub", () => {
     }
   });
 
-  it("moves a diverged branch to origin/<branch> in a real repo: its local commits and the changes of the worktree go", async () => {
-    const repo = mkdtempSync(join(tmpdir(), "runner-reset-"));
-    const gitEnv = { ...process.env, GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.com", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.com" };
-    const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, env: gitEnv, stdio: "pipe" }).toString().trim();
-    git("init", "--quiet", "--initial-branch=main");
-    writeFileSync(join(repo, "a.ts"), "a\n");
-    git("add", "a.ts");
-    git("commit", "--quiet", "-m", "first");
-    git("checkout", "--quiet", "-b", "watchtower/release-checks");
-    writeFileSync(join(repo, "marker.md"), "old\n");
-    git("add", "marker.md");
-    git("commit", "--quiet", "-m", "the old marker");
-    git("checkout", "--quiet", "main");
-    writeFileSync(join(repo, "marker.md"), "new\n");
-    git("add", "marker.md");
-    git("commit", "--quiet", "-m", "the new marker");
-    git("update-ref", "refs/remotes/origin/watchtower/release-checks", "main");
-    git("checkout", "--quiet", "watchtower/release-checks");
-    writeFileSync(join(repo, "a.ts"), "a changed\n");
-    const github = createGitHub({ env: gitEnv });
-    const input = { cwd: repo, branch: "watchtower/release-checks" };
-    expect(await github.fastForward(input)).toEqual({ ahead: 1, behind: 1 });
-    await github.resetToOrigin(input);
-    expect(git("rev-parse", "HEAD")).toBe(git("rev-parse", "origin/watchtower/release-checks"));
-    expect(git("rev-parse", "--abbrev-ref", "HEAD")).toBe("watchtower/release-checks");
-    expect(git("status", "--porcelain")).toBe("");
-    expect(await github.fastForward(input)).toEqual({ ahead: 0, behind: 0 });
-  });
-
   it("reads a merge of origin/<base> into origin/<branch> or a given head with git merge-tree: conflicts, none, or an error", async () => {
     const input = { cwd: "/repo", branch: "greg/wt-12", base: "main" };
     const { exec, github } = setup(new Error("none"));
@@ -508,7 +479,6 @@ describe("createGitHub", () => {
     });
   });
 
-  // The branch of the test PR of the release checks (ADR 0027): the runner owns it, and replaces it.
   it("pushes the sha with --force when force is set", async () => {
     const { exec, github } = setup(new Error("none"));
     const sha = "b".repeat(40);
@@ -518,30 +488,6 @@ describe("createGitHub", () => {
       env: { ...env, GIT_TERMINAL_PROMPT: "0" },
       timeout: 120_000,
     });
-  });
-
-  it("makes a commit of one file on the base in a real repo, with no change to the worktree, the index or a branch", async () => {
-    const repo = mkdtempSync(join(tmpdir(), "runner-commit-file-"));
-    const gitEnv = { ...process.env, GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.com", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.com" };
-    const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, env: gitEnv, stdio: "pipe" }).toString().trim();
-    git("init", "--quiet", "--initial-branch=main");
-    writeFileSync(join(repo, "a.ts"), "a\n");
-    git("add", "a.ts");
-    git("commit", "--quiet", "-m", "first");
-    git("update-ref", "refs/remotes/origin/main", "main");
-    // Work of a person in the checkout: a staged file and a changed file.
-    writeFileSync(join(repo, "staged.ts"), "s\n");
-    git("add", "staged.ts");
-    writeFileSync(join(repo, "a.ts"), "a changed\n");
-    const before = { status: git("status", "--porcelain"), refs: git("for-each-ref"), head: git("rev-parse", "HEAD") };
-    const github = createGitHub({ env: gitEnv });
-    const sha = await github.commitFile({ cwd: repo, base: "origin/main", path: ".watchtower/release-checks.md", content: "# Marker\n", message: "The marker" });
-    expect(git("rev-parse", `${sha}^`)).toBe(git("rev-parse", "origin/main"));
-    expect(git("show", `${sha}:.watchtower/release-checks.md`)).toBe("# Marker");
-    expect(git("show", `${sha}:a.ts`)).toBe("a");
-    expect(git("ls-tree", "-r", "--name-only", sha).split("\n")).toEqual([".watchtower/release-checks.md", "a.ts"]);
-    expect(git("log", "-1", "--format=%an <%ae>|%s", sha)).toBe("Watch Tower <watchtower@users.noreply.github.com>|The marker");
-    expect({ status: git("status", "--porcelain"), refs: git("for-each-ref"), head: git("rev-parse", "HEAD") }).toEqual(before);
   });
 
   it("sets the body of the PR and marks it ready with gh", async () => {
@@ -720,34 +666,6 @@ describe("createGitHub", () => {
     expect(args).toContain("body=@file Fixed in abc.");
     expect(args.filter((a) => a === "-F")).toEqual([]);
     expect(args.find((a) => a.startsWith("query="))).toContain("addPullRequestReviewThreadReply");
-  });
-
-  // ADR 0027: the test tools of a check run post with the token of the runner.
-  it("posts a PR comment with gh api, the body as a raw string, and gives its URL", async () => {
-    const { exec, github } = setup(new Error("none"));
-    exec.mockResolvedValueOnce({ stdout: "https://github.com/o/r/pull/4#issuecomment-7\n", stderr: "" });
-    const url = await github.commentPr({ cwd: "/repo", url: "https://github.com/o/r/pull/4", body: "@file A comment." });
-    expect(url).toBe("https://github.com/o/r/pull/4#issuecomment-7");
-    expect(exec).toHaveBeenCalledWith(
-      "gh",
-      ["api", "repos/o/r/issues/4/comments", "-f", "body=@file A comment.", "--jq", ".html_url"],
-      { cwd: "/repo", env, timeout: 60_000 },
-    );
-  });
-
-  it("posts a review thread on a line at the commit with gh api, and gives its URL", async () => {
-    const { exec, github } = setup(new Error("none"));
-    const sha = "a".repeat(40);
-    exec.mockResolvedValueOnce({ stdout: "https://github.com/o/r/pull/4#discussion_r9\n", stderr: "" });
-    const url = await github.reviewComment({ cwd: "/repo", url: "https://github.com/o/r/pull/4", commitId: sha, path: "src/a.ts", line: 12, body: "A thread." });
-    expect(url).toBe("https://github.com/o/r/pull/4#discussion_r9");
-    expect(exec).toHaveBeenCalledWith(
-      "gh",
-      ["api", "repos/o/r/pulls/4/comments", "-f", "body=A thread.", "-f", `commit_id=${sha}`, "-f", "path=src/a.ts", "-F", "line=12", "-f", "side=RIGHT", "--jq", ".html_url"],
-      { cwd: "/repo", env, timeout: 60_000 },
-    );
-    exec.mockResolvedValueOnce({ stdout: "\n", stderr: "" });
-    await expect(github.commentPr({ cwd: "/repo", url: "https://github.com/o/r/pull/4", body: "x" })).rejects.toThrow("gave the URL");
   });
 
   it("resolves a review thread with a GraphQL mutation", async () => {

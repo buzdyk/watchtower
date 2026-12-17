@@ -71,27 +71,17 @@ describe("createPrFlow", () => {
     expect(client.inProgress.list).toHaveBeenCalledOnce();
   });
 
-  it("checks the merged PRs and the waiting checks", async () => {
+  it("checks the merged PRs and reads no waiting checks", async () => {
     const { flow, client } = prFlowOf();
     await flow.checkMergedPrs();
     expect(client.inProgress.list).toHaveBeenCalledOnce();
-    expect(client.checks.waiting).toHaveBeenCalledOnce();
+    expect(client.checks.waiting).not.toHaveBeenCalled();
   });
 
-  it.each(["WT", "NS"] as const)("polls the waiting checks and reads the unpublished releases of its team in the runner of %s", async (team) => {
+  it.each(["WT", "NS"] as const)("reads the unpublished releases of its team in the runner of %s", async (team) => {
     const { flow, client } = prFlowOf({ team, publishCwd: "/cli" });
-    await flow.checkMergedPrs();
     await flow.checkPublishes();
-    expect(client.checks.waiting).toHaveBeenCalledExactlyOnceWith({ team });
     expect(client.releases.unpublished).toHaveBeenCalledExactlyOnceWith({ team });
-  });
-
-  it("polls the waiting checks also after the merged check fails", async () => {
-    const { flow, client } = prFlowOf();
-    client.inProgress.list.mockRejectedValueOnce(new Error("down"));
-    await flow.checkMergedPrs();
-    expect(client.inProgress.list).toHaveBeenCalledOnce();
-    expect(client.checks.waiting).toHaveBeenCalledOnce();
   });
 
   it("publishes no release without publishCwd", async () => {
@@ -194,26 +184,6 @@ describe("createPrFlow", () => {
       expect(client.watches.prState).toHaveBeenCalledExactlyOnceWith("w1", { prUrl: url, state: "closed", at: closedAt });
       await check("CLOSED");
       expect(client.watches.prState).toHaveBeenCalledOnce();
-    });
-
-    it("reports closed with the close time of GitHub for a done watch with waiting checks, then drops its checks", async () => {
-      const { client, check } = withWatch();
-      client.inProgress.list.mockImplementation(async () => [] as never);
-      client.checks.waiting.mockImplementation(async () => [{ watchId: "w2", prUrl: url, doneAt: "2026-10-28T07:00:00.000Z", prMergedAt: null }] as never);
-      await check("CLOSED");
-      expect(client.watches.prState).toHaveBeenCalledExactlyOnceWith("w2", { prUrl: url, state: "closed", at: closedAt });
-      expect(client.watches.dropChecks).toHaveBeenCalledExactlyOnceWith("w2", { prUrl: url, reason: "closed" });
-    });
-
-    it("logs a closed PR with no close time of GitHub, reports nothing, and keeps the waiting checks", async () => {
-      const { client, github, flow, logs } = withWatch();
-      client.inProgress.list.mockImplementation(async () => [] as never);
-      client.checks.waiting.mockImplementation(async () => [{ watchId: "w2", prUrl: url, doneAt: "2026-10-28T07:00:00.000Z", prMergedAt: null }] as never);
-      github.prState.mockResolvedValueOnce({ state: "CLOSED", mergedAt: null, base: "main", closedAt: null });
-      await flow.checkMergedPrs();
-      expect(client.watches.prState).not.toHaveBeenCalled();
-      expect(client.watches.dropChecks).not.toHaveBeenCalled();
-      expect(logs).toEqual([`merged check watch w2: report of ${url} closed: Error: GitHub gave no close time`]);
     });
 
     it("reports open with the time of the check when it sees a closed PR open again, once", async () => {

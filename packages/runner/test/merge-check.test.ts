@@ -177,26 +177,11 @@ describe("the merge check", () => {
     expect(github.mergePr).not.toHaveBeenCalled();
   });
 
-  // ADR 0027: the merge check holds each PR of the branch of the test PR, also when the rule gives merge, with
-  // release_check_writes on or off, and also when the runner cannot read the target repo.
-  it.each([
-    ["buzdyk/watchtower", true],
-    ["buzdyk/watchtower", false],
-    [null, true],
-  ] as const)("holds a PR of the branch watchtower/release-checks and names it (target %s, release_check_writes %s)", async (target, writes) => {
-    const store = await storeSettings({ mergeMain: "never", autoMerge: "rules", releaseCheckWrites: writes });
-    const { fake, github, runner, lines } = setup([watchRow()], { settings: store.settings, repos: fixedRepos(target) });
-    github.prMergeInput.mockResolvedValue({ ...(await github.prMergeInput({ cwd: "/repo", url: prUrl })), headBranch: "watchtower/release-checks" });
-    await runner.checkMergeVerdicts();
-    expect(github.mergePr).not.toHaveBeenCalled();
-    const reason = "PR #9 is a test PR of the release checks, on the branch watchtower/release-checks: the runner does not merge it (ADR 0027)";
-    expect(fake.watches.mergeVerdict).toHaveBeenCalledWith("w1", { prUrl, decision: "hold", reasons: [reason], headSha: HEAD_SHA });
-    expect(lines).toContain(`merge verdict WT-12: hold at ccccccc: ${reason}`);
-  });
-
-  it("merges a PR of another branch with release_check_writes on", async () => {
-    const store = await storeSettings({ mergeMain: "never", autoMerge: "rules", releaseCheckWrites: true });
+  // WT-1223: the branch of the old test PR has no hold: the rule decides, as for each branch.
+  it("merges a PR of the branch watchtower/release-checks when the rule gives merge", async () => {
+    const store = await storeSettings({ mergeMain: "never", autoMerge: "rules" });
     const { github, runner } = setup([watchRow()], { settings: store.settings, repos: fixedRepos("buzdyk/watchtower") });
+    github.prMergeInput.mockResolvedValue({ ...(await github.prMergeInput({ cwd: "/repo", url: prUrl })), headBranch: "watchtower/release-checks" });
     await runner.checkMergeVerdicts();
     expect(github.mergePr).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl, headSha: HEAD_SHA });
   });

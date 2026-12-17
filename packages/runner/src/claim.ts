@@ -11,7 +11,6 @@ import {
   type LinearCheck,
   type OpenPrs,
   prLimitReason,
-  RELEASE_TEST_BRANCH,
   type Run,
   type RunnerDrain,
   RunKind,
@@ -45,7 +44,6 @@ import {
   prNumber,
   withUserMessage,
 } from "./prompts.ts";
-import { checkRunPrompt } from "./check-run-prompts.ts";
 import { epicMember } from "./publish.ts";
 import { openPrWatches } from "./pr-limit.ts";
 import { masked } from "./run-env.ts";
@@ -245,15 +243,9 @@ export function createClaim(
   const failUnfailed = (stopped: () => boolean) => failUnreadable(client, unfailed, log, "runner", "claim", stopped);
 
   // Moves the branch to origin/<branch>. A branch that is only ahead keeps its commits. A diverged branch is an error,
-  // apart from the branch of the test PR (ADR 0027): the runner owns it and force-pushes a new commit to it for each
-  // new test PR, so the branch moves to origin/<branch> and its local commits go.
+  // for each branch.
   async function fastForward(cwd: string, branch: string): Promise<void> {
     const { ahead, behind } = await github.fastForward({ cwd, branch });
-    if (ahead > 0 && behind > 0 && branch === RELEASE_TEST_BRANCH) {
-      await github.resetToOrigin({ cwd, branch });
-      log(`${branch}: the local branch in ${cwd} and origin diverged. The runner owns the branch, so it moved to origin/${branch}.`);
-      return;
-    }
     if (ahead > 0 && behind > 0) {
       throw new Error(
         `${branch} and origin/${branch} diverged: ${ahead} local commits are not on origin, and ` +
@@ -311,15 +303,7 @@ export function createClaim(
         await start(r, { kind: "chat", prompt: chatPrompt(r.prompt), cwd: root, branch: null, worktree: null }, stopBeats);
         return;
       }
-      if (r.kind === "check") {
-        // A check run reads the primary checkout and the live api, and writes nothing (ADR 0024). The prompt of a project
-        // gives the HEAD commit of the checkout after its update: the update can skip or fail.
-        await step("the update of the checkout", updateCheckout(true));
-        const head = () => github.head({ cwd: root, ref: "HEAD" }).catch(() => null);
-        const prompt = withUserMessage(await step("the read of the checks", checkRunPrompt({ client, team, head }, r)), r.prompt);
-        await start(r, { kind: "check", prompt, cwd: root, branch: null, worktree: null }, stopBeats);
-        return;
-      }
+      if (r.kind === "check") throw new Error("The runner does not start a check run.");
       // Each watch has an issue apart from an ops or a check watch (ADR 0038), and the supervisor claims the ops runs.
       if (!r.issue) throw new Error(`The ${r.kind} run has no issue.`);
       const issue = await step("the Linear read of the issue", linear.getIssue(r.issue));

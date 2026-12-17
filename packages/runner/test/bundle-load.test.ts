@@ -11,7 +11,6 @@ import { createRunner } from "../src/runner.ts";
 import {
   BUNDLE_FILES,
   bundleVersion,
-  check as checkOf,
   deferred,
   fakeClient,
   fakeGitHub,
@@ -104,11 +103,6 @@ async function skillCall(options: Options, skill: string, subagent = false) {
 }
 
 const inReview = issue({ status: "In Review" });
-const checkRun = () => run({ id: "run1", watchId: "wc1", issue: null, kind: "check", prompt: "" });
-const withChecks = (fake: ReturnType<typeof setup>["fake"]) => {
-  fake.watches.checks.mockResolvedValue([checkOf({ id: "c1", watchId: "w1", status: "running", releaseId: "rel1", checkRunId: "run1" })]);
-  fake.watches.get.mockImplementation(async (id: string) => watchWithRuns({ id, prUrl: id === "w1" ? PR : null }));
-};
 
 // Each run kind, as the claim starts it, with its skills.
 const KINDS: { name: string; run: () => Run; found?: ReturnType<typeof issue>; skills: string[]; prepare?: (fake: ReturnType<typeof setup>["fake"]) => void }[] = [
@@ -118,7 +112,6 @@ const KINDS: { name: string; run: () => Run; found?: ReturnType<typeof issue>; s
   { name: "merge", run: () => run({ kind: "merge" }), found: inReview, skills: WT_SKILLS },
   { name: "answer", run: () => run({ kind: "answer" }), found: inReview, skills: ["wt:answer-pr", "wt:grill-pr"] },
   { name: "chat", run: () => run({ issue: null, kind: "chat", prompt: "What changed?" }), skills: WT_SKILLS },
-  { name: "check", run: checkRun, skills: WT_SKILLS, prepare: withChecks },
 ];
 
 const agentsFile = (content: string) => ({ path: "AGENTS.md", content, executable: false });

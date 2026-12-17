@@ -15,8 +15,7 @@ import { runServer, runToolNames, SERVER } from "./mcp-servers.ts";
 import type { Notes } from "./notes.ts";
 import type { createOrder } from "./order.ts";
 import { retryPost } from "./post.ts";
-import { checkSystemAppend, drainRequest, prNumber, skillPrompt, systemAppend } from "./prompts.ts";
-import { isWatchTowerTeam } from "./team.ts";
+import { drainRequest, prNumber, skillPrompt, systemAppend } from "./prompts.ts";
 import { masked, secretValues, sessionEnv } from "./run-env.ts";
 import { LINEAR_NOTES, linearNote } from "./turn-messages.ts";
 import type { SamePrOfRepo } from "./same-pr.ts";
@@ -24,7 +23,6 @@ import type { WebSearch } from "./search.ts";
 import type { Slots } from "./slots.ts";
 import { activityLog } from "./tool-activity.ts";
 import { ASK_QUESTION, DRAIN_STOP, type createToolset, type Toolset } from "./tools.ts";
-import type { TestPrResult } from "./test-pr.ts";
 import type { RunnerContext } from "./context.ts";
 
 // A run as the runner works on it. A handoff, merge or answer run that the runner just started has the PR that
@@ -193,7 +191,6 @@ export function createAgentTurn(
     order,
     linearRemote,
     toolset,
-    testPr,
     settings,
     search,
     bundles,
@@ -212,9 +209,6 @@ export function createAgentTurn(
     // The connection to the Linear MCP server, or undefined without a Linear token.
     linearRemote: ReturnType<typeof createLinearMcp> | undefined;
     toolset: typeof createToolset;
-    // The test PR of the check runs (ADR 0027): found or opened, the error of the step that failed, or null when the check
-    // runs only read. Each turn of a check run calls it, after releaseCheckWrites of the settings.
-    testPr: () => Promise<TestPrResult | null>;
     // The runner settings of the team (ADR 0036). Each turn reads run_models and the id of the settings version.
     settings: Pick<RunnerSettings, "current" | "versionId">;
     search: WebSearch;
@@ -301,13 +295,6 @@ export function createAgentTurn(
     const failed = chatBefore?.status === "failed" ? { error: chatBefore.error } : undefined;
     // A chat: the setup of a normal Claude Code session, with no push gate (ADR 0011).
     const chatRun = r.kind === "chat";
-    // A check run reads the checkout and the live api, as a chat reads the checkout, with the Linear read tools of
-    // the proxy (ADR 0024).
-    const checkRun = r.kind === "check";
-    // One value for the whole turn: the tools and the prompt name the same PR. A failed setup gives the prompt its error,
-    // and no test tools.
-    const testSetup = checkRun ? await testPr() : null;
-    const test = testSetup && "pr" in testSetup ? testSetup : null;
     // One settings version for the whole turn: the model and the effort of the kind of the run (run_models), for the
     // query and for the search session. The turn records the id with its bundle version.
     const settingsVersionId = settings.versionId();
@@ -385,8 +372,6 @@ export function createAgentTurn(
       mask: (text) => masked(text, env),
       kind: r.kind,
       teams,
-      // Only a check run gets the test tools (ADR 0027). The runner posts with its own token, in the primary checkout.
-      ...(test ? { test: { ...test, github, cwd: root } } : {}),
       // fix_extraction reads the PR of the watch on GitHub before it marks an extraction fixed (WT-595).
       ...(r.watchId ? { prCheck: { watchId: r.watchId, github, cwd: root } } : {}),
       // Only a scoping run that holds the draft of its issue gets the draft tools. Each query call is a new turn.
@@ -545,25 +530,21 @@ export function createAgentTurn(
             // and the skill gate limits them in each subagent. No agents option: its skills field preloads the
             // skills into each subagent, and does not limit them.
             ...plugin,
-            // A scoping agent reads the repo and writes only to Watch Tower. A check run too, and the disallow list is a
-            // second check, as in a chat.
+            // A scoping agent reads the repo and writes only to Watch Tower.
             ...(scoping ? { tools: BASE_TOOLS } : {}),
-            ...(checkRun ? { tools: BASE_TOOLS, disallowedTools: CHAT_DISALLOWED } : {}),
             systemPrompt: {
               type: "preset",
               preset: "claude_code",
-              append: checkRun
-                ? checkSystemAppend(withLinear, test ? test.pr : testSetup && "error" in testSetup ? testSetup : null, bundle.dir, bundle.agents, !isWatchTowerTeam(team))
-                : systemAppend(
-                    withLinear,
-                    r.issue !== null,
-                    handoff && { pr: handoff.pr, merge: handoff.merge, answer: handoff.answer, shape: r.handoffShape },
-                    false,
-                    scoping,
-                    bundle.dir,
-                    implementing,
-                    bundle.agents,
-                  ),
+              append: systemAppend(
+                withLinear,
+                r.issue !== null,
+                handoff && { pr: handoff.pr, merge: handoff.merge, answer: handoff.answer, shape: r.handoffShape },
+                false,
+                scoping,
+                bundle.dir,
+                implementing,
+                bundle.agents,
+              ),
             },
             // The SDK sends the text of a subagent only with this option. The messages of the watch show the
             // text of each subagent in its group.
