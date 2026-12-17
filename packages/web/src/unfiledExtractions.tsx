@@ -3,7 +3,7 @@ import type { Extraction, Team } from "@watchtower/contract";
 import { useClient } from "./client.tsx";
 import { useTeam } from "./team.tsx";
 import { topicsOf } from "./topics.ts";
-import { useLive, type Live } from "./useLive.ts";
+import { liveKey, useLive, type Live } from "./useLive.ts";
 
 // One shared load of the unfiled extractions of the team of the context (Extraction.team), for the count in the nav.
 const UnfiledExtractionsContext = createContext<Live<Extraction[]> | null>(null);
@@ -15,7 +15,7 @@ export function UnfiledExtractionsProvider({ children }: { children: ReactNode }
   const live = useLive(
     async () => (await client.extractions.list({ status: ["unfiled"], team })).items,
     topicsOf("allExtractions"),
-    team,
+    liveKey("unfiledExtractions", team),
   );
   return <UnfiledExtractionsContext value={live}>{children}</UnfiledExtractionsContext>;
 }

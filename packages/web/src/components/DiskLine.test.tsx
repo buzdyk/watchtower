@@ -122,6 +122,21 @@ describe("the disks of the runner on the Ops page", () => {
     expect(screen.queryByText(/No disk report/)).not.toBeInTheDocument();
   });
 
+  it("shows no line on a second mount before its load ends: a report of the first mount is old by then", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { unmount } = render(async () => ({ report: report({ reportedAt: ago(0) }) }));
+    expect(await line()).toHaveTextContent("40.0 of 100.0 GiB free");
+    unmount();
+    vi.setSystemTime(Date.now() + 6 * 60_000);
+
+    const disk = vi.fn(() => new Promise<DiskState>(() => {}));
+    render(disk);
+    await vi.waitFor(() => expect(disk).toHaveBeenCalled());
+    await act(async () => {});
+    expect(rows().queryByText(/disk/i)).not.toBeInTheDocument();
+    expect(screen.queryByText("No disk report from the runner.")).not.toBeInTheDocument();
+  });
+
   it("keeps the last report when a refresh fails, and alerts when the first load fails", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let load: () => Promise<DiskState> = async () => ({ report: report() });

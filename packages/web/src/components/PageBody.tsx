@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { Live } from "../useLive.ts";
+import { LoadStrip } from "./LoadStrip.tsx";
 
 type StateProps<T> = {
   // The page shows the state. It does not change it.
@@ -36,7 +37,7 @@ export function PageState<T>({ state, empty, children }: StateProps<T>) {
   const { data, error, loading } = state;
   return (
     <>
-      {loading && <p className="state" role="status">Loading…</p>}
+      {loading && <LoadStrip />}
       {error && (
         <p className="state state-error" role="alert">
           {data ? "Could not refresh. Showing the last data." : `Could not load: ${error.message}`}

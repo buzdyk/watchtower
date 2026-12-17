@@ -21,6 +21,7 @@ import { useLive, useNow } from "../useLive.ts";
 function useRunnerStates(team: string): string[] {
   const client = useClient();
   const { live, contract } = useRunners();
+  // No key: the line judges each report by its age, and a saved report can be old before the load ends.
   const checkout = useLive(() => client.checkout.get({ team }), topicsOf("checkout"));
   const disk = useLive(() => client.disk.get({ team }), topicsOf("disk"));
   const now = useNow();

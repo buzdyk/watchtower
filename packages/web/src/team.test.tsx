@@ -150,6 +150,31 @@ describe("an old URL of an item, with no team", () => {
     await expectAt(at, "/ns/chats/c1");
   });
 
+  it.each([
+    ["/watches/w1", "Watch"],
+    ["/chats/c1", "Chat"],
+    ["/issues/WT-86", "WT-86"],
+  ])("%s shows the title %s while the load of the item does not end", async (path, name) => {
+    const pending = () => new Promise<never>(() => {});
+    const { at } = renderAt(path, twoTeams({ getWatch: pending, getChat: pending, getIssue: pending }));
+    const heading = await within(screen.getByRole("main")).findByRole("heading", { level: 1, name });
+    expect(heading).toHaveAttribute("id", "page-title");
+    expect(heading.closest("section")).toHaveAttribute("aria-labelledby", "page-title");
+    // The header of the page of an item gives the heading its size: the heading keeps it when the page follows.
+    expect(heading.closest("header")).toHaveClass("watch-header");
+    expect(at.path).toBe(path);
+  });
+
+  // jsdom does not apply the style sheet, so the test reads the rule. The copy button is its icon of 16px and its
+  // padding: the strut gives a title line with no button the same height, so the heading does not move down when
+  // the header of the item follows the title of the redirect.
+  it("gives a title line with no copy button the height of the copy button", () => {
+    const css = readFileSync(resolve(import.meta.dirname, "styles.css"), "utf8");
+    expect(css).toMatch(/button\.copy-button \{[^}]*padding: var\(--space-1\);/);
+    expect(css).toMatch(/\.title-line::before \{[^}]*height: calc\(16px \+ 2 \* var\(--space-1\)\);/);
+    expect(css).toMatch(/\.title-line::before \{[^}]*content: "";/);
+  });
+
   it("/watches/:id that no watch has goes on to the chat with the ID under its team", async () => {
     const gone = () => Promise.reject(new ApiRequestError(404, { error: "watch not found" }));
     const { at } = renderAt("/watches/c1", twoTeams({ getWatch: gone, getChat: async () => chatWithRuns({ id: "c1", team: "NS" }) }));
@@ -607,8 +632,8 @@ describe("the signals of the switcher", () => {
     reportedAt: new Date().toISOString(),
     ...over,
   });
-  const held = { runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: new Date(Date.now() + 60_000).toISOString() };
-  const online = (team: string, over: Partial<RunnerReport> = {}) => runnerState(team, { report: report(over), lease: held });
+  const held = () => ({ runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: new Date(Date.now() + 60_000).toISOString() });
+  const online = (team: string, over: Partial<RunnerReport> = {}) => runnerState(team, { report: report(over), lease: held() });
   const withSignals = (over: Overrides = {}): Overrides =>
     twoTeams({
       runners: async () => [online("NS"), online("WT")],
@@ -667,11 +692,11 @@ describe("the signals of the switcher", () => {
   });
 
   it.each([
-    ["a released lease", runnerState("NS", { report: report(), lease: null })],
-    ["an expired lease", runnerState("NS", { report: report(), lease: { ...held, expiresAt: new Date(Date.now() - 1000).toISOString() } })],
-    ["no report", runnerState("NS", { lease: held })],
+    ["a released lease", () => runnerState("NS", { report: report(), lease: null })],
+    ["an expired lease", () => runnerState("NS", { report: report(), lease: { ...held(), expiresAt: new Date(Date.now() - 1000).toISOString() } })],
+    ["no report", () => runnerState("NS", { lease: held() })],
   ])("shows stopped for a runner with %s", async (_, ns) => {
-    renderAt("/wt", withSignals({ runners: async () => [ns, online("WT")] }));
+    renderAt("/wt", withSignals({ runners: async () => [ns(), online("WT")] }));
     await waitFor(() => expect(dotOf("NS")).toHaveClass("runner-dot-stopped"));
     expect(await nameOf("NS")).toBe("NS, runner stopped");
     expect(dotOf("WT")).toHaveClass("runner-dot-online");

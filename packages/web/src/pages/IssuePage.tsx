@@ -7,13 +7,14 @@ import { IssueHeader, useIssueRow, type IssueRow } from "../components/IssueHead
 import { WatchIconLink } from "../components/IconLinks.tsx";
 import { issueUrl } from "../components/IssueLink.tsx";
 import { Time } from "../components/Time.tsx";
-import { useLive } from "../useLive.ts";
+import { liveKey, useLive } from "../useLive.ts";
 import { topicsOf } from "../topics.ts";
 import { Decision, newestFirst } from "./Decision.tsx";
 import { NotFoundPage } from "./NotFoundPage.tsx";
 import { watchPath } from "../owner.ts";
 import { useTeam } from "../team.tsx";
 import { ToTeamOfItem } from "../teamRoutes.tsx";
+import { LoadStrip } from "../components/LoadStrip.tsx";
 
 // The key resets the page state, so a move to another issue does not show the data of the last one.
 export function IssueRoute() {
@@ -25,23 +26,16 @@ export function IssueRoute() {
 // The page of an issue whose row is of another team is under that team. The team is of the row, not the prefix of the
 // key: team NS can sync DEV-n issues. The route loads the row, not the titles: the titles are empty until their load
 // succeeds, and empty does not tell that the issue has no row. With no row (404), or when the load fails, the page stays
-// under the team of the path. The page gets the row for its header, so the issue loads once. The topics of the row
+// under the team of the path. Before the first answer, the page is pending: it shows only its header, with the key, and
+// with the title when the issue titles have it. The page gets the row for its header, so the issue loads once. The topics of the row
 // are the ones of the header: a change of the issues can move the row to another team, and a change of the blockers
 // loads the row again for the blockers of the header. A load keeps the last row, so a load does not unmount the page.
 function IssueOfTeam({ issue }: { issue: string }) {
   const team = useTeam();
   const row = useIssueRow(issue);
   const { data, error } = row;
-  if (data === undefined && !error)
-    return (
-      <section className="page">
-        <p className="state" role="status">
-          Loading…
-        </p>
-      </section>
-    );
   if (data && data.team !== team) return <ToTeamOfItem team={data.team} path={`/issues/${encodeURIComponent(issue)}`} />;
-  return <IssuePage issue={issue} row={row} />;
+  return <IssuePage issue={issue} row={row} pending={data === undefined && !error} />;
 }
 
 // runs: newest first. The page shows no run list: the runs give the status of each watch. watchOf maps
@@ -50,13 +44,25 @@ type IssueData = { open: Question[]; answered: Question[]; runs: Run[]; watches:
 
 type Tab = "watches" | "questions" | "answers";
 
+// The open questions that wait (Question.waits).
+const waitingOf = (data: IssueData) => data.open.filter((q) => q.waits).length;
+// The tab that the data selects: Questions when a question of the issue waits.
+const tabOf = (data: IssueData): Tab => (waitingOf(data) > 0 ? "questions" : "watches");
+
 // The issue, its current watch and Start dev run in the header. The watches, the open questions and
 // the answered questions in tabs. The user answers a question on the page of its watch. row: the load of the issue for
-// the header.
-export function IssuePage({ issue, row }: { issue: string; row: IssueRow }) {
+// the header. pending: the route waits for the row, which can be of another team. The page then shows the heading and
+// starts no load. The key of the load starts it when the wait ends. The heading is the same element before and after.
+export function IssuePage({ issue, row, pending = false }: { issue: string; row: IssueRow; pending?: boolean }) {
   const client = useClient();
   const id = useId();
+  // The tab of the first load of this mount that ends. A later load does not change it.
+  const [first, setFirst] = useState<Tab | null>(null);
+  // The tab that the user selected. A focus in the tab list selects the tab that shows then, so a load does not move
+  // the tab from under the focus.
+  const [picked, setPicked] = useState<Tab | null>(null);
   const state = useLive(async (): Promise<IssueData> => {
+    if (pending) return new Promise<never>(() => {});
     const [open, answered, runs, watches] = await Promise.all([
       client.questions.list({ status: "open", issue }),
       client.questions.list({ status: "answered", issue }),
@@ -67,15 +73,16 @@ export function IssuePage({ issue, row }: { issue: string; row: IssueRow }) {
     // (WT-796). So the runs of the issue have the run of each question, except in rows from before WT-796.
     // A run of an issue is a run of a watch: a chat has no issue.
     const watchOf = new Map(runs.flatMap((r) => (r.watchId === null ? [] : [[r.id, r.watchId] as const])));
-    return { open, answered: newestFirst(answered), runs, watches, watchOf };
-  }, topicsOf("questions", "runs", "watches"));
+    const loaded = { open, answered: newestFirst(answered), runs, watches, watchOf };
+    setFirst((was) => was ?? tabOf(loaded));
+    return loaded;
+  }, topicsOf("questions", "runs", "watches"), pending ? "pending" : liveKey("issuePage", issue));
   const { data, error, loading } = state;
   // The open questions that wait (Question.waits): the count of the Questions tab. The tab lists each open question.
-  const waiting = data?.open.filter((q) => q.waits).length ?? 0;
-  // The first load selects the tab: Questions when a question of the issue waits. A later load does not change the
-  // tab.
-  const [tab, setTab] = useState<Tab | null>(null);
-  if (tab === null && data) setTab(waiting > 0 ? "questions" : "watches");
+  const waiting = data ? waitingOf(data) : 0;
+  // The first load selects the tab, until the user selects one. Before the first load ends, the saved data of an
+  // earlier mount (useLive) shows, and selects the tab.
+  const tab = picked ?? first ?? (data ? tabOf(data) : null);
 
   // The watch list gives the newest watch first.
   const current = data?.watches.find((w) => !w.doneAt) ?? null;
@@ -93,7 +100,7 @@ export function IssuePage({ issue, row }: { issue: string; row: IssueRow }) {
     { key: "answers", label: "Answers" },
   ];
   const selectTab = (next: Tab) => {
-    setTab(next);
+    setPicked(next);
     document.getElementById(`${id}-${next}-tab`)?.focus();
   };
   // Left and right arrows move between the tabs, and wrap at the ends.
@@ -107,21 +114,25 @@ export function IssuePage({ issue, row }: { issue: string; row: IssueRow }) {
   return (
     <section className="page" aria-labelledby="page-title">
       <IssueHeader issue={issue} row={row}>
-        <p className="card-meta">
-          <a href={issueUrl(issue)} target="_blank" rel="noreferrer">
-            Open in Linear
-          </a>
-        </p>
-        <div className="issue-actions">
-          {current && data && (
+        {!pending && (
+          <>
             <p className="card-meta">
-              <WatchItem watch={current} run={latestRun(data.runs, current)} />
+              <a href={issueUrl(issue)} target="_blank" rel="noreferrer">
+                Open in Linear
+              </a>
             </p>
-          )}
-          <StartDevRun issue={issue} />
-        </div>
+            <div className="issue-actions">
+              {current && data && (
+                <p className="card-meta">
+                  <WatchItem watch={current} run={latestRun(data.runs, current)} />
+                </p>
+              )}
+              <StartDevRun issue={issue} />
+            </div>
+          </>
+        )}
       </IssueHeader>
-      {loading && <p className="state" role="status">Loading…</p>}
+      {loading && <LoadStrip />}
       {error && (
         <p className="state state-error" role="alert">
           {data ? "Could not refresh. Showing the last data." : `Could not load: ${error.message}`}
@@ -129,7 +140,7 @@ export function IssuePage({ issue, row }: { issue: string; row: IssueRow }) {
       )}
       {data && tab && (
         <>
-          <div className="tabs" role="tablist" aria-label="Issue" onKeyDown={onKeyDown}>
+          <div className="tabs" role="tablist" aria-label="Issue" onKeyDown={onKeyDown} onFocus={() => setPicked((was) => was ?? tab)}>
             {tabs.map((t) => (
               <button
                 key={t.key}
@@ -140,7 +151,7 @@ export function IssuePage({ issue, row }: { issue: string; row: IssueRow }) {
                 aria-selected={tab === t.key}
                 aria-controls={`${id}-${t.key}`}
                 tabIndex={tab === t.key ? 0 : -1}
-                onClick={() => setTab(t.key)}
+                onClick={() => setPicked(t.key)}
               >
                 {t.label}
               </button>

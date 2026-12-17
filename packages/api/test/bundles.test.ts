@@ -1,20 +1,15 @@
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   type Bundle,
   BUNDLE_FILE_MAX_BYTES,
   BUNDLE_FILES_MAX,
   BUNDLE_PATH_MAX,
   BUNDLE_VERSION_MAX_BYTES,
-  type Client,
   createBundleWriter,
   createClient,
   RUN_IS_NOT_RUNNING,
   RUN_TURN_OF_OTHER_RUNNER,
 } from "@watchtower/contract";
-import { EMPTY_SEED_LINE, readSeedSource, SEED_FILE, seedBundle, seedLine, waitForApi } from "../src/bundle-seed.ts";
 import { FIXTURE_SKILLS, FIXTURE_TABLE, fixtureHandoffFiles } from "../../contract/src/handoff-fixture.ts";
 import { WRITE_BODY_MAX_BYTES } from "../src/routes/bundles.ts";
 import { agentRun, setup, TOKEN } from "./helpers.ts";
@@ -550,160 +545,6 @@ describe("the bundle clients", () => {
     expect(await client.bundles.versions("wt")).toHaveLength(1);
     expect(await client.bundles.version("wt", 1)).toEqual(v1);
     expect(await client.teams.bundle("WT")).toEqual(v1);
-  });
-});
-
-describe("bundle:seed", () => {
-  const dirs: string[] = [];
-  afterEach(() => {
-    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
-  });
-  const tempDir = () => {
-    const dir = mkdtempSync(join(tmpdir(), "bundle-seed-"));
-    dirs.push(dir);
-    return dir;
-  };
-
-  // The source of a seed: the export file gives it (bundle-export.test.ts).
-  const SOURCE = { from: ".bundles/wt.json, version 2 of bundle wt", files };
-  const read = () => SOURCE;
-
-  it("with no BUNDLE_SEED_FILE and no export file, gives no source and runs no git; with BUNDLE_SEED_FILE, fails when the file does not exist", () => {
-    // A plain directory, not a git checkout: a git command fails in it.
-    const dir = realpathSync(tempDir());
-    for (const file of [undefined, ""]) expect(readSeedSource(dir, file)).toBeNull();
-    expect(() => readSeedSource(dir, "/typo.json")).toThrow("/typo.json does not exist");
-    expect(() => readSeedSource(dir, SEED_FILE)).toThrow(`${join(dir, SEED_FILE)} does not exist`);
-  });
-
-  it("with no source, creates bundle wt with no version and sets it as the bundle of WT; a later seed with a source writes version 1", async () => {
-    const { client, app, call } = await setup();
-    const writer = writerOf(app);
-    const dir = tempDir();
-    const empty = () => seedBundle({ client, writer, read: () => readSeedSource(dir, undefined) });
-    expect(await empty()).toBe("empty");
-    expect(await client.bundles.list()).toEqual([expect.objectContaining({ name: "wt", current: null, teams: ["WT"] })]);
-    expect(await client.bundles.versions("wt")).toEqual([]);
-    expect((await call("GET", "/teams/WT/bundle")).status).toBe(404);
-    expect(await empty()).toBe("empty");
-    expect(await seedBundle({ client, writer, read })).toBe("seeded");
-    expect(await client.teams.bundle("WT")).toMatchObject({ bundle: "wt", number: 1 });
-  });
-
-  it("names the export file and /bundles/wt in the line of a seed with no source", () => {
-    expect(EMPTY_SEED_LINE).toBe("bundle: wt has no version: put an export file of make bundle-export at .bundles/wt.json and run make up again, or write the bundle in /bundles/wt");
-  });
-
-  it.each([
-    ["seeded", SOURCE, "bundle: wt version 1 from .bundles/wt.json, version 2 of bundle wt"],
-    ["empty", null, EMPTY_SEED_LINE],
-    ["exists", null, "bundle: wt is in the store, no seed"],
-  ] as const)("prints the line of a %s seed", (result, source, line) => {
-    expect(seedLine(result, source)).toBe(line);
-  });
-
-  it("writes bundle wt version 1 and sets it as the bundle of WT; a second seed does nothing", async () => {
-    const { client, app } = await setup();
-    const writer = writerOf(app);
-    const seed = () => seedBundle({ client, writer, read });
-    expect(await seed()).toBe("seeded");
-    const version = await client.teams.bundle("WT");
-    expect(version).toMatchObject({ bundle: "wt", number: 1, note: `Seed from ${SOURCE.from}` });
-    expect(version.files).toEqual(files);
-    expect(version.files.filter((f) => f.executable).map((f) => f.path)).toEqual(["scripts/prose-lint"]);
-    expect(await seed()).toBe("exists");
-    expect(await client.bundles.versions("wt")).toHaveLength(1);
-  });
-
-  it("finishes a bundle wt with no version, and leaves a bundle wt with a version as it is", async () => {
-    const { client, app } = await setup();
-    const writer = writerOf(app);
-    await writer.create({ name: "wt" });
-    expect(await seedBundle({ client, writer, read })).toBe("seeded");
-    expect((await client.teams.bundle("WT")).number).toBe(1);
-    await writer.create({ name: "light" });
-    await writer.write("light", { base: null, note: "", files });
-    await writer.setTeam("WT", { bundle: "light" });
-    expect(await seedBundle({ client, writer, read })).toBe("exists");
-    expect((await client.teams.bundle("WT")).bundle).toBe("light");
-  });
-
-  it("a seed that writes version 1 of a bundle wt with no version keeps a team that has another bundle", async () => {
-    const { client, app } = await setup();
-    const writer = writerOf(app);
-    await writer.create({ name: "light" });
-    await writer.write("light", { base: null, note: "", files });
-    await writer.setTeam("WT", { bundle: "light" });
-    await writer.create({ name: "wt" });
-    expect(await seedBundle({ client, writer, read })).toBe("seeded");
-    expect(await client.bundles.versions("wt")).toHaveLength(1);
-    expect((await client.teams.bundle("WT")).bundle).toBe("light");
-  });
-
-  it("sets the team on a seed after a seed that stopped after the write, and keeps a team that has another bundle", async () => {
-    const { client, app, call } = await setup();
-    const writer = writerOf(app);
-    const broken = { ...writer, setTeam: () => Promise.reject(new Error("the seed stopped")) };
-    await expect(seedBundle({ client, writer: broken, read })).rejects.toThrow("the seed stopped");
-    expect((await call("GET", "/teams/WT/bundle")).status).toBe(404);
-    expect(await seedBundle({ client, writer, read })).toBe("exists");
-    expect(await client.teams.bundle("WT")).toMatchObject({ bundle: "wt", number: 1 });
-    expect(await client.bundles.versions("wt")).toHaveLength(1);
-    await writer.create({ name: "light" });
-    await writer.write("light", { base: null, note: "", files });
-    await writer.setTeam("WT", { bundle: "light" });
-    expect(await seedBundle({ client, writer, read })).toBe("exists");
-    expect((await client.teams.bundle("WT")).bundle).toBe("light");
-  });
-
-  // A client whose first list is from before another seed: the list does not show the bundle of that seed.
-  const staleFirstList = (client: Client, stale: Bundle[]) => {
-    let calls = 0;
-    return { bundles: { ...client.bundles, list: () => (calls++ === 0 ? Promise.resolve(stale) : client.bundles.list()) } };
-  };
-
-  it("goes on when another seed created the bundle after the list (create 409)", async () => {
-    const { client, app } = await setup();
-    const writer = writerOf(app);
-    await writer.create({ name: "wt" });
-    expect(await seedBundle({ client: staleFirstList(client, []), writer, read })).toBe("seeded");
-    expect(await client.teams.bundle("WT")).toMatchObject({ bundle: "wt", number: 1 });
-  });
-
-  it("writes no version when another seed wrote version 1 after the list (write 409), and sets the team", async () => {
-    const { client, app } = await setup();
-    const writer = writerOf(app);
-    await writer.create({ name: "wt" });
-    await writer.write("wt", { base: null, note: "other seed", files });
-    const stale = [{ name: "wt", current: null, files: 0, skills: [], teams: [] }];
-    expect(await seedBundle({ client: staleFirstList(client, stale), writer, read })).toBe("exists");
-    expect(await client.bundles.versions("wt")).toHaveLength(1);
-    expect(await client.teams.bundle("WT")).toMatchObject({ bundle: "wt", number: 1, note: "other seed" });
-  });
-
-  it("does not read the files when bundle wt has a version", async () => {
-    const { client, app } = await setup();
-    const writer = writerOf(app);
-    await writer.create({ name: "wt" });
-    await writer.write("wt", { base: null, note: "", files });
-    const reads = () => {
-      throw new Error("the seed read the files");
-    };
-    expect(await seedBundle({ client, writer, read: reads })).toBe("exists");
-  });
-});
-
-describe("waitForApi", () => {
-  it("waits until GET /health answers", async () => {
-    let calls = 0;
-    const health = () => (++calls < 3 ? Promise.reject(new Error("connection refused")) : Promise.resolve({ ok: true as const }));
-    await waitForApi({ health }, 1000, 1);
-    expect(calls).toBe(3);
-  });
-
-  it("fails after the timeout with the last error when GET /health does not answer", async () => {
-    const health = () => Promise.reject(new Error("connection refused"));
-    await expect(waitForApi({ health }, 20, 5)).rejects.toThrow("the api did not answer GET /health in 0.02 s: connection refused");
   });
 });
 

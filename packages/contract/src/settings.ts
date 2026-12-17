@@ -141,6 +141,7 @@ export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
     "packages/api/src/routes/settings.ts",
     "packages/api/src/routes/bundles.ts",
     "packages/api/src/bundle-seed.ts",
+    "packages/api/src/bundle-import.ts",
     "packages/runner/src/bundle.ts",
     "packages/runner/test/bundles.test.ts",
     "packages/runner/test/settings.test.ts",

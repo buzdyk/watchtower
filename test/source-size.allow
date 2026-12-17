@@ -21,7 +21,7 @@
 946 packages/runner/src/poll.ts:createPoll
 636 packages/runner/src/pr-flow.ts
 600 packages/runner/src/pr-flow.ts:createPrFlow
-764 packages/runner/src/prompts.ts
+745 packages/runner/src/prompts.ts
 624 packages/runner/src/runner.ts
 411 packages/runner/src/runner.ts:createRunner
 840 packages/runner/src/search.ts
@@ -37,7 +37,7 @@
 820 packages/web/src/pages/RunCard.tsx
 844 packages/web/src/pages/Settings.tsx
 366 packages/web/src/pages/Settings.tsx:SettingsForm
-678 packages/web/src/pages/WatchPage.tsx
-548 packages/web/src/pages/WatchPage.tsx:WatchChat
+637 packages/web/src/pages/WatchPage.tsx
+514 packages/web/src/pages/WatchPage.tsx:WatchChat
 666 packages/web/src/test/fixtures.ts
 425 packages/web/src/test/render.tsx:fakeClient

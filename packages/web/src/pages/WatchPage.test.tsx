@@ -1,13 +1,13 @@
-import { act, cleanup, render, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useNavigate } from "react-router";
 import { ACTIVITY_LIST_LIMIT, ApiRequestError, type Exchange, type ExchangeLabel, type Run, RunKind, type ScopingDraft, TEST_WATCH_FIRST_RUN, type WatchWithRuns } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.tsx";
 import { ClientProvider, type WebClient } from "../client.tsx";
-import { activity, ask, check, draft, draftDoc, extraction, finding, findingAnswer, findingVerdict, issue, message, question, review, run, runDocument, runnerState, search, usage, watch } from "../test/fixtures.ts";
+import { activity, ask, check, draft, draftDoc, extraction, finding, findingAnswer, findingVerdict, inProgressWatch, issue, message, question, review, run, runDocument, runnerState, search, usage, watch } from "../test/fixtures.ts";
 import { mockClipboard } from "../test/clipboard.ts";
 import { headingFaults, mockOverflow } from "../test/a11y.ts";
-import { changes, fakeClient, InTeam, reload, setupUser, type View, view } from "../test/render.tsx";
+import { changes, fakeClient, InTeam, reload, renderApp, setupUser, type View, view } from "../test/render.tsx";
 import { formatRelative } from "../time.ts";
 import { expectSmallIcons, expectWatchIcon } from "../test/iconLinks.ts";
 import { actions, card, chat, css, inbox, openActions, openInbox, openRuns, rulesOf, started, type User, withRuns } from "../test/watchPage.ts";
@@ -366,6 +366,42 @@ describe("watch messages", () => {
     current = withRuns(run({ ...started, stack: report("exited") }));
     await act(async () => changes.change("run_stacks"));
     expect(await within(list).findByText(/^Stack down, reported/)).toBeInTheDocument();
+  });
+
+  // The run is healthy when the user leaves the page. The page knows nothing of the run for the time away.
+  it("shows no heartbeat state and no state of the stack on the saved watch of an earlier mount, and shows them when the load ends", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const at = new Date().toISOString();
+    const stack = { project: "wt-12", services: [{ name: "api", state: "running", health: null }], worktreeRunnerPid: null, error: null, reportedAt: at };
+    const saved = withRuns(run({ ...started, lastHeartbeatAt: at, claimedAt: at, stack }));
+    const first = renderApp(fakeClient({ getWatch: async () => saved }), "/wt/watches/w1");
+    expect(await within(first.container).findByRole("img", { name: /^Healthy, last heartbeat/ })).toBeInTheDocument();
+    first.unmount();
+    await act(() => vi.advanceTimersByTimeAsync(3 * 60_000));
+    let end!: (loaded: typeof saved) => void;
+    const v = view(fakeClient({ getWatch: () => new Promise((resolve) => void (end = resolve)) }), "/wt/watches/w1");
+    const status = await v.findByRole("complementary", { name: "Agent status" });
+    expect(within(status).queryByRole("img")).toBeNull();
+    // The space of the icon stays, so the time next to it does not move when the icon comes.
+    expect(status.querySelector(".working-heartbeat .heartbeat")).toHaveClass("heartbeat-space");
+    expect(status).not.toHaveTextContent("No heartbeat");
+    // The time of the last heartbeat stays: it is true also for old data.
+    expect(status.querySelector(".working-heartbeat time")).toHaveAttribute("dateTime", at);
+    fireEvent.click(v.getByRole("tab", { name: "Runs" }));
+    const list = v.getByRole("list", { name: "Runs" });
+    expect(within(list).queryByRole("img", { name: /last heartbeat/ })).toBeNull();
+    expect(list.querySelector(".card-meta .heartbeat")).toHaveClass("heartbeat-space");
+    expect(within(list).getByText(/^Last stack report/)).toBeInTheDocument();
+    expect(within(list).queryByText(/Stack unknown|Stack up/)).toBeNull();
+    // The load gives the same times: the run got no heartbeat and no stack report for more than the limits.
+    await act(async () => end(saved));
+    // The Runs tab shows, so the row of the agent status is hidden.
+    expect(within(status).getByRole("img", { name: /^Unhealthy, last heartbeat/, hidden: true })).toBeInTheDocument();
+    expect(status).toHaveTextContent("No heartbeat for more than 2 minutes.");
+    expect(within(list).getByRole("img", { name: /^Unhealthy, last heartbeat/ })).toBeInTheDocument();
+    expect(within(list).getByText(/^Stack unknown, last report/)).toBeInTheDocument();
+    expect(status.querySelector(".heartbeat-space")).toBeNull();
+    expect(list.querySelector(".heartbeat-space")).toBeNull();
   });
 
   // The api gives the stack only on the newest run of a worktree, over all watches (Run.stack). The page shows the
@@ -2134,6 +2170,40 @@ describe("watch header", () => {
     expect(usageLine(v)).toHaveTextContent("Tokens of all runs: 1.2M input, 45.6K output, 3.4M cache≈ $4.10 at API prices");
   });
 
+  // The watch w1 is on WT-12. The open watches of the team give the issue of the watch before the load of the watch ends.
+  const titled = issue({ key: "WT-12", title: "Store the agent messages" });
+  it.each([
+    ["the header of its issue for a watch of the open watches", "w1", "Store the agent messages"],
+    ["Watch for another watch", "w2", "Watch"],
+  ])("shows %s, while the load of the watch does not end", async (_, listed, name) => {
+    const client = fakeClient({
+      inProgress: async () => [inProgressWatch({ id: listed })],
+      issues: async () => [titled],
+      getIssue: () => new Promise<never>(() => {}),
+      getWatch: () => new Promise<never>(() => {}),
+    });
+    const v = view(client, "/wt/watches/w1");
+    await waitFor(() => expect(client.inProgress.list).toHaveBeenCalled());
+    const heading = await v.findByRole("heading", { level: 1, name });
+    expect(heading).toHaveAttribute("id", "page-title");
+  });
+
+  it("keeps the text of the heading of an open watch when the load of the watch ends", async () => {
+    const loaded = withRuns(started);
+    let end = (_: typeof loaded) => {};
+    const client = fakeClient({
+      inProgress: async () => [inProgressWatch()],
+      issues: async () => [titled],
+      getIssue: async () => titled,
+      getWatch: () => new Promise((resolve) => (end = resolve)),
+    });
+    const v = view(client, "/wt/watches/w1");
+    const before = (await v.findByRole("heading", { level: 1, name: "Store the agent messages" })).textContent;
+    await act(async () => end(loaded));
+    await v.findByRole("log", { name: "Messages", hidden: true });
+    expect(v.getByRole("heading", { level: 1 }).textContent).toBe(before);
+  });
+
   it("shows the usage line on a watch with no issue", async () => {
     const v = view(fakeClient({ getWatch: async () => ({ ...withRuns(started), issue: null, usage: usage({ costUsd: 0.5 }) }) }), "/wt/watches/w1");
     await waitFor(() => expect(usageLine(v)).not.toBeNull());
@@ -2326,13 +2396,17 @@ describe("watch header", () => {
     expect(v.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("marks the key when the issue does not load", async () => {
+  it.each([
+    ["the key", [], "WT-12 could not load"],
+    ["the title of the issue titles", [titled], "Store the agent messages could not load"],
+  ])("marks %s when the issue does not load", async (_, listed, name) => {
     const client = fakeClient({
       getWatch: async () => withRuns(started),
+      issues: async () => listed,
       getIssue: () => Promise.reject(new ApiRequestError(500, { error: "the store is down" })),
     });
     const v = view(client, "/wt/watches/w1");
-    expect(await v.findByRole("heading", { level: 1, name: "WT-12 could not load" })).toBeInTheDocument();
+    expect(await v.findByRole("heading", { level: 1, name })).toBeInTheDocument();
     expect(status(v)).not.toBeInTheDocument();
   });
 
@@ -2859,6 +2933,53 @@ describe("a load of the watch that ends after a write of the page", () => {
     await act(async () => held.resolve());
     await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
     expect(mergeMain(v)).toBeDisabled();
+  });
+
+  // The saved entries of an earlier mount show at once (useLive). The first load of the mount is the list that
+  // announces nothing, not the saved list.
+  it("announces no message for the difference between the saved entries and the first load of a later mount", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let messages = [message()];
+    const client = () => fakeClient({ getWatch: async () => withRuns(started), messages: async () => [...messages] });
+    const first = renderApp(client(), "/wt/watches/w1");
+    await within(first.container).findByRole("log", { name: "Messages" });
+    first.unmount();
+
+    messages = [message({ id: "m2", text: "Sent while the page was closed.", createdAt: "2026-10-20T10:05:00.000Z" }), ...messages];
+    const v = view(client(), "/wt/watches/w1");
+    await waitFor(() => expect(v.getByRole("log", { name: "Messages" })).toHaveTextContent("Sent while the page was closed."));
+    const status = v.getByRole("status", { name: "New messages" });
+    expect(status).toBeEmptyDOMElement();
+
+    messages = [message({ id: "m3", text: "Sent now.", createdAt: "2026-10-20T10:06:00.000Z" }), ...messages];
+    await reload();
+    await waitFor(() => expect(status).toHaveTextContent(/^Agent: Sent now\.$/));
+  });
+
+  // The saved watch of the first mount has the number of its third load. The number of a load on the second mount is
+  // higher, so the load after a sent message is not dropped as older than the saved watch.
+  it("takes the load after a sent message on a second mount, while the load of the page does not end", async ({ signal }) => {
+    const user = setupUser(signal);
+    const more = { getIssue: async () => issue({ key: "WT-7", title: "Retry the sync" }), extractions: async () => [] };
+    const first = fakeClient({ getWatch: async () => onIssue(), ...more });
+    const { unmount } = renderApp(first, "/wt/watches/w1");
+    for (const loads of [1, 2, 3]) {
+      await waitFor(() => expect(first.watches.get).toHaveBeenCalledTimes(loads));
+      await act(async () => changes.ready());
+    }
+    unmount();
+
+    let calls = 0;
+    const client = fakeClient({
+      getWatch: () => (++calls === 1 ? new Promise(() => {}) : Promise.resolve({ ...onIssue(), messageWaits: true })),
+      addMessage: async () => message({ id: "m9", author: "user", runId: null, text: "Go on." }),
+      ...more,
+    });
+    const v = view(client, "/wt/watches/w1");
+    await send(user, v);
+    const markDone = actions(v).getByRole("button", { name: /^Mark done/ });
+    await waitFor(() => expect(markDone).toHaveAccessibleDescription("Mark done waits for the reply to the message."));
+    expect(client.watches.get).toHaveBeenCalledTimes(2);
   });
 
   // The load after Run again does not end, so the page has no newer load when the load after a sent message ends.

@@ -5,7 +5,7 @@ import { useClient } from "../client.tsx";
 import { PageState } from "../components/PageBody.tsx";
 import { BundlesBack } from "../components/SettingsTabs.tsx";
 import { useScrollBox } from "../components/scrollBox.ts";
-import { useLive } from "../useLive.ts";
+import { liveKey, useLive } from "../useLive.ts";
 import { useTeam } from "../team.tsx";
 
 const number = (value: string | null) => (value !== null && /^[1-9]\d*$/.test(value) ? Number(value) : null);
@@ -40,7 +40,7 @@ function BundleDiffPage({ name, from, to }: { name: string; from: number; to: nu
   const state = useLive(async () => {
     const [a, b] = await Promise.all([client.bundles.version(name, from), client.bundles.version(name, to)]);
     return diffFiles(a.files, b.files);
-  });
+  }, undefined, liveKey("bundleDiff", name, from, to));
   return (
     <section className="page" aria-labelledby="page-title">
       <BundlesBack />

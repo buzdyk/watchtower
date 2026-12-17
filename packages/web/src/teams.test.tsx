@@ -3,7 +3,7 @@ import type { CheckoutReport, DiskReport, RunnerState } from "@watchtower/contra
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mockClipboard } from "./test/clipboard.ts";
 import { run, sighting, stacks, stackRow, stackRun, watch } from "./test/fixtures.ts";
-import { STACK_REPORT_LIMIT_MS } from "./pages/RunCard.tsx";
+import { STACK_REPORT_LIMIT_MS } from "./pages/RunStack.tsx";
 import { fakeClient, findNoOpenChats, reload, setupUser, type View, view, viewAt } from "./test/render.tsx";
 
 afterEach(() => {

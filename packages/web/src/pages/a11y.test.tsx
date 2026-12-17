@@ -36,7 +36,7 @@ import {
   chatWithRuns,
 } from "../test/fixtures.ts";
 import { fakeClient, findNoOpenChats, renderApp } from "../test/render.tsx";
-import { STACK_REPORT_LIMIT_MS } from "./RunCard.tsx";
+import { STACK_REPORT_LIMIT_MS } from "./RunStack.tsx";
 import { METRICS_JEV, METRICS_PRS } from "../test/metricsFixture.ts";
 
 type Overrides = NonNullable<Parameters<typeof fakeClient>[0]>;
@@ -464,18 +464,23 @@ describe.each(Object.keys(states) as State[])("each page, %s", (state) => {
     await waitFor(() => expect(screen.queryByText("Loading…")).not.toBeInTheDocument());
     await checkA11y();
   });
+});
 
-  it("each tab of the watch page has no axe violations, its headings have no gaps, each item of a stack is a row and no paragraph holds a block", async () => {
+// One test for each tab of each state: a failure names its tab, and each test does one axe run.
+describe.each(Object.keys(states) as State[])("the watch page, %s", (state) => {
+  it("has the tabs of the state", async () => {
     renderApp(fakeClient(states[state]), "/wt/watches/w1");
     const names = () => screen.queryAllByRole("tab").map((t) => /^\w+/.exec(t.textContent ?? "")?.[0]);
     await waitFor(() => expect(names()).toEqual(tabsOf[state]));
-    for (const name of tabsOf[state]) {
-      const tab = screen.getByRole("tab", { name: new RegExp(`^${name}`) });
-      act(() => fireEvent.click(tab));
-      await tabs[name]![state](document.getElementById(tab.getAttribute("aria-controls")!)!);
-      await waitFor(() => expect(screen.queryByText("Loading…")).not.toBeInTheDocument());
-      await checkA11y();
-    }
+  });
+
+  it.each(tabsOf[state])("the %s tab has no axe violations, its headings have no gaps, each item of a stack is a row and no paragraph holds a block", async (name) => {
+    renderApp(fakeClient(states[state]), "/wt/watches/w1");
+    const tab = await screen.findByRole("tab", { name: new RegExp(`^${name}`) });
+    act(() => fireEvent.click(tab));
+    await tabs[name]![state](document.getElementById(tab.getAttribute("aria-controls")!)!);
+    await waitFor(() => expect(screen.queryByText("Loading…")).not.toBeInTheDocument());
+    await checkA11y();
   });
 });
 

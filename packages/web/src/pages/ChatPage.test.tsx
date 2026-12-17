@@ -1,8 +1,8 @@
 import { act, waitFor, within } from "@testing-library/react";
 import { ApiRequestError, type Chat, type Run } from "@watchtower/contract";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { activity, ask, chatListItem, chatWithRuns, extraction, feedEvent, message, question, run, search, suggestion } from "../test/fixtures.ts";
-import { fakeClient, findNoOpenChats, setupUser, view, type View } from "../test/render.tsx";
+import { changes, fakeClient, findNoOpenChats, reload, renderApp, setupUser, view, type View } from "../test/render.tsx";
 
 // A chat is its own entity, not a watch (ADR 0038).
 
@@ -297,6 +297,53 @@ describe("Stop", () => {
     expect(stop.querySelector("svg")).toHaveAttribute("stroke-linejoin", "round");
   });
 
+  it("shows no heartbeat icon in the agent status of the saved chat of an earlier mount, and shows it when the load ends", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    onTestFinished(() => void vi.useRealTimers());
+    const busy = run({ id: "r9", watchId: null, chatId: "c1", issue: null, kind: "chat", status: "running", lastHeartbeatAt: new Date().toISOString() });
+    const saved = chatWithRuns({ runs: [busy] });
+    const first = renderApp(fakeClient({ getChat: async () => saved }), "/wt/chats/c1");
+    expect(await within(first.container).findByRole("img", { name: /^Healthy, last heartbeat/ })).toBeInTheDocument();
+    first.unmount();
+    await act(() => vi.advanceTimersByTimeAsync(3 * 60_000));
+    let end!: (loaded: typeof saved) => void;
+    const v = view(fakeClient({ getChat: () => new Promise((resolve) => void (end = resolve)) }), "/wt/chats/c1");
+    const status = await v.findByRole("complementary", { name: "Agent status" });
+    expect(within(status).queryByRole("img")).toBeNull();
+    // The space of the icon stays, so the time next to it does not move when the icon comes.
+    expect(status.querySelector(".working-heartbeat .heartbeat")).toHaveClass("heartbeat-space");
+    expect(status).not.toHaveTextContent("No heartbeat");
+    // The flag does not disable a button.
+    expect(within(status).getByRole("button", { name: "Stop" })).toBeEnabled();
+    await act(async () => end(saved));
+    expect(within(status).getByRole("img", { name: /^Unhealthy, last heartbeat/ })).toBeInTheDocument();
+    expect(status.querySelector(".heartbeat-space")).toBeNull();
+    expect(status).toHaveTextContent("No heartbeat for more than 2 minutes.");
+  });
+
+  // As on the watch page: the first load of the mount is the list that announces nothing, not the saved list.
+  it("announces no message for the difference between the saved entries and the first load of a later mount", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    onTestFinished(() => void vi.useRealTimers());
+    const said = (id: string, text: string, minute: number) =>
+      message({ id, watchId: null, chatId: "c1", author: "agent", runId: "r9", text, createdAt: `2026-10-20T10:0${minute}:00.000Z` });
+    let messages = [said("m1", "First.", 1)];
+    const client = () => fakeClient({ getChat: async () => chatWithRuns(), chatMessages: async () => [...messages] });
+    const first = renderApp(client(), "/wt/chats/c1");
+    await within(first.container).findByRole("log", { name: "Messages" });
+    first.unmount();
+
+    messages = [said("m2", "Sent while the page was closed.", 5), ...messages];
+    const v = view(client(), "/wt/chats/c1");
+    await waitFor(() => expect(v.getByRole("log", { name: "Messages" })).toHaveTextContent("Sent while the page was closed."));
+    const status = v.getByRole("status", { name: "New messages" });
+    expect(status).toBeEmptyDOMElement();
+
+    messages = [said("m3", "Sent now.", 6), ...messages];
+    await reload();
+    await waitFor(() => expect(status).toHaveTextContent(/^Agent: Sent now\.$/));
+  });
+
   it("gives Confirm the focus when the group opens in the line, and Stop the focus when it closes", async ({ signal }) => {
     const user = setupUser(signal);
     const busy = run({ id: "r9", watchId: null, chatId: "c1", issue: null, kind: "chat", status: "running" });
@@ -459,6 +506,30 @@ describe("Run again", () => {
 
     expect(v.queryByRole("button", { name: "Run again" })).not.toBeInTheDocument();
     expect(tab).toHaveFocus();
+  });
+
+  // As on the watch page: the saved chat of the first mount has the number of its third load, and the number of a
+  // load on the second mount is higher.
+  it("shows after a sent message on a second mount, while the load of the page does not end", async ({ signal }) => {
+    const user = setupUser(signal);
+    const first = fakeClient({ getChat: async () => chatWithRuns({ runs: [failed] }) });
+    const { unmount } = renderApp(first, "/wt/chats/c1");
+    for (const loads of [1, 2, 3]) {
+      await waitFor(() => expect(first.chats.get).toHaveBeenCalledTimes(loads));
+      await act(async () => changes.ready());
+    }
+    unmount();
+
+    let calls = 0;
+    const client = fakeClient({
+      getChat: () => (++calls === 1 ? new Promise(() => {}) : Promise.resolve(chatWithRuns(stuck))),
+      sendChat: async () => message({ id: "m3", watchId: null, chatId: "c1", text: "Go on" }),
+    });
+    const v = view(client, "/wt/chats/c1");
+    await user.type(await v.findByRole("textbox", { name: "Message" }), "Go on");
+    await user.click(v.getByRole("button", { name: "Send" }));
+    expect(await v.findByRole("button", { name: "Run again" })).toBeInTheDocument();
+    expect(client.chats.get).toHaveBeenCalledTimes(2);
   });
 
   it.each([

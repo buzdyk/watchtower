@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { CheckConclusion, ExchangeCommit, MergeInput } from "@watchtower/contract";
+import { HeadMovedError, MergePendingError, type MergePrInput, MergeRetryError, mergePr } from "./merge-async.ts";
 import { FILES_READ, githubRepo } from "./ops.ts";
 import type { ExecFn } from "./worktree.ts";
 import { waited } from "./waited.ts";
@@ -106,8 +107,11 @@ export type GitHubPort = {
   // The facts of the PR that the merge rule reads (MergeInput in the contract), and the default branch of its repo.
   // A failed read throws: the runner never leaves out a check or a file that it cannot read.
   prMergeInput: (input: { cwd: string; url: string }) => Promise<PrMergeInput>;
-  // Merges the PR with a merge commit, only while its head is headSha. A moved head throws HeadMovedError.
-  mergePr: (input: { cwd: string; url: string; headSha: string }) => Promise<void>;
+  // Merges the PR with a merge commit, only while its head is headSha. A moved head throws HeadMovedError. A PR of a
+  // GitHub stack merges through the async merge (merge-async.ts), only when each PR below it in the stack is merged.
+  // An async merge that is still pending after the time limit throws MergePendingError. A merge that the runner did
+  // not send, and that a later check can send, throws MergeRetryError. before runs directly before the merge call.
+  mergePr: (input: MergePrInput) => Promise<void>;
   // The commit of the tag in the GitHub repo of origin of cwd, also of an annotated tag. Null when the repo has no such
   // tag.
   tagCommit: (input: { cwd: string; tag: string }) => Promise<string | null>;
@@ -123,13 +127,7 @@ export type GitHubPort = {
 // headBranch: the head branch of the PR (headRefName). The merge check holds the PR of the test branch (ADR 0027).
 export type PrMergeInput = MergeInput["pr"] & Pick<MergeInput, "checks" | "files"> & { headBranch: string };
 
-// GitHub refused the merge: the head of the PR is not the head that the merge rule read.
-export class HeadMovedError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "HeadMovedError";
-  }
-}
+export { HeadMovedError, MergePendingError, MergeRetryError, type MergePrInput };
 
 export type PrState = { state: "OPEN" | "CLOSED"; mergedAt: null } | { state: "MERGED"; mergedAt: string };
 
@@ -178,8 +176,6 @@ const STATUS_STATES: Record<string, CheckConclusion> = { SUCCESS: "success", FAI
 const MERGEABLE: Record<string, boolean | null> = { MERGEABLE: true, CONFLICTING: false, UNKNOWN: null };
 // GitHub lists at most 3000 files of a PR, 100 on each page.
 const FILES_PAGE = 100;
-// What GitHub says when the head of the PR is not the head of --match-head-commit.
-const HEAD_MOVED = /head branch was modified/i;
 
 type GhCheck = {
   __typename?: unknown;
@@ -307,7 +303,9 @@ export function createGitHub({
   env = process.env,
   exec = execFileAsync,
   now = Date.now,
-}: { env?: NodeJS.ProcessEnv; exec?: ExecFn; now?: () => number } = {}): GitHubPort {
+  // The wait between two reads of the result of an async merge.
+  delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+}: { env?: NodeJS.ProcessEnv; exec?: ExecFn; now?: () => number; delay?: (ms: number) => Promise<void> } = {}): GitHubPort {
   // The current name and the default branch of each repo of a URL, and the time of its read. The merge check reads
   // each PR each minute, and the two almost never change: one read each hour keeps the REST calls of the token low. A
   // failed merge clears the entry of its repo, so the next check reads the default branch again. The key is the repo
@@ -838,18 +836,12 @@ export function createGitHub({
       };
     },
 
-    async mergePr({ cwd, url, headSha }) {
-      try {
-        await exec("gh", ["pr", "merge", url, "--merge", "--match-head-commit", headSha], { cwd, env });
-      } catch (err) {
-        // A base that is no longer the default branch can fail the merge: the next check reads the default branch again.
-        for (const repo of repoInfos.keys()) if (url.toLowerCase().startsWith(`https://github.com/${repo}/pull/`)) repoInfos.delete(repo);
-        const stderr = (err as { stderr?: string }).stderr?.trim();
-        const text = stderr || (err instanceof Error ? err.message : String(err));
-        if (HEAD_MOVED.test(text)) throw new HeadMovedError(`the head of ${url} is not ${headSha}: ${text}`);
-        throw new Error(`gh pr merge failed: ${text}`);
-      }
-    },
+    // A failed merge clears the entry of the repo of the PR: the base of the PR can be a branch that is not the
+    // default branch now, and the next check reads the default branch again.
+    mergePr: (input) =>
+      mergePr(input, { exec, env, delay, timeout: FETCH_TIMEOUT_MS }, () => {
+        for (const repo of repoInfos.keys()) if (input.url.toLowerCase().startsWith(`https://github.com/${repo}/pull/`)) repoInfos.delete(repo);
+      }),
 
     // matching-refs gives each ref that starts with the name, and an empty list when there is none, so release-1 also
     // gives release-12.

@@ -56,20 +56,27 @@ not check an edit that a commit of the same turn includes: CI finds it.
 The CI job sets no `VITEST_MAX_WORKERS` and no `SHELL_TEST_JOBS`: it keeps 2 workers and a cap
 of 4.
 
-After `pnpm test`, the step "Test report" writes the cost of the tests to the job summary: the
-wall time of each package and its 10 slowest test files. `pnpm test` runs with
+After `pnpm test`, the step "Test report" writes the cost of the tests to the job summary: the wall
+time of each package, its 10 slowest test files and its 10 slowest tests. `pnpm test` runs with
 `VITEST_REPORT_DIR` set, so vitest also writes a time report of each package to that dir
 (`TimeReporter` in `vitest.shared.ts`). Vitest keeps its default reporters. The wall time of a
-package is from the start of vitest to the end of the run. The time of a test file is the sum of
-its environment setup, its `setupFiles`, its import and collection (top-level `await` included),
-and its tests and hooks (`beforeAll` and `afterAll` included). `scripts/test-report` reads the
-reports. A package with a vitest config and no report gets a "no report" row: `pnpm -r` stops
-after a failed package, and a vitest that crashes writes no report. When the dir does not exist
-(a failed typecheck skips `pnpm test`, or the first vitest crashes), each package gets a
-"no report" row. The step also runs after a failed test, and it cannot fail the job. The report
-has no time budget: load on the runner makes a budget flaky. See the "Test cost" section of
-`AGENTS.md`. `test/test-report.sh` checks the script, the time reporter and the report config of
-each package.
+package is from the start of vitest to the end of the run. The time of a test file is the sum of its
+environment setup, its `setupFiles`, its import and collection (top-level `await` included), and its
+tests and hooks (`beforeAll` and `afterAll` included). The report also holds the 10 slowest tests of
+the package. Each test has its file, its full name with the names of its `describe` blocks, its time
+and its limit. The time of a test includes its `beforeEach` and `afterEach` hooks. The limit is the
+limit of the test itself, or `testTimeout` of the config. A skipped test is not in the report.
+`scripts/test-report` reads the reports. Below the table of files of a package, it prints a table of
+the slowest tests: the file, the test, the time, the limit, and the time as a percent of the limit.
+A test that passed its limit has a percent of 100 or more. The name of a test is plain text in the
+table. The second argument of the script sets the number of files and the number of tests in the
+tables. A report of an older format, with no tests, gets no test table. A package with a vitest
+config and no report gets a "no report" row: `pnpm -r` stops after a failed package, and a vitest
+that crashes writes no report. When the dir does not exist (a failed typecheck skips `pnpm test`, or
+the first vitest crashes), each package gets a "no report" row. The step also runs after a failed
+test, and it cannot fail the job. The report has no time budget: load on the runner makes a budget
+flaky. See the "Test cost" section of `AGENTS.md`. `test/test-report.sh` checks the script, the time
+reporter and the report config of each package.
 
 The `vitest.config.ts` of each package sets `maxWorkers` from `vitest.shared.ts`. For web, the
 config is `packages/web/vite.config.ts`. With `VITEST_MAX_WORKERS` unset or empty, the cap is 2. A
@@ -217,7 +224,8 @@ The script does these steps. Use them as a reference, or when the script fails.
 3. Install the tools of the job in the VM (`colima ssh --profile ci`). The VM image is a minimal
    Ubuntu image without the apt package lists:
    `sudo apt-get update && sudo apt-get install -y make git python3 jq`. `pnpm test` runs
-   `test/make.sh`, which calls `make` and `python3`, and `test/prose-lint.sh`, which calls `jq`.
+   `test/make.sh`, which calls `make` and `python3`, and `test/prose-lint.sh` and
+   `test/open-threads.sh`, which call `jq`.
    The shell tests call `git`. The script installs only the tools that are not in the VM.
 4. In the VM, make the dir of the runner:
    `sudo install -d -o $USER /opt/actions-runner`. When the VM has a local registration, first

@@ -26,10 +26,7 @@ import { healthy } from "../stuck.ts";
 import { useOpenPrs } from "../runners.tsx";
 import { TeamContext, useTeam } from "../team.tsx";
 import { watchPath } from "../owner.ts";
-
-// The runner reports the stack of a worktree each 30 s (WT-158). After three missed reports, the web app does not
-// trust the last one: the state of the stack is unknown.
-export const STACK_REPORT_LIMIT_MS = 90_000;
+import { RunStackLine } from "./RunStack.tsx";
 
 // How long the copy button of the resume command says Copied.
 const COPIED_MS = 1500;
@@ -45,11 +42,13 @@ type RunCardProps = {
   // The first run of the watch of the test PR of the release checks (holdsBranch): it shows as a run that holds the
   // branch, in a neutral color, not as failed.
   holdsBranch?: boolean;
+  // The data is old (Live.saved): the card shows an empty space for the heartbeat icon and no state of the stack.
+  stale?: boolean;
 };
 
 // The error of an interrupted run is a reason, not a failure: the runner resumes the run. It shows muted. A run that the
 // user canceled while it was queued shows as canceled, not failed, and its error shows muted too.
-export function RunCard({ run, onStopped, prUrl = null, holdsBranch = false }: RunCardProps) {
+export function RunCard({ run, onStopped, prUrl = null, holdsBranch = false, stale = false }: RunCardProps) {
   const kind = run.kind ?? "from status";
   const status = isCanceled(run) ? "canceled" : run.status;
   const lineId = useId();
@@ -61,7 +60,7 @@ export function RunCard({ run, onStopped, prUrl = null, holdsBranch = false }: R
         <IssueLink issue={run.issue} withTitle />
         <span>{kind}</span>
         {holdsBranch ? <span className="badge">Holds the branch</span> : <span className={`badge badge-${status}`}>{status}</span>}
-        <RunHeartbeat run={run} />
+        <RunHeartbeat run={run} stale={stale} />
       </p>
       <RunIds run={run} />
       {!holdsBranch && <RunTime run={run} id={timeLine} />}
@@ -71,7 +70,7 @@ export function RunCard({ run, onStopped, prUrl = null, holdsBranch = false }: R
       <HeldByPaths run={run} />
       <WaitsForPrs run={run} />
       <WaitsForCheck run={run} />
-      <RunStackLine run={run} />
+      <RunStackLine run={run} stale={stale} />
       {run.error && (
         <p id={errorLine} className={run.status === "interrupted" || status === "canceled" || holdsBranch ? "run-reason" : "run-error"} tabIndex={-1}>
           {run.error}
@@ -659,48 +658,12 @@ function WaitsForCheckText({ wait }: { wait: NonNullable<Run["waitsForCheck"]> }
   );
 }
 
-// True when the report is too old to show its state: the state of the stack is unknown (ADR 0010). Each view of a
-// report checks this before it shows the state.
-export function stackIsOld(stack: NonNullable<Run["stack"]>, now: number): boolean {
-  return now - new Date(stack.reportedAt).getTime() > STACK_REPORT_LIMIT_MS;
-}
-
-// The last stack report of the run, read-only (ADR 0010). Null before the first report. The line is not a live
-// region: a screen reader does not announce a change of the stack that the user did not cause.
-export function RunStackLine({ run }: { run: Run }) {
-  const now = useNow();
-  const stack = run.stack;
-  if (!stack) return null;
-  const at = stack.reportedAt;
-  if (stackIsOld(stack, now)) {
-    return (
-      <p className="run-held">
-        Stack unknown, last report <Time at={at} />
-      </p>
-    );
-  }
-  return (
-    <>
-      <p className="run-held">
-        {stackState(stack)}, reported <Time at={at} />
-      </p>
-      {stack.worktreeRunnerPid !== null && <p className="run-held">A runner runs in this worktree</p>}
-    </>
-  );
-}
-
-// The state of a stack report that is not old: the caller checks stackIsOld first.
-export function stackState(stack: NonNullable<Run["stack"]>): string {
-  if (stack.services === null) return `Could not read the stack: ${stack.error ?? "no error given"}`;
-  const notRunning = stack.services.filter((s) => s.state !== "running");
-  if (stack.services.length === 0 || notRunning.length === stack.services.length) return "Stack down";
-  if (notRunning.length === 0) return "Stack up";
-  return `Stack partly up: ${notRunning.map((s) => `${s.name} ${s.state}`).join(", ")}`;
-}
-
 // The heartbeat icon of a running or waiting run. Null for another status, or before the first heartbeat.
-export function RunHeartbeat({ run }: { run: Run }) {
+// stale: the data is old (Live.saved), so the icon has no state to show. An empty element of the size of the icon
+// keeps its space: the text next to it does not move when the icon comes.
+export function RunHeartbeat({ run, stale = false }: { run: Run; stale?: boolean }) {
   if ((run.status !== "running" && run.status !== "waiting") || run.lastHeartbeatAt === null) return null;
+  if (stale) return <span className="heartbeat heartbeat-space" aria-hidden="true" />;
   return <Heartbeat at={run.lastHeartbeatAt} waiting={run.status === "waiting"} />;
 }
 
@@ -725,7 +688,10 @@ function Heartbeat({ at, waiting }: { at: string; waiting: boolean }) {
 // withWaiting: the row shows also for a waiting run.
 // With children, the row stays in the page, hidden, for a run that it does not show: Stop then still moves the focus
 // after the run stops.
-export function AgentWorking({ run, withWaiting = false, children }: { run: Run | undefined; withWaiting?: boolean; children?: ReactNode }) {
+// stale: the data is old (Live.saved). The row then shows an empty space for the heartbeat icon and no text of a late
+// heartbeat: both compare the last heartbeat to the time now. The time of the last heartbeat stays.
+type AgentWorkingProps = { run: Run | undefined; withWaiting?: boolean; stale?: boolean; children?: ReactNode };
+export function AgentWorking({ run, withWaiting = false, stale = false, children }: AgentWorkingProps) {
   const now = useNow();
   const prLimit = usePrLimitWait(run);
   if (!run) return null;
@@ -755,7 +721,7 @@ export function AgentWorking({ run, withWaiting = false, children }: { run: Run 
     ) : prLimit ? (
       <span className="working-text">Queued. {prLimitText(prLimit)}</span>
     ) : (
-      workingText(run, now) && <span className="working-text">{workingText(run, now)}</span>
+      workingText(run, stale ? null : now) && <span className="working-text">{workingText(run, stale ? null : now)}</span>
     );
   return (
     <aside className="row message message-working" aria-label="Agent status" hidden={!shown}>
@@ -764,7 +730,7 @@ export function AgentWorking({ run, withWaiting = false, children }: { run: Run 
         {shown && <span className={`badge badge-${run.status}`}>{run.status}</span>}
         {shown && (run.status === "running" || run.status === "waiting") && run.lastHeartbeatAt !== null && (
           <span className="working-heartbeat">
-            <RunHeartbeat run={run} />
+            <RunHeartbeat run={run} stale={stale} />
             <Time at={run.lastHeartbeatAt} />
           </span>
         )}
@@ -776,13 +742,14 @@ export function AgentWorking({ run, withWaiting = false, children }: { run: Run 
 }
 
 // The text for a state that the heartbeat icon does not show. Null for a healthy running run and a waiting run,
-// because the icon gives their state, and for a status that the row does not show.
-function workingText(run: Run, now: number): string | null {
+// because the icon gives their state, and for a status that the row does not show. now is null when the data is old:
+// then no text says that the heartbeat is late.
+function workingText(run: Run, now: number | null): string | null {
   if (run.status !== "queued" && run.status !== "running" && run.status !== "interrupted") return null;
   if (run.status === "queued") return "Queued. No runner has claimed the run yet.";
   if (run.status === "interrupted") return "Interrupted. The runner resumes the run.";
   if (run.lastHeartbeatAt === null) return "Starting. No heartbeat yet.";
-  return healthy(run.lastHeartbeatAt, now) ? null : "No heartbeat for more than 2 minutes.";
+  return now === null || healthy(run.lastHeartbeatAt, now) ? null : "No heartbeat for more than 2 minutes.";
 }
 
 // The time line of the row. It reads the clock of the page, so the time of a queued or running run grows also when

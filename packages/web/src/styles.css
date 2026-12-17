@@ -762,6 +762,56 @@ a {
   color: var(--danger-fg);
 }
 
+/* The placeholder of a first load: as wide as its box and about half as high as a .state box. The 150 ms delay hides
+   it on a fast load. */
+.load-strip {
+  position: relative;
+  height: 2.25rem;
+  background-color: var(--gray-3);
+  background-image: linear-gradient(
+    -45deg,
+    var(--gray-4) 25%,
+    transparent 25%,
+    transparent 50%,
+    var(--gray-4) 50%,
+    var(--gray-4) 75%,
+    transparent 75%
+  );
+  background-size: 2rem 2rem;
+  border-radius: var(--radius);
+  opacity: 0;
+  animation:
+    load-strip-in 0.2s ease-out 150ms forwards,
+    load-strip-move 1.6s linear 150ms infinite;
+}
+
+@keyframes load-strip-in {
+  to {
+    opacity: 1;
+  }
+}
+
+/* One tile of the pattern to the side, so the loop has no step. */
+@keyframes load-strip-move {
+  to {
+    background-position: 2rem 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .load-strip {
+    animation: load-strip-in 0s 150ms forwards;
+  }
+}
+
+/* In forced-colors mode the browser removes the background colors, and the strip does not show. The border shows it.
+   The height stays the same, because the box-sizing is border-box. */
+@media (forced-colors: active) {
+  .load-strip {
+    border: 1px solid CanvasText;
+  }
+}
+
 .checkout-state {
   margin: var(--space-4) 0 0;
   color: var(--gray-11);
@@ -1341,6 +1391,12 @@ button.icon-button:disabled {
   color: var(--gray-11);
 }
 
+/* The space of the icon while the data is old: the size of the icon, so the text next to it does not move. */
+.heartbeat-space {
+  width: 14px;
+  height: 14px;
+}
+
 .working-heartbeat {
   display: inline-flex;
   gap: var(--space-1);
@@ -1715,6 +1771,18 @@ button.danger:disabled {
   flex-wrap: nowrap;
   gap: var(--space-2);
   margin-bottom: var(--space-2);
+}
+
+/* A strut with the height of the copy button, its icon and its padding: the baseline of the button is its bottom
+   edge, so it is the tallest item above the baseline. Without the strut a title line with no button is shorter, and
+   the heading moves down when the header of an item replaces it. The negative margin takes back the gap after the
+   strut. */
+.title-line::before {
+  flex: none;
+  width: 0;
+  height: calc(16px + 2 * var(--space-1));
+  margin-right: calc(-1 * var(--space-2));
+  content: "";
 }
 
 .title-line h1 {

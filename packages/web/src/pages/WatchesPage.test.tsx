@@ -2,7 +2,7 @@ import { act, cleanup, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, CANCELED_BY_USER, DONE_LIMIT, type DoneIssue, type DoneRow, TEST_WATCH_FIRST_RUN } from "@watchtower/contract";
 import { doneWatch, inProgressWatch, issue, run, stackRow, stackRun, stacks, watch } from "../test/fixtures.ts";
-import { STACK_REPORT_LIMIT_MS } from "./RunCard.tsx";
+import { STACK_REPORT_LIMIT_MS } from "./RunStack.tsx";
 import { formatDate, formatRelative } from "../time.ts";
 import { changes, fakeClient, findNoOpenChats, renderApp, setupUser, type View, view } from "../test/render.tsx";
 
@@ -209,6 +209,24 @@ describe("watches in progress", () => {
     expect(card).not.toHaveTextContent("dev");
     expect(card.querySelector(".badge-running")).toBeNull();
     expect(card).not.toHaveTextContent(/\d+ runs?\b(?! done)/);
+  });
+
+  // The run is healthy when the user leaves the page. The page knows nothing of the run for the time away.
+  it("shows no heartbeat icon on the saved watches of an earlier mount, and shows it when the load ends", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const watches = [inProgressWatch({ latestRun: run({ kind: "dev", status: "running", lastHeartbeatAt: new Date().toISOString() }) })];
+    const first = renderApp(fakeClient({ inProgress: async () => watches }), "/watches/dev");
+    expect(await within(first.container).findByRole("img", { name: /^Healthy, last heartbeat/ })).toBeInTheDocument();
+    first.unmount();
+    await act(() => vi.advanceTimersByTimeAsync(3 * 60_000));
+    let end!: (list: typeof watches) => void;
+    const v = view(fakeClient({ inProgress: () => new Promise((resolve) => void (end = resolve)) }), "/watches/dev");
+    expect(within(await v.findByRole("article")).queryByRole("img", { name: /last heartbeat/ })).toBeNull();
+    // The space of the icon stays, so the time next to it does not move when the icon comes.
+    expect(v.getByRole("article").querySelector(".card-meta .heartbeat")).toHaveClass("heartbeat-space");
+    await act(async () => end(watches));
+    expect(within(v.getByRole("article")).getByRole("img", { name: /^Unhealthy, last heartbeat/ })).toBeInTheDocument();
+    expect(v.getByRole("article").querySelector(".heartbeat-space")).toBeNull();
   });
 
   it.each([
@@ -637,13 +655,50 @@ describe("done list", () => {
 
   it("shows more rows on Show more, and hides the button when the list has no more", async ({ signal }) => {
     const user = setupUser(signal);
-    const client = fakeClient({ done: rowsOf(DONE_LIMIT + 10) });
+    const rows = rowsOf(DONE_LIMIT + 10);
+    // The load of the list with the new limit does not end: the list shows the rows of Show more.
+    const done = vi.fn(rows).mockImplementationOnce(rows).mockImplementationOnce(rows).mockReturnValue(new Promise(() => {}));
+    const client = fakeClient({ done });
     const v = view(client, "/watches/done");
     expect(await v.findAllByRole("article")).toHaveLength(DONE_LIMIT);
     await user.click(v.getByRole("button", { name: "Show more" }));
+    await waitFor(() => expect(v.getAllByRole("article")).toHaveLength(DONE_LIMIT + 10));
+    expect(client.done.list).toHaveBeenCalledTimes(3);
     expect(client.done.list).toHaveBeenLastCalledWith({ limit: 2 * DONE_LIMIT, team: "WT" });
-    expect(await v.findAllByRole("article")).toHaveLength(DONE_LIMIT + 10);
+    expect(v.queryByText("Loading…")).not.toBeInTheDocument();
     expect(v.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
+  });
+
+  it("shows the saved rows with no load status after a move to a watch and back, then the rows of the new load", async ({ signal }) => {
+    const user = setupUser(signal);
+    const rows = (title: string) => [
+      watchRow({ id: "w2", issue: "WT-2", doneAt: "2026-10-20T12:00:00.000Z" }),
+      issueRow({ key: "WT-50", title, closedAt: "2026-10-20T09:00:00.000Z" }),
+    ];
+    // The test ends the load of the list after the move back by hand.
+    let loadAfterBack!: (rows: DoneRow[]) => void;
+    const done = vi
+      .fn<() => Promise<DoneRow[]>>()
+      .mockResolvedValueOnce(rows("Old title"))
+      .mockReturnValueOnce(new Promise((resolve) => void (loadAfterBack = resolve)));
+    const client = fakeClient({
+      done,
+      getWatch: async () => ({ ...watch({ id: "w2", issue: "WT-2" }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], usage: null, runs: [] }),
+    });
+    const v = view(client, "/watches/done");
+    expect(v.getByText("Loading…")).toBeInTheDocument();
+    await user.click(await v.findByRole("link", { name: "WT-2: Not synced from Linear yet" }));
+    expect(await v.findByRole("heading", { level: 1, name: "WT-2" })).toBeInTheDocument();
+
+    await user.click(v.getByRole("link", { name: "Done" }));
+    expect(v.getByRole("heading", { level: 1, name: "Done" })).toBeInTheDocument();
+    expect(v.queryByText("Loading…")).not.toBeInTheDocument();
+    expect(v.getByRole("article", { name: "WT-50" })).toHaveTextContent("Old title");
+    expect(done).toHaveBeenCalledTimes(2);
+
+    await act(async () => loadAfterBack(rows("New title")));
+    expect(v.getByRole("article", { name: "WT-50" })).toHaveTextContent("New title");
+    expect(v.queryByText("Old title")).not.toBeInTheDocument();
   });
 
   it("keeps the raised limit in the next load", async ({ signal }) => {

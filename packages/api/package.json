@@ -9,7 +9,8 @@
     "typecheck": "tsc -p .",
     "db:new": "tsx src/db/new.ts",
     "bundle:seed": "tsx src/bundle-seed.ts",
-    "bundle:export": "tsx src/bundle-export.ts"
+    "bundle:export": "tsx src/bundle-export.ts",
+    "bundle:import": "tsx src/bundle-import.ts"
   },
   "devDependencies": {
     "@electric-sql/pglite": "~0.5.11",

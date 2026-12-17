@@ -91,7 +91,7 @@ import type { Lifecycle, RunnerContext } from "../src/context.ts";
 import type { MakeTargets } from "../src/makefile.ts";
 import type { KillResult } from "../src/processes.ts";
 import { epicMember } from "../src/publish.ts";
-import type { OpenPr, PrMergeInput, PrState, RepoInfo } from "../src/github.ts";
+import type { MergePrInput, OpenPr, PrMergeInput, PrState, RepoInfo } from "../src/github.ts";
 import type { QueryFn } from "../src/runner.ts";
 import { createToolset, type Toolset } from "../src/tools.ts";
 import type { WorktreePort } from "../src/worktree.ts";
@@ -466,7 +466,7 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
         files: ["packages/runner/src/runner.ts"],
       }),
     ),
-    mergePr: vi.fn(async (_input: { cwd: string; url: string; headSha: string }) => {}),
+    mergePr: vi.fn(async (_input: MergePrInput) => {}),
     // The repo has no tag and no release, so no Latest release: createRelease makes the release of the tag in buzdyk/watchtower.
     tagCommit: vi.fn(async (_input: { cwd: string; tag: string }): Promise<string | null> => null),
     findRelease: vi.fn(async (_input: { cwd: string; tag: string }): Promise<string | null> => null),

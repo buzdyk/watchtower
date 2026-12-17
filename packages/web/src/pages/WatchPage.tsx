@@ -21,19 +21,16 @@ import { MessageBox } from "../components/chat/MessageBox.tsx";
 import { noWaitText, QuestionList } from "../components/chat/QuestionList.tsx";
 import { DiskHold } from "../components/DiskHold.tsx";
 import { FailedMark } from "../components/FailedMark.tsx";
-import { IssueHeader } from "../components/IssueHeader.tsx";
 import { LoadState } from "../components/LoadState.tsx";
 import { TeamLine } from "../components/TeamLine.tsx";
 import { TestWatchNote } from "../components/TestWatch.tsx";
 import { UsageLine } from "../components/UsageLine.tsx";
 import { MergeVerdict } from "../components/MergeVerdict.tsx";
 import { LivePath } from "../components/WatchPath.tsx";
-import { PrMergedBadge } from "../components/PrMergedBadge.tsx";
 import { CopyValue } from "../components/CopyButton.tsx";
-import { PrIconLink } from "../components/IconLinks.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { Time } from "../components/Time.tsx";
-import { useLive } from "../useLive.ts";
+import { liveKey, loaded, useLive } from "../useLive.ts";
 import { topicsOf } from "../topics.ts";
 import { openCount, useOpenAsks, withAskChange } from "../openAsks.tsx";
 import { useUnfiledExtractions, withChange } from "../unfiledExtractions.tsx";
@@ -49,14 +46,15 @@ import type { PickFacts } from "./Suggestions.tsx";
 import { DraftTab } from "./watch/DraftTab.tsx";
 import { IssueRuns } from "./watch/IssueRuns.tsx";
 import { MarkDone } from "./watch/MarkDone.tsx";
+import { WatchHeader } from "./watch/WatchHeader.tsx";
 import { RunList } from "./watch/RunList.tsx";
 import { isActive, isOps } from "./watch/runs.ts";
 import { loadChat, loadExchanges } from "./watch/watch-data.ts";
 import { WatchPr } from "./watch/WatchPr.tsx";
 import { chatPath, ownerPath } from "../owner.ts";
-import { startedWords } from "../writer.ts";
 import { teamPath, useTeam } from "../team.tsx";
 import { ToTeamOfItem } from "../teamRoutes.tsx";
+import { LoadStrip } from "../components/LoadStrip.tsx";
 
 // One watch in tabs. Messages: the prompts of its runs, the messages of the user and of the agent,
 // and the issue lists of the agent, newest first, below the message box. A done watch and an ops watch have no message box.
@@ -93,9 +91,7 @@ function RunRedirectTo({ runId }: { runId: string }) {
           Could not load: {error.message}. <Link to={watches}>Go to the watches</Link>
         </p>
       ) : (
-        <p className="state" role="status">
-          Loading…
-        </p>
+        <LoadStrip />
       )}
     </section>
   );
@@ -117,15 +113,17 @@ function MovedChat({ id }: { id: string }) {
           Could not load: {notFound ? "watch not found" : error.message}. <Link to={teamPath(team, "/watches")}>Go to the watches</Link>
         </p>
       ) : (
-        <p className="state" role="status">
-          Loading…
-        </p>
+        <LoadStrip />
       )}
     </section>
   );
 }
 
 type Tab = "messages" | "runs" | "path" | "review" | "inbox" | "checks" | "searches" | "activity" | "draft" | "actions";
+
+// Each load of a watch gets a number when it starts: the loads of the page and the one-off loads after an action. A
+// one-off load that ends after a newer load is dropped. The saved data (useLive) keeps its number over each mount.
+const watchLoads = { current: 0 };
 
 function WatchChat({ watchId }: { watchId: string }) {
   const team = useTeam();
@@ -136,16 +134,13 @@ function WatchChat({ watchId }: { watchId: string }) {
   const id = useId();
   // The facts on the page. A load reads them when it ends, so loads that overlap keep the newest facts.
   const facts = useRef<PickFacts | null>(null);
-  // Each load of the watch gets a number when it starts: the loads of the page and the one-off loads after an action.
-  // A one-off load that ends after a newer load is dropped, so it does not put an older watch on the page.
-  const watchLoads = useRef(0);
   // Each direct write of the watch on the page. A one-off load that started before a write is dropped, so it
   // does not put the watch from before the write on the page.
   const watchWrites = useRef(0);
   const state = useLive(() => {
     const load = ++watchLoads.current;
     return loadChat(client, watchId, () => facts.current).then((chat) => ({ ...chat, watchLoad: load }));
-  }, topicsOf("watch", "messages", "questions"));
+  }, topicsOf("watch", "messages", "questions"), liveKey("watchChat", watchId));
   const reloadWatch = () => {
     const load = ++watchLoads.current;
     const writes = watchWrites.current;
@@ -160,18 +155,18 @@ function WatchChat({ watchId }: { watchId: string }) {
   useEffect(() => {
     facts.current = state.data?.facts ?? null;
   });
-  const extractions = useLive(() => client.watches.extractions(watchId), topicsOf("extractions"));
-  const asks = useLive(() => client.watches.asks(watchId), topicsOf("asks"));
+  const extractions = useLive(() => client.watches.extractions(watchId), topicsOf("extractions"), liveKey("watchExtractions", watchId));
+  const asks = useLive(() => client.watches.asks(watchId), topicsOf("asks"), liveKey("watchAsks", watchId));
   // The release checks and their check runs: each team has them (ADR 0033).
-  const checks = useLive(() => client.watches.checks(watchId), topicsOf("checks"));
-  const documents = useLive(() => client.watches.documents(watchId), topicsOf("documents"));
-  const activity = useLive(() => client.watches.activity(watchId), topicsOf("activity"));
-  const rounds = useLive(() => client.watches.replyRounds(watchId), topicsOf("replyRounds"));
-  const path = useLive(() => client.watches.path(watchId), topicsOf("path"));
+  const checks = useLive(() => client.watches.checks(watchId), topicsOf("checks"), liveKey("watchChecks", watchId));
+  const documents = useLive(() => client.watches.documents(watchId), topicsOf("documents"), liveKey("watchDocuments", watchId));
+  const activity = useLive(() => client.watches.activity(watchId), topicsOf("activity"), liveKey("watchActivity", watchId));
+  const rounds = useLive(() => client.watches.replyRounds(watchId), topicsOf("replyRounds"), liveKey("watchReplyRounds", watchId));
+  const path = useLive(() => client.watches.path(watchId), topicsOf("path"), liveKey("watchPath", watchId));
   // The closed exchanges of the runs of the watch and their labels, for the mark controls. The key loads them
   // again for a new run.
   const runIds = state.data?.watch.runs.map((r) => r.id) ?? [];
-  const exchanges = useLive(() => loadExchanges(client, runIds), topicsOf("labels"), runIds.join(","));
+  const exchanges = useLive(() => loadExchanges(client, runIds), topicsOf("labels"), liveKey("exchanges", ...runIds));
   const marks = state.data && exchanges.data ? markTargets(state.data.entries, exchanges.data) : undefined;
   // A press on the current value clears the mark. The labels of the page take the result of the write.
   const mark = async (exchangeId: string, value: LabelValue | null) => {
@@ -185,7 +180,7 @@ function WatchChat({ watchId }: { watchId: string }) {
   const reviews = useLive(
     () => (pr ? client.reviews.list({ repo: pr.repo, pr: pr.pr }) : Promise.resolve([])),
     topicsOf("reviews"),
-    pr ? `${pr.repo}#${pr.pr}` : "",
+    liveKey("reviews", pr?.repo, pr?.pr),
   );
   // #path in the URL opens the Path tab.
   const { hash } = useLocation();
@@ -210,9 +205,7 @@ function WatchChat({ watchId }: { watchId: string }) {
   };
   // A 409: the question has an answer from another place. The row shows it as answered. When the
   // get fails, the row stays disabled until the next load.
-  const gone = (q: Question) => {
-    client.questions.get(q.id).then(answered, () => {});
-  };
+  const gone = (q: Question) => void client.questions.get(q.id).then(answered, () => {});
   // Fix here writes a user message, so Mark done can wait for the agent. Back to unfiled can withdraw that
   // message, so Mark done can stop waiting. The watch tells if it waits, as after a sent message.
   const changed = (extraction: Extraction) => {
@@ -403,8 +396,6 @@ function WatchChat({ watchId }: { watchId: string }) {
   };
   // The PR of the watch shows in the header as an icon link, not on its run rows.
   const prUrl = state.data?.watch.prUrl ?? null;
-  // A watch can stay open after the merge of its PR. A done watch shows the done line instead.
-  const prMerged = Boolean(state.data?.watch.prMergedAt && !state.data.watch.doneAt);
   // Mark done and Resume are in the Actions tab, so the header tells on each tab that the watch is done.
   // The line gets the focus after Mark done.
   const doneAt = state.data?.watch.doneAt ?? null;
@@ -419,9 +410,6 @@ function WatchChat({ watchId }: { watchId: string }) {
     const watch = await client.watches.setPr(watchId, { prUrl: url });
     flushSync(() => changeWatch(watch));
   };
-  // Null: the header shows no start actor.
-  const startedBy = state.data?.watch.startedBy ?? null;
-  const startedVia = state.data?.watch.startedVia ?? null;
   // The branch of the watch is the branch of its latest run that has one.
   const branch = state.data?.watch.runs.findLast((r) => r.branch)?.branch ?? null;
   const branchLine = branch && (
@@ -443,46 +431,17 @@ function WatchChat({ watchId }: { watchId: string }) {
   if (state.data && state.data.watch.team !== team) return <ToTeamOfItem team={state.data.watch.team} path={`/watches/${encodeURIComponent(watchId)}`} />;
   return (
     <section className="page" aria-labelledby="page-title">
-      {/* A new header for each key, so the data of an old key does not show. */}
-      {issue ? (
-        <IssueHeader key={issue} issue={issue} titleLine prUrl={prUrl} prMerged={prMerged} underTitle={doneLine}>
-          {startedBy && (
-            <p className="card-meta">
-              <span>Started {startedWords(startedBy, startedVia)}</span>
-            </p>
-          )}
-          {testLine}
-          {teamLine}
-          {branchLine}
-          {usageLine}
-        </IssueHeader>
-      ) : (
-        <header className="watch-header">
-          <div className="title-line">
-            <h1 id="page-title">Watch</h1>
-            {prUrl && <PrIconLink url={prUrl} />}
-            {prUrl && prMerged && <PrMergedBadge />}
-          </div>
-          {doneLine}
-          {state.data && (
-            <p className="card-meta">
-              <span>
-                Started {startedBy && <>{startedWords(startedBy, startedVia)} </>}
-                <Time at={state.data.watch.createdAt} />
-              </span>
-            </p>
-          )}
-          {testLine}
-          {teamLine}
-          {branchLine}
-          {usageLine}
-        </header>
-      )}
+      <WatchHeader watchId={watchId} watch={state.data?.watch} doneLine={doneLine}>
+        {testLine}
+        {teamLine}
+        {branchLine}
+        {usageLine}
+      </WatchHeader>
       {/* The status is in the page before the hold, so a screen reader reads the line when the hold starts.
           The hold loads the disks only after the watch loads, and not on a done watch. */}
       <div role="status">{state.data && !state.data.watch.doneAt && <DiskHold team={state.data.watch.team} />}</div>
       {/* On each tab, so a message from the agent is read also while the Runs tab shows. */}
-      <ChatNews entries={state.data?.entries} noWait={(q) => noWaitText(q, stopped, Boolean(state.data?.watch.doneAt))} />
+      <ChatNews entries={loaded(state)?.entries} noWait={(q) => noWaitText(q, stopped, Boolean(state.data?.watch.doneAt))} />
       {/* The verdict of the merge rule on the PR shows on each tab, as the PR does. */}
       {state.data && <MergeVerdict watch={state.data.watch} running={state.data.watch.runs.some(isActive)} />}
       {/* The Linear documents of the runs show on each tab, as the PR does. A watch that does not load shows only its own error. */}
@@ -521,7 +480,7 @@ function WatchChat({ watchId }: { watchId: string }) {
               onSent={sent}
             />
           ))}
-        {state.data && <AgentWorking run={state.data.watch.runs.at(-1)} />}
+        {state.data && <AgentWorking run={state.data.watch.runs.at(-1)} stale={state.saved} />}
         {!exchanges.data && exchanges.error && (
           <p className="state state-error" role="alert">
             Could not load the marks: {exchanges.error.message}
@@ -552,6 +511,7 @@ function WatchChat({ watchId }: { watchId: string }) {
             rounds={rounds.data ?? []}
             onRound={(round) => rounds.update((list) => list.map((r) => (r.id === round.id ? round : r)))}
             onStopped={runStopped}
+            stale={state.saved}
           />
         )}
       </div>

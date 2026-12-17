@@ -24,10 +24,10 @@ import { bundleFiles, bundles, bundleVersions, teamBundles } from "../db/schema.
 import { conflict, forbidden, HttpError, notFound, now, pathTeamOf, readBody, readExactBody, validate } from "../http.ts";
 import { requireTeamRow } from "./teams.ts";
 
-// The instructions of the runs (ADR 0034). A person writes a bundle through the web app or bundle:seed. The
-// runner client and the MCP tools of a run have only the reads, so a run cannot write a bundle or set the bundle
-// of a team. A bundle can be the bundle of more than one team, so only the global token writes a bundle: a team
-// token gets 403 (onlyGlobal).
+// The instructions of the runs (ADR 0034). A person writes a bundle through the web app, bundle:seed or
+// bundle:import. The runner client and the MCP tools of a run have only the reads, so a run cannot write a bundle or
+// set the bundle of a team. A bundle can be the bundle of more than one team, so only the global token writes a
+// bundle: a team token gets 403 (onlyGlobal).
 
 const tooLarge = (error: string) => new HttpError(413, { error });
 

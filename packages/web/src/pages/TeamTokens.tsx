@@ -9,7 +9,7 @@ import { SettingsTabs } from "../components/SettingsTabs.tsx";
 import { Time } from "../components/Time.tsx";
 import { useRunners, useTeams, useTeamsFailed, useTeamsPending } from "../runners.tsx";
 import { topicsOf } from "../topics.ts";
-import { useLive } from "../useLive.ts";
+import { liveKey, useLive } from "../useLive.ts";
 
 export const REVOKE_CONFIRM = "The runner with this token stops at its next call.";
 
@@ -17,7 +17,7 @@ export const REVOKE_CONFIRM = "The runner with this token stops at its next call
 // the answer of the make has the token. The page keeps it in its state only, so a reload or another page drops it.
 export function TeamTokensPage() {
   const client = useClient();
-  const state = useLive(() => client.teamTokens.list(), topicsOf("teamTokens"));
+  const state = useLive(() => client.teamTokens.list(), topicsOf("teamTokens"), liveKey("teamTokens"));
   const [made, setMade] = useState<TeamTokenCreated | null>(null);
   // The row goes into the list before the next load, with no token.
   const put = ({ token: _, ...row }: TeamToken & { token?: string }) =>

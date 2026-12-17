@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { ApiRequestError, type Issue } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
-import { useLive } from "../useLive.ts";
+import { liveKey, useLive } from "../useLive.ts";
 import { topicsOf } from "../topics.ts";
 import { Blockers } from "./Blockers.tsx";
 import { CopyButton } from "./CopyButton.tsx";
@@ -9,10 +9,13 @@ import { FailedMark } from "./FailedMark.tsx";
 import { IssueIconLink, PrIconLink } from "./IconLinks.tsx";
 import { PrMergedBadge } from "./PrMergedBadge.tsx";
 import { IssueLink } from "./IssueLink.tsx";
+import { useListedIssueTitle } from "../issueTitles.tsx";
 
-// The key, the title and the Linear status of the issue. A 404 tells that the issue is not synced, so
+// The key, the title and the Linear status of the issue. Before the first answer, the title is the one of the issue
+// titles, so the heading does not change when the answer has the same title. A 404 tells that the issue is not synced, so
 // the header shows only the key, also after an earlier load gave the issue. A failed load keeps the
-// last answer. With no answer, the key gets the failed mark. underTitle shows directly below the
+// last answer. With no answer, the heading gets the failed mark, after the title of the issue titles or the
+// key. underTitle shows directly below the
 // heading, or below the title line with titleLine. The blockers show below the status, and the children
 // below them. With titleLine, the heading shows the title, or the key with no title, then an issue icon
 // link and a PR icon link when prUrl is set. prMerged adds a PR merged badge after the PR link. The type
@@ -37,6 +40,7 @@ export function useIssueRow(issue: string): IssueRow {
         throw err;
       }),
     topicsOf("issues"),
+    liveKey("issue", issue),
   );
   return { data, error };
 }
@@ -59,12 +63,14 @@ function IssueHeaderView({
   children,
   row: { data, error },
 }: Omit<IssueHeaderProps, "row"> & { row: IssueRow }) {
+  const listed = useListedIssueTitle(issue);
+  const title = data === undefined ? listed : data?.title;
   return (
     <header className="watch-header">
       {titleLine ? (
         <div className="title-line">
           <h1 id="page-title" tabIndex={-1}>
-            {data?.title || issue}
+            {title || issue}
             {data === undefined && error && <FailedMark />}
           </h1>
           <IssueIconLink issue={issue} team={data?.team} />
@@ -76,7 +82,7 @@ function IssueHeaderView({
         <div className="title-line">
           <h1 id="page-title" tabIndex={-1}>
             <IssueLink issue={issue} team={data?.team} />
-            {data && <> {data.title}</>}
+            {title && <> {title}</>}
             {data === undefined && error && <FailedMark />}
           </h1>
           <CopyButton text={issue} label="Copy issue ID" />

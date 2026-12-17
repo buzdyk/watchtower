@@ -1367,8 +1367,12 @@ describe("dev runs after a publish", () => {
     ...fake.watches.create.mock.calls.map(([input]) => input),
   ];
 
-  it("queues no dev run with dev_after_scoping manual, the default", async () => {
-    const { fake, state, publish } = setup(single());
+  // WT-1178: a split too. Its children wait in Todo, and neither a child nor the root gets a dev run or a new watch.
+  it.each([
+    ["a single issue", single],
+    ["a split", epicDraft],
+  ])("queues no dev run with dev_after_scoping manual, the default: %s", async (_name, start) => {
+    const { fake, state, publish } = setup(start());
     await publish();
     expect(state.draft.completedAt).not.toBeNull();
     expect(devRuns(fake)).toEqual([]);

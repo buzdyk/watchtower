@@ -10,6 +10,7 @@ import { checkoutReportOld, checkoutSkipped } from "../runnerWarnings.ts";
 // the state, not the time of the check, which changes each minute. Each team has its own checkout (ADR 0033).
 export function CheckoutLine({ team }: { team: string }) {
   const client = useClient();
+  // No key: the line judges the report by its age, and a saved report can be old before the load ends.
   const { data, error } = useLive(() => client.checkout.get({ team }), topicsOf("checkout"));
   const now = useNow();
   if (!data) {

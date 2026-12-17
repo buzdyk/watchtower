@@ -13,6 +13,7 @@ import { Time } from "./Time.tsx";
 // each report, and a screen reader reads the status again on each change. Each team has its own disks (ADR 0033).
 export function DiskLine({ team }: { team: string }) {
   const client = useClient();
+  // No key: the line judges the report by its age, and a saved report can be old before the load ends.
   const { data, error } = useLive(() => client.disk.get({ team }), topicsOf("disk"));
   const now = useNow();
   if (!data) {

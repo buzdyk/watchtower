@@ -41,7 +41,7 @@ import {
 } from "../settings.ts";
 import { useTeam } from "../team.tsx";
 import { topicsOf } from "../topics.ts";
-import { useLive } from "../useLive.ts";
+import { liveKey, useLive } from "../useLive.ts";
 import { DeleteTeam, NewTeam } from "./TeamForms.tsx";
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
@@ -65,7 +65,7 @@ function SettingsPage({ team }: { team: string }) {
       throw err;
     }
   });
-  const versions = useLive(() => client.settings.versions(team), topicsOf("settings"));
+  const versions = useLive(() => client.settings.versions(team), topicsOf("settings"), liveKey("settingsVersions", team));
   // The new version goes first in the list, so the list shows it before the next load.
   const saved = (version: SettingsVersion) =>
     versions.update((list) => [version, ...list.filter((v) => v.number !== version.number)]);
@@ -719,8 +719,8 @@ function SettingsVersionPage({ team, number }: { team: string; number: number })
     const v = await client.settings.version(team, number);
     const before = v.number > 1 ? await client.settings.version(team, v.number - 1) : null;
     return [{ v, before }];
-  });
-  const versions = useLive(() => client.settings.versions(team), topicsOf("settings"));
+  }, undefined, liveKey("settingsVersion", team, number));
+  const versions = useLive(() => client.settings.versions(team), topicsOf("settings"), liveKey("settingsVersions", team));
   return (
     <section className="page" aria-labelledby="page-title">
       <h1 id="page-title" tabIndex={-1}>
