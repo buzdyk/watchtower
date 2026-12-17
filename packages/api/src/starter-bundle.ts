@@ -15,8 +15,15 @@ export const readBundleFile = (file: string, path: string): BundleFile => ({
   executable: (statSync(file).mode & 0o100) !== 0,
 });
 
+// True when the error of a read says that no file or directory is at path. False for an error of a file under path,
+// and for each other error at path, for example EACCES.
+export function isMissing(err: unknown, path: string): boolean {
+  const { code, path: at } = err as NodeJS.ErrnoException;
+  return at === path && (code === "ENOENT" || code === "ENOTDIR");
+}
+
 // The files of the tree at root, sorted by path: each file at its path from root. An error of the file system when
-// root is not a directory.
+// root is not a directory (isMissing) or a read fails.
 export function readBundleDir(root: string): BundleFile[] {
   return readdirSync(root, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile())
@@ -29,12 +36,13 @@ export function readBundleDir(root: string): BundleFile[] {
 }
 
 // The files of the tree at <top>/bundles/starter/, sorted by path. An error that names the path when the directory
-// does not exist.
+// does not exist. An error of the read of a file keeps its own path.
 export function readStarterBundle(top: string): BundleFile[] {
   const root = join(top, STARTER_DIR);
   try {
     return readBundleDir(root);
   } catch (err) {
-    throw new Error(`${root} is not a directory: the starter bundle is missing (${(err as NodeJS.ErrnoException).code ?? (err as Error).message})`);
+    if (!isMissing(err, root)) throw err;
+    throw new Error(`${root} is not a directory: the starter bundle is missing (${(err as NodeJS.ErrnoException).code})`);
   }
 }

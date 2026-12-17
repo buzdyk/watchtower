@@ -108,11 +108,13 @@ BUNDLE_ROOT ?= $(CURDIR)
 # when it exists, else it reads the starter bundle. Set: bundle:seed reads that file, and fails when it does not exist.
 BUNDLE_SEED_FILE ?=
 # make bundle-import writes the files of BUNDLE_DIR as a new version of bundle BUNDLE, through the api (ADR 0034,
-# Edit). BUNDLE_DIR is from the top of the checkout. Empty: the starter bundle, bundles/starter. The test points
-# BUNDLE_IMPORT at env.
+# Edit). BUNDLE_DIR is from the top of the checkout. Empty: the starter bundle, bundles/starter. FORCE=1 lets it
+# write when the bundle has a version with other files. Each other value of FORCE, and no FORCE, does not. The test
+# points BUNDLE_IMPORT at env.
 BUNDLE_IMPORT ?= packages/api/node_modules/.bin/tsx packages/api/src/bundle-import.ts
 BUNDLE ?= wt
 BUNDLE_DIR ?=
+FORCE ?=
 # The recipes give these to the command in its env, not with export: the env of the runner does not get them.
 BUNDLE_ENV = BUNDLE_ROOT='$(BUNDLE_ROOT)' BUNDLE_SEED_FILE='$(BUNDLE_SEED_FILE)'
 # The devcontainer CLI. Set DEVCONTAINER=devcontainer to use an installed binary in place of npx.
@@ -335,10 +337,12 @@ bundle-export:
 
 ## Write the files of BUNDLE_DIR (default bundles/starter), plus scripts/prose-lint and scripts/prose-lint.d/ of this
 ## checkout, as a new version of bundle BUNDLE (default wt) through the api. Only a person runs it: no run, merge or
-## make up does. With files equal to the files of the current version, it writes no version. It creates no bundle.
-## After it, the store is still the source of the runs.
+## make up does. With files equal to the files of the current version, it writes no version. When the bundle has a
+## version with other files, it writes only with FORCE=1: without it, it prints the changes and fails. The new
+## version replaces the version in use, and the old version stays in the store. It creates no bundle. After it, the
+## store is still the source of the runs.
 bundle-import:
-	@$(BUNDLE_ENV) BUNDLE='$(BUNDLE)' BUNDLE_DIR='$(BUNDLE_DIR)' $(BUNDLE_IMPORT)
+	@$(BUNDLE_ENV) BUNDLE='$(BUNDLE)' BUNDLE_DIR='$(BUNDLE_DIR)' FORCE='$(FORCE)' $(BUNDLE_IMPORT)
 
 ## On the host: remove the devcontainer of this checkout and build it again from .devcontainer/.
 rebuild:
