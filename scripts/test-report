@@ -1,10 +1,13 @@
 #!/usr/bin/env node
-// scripts/test-report: the wall time of each package and its slowest test files, from the time reports of vitest.
+// scripts/test-report: the wall time of each package, its slowest test files and its slowest tests, from the time
+// reports of vitest.
 //
 // Usage: scripts/test-report <dir> [N]. <dir> holds one report for each package, <package dir>.json: vitest writes
-// it when VITEST_REPORT_DIR is set (TimeReporter in vitest.shared.ts). N: the number of files for each package,
-// default 10. The wall time of a package is from the start of vitest to the end of the run. The time of a file
-// includes its environment setup, its setupFiles, its import and collection, and its tests and hooks.
+// it when VITEST_REPORT_DIR is set (TimeReporter in vitest.shared.ts). N: the number of files and the number of tests
+// for each package, default 10. A report holds at most 10 tests. The wall time of a package is from the start of
+// vitest to the end of the run. The time of a file includes its environment setup, its setupFiles, its import and
+// collection, and its tests and hooks. Each test has its time, its limit, and its time as a percent of the limit: a
+// test that passed its limit has 100 or more. A report of an older format, with no tests, gets no test table.
 // Prints Markdown: the CI job appends it to the job summary (docs/ci.md). The report only shows the cost of the
 // tests: a slow file does not fail it. A report that does not parse gets a line of its own, and the exit code is 1.
 // Each package with a vitest config (<packages dir>/*/vitest.config.ts or vite.config.ts) and no report gets
@@ -83,6 +86,22 @@ for (const pkg of packages) {
     "| File | Time |",
     "| -- | --: |",
     ...slow.map((f) => `| \`${shortName(f.name, pkg)}\` | ${seconds(f.ms)} |`),
+  );
+  if (!Array.isArray(report.tests)) continue;
+  const tests = [...report.tests].sort((a, b) => b.ms - a.ms).slice(0, top);
+  sections.push(
+    "",
+    `### ${pkg}: the ${tests.length} slowest tests`,
+    "",
+    "| File | Test | Time | Limit | Time / limit |",
+    "| -- | -- | --: | --: | --: |",
+    ...tests.map((t) => {
+      // The name is plain text in the table: a backslash before each Markdown special character, and no newline.
+      const name = String(t.name).replace(/[\\`*_[\]<|~]/g, "\\$&").replace(/\s*\n\s*/g, " ");
+      // A limit of 0 is no limit in vitest.
+      const limit = t.timeoutMs > 0 ? `${seconds(t.timeoutMs)} | ${Math.round((t.ms / t.timeoutMs) * 100)} %` : "none |";
+      return `| \`${shortName(t.file, pkg)}\` | ${name} | ${seconds(t.ms)} | ${limit} |`;
+    }),
   );
 }
 
