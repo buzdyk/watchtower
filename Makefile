@@ -1,7 +1,8 @@
 # Watch Tower stack: the API, the web app, the database and the browser in compose, the runner
 # detached in the devcontainer.
 # make up, make down, make logs, make status, make runner, make supervisor, make worktree,
-# make install, make runner-package, make prune, make host-check, make skills, make bundle-export.
+# make install, make runner-package, make prune, make host-check, make skills, make bundle-export,
+# make bundle-import.
 # make rebuild and make shell run on the host: they drive the devcontainer of this checkout.
 
 # -p gives the project name of .env precedence over COMPOSE_PROJECT_NAME in the shell:
@@ -96,8 +97,8 @@ PROC ?= /proc
 # The seed of the WT bundle (ADR 0034). make up runs it after compose up. It waits for the api, and writes no
 # version when the store has the bundle. With no export file, it writes the starter bundle (bundles/starter/) as
 # version 1, and reads no git commit. The starter bundle holds only the skills of the runs. After the seed, a person
-# edits the bundle in /bundles/wt: a change to bundles/starter/ reaches only a new store. The test points SEED at a
-# stub.
+# edits the bundle in /bundles/wt: a change to bundles/starter/ reaches a bundle with a version only with
+# make bundle-import. The test points SEED at a stub.
 SEED ?= pnpm --filter @watchtower/api bundle:seed
 # make skills and make bundle-export read the bundle of WT from the api (ADR 0034). tsx runs the command with no pnpm,
 # so that a failure prints only its reason. The test points BUNDLE_ROOT at a temp checkout.
@@ -106,6 +107,12 @@ BUNDLE_ROOT ?= $(CURDIR)
 # The export file of make bundle-export, from the top of the checkout. Empty: .bundles/wt.json, and bundle:seed reads it
 # when it exists, else it reads the starter bundle. Set: bundle:seed reads that file, and fails when it does not exist.
 BUNDLE_SEED_FILE ?=
+# make bundle-import writes the files of BUNDLE_DIR as a new version of bundle BUNDLE, through the api (ADR 0034,
+# Edit). BUNDLE_DIR is from the top of the checkout. Empty: the starter bundle, bundles/starter. The test points
+# BUNDLE_IMPORT at env.
+BUNDLE_IMPORT ?= packages/api/node_modules/.bin/tsx packages/api/src/bundle-import.ts
+BUNDLE ?= wt
+BUNDLE_DIR ?=
 # The recipes give these to the command in its env, not with export: the env of the runner does not get them.
 BUNDLE_ENV = BUNDLE_ROOT='$(BUNDLE_ROOT)' BUNDLE_SEED_FILE='$(BUNDLE_SEED_FILE)'
 # The devcontainer CLI. Set DEVCONTAINER=devcontainer to use an installed binary in place of npx.
@@ -169,7 +176,7 @@ WATCHTOWER_UID := $(shell id -u)
 WATCHTOWER_GID := $(shell id -g)
 export WATCHTOWER_UID WATCHTOWER_GID
 
-.PHONY: up down runner supervisor logs status worktree install runner-package prune host-check skills bundle-export rebuild shell test
+.PHONY: up down runner supervisor logs status worktree install runner-package prune host-check skills bundle-export bundle-import rebuild shell test
 
 ## Start or restart the stack: stop the runner, prune the watchtower-* networks, make .data/pg,
 ## compose up (db, api, web, browser), seed the WT bundle when the store has none, then start the runner,
@@ -325,6 +332,13 @@ skills:
 ## new stack reads it.
 bundle-export:
 	@$(BUNDLE_ENV) $(BUNDLE_EXPORT) export
+
+## Write the files of BUNDLE_DIR (default bundles/starter), plus scripts/prose-lint and scripts/prose-lint.d/ of this
+## checkout, as a new version of bundle BUNDLE (default wt) through the api. Only a person runs it: no run, merge or
+## make up does. With files equal to the files of the current version, it writes no version. It creates no bundle.
+## After it, the store is still the source of the runs.
+bundle-import:
+	@$(BUNDLE_ENV) BUNDLE='$(BUNDLE)' BUNDLE_DIR='$(BUNDLE_DIR)' $(BUNDLE_IMPORT)
 
 ## On the host: remove the devcontainer of this checkout and build it again from .devcontainer/.
 rebuild:

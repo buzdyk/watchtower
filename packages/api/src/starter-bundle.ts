@@ -8,23 +8,33 @@ import type { BundleFile } from "@watchtower/contract";
 // The directory of the starter bundle, from the top of the checkout.
 export const STARTER_DIR = "bundles/starter";
 
-// The files of the tree at <top>/bundles/starter/, sorted by path. executable is the user execute bit of the file. An
-// error that names the path when the directory does not exist.
-export function readStarterBundle(top: string): BundleFile[] {
-  const root = join(top, STARTER_DIR);
-  let entries;
-  try {
-    entries = readdirSync(root, { recursive: true, withFileTypes: true });
-  } catch (err) {
-    throw new Error(`${root} is not a directory: the starter bundle is missing (${(err as NodeJS.ErrnoException).code ?? (err as Error).message})`);
-  }
-  return entries
+// The file at the path of a bundle. executable is the user execute bit of the file.
+export const readBundleFile = (file: string, path: string): BundleFile => ({
+  path,
+  content: readFileSync(file, "utf8"),
+  executable: (statSync(file).mode & 0o100) !== 0,
+});
+
+// The files of the tree at root, sorted by path: each file at its path from root. An error of the file system when
+// root is not a directory.
+export function readBundleDir(root: string): BundleFile[] {
+  return readdirSync(root, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile())
     .map((entry) => {
       const file = join(entry.parentPath, entry.name);
       // A path of a bundle has "/" between its segments on each platform.
-      const path = file.slice(root.length + 1).replaceAll("\\", "/");
-      return { path, content: readFileSync(file, "utf8"), executable: (statSync(file).mode & 0o100) !== 0 };
+      return readBundleFile(file, file.slice(root.length + 1).replaceAll("\\", "/"));
     })
     .sort((a, b) => (a.path < b.path ? -1 : 1));
+}
+
+// The files of the tree at <top>/bundles/starter/, sorted by path. An error that names the path when the directory
+// does not exist.
+export function readStarterBundle(top: string): BundleFile[] {
+  const root = join(top, STARTER_DIR);
+  try {
+    return readBundleDir(root);
+  } catch (err) {
+    throw new Error(`${root} is not a directory: the starter bundle is missing (${(err as NodeJS.ErrnoException).code ?? (err as Error).message})`);
+  }
 }
