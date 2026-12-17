@@ -7,8 +7,9 @@ import { Sha } from "./activity.ts";
 // The decision of the merge rule (mergeVerdict in merge.ts).
 export const MergeDecision = z.enum(["merge", "wait", "hold"]);
 
-// Who did an action: the user, an agent of a run, Watch Tower itself (the api, the runner, a sighting or Jev), or the
-// overseer session (/oversee) with the token of the user (ADR 0040).
+// Who did an action: the user, an agent of a run, Watch Tower itself (the api, the runner or Jev), or the
+// overseer session (/oversee) with the token of the user (ADR 0040). Scope or Dev on a sighting is an action of its
+// writer, not of Watch Tower.
 export const Actor = z.enum(["user", "agent", "watchtower", "overseer"]);
 
 // A watch holds all the work on one topic or ticket: its messages, its runs and its extractions.
