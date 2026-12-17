@@ -382,12 +382,15 @@ describe("watch messages", () => {
     const v = view(fakeClient({ getWatch: () => new Promise((resolve) => void (end = resolve)) }), "/wt/watches/w1");
     const status = await v.findByRole("complementary", { name: "Agent status" });
     expect(within(status).queryByRole("img")).toBeNull();
+    // The space of the icon stays, so the time next to it does not move when the icon comes.
+    expect(status.querySelector(".working-heartbeat .heartbeat")).toHaveClass("heartbeat-space");
     expect(status).not.toHaveTextContent("No heartbeat");
     // The time of the last heartbeat stays: it is true also for old data.
     expect(status.querySelector(".working-heartbeat time")).toHaveAttribute("dateTime", at);
     fireEvent.click(v.getByRole("tab", { name: "Runs" }));
     const list = v.getByRole("list", { name: "Runs" });
     expect(within(list).queryByRole("img", { name: /last heartbeat/ })).toBeNull();
+    expect(list.querySelector(".card-meta .heartbeat")).toHaveClass("heartbeat-space");
     expect(within(list).getByText(/^Last stack report/)).toBeInTheDocument();
     expect(within(list).queryByText(/Stack unknown|Stack up/)).toBeNull();
     // The load gives the same times: the run got no heartbeat and no stack report for more than the limits.
@@ -397,6 +400,8 @@ describe("watch messages", () => {
     expect(status).toHaveTextContent("No heartbeat for more than 2 minutes.");
     expect(within(list).getByRole("img", { name: /^Unhealthy, last heartbeat/ })).toBeInTheDocument();
     expect(within(list).getByText(/^Stack unknown, last report/)).toBeInTheDocument();
+    expect(status.querySelector(".heartbeat-space")).toBeNull();
+    expect(list.querySelector(".heartbeat-space")).toBeNull();
   });
 
   // The api gives the stack only on the newest run of a worktree, over all watches (Run.stack). The page shows the

@@ -222,8 +222,11 @@ describe("watches in progress", () => {
     let end!: (list: typeof watches) => void;
     const v = view(fakeClient({ inProgress: () => new Promise((resolve) => void (end = resolve)) }), "/watches/dev");
     expect(within(await v.findByRole("article")).queryByRole("img", { name: /last heartbeat/ })).toBeNull();
+    // The space of the icon stays, so the time next to it does not move when the icon comes.
+    expect(v.getByRole("article").querySelector(".card-meta .heartbeat")).toHaveClass("heartbeat-space");
     await act(async () => end(watches));
     expect(within(v.getByRole("article")).getByRole("img", { name: /^Unhealthy, last heartbeat/ })).toBeInTheDocument();
+    expect(v.getByRole("article").querySelector(".heartbeat-space")).toBeNull();
   });
 
   it.each([

@@ -42,7 +42,7 @@ type RunCardProps = {
   // The first run of the watch of the test PR of the release checks (holdsBranch): it shows as a run that holds the
   // branch, in a neutral color, not as failed.
   holdsBranch?: boolean;
-  // The data is old (Live.saved): the card shows no heartbeat icon and no state of the stack.
+  // The data is old (Live.saved): the card shows an empty space for the heartbeat icon and no state of the stack.
   stale?: boolean;
 };
 
@@ -60,7 +60,7 @@ export function RunCard({ run, onStopped, prUrl = null, holdsBranch = false, sta
         <IssueLink issue={run.issue} withTitle />
         <span>{kind}</span>
         {holdsBranch ? <span className="badge">Holds the branch</span> : <span className={`badge badge-${status}`}>{status}</span>}
-        {!stale && <RunHeartbeat run={run} />}
+        <RunHeartbeat run={run} stale={stale} />
       </p>
       <RunIds run={run} />
       {!holdsBranch && <RunTime run={run} id={timeLine} />}
@@ -659,8 +659,11 @@ function WaitsForCheckText({ wait }: { wait: NonNullable<Run["waitsForCheck"]> }
 }
 
 // The heartbeat icon of a running or waiting run. Null for another status, or before the first heartbeat.
-export function RunHeartbeat({ run }: { run: Run }) {
+// stale: the data is old (Live.saved), so the icon has no state to show. An empty element of the size of the icon
+// keeps its space: the text next to it does not move when the icon comes.
+export function RunHeartbeat({ run, stale = false }: { run: Run; stale?: boolean }) {
   if ((run.status !== "running" && run.status !== "waiting") || run.lastHeartbeatAt === null) return null;
+  if (stale) return <span className="heartbeat heartbeat-space" aria-hidden="true" />;
   return <Heartbeat at={run.lastHeartbeatAt} waiting={run.status === "waiting"} />;
 }
 
@@ -685,8 +688,8 @@ function Heartbeat({ at, waiting }: { at: string; waiting: boolean }) {
 // withWaiting: the row shows also for a waiting run.
 // With children, the row stays in the page, hidden, for a run that it does not show: Stop then still moves the focus
 // after the run stops.
-// stale: the data is old (Live.saved). The row then shows no heartbeat icon and no text of a late heartbeat: both
-// compare the last heartbeat to the time now. The time of the last heartbeat stays.
+// stale: the data is old (Live.saved). The row then shows an empty space for the heartbeat icon and no text of a late
+// heartbeat: both compare the last heartbeat to the time now. The time of the last heartbeat stays.
 type AgentWorkingProps = { run: Run | undefined; withWaiting?: boolean; stale?: boolean; children?: ReactNode };
 export function AgentWorking({ run, withWaiting = false, stale = false, children }: AgentWorkingProps) {
   const now = useNow();
@@ -727,7 +730,7 @@ export function AgentWorking({ run, withWaiting = false, stale = false, children
         {shown && <span className={`badge badge-${run.status}`}>{run.status}</span>}
         {shown && (run.status === "running" || run.status === "waiting") && run.lastHeartbeatAt !== null && (
           <span className="working-heartbeat">
-            {!stale && <RunHeartbeat run={run} />}
+            <RunHeartbeat run={run} stale={stale} />
             <Time at={run.lastHeartbeatAt} />
           </span>
         )}

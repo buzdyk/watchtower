@@ -310,11 +310,14 @@ describe("Stop", () => {
     const v = view(fakeClient({ getChat: () => new Promise((resolve) => void (end = resolve)) }), "/wt/chats/c1");
     const status = await v.findByRole("complementary", { name: "Agent status" });
     expect(within(status).queryByRole("img")).toBeNull();
+    // The space of the icon stays, so the time next to it does not move when the icon comes.
+    expect(status.querySelector(".working-heartbeat .heartbeat")).toHaveClass("heartbeat-space");
     expect(status).not.toHaveTextContent("No heartbeat");
     // The flag does not disable a button.
     expect(within(status).getByRole("button", { name: "Stop" })).toBeEnabled();
     await act(async () => end(saved));
     expect(within(status).getByRole("img", { name: /^Unhealthy, last heartbeat/ })).toBeInTheDocument();
+    expect(status.querySelector(".heartbeat-space")).toBeNull();
     expect(status).toHaveTextContent("No heartbeat for more than 2 minutes.");
   });
 

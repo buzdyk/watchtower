@@ -522,6 +522,9 @@ describe("process page", () => {
       const table = await within(page(v)).findByRole("table");
       expect(within(table).queryByText("Stale heartbeat")).toBeNull();
       expect(within(table).queryByRole("img", { name: /last heartbeat/ })).toBeNull();
+      // The space of the icon stays, so the text of the cell does not move when the icon comes. It has no role.
+      expect(table.querySelector(".live-run .heartbeat")).toHaveClass("heartbeat-space");
+      expect(table.querySelector(".heartbeat-space")).toHaveAttribute("aria-hidden", "true");
       // The row has no mark, so Only stuck does not count it.
       fireEvent.click(within(liveWork(v)).getByRole("checkbox", { name: "Only stuck" }));
       expect(within(liveWork(v)).getByText("Nothing is stuck.")).toBeInTheDocument();
@@ -529,6 +532,7 @@ describe("process page", () => {
       await act(async () => end(watches));
       expect(within(liveTable(v)).getByText("Stale heartbeat")).toBeInTheDocument();
       expect(within(liveTable(v)).getByRole("img", { name: /^Unhealthy, last heartbeat/ })).toBeInTheDocument();
+      expect(liveTable(v).querySelector(".heartbeat-space")).toBeNull();
     });
 
     it("shows the time since the merge for a merged PR, not the time since it opened", async () => {

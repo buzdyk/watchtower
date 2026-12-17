@@ -1341,6 +1341,12 @@ button.icon-button:disabled {
   color: var(--gray-11);
 }
 
+/* The space of the icon while the data is old: the size of the icon, so the text next to it does not move. */
+.heartbeat-space {
+  width: 14px;
+  height: 14px;
+}
+
 .working-heartbeat {
   display: inline-flex;
   gap: var(--space-1);

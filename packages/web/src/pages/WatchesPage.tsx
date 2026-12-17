@@ -415,7 +415,7 @@ function RunCount({ watch, run }: { watch: InProgressWatch; run: Run }) {
 }
 
 // One header line: what the watch is, how its runs go, and what it waits for from the user. stale: the data is old
-// (Live.saved), so the line shows no heartbeat icon: the icon compares the last heartbeat to the time now.
+// (Live.saved), so the line shows an empty space for the heartbeat icon: the icon compares the last heartbeat to the time now.
 function InProgressCard({ watch, stale }: { watch: InProgressWatch; stale: boolean }) {
   const run = watch.latestRun;
   const facts = inProgressFacts(watch);
@@ -431,7 +431,7 @@ function InProgressCard({ watch, stale }: { watch: InProgressWatch; stale: boole
           </span>
         )}
         {run && <RunCount watch={watch} run={run} />}
-        {run && !stale && <RunHeartbeat run={run} />}
+        {run && <RunHeartbeat run={run} stale={stale} />}
         <span>
           <span className="visually-hidden">Started </span>
           <Time at={watch.createdAt} />
