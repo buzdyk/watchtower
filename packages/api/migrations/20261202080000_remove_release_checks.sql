@@ -1,13 +1,8 @@
--- WT-1220: Watch Tower has no release checks (ADR 0043). The checks table and the column watches.test_pr go. The data of
--- the old feature is cleaned first, in this order. A done check watch keeps its run of the kind check, its asks and its
--- extractions: only the open work ends. The runs and the watches end as Watch Tower, as stopRun does with the writer
--- watchtower and as the WT-926 migration did: a run fails with stopped_at and stopped_by watchtower, its open turn ends
--- failed, its open exchange closes with the end failed and commits null, held_by and held_by_paths become empty, an
--- interrupted run loses its turn_runner, its pending wakeups that start a turn get an ack with delivered false, a Fix
--- here message that waits for it is withdrawn and its extraction is unfiled, and the runner gets a run-stopped wakeup.
--- A chat-reply message of a stopped run goes to no later run: its watch becomes done, so no run of it resumes. The
--- doneReason of a watch stays null, as in WT-926. The user closes the test PR of the branch watchtower/release-checks by
--- hand: a log line of step 4 says so.
+-- WT-1220: Watch Tower has no release checks (ADR 0043). The checks table and the column watches.test_pr go. First the
+-- open work of the old feature ends. A done check watch keeps its run, its asks and its extractions. Each stopped run
+-- ends as stopRun ends it with the writer watchtower, as in WT-926. Its chat-reply messages go to no later run, because
+-- its watch becomes done. The doneReason of a watch stays null. A log line of step 4 tells the user to close the test
+-- PR of the branch watchtower/release-checks by hand.
 CREATE TABLE IF NOT EXISTS "__migration_log" ("seq" integer GENERATED ALWAYS AS IDENTITY, "line" text NOT NULL);--> statement-breakpoint
 -- Step 1: each open ask of a run of the kind check is dismissed, as POST /asks/:id/dismiss writes it.
 WITH "dismissed" AS (
@@ -18,12 +13,10 @@ WITH "dismissed" AS (
 )
 INSERT INTO "__migration_log" ("line")
 SELECT 'ask ' || "id" || ' of a release check run is dismissed: ' || "title" FROM "dismissed" ORDER BY "id";--> statement-breakpoint
--- Step 2: the runs that steps 3 and 4 stop: each queued, running, waiting or interrupted run of the kind check, and of
--- an open watch with test_pr. Each open turn of such a run ends failed (endTurn). Each open exchange of such a run
--- closes with the end failed at the time of the stop, with the reply and the facts of closeExchange, and its run gets
--- exchange_head null. A Fix here message that waits for such a run, when it is the latest run of its watch, is
--- withdrawn, and its extraction is unfiled (withdrawWaitingFixes). Steps 3 and 4 stop the runs in the same
--- transaction, so now() is the stop time.
+-- Step 2: for each run that steps 3 and 4 stop (an active run of the kind check, or of an open watch with test_pr), the
+-- open turn ends failed (endTurn), the open exchange closes as closeExchange closes it, and a Fix here message that
+-- waits for the latest run is withdrawn with its extraction unfiled (withdrawWaitingFixes). Steps 3 and 4 run in the
+-- same transaction, so now() is the stop time, and the exchange ends at the stopped_at of its run.
 WITH "stopping" AS (
 	SELECT r."id", r."watch_id"
 	FROM "runs" r
