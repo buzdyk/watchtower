@@ -9,6 +9,6 @@
    - `shotOnlyDefects`: the defects that only a screenshot or a video showed. In an `output` proof, give null.
    - `rounds`: the fix rounds.
 4. Call `close_review` with the ID of the round and the full sha of the head of the PR.
-5. When `close_review` reports a conflict with the base, do step 0 again. Review the merge commit as in step 1, then close the round at the new head.
+5. When `close_review` reports a conflict with the base, do step 0 again. Review the merge commit as in step 1, in the same round: do not call `open_review` again. Then close the round at the new head.
 6. Call `update_pr` with `ready: true`.
 7. Reply with a summary: the count of findings and how each one ended, the link to the proof, the extractions, and the sha that the round covers.
