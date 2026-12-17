@@ -185,7 +185,7 @@ export function toRun(
 const activeCheck = and(eq(runs.kind, "check"), inArray(runs.status, active.filter((s) => s !== "queued")));
 
 // The active check run of the team, other than exceptId, with the release of its checks, or null. The oldest one when
-// there are more. The checks of a check run all have the release that started the run (startChecks).
+// there are more. The checks of a check run all have the release that started the run.
 export async function activeCheckRun(store: Reader, team: Team, exceptId?: string): Promise<CheckWait> {
   const row = await first(
     store

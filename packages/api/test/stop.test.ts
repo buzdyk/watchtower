@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { ApiRequestError, RUN_IS_STOPPED, STOPPED_BY_USER, type Client, type Run } from "@watchtower/contract";
 import { runs, wakeups, watches } from "../src/db/schema.ts";
-import { agentRun, answerInput, asHandoff, findingInput, questionInput, reviewInput, setup, syncTodo } from "./helpers.ts";
+import { agentRun, answerInput, asHandoff, findingInput, questionInput, reviewInput, setup, startChecks, syncTodo } from "./helpers.ts";
 
 const REASON = "The runner stopped before the turn ended.";
 const RESET = "2026-10-28T15:00:00.000Z";
@@ -190,7 +190,7 @@ describe("POST /runs/:id/stop", () => {
     const { run: ops } = await client.ops.start({ action: "release", team: "WT" });
     await client.runs.claim({ kind: "ops", team: "WT" });
     const pr = { number: 7, title: "PR 7", url: "https://github.com/buzdyk/watchtower/pull/7" };
-    await client.releases.finish(ops.id, { status: "done", sha: "a".repeat(40), failedStep: null, prs: [pr] });
+    await startChecks(client, await client.releases.finish(ops.id, { status: "done", sha: "a".repeat(40), failedStep: null, prs: [pr] }));
     await client.runs.update(ops.id, { status: "done" });
     const checkRun = (await client.runs.claim({ team: "WT" }))!;
     expect(checkRun).toMatchObject({ kind: "check", status: "running" });

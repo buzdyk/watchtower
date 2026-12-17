@@ -15,7 +15,7 @@ import {
 } from "@watchtower/contract";
 import { chats, extractions, messages, questions, releases, runs, watches } from "../src/db/schema.ts";
 import { addUserMessage } from "../src/routes/messages.ts";
-import { agentRun, decisionInput, issueInput, questionInput, setup, TOKEN, prefixTeam } from "./helpers.ts";
+import { agentRun, decisionInput, issueInput, questionInput, setup, startChecks, TOKEN, prefixTeam } from "./helpers.ts";
 
 // The ID of the event of GET /feed that asks a question that the agent did not decide.
 const questionAskedEventId = (questionId: string) => `question:${questionId}-asked`;
@@ -104,7 +104,7 @@ describe("watches.started_by", () => {
     await client.checks.record({ runId: source.id, title: "The page loads", body: "GET / gives 200." });
     const { run } = await client.ops.start({ action: "release", team: "WT" });
     await client.runs.claim({ kind: "ops", team: "WT" });
-    await client.releases.finish(run.id, { status: "done", sha: SHA, failedStep: null, prs: [{ number: 7, title: "PR 7", url: PR(7) }] });
+    await startChecks(client, await client.releases.finish(run.id, { status: "done", sha: SHA, failedStep: null, prs: [{ number: 7, title: "PR 7", url: PR(7) }] }));
     const check = (await client.runs.list()).find((r) => r.kind === "check")!;
     expect(await startedBy(client, check.watchId!)).toBe("watchtower");
   });
@@ -641,7 +641,7 @@ describe("GET /feed", () => {
       await client.checks.record({ runId: source.id, title: "The page loads", body: "GET / gives 200." });
       const { run } = await client.ops.start({ action: "release", team: "WT" });
       await client.runs.claim({ kind: "ops", team: "WT" });
-      await client.releases.finish(run.id, { status: "done", sha: SHA, failedStep: null, prs: [{ number: 7, title: "PR 7", url: PR(7) }] });
+      await startChecks(client, await client.releases.finish(run.id, { status: "done", sha: SHA, failedStep: null, prs: [{ number: 7, title: "PR 7", url: PR(7) }] }));
       await client.runs.update(run.id, { status: "done" });
       const check = (await client.runs.claim({ team: "WT" }))!;
       expect(check.kind).toBe("check");
@@ -685,7 +685,7 @@ describe("GET /feed", () => {
     await client.checks.record({ runId: source.id, title: "The page loads", body: "GET / gives 200." });
     const { run } = await client.ops.start({ action: "release", team: "WT" });
     await client.runs.claim({ kind: "ops", team: "WT" });
-    await client.releases.finish(run.id, { status: "done", sha: SHA, failedStep: null, prs: [{ number: 7, title: "PR 7", url: PR(7) }] });
+    await startChecks(client, await client.releases.finish(run.id, { status: "done", sha: SHA, failedStep: null, prs: [{ number: 7, title: "PR 7", url: PR(7) }] }));
     await client.runs.update(run.id, { status: "done" });
     const check = (await client.runs.claim({ team: "WT" }))!;
     expect(check.kind).toBe("check");
