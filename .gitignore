@@ -4,6 +4,8 @@
 !.env.example
 # The ~/.claude of the devcontainer (a bind mount): its Claude login, settings and sessions.
 .devcontainer/claude/
+# The sshd host key and authorized_keys of the devcontainer (.devcontainer/ssh-start.sh).
+.devcontainer/ssh/
 # The host ~/.claude.json snapshot that an earlier devcontainer staged.
 .devcontainer/.claude.json.seed
 # Local Claude settings, per user.

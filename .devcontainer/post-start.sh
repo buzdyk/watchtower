@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-# Runs on every container start: bring the Watch Tower stack up.
+# Runs on every container start: start sshd and Rex, then bring the Watch Tower stack up.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+
+# sshd on port 2222 and the Rex server, for a Rex client over ssh. A failure here only warns:
+# the start continues.
+bash .devcontainer/ssh-start.sh || echo "warning: ssh-start.sh failed; no ssh access." >&2
 
 # docker-in-docker's daemon can take a moment after start.
 for _ in $(seq 1 30); do
