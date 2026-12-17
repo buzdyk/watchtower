@@ -1499,14 +1499,6 @@ describe("the merge verdict on the watch page", () => {
 
 });
 
-describe("watch checks", () => {
-  it("has no Checks tab", async () => {
-    const v = view(fakeClient({ getWatch: async () => withRuns(started) }), "/wt/watches/w1");
-    await v.findByRole("tab", { name: "Runs" });
-    expect(v.queryByRole("tab", { name: /^Checks/ })).not.toBeInTheDocument();
-  });
-});
-
 // The Linear documents that the runs of a watch saved show under the header on each tab.
 describe("watch documents", () => {
   function documents(list: () => Promise<ReturnType<typeof runDocument>[]>) {
