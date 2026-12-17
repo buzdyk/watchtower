@@ -34,10 +34,10 @@ An import replaces the version in use: the next run loads the new version. The o
 
 - A bundle with no version gets version 1. It needs no `FORCE`.
 - When the files are equal to the files of the current version, the import writes no version and exits 0.
-- When the files differ from the files of the current version, the import writes nothing without `FORCE=1`. It prints the number of the current version and the number of files that the new version adds, changes and removes, then exits with a non-zero code. A file with only another executable bit is a changed file.
+- When the files differ from the files of the current version, the import writes nothing without `FORCE=1`. It prints the number of the current version and the number of files that the new version adds, changes and removes. Then it exits with a non-zero code. A file with only another executable bit is a changed file.
 - With `FORCE=1`, the import writes the new version.
 
-The command prints one of these lines. Each line names the api. When the files of the import have a change that is not in the commit, or the directory is outside the checkout, the line and the note add `, with changes that are not in the commit` after the hash.
+The command prints one of these lines. Each line names the api. The files of the import can have a change that is not in the commit, or the directory can be outside the checkout. Then the note and the line of a new version add `, with changes that are not in the commit` after the hash.
 
 - A new version: `bundle: wt version <n> from bundles/starter/ at commit <hash>, on the api at <url>`.
 - Equal files: `bundle: wt version <n> on the api at <url> has the files of bundles/starter/, no new version`.
