@@ -28,7 +28,7 @@ const saved = <T>(key: string | undefined): T | undefined => (key === undefined 
 // a load older than the data on the page is dropped, and so is an error older than the data or the error.
 // A change of key drops the data and the error of the old key, and loads again. A load of the old key that ends after
 // the render with the new key is dropped, also before the cleanup of its effect.
-// key: the name of the load and each of its parameters (team, ID, filters), for example "done:WT:50": see liveKey.
+// key: the name of the load and each of its parameters (team, ID, filters), for example liveKey("done", "WT", 50).
 // It is unique in the web app. The cache (liveCache.ts) saves the last data of the key. A mount with the key, or a
 // change to it, shows the saved data at once, and the load replaces it. With no key, the load saves nothing.
 export function useLive<T>(load: () => Promise<T>, topics?: readonly ChangeTopic[], key?: string): Live<T> {

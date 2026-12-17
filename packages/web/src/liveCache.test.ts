@@ -28,9 +28,16 @@ describe("liveCache", () => {
   });
 
   it.each([
-    [["done", "WT", 50], "done:WT:50"],
+    [["done", "WT", 50], "done:WT:=50"],
     [["runners"], "runners"],
-    [["feed", "WT", null, undefined], "feed:WT:null:undefined"],
+    [["feed", "WT", null, undefined], "feed:WT:=null:=undefined"],
+    [["feed", "WT", null, "undefined"], "feed:WT:=null:undefined"],
+    [["x", 50], "x:=50"],
+    [["x", "50"], "x:50"],
+    [["x", true], "x:=true"],
+    [["x", "=50"], "x:%3D50"],
+    [["a:b"], "a%3Ab"],
+    [["a", "b"], "a:b"],
     [["reviews", "a:b", "c"], "reviews:a%3Ab:c"],
     [["reviews", "a", "b:c"], "reviews:a:b%3Ac"],
   ] as const)("liveKey(%j) is %s", ([name, ...params], key) => {
