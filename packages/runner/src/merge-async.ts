@@ -39,7 +39,7 @@ export const MERGE_POLL_INTERVAL_MS = 2_000;
 export const MERGE_POLL_LIMIT_MS = 60_000;
 
 // One call of gh api with the arguments. ok: gh ended with 0. stdout: the body of the response, also of a response
-// that is not 2xx. error: what gh printed on stderr, with the HTTP status.
+// that is not 2xx. error: what gh printed on stderr, with the HTTP status when gh got a response.
 export type GhApi = (args: string[]) => Promise<{ ok: boolean; stdout: string; error: string }>;
 
 // gh api through exec. gh prints the body of a response that is not 2xx on stdout, and the HTTP status on stderr.
@@ -53,6 +53,10 @@ export function ghApi(exec: ExecFn, options: Parameters<ExecFn>[2]): GhApi {
     }
   };
 }
+
+// The HTTP status in what gh printed on stderr for a response that is not 2xx.
+const HTTP_STATUS = /\bHTTP \d{3}\b/;
+const HTTP_409 = /\bHTTP 409\b/;
 
 type MergeResult = { status: unknown; uuid: unknown; expected: unknown; message: string | null };
 
@@ -151,7 +155,7 @@ export async function mergeStacked({
   const put = await api(["-X", "PUT", `${pull}/merge-async`, "-f", "merge_method=merge", "-f", "merge_action=direct_merge", "-f", `sha=${headSha}`]);
   let result = resultOf(put.stdout);
   // 202, or 409 with the pending merge of an earlier PUT. A 409 can have no status.
-  const pending = typeof result.uuid === "string" && result.uuid && (result.status === "pending" || (!put.ok && / 409\b/.test(put.error)));
+  const pending = typeof result.uuid === "string" && result.uuid && (result.status === "pending" || (!put.ok && HTTP_409.test(put.error)));
   if (pending) {
     const uuid = result.uuid as string;
     // The pending merge of a 409 can be for another head: its result is not the result of this merge.
@@ -169,10 +173,15 @@ export async function mergeStacked({
   }
   if (result.status === "merged") return true;
   if (result.status === "enqueued") throw new Error(`the async merge put the PR in a merge queue: PR #${number} is not merged`);
-  // GitHub can have the merge: a PUT with no HTTP response, or a pending merge with no uuid to read its result.
-  const unknown = !put.ok && !/\(HTTP \d{3}\)/.test(put.error) ? put.error : result.status === "pending" ? "GitHub gave the status pending with no uuid" : null;
+  // What gh printed for the PUT, when the result is the body of a PUT that is not 2xx. Null for the result of a read.
+  const error = pending || put.ok ? null : put.error;
+  // A status of the body that the runner knows wins over what gh printed: the merge failed, with the reason of GitHub.
+  if (result.status === "failed") return failed(result.message ?? error ?? 'GitHub gave the status "failed"');
+  // GitHub can have the merge: a PUT with no HTTP response, or a pending merge with no uuid to read its result. gh
+  // prints "gh: HTTP 400" for a response with no top-level message, and "gh: <message> (HTTP 422)" for one with it.
+  const unknown = error !== null && !HTTP_STATUS.test(error) ? error : result.status === "pending" ? "GitHub gave the status pending with no uuid" : null;
   if (unknown !== null) throw new MergePendingError(`the runner does not know the result of the async merge of PR #${number}: ${unknown}`);
-  return failed(result.message ?? (put.ok ? `GitHub gave the status ${JSON.stringify(result.status)}` : put.error));
+  return failed(result.message ?? error ?? `GitHub gave the status ${JSON.stringify(result.status)}`);
 }
 
 // What GitHub says when the head of the PR is not the head of --match-head-commit.

@@ -94,7 +94,9 @@ check "the merge rule merges only when the watch has no active run, and reads th
 
 # merge.sh against a fake gh with the recorded responses. The fake writes its arguments to $FAKE/log. It answers a
 # call with the file of the call in $FAKE, through jq when the call has --jq, as gh does. A file <name>.fail is the
-# stderr of a call that fails: gh then prints the body with no jq, and exits with 1. A fake sleep makes no wait.
+# stderr of a call that fails: gh then prints the body with no jq, and exits with 1. The stderr is what gh prints:
+# "gh: HTTP <status>" for a body with no top-level message, and "gh: <message> (HTTP <status>)" for a body with one.
+# A fake sleep makes no wait.
 mkdir -p "$tmp/bin"
 cat >"$tmp/bin/gh" <<'EOF'
 #!/bin/bash
@@ -161,9 +163,9 @@ check "merge.sh gives exit 1 with the reason of gh when gh pr merge fails" '[ "$
 scene "$sha" '"2026-12-01T08:16:00Z"'; echo "$pending" >"$FAKE/put"; echo "$pending" >"$FAKE/poll.1"; echo "$merged" >"$FAKE/poll"; merge_sh
 check "merge.sh merges a PR of a stack through the async merge with <coversSha>, and reads the result until it is not pending" \
   '[ "$code" -eq 0 ] && grep -qxF "$put" "$FAKE/log" && [ "$(calls "merge-async/$uuid")" -eq 2 ] && [ "$(calls "^sleep 2$")" -eq 2 ] && [ "$(calls "pr merge")" -eq 0 ]'
-scene "$sha" '"2026-12-01T08:16:00Z"'; echo "$pending" >"$FAKE/put"; echo "gh: Conflict (HTTP 409)" >"$FAKE/put.fail"; echo "$merged" >"$FAKE/poll"; merge_sh
+scene "$sha" '"2026-12-01T08:16:00Z"'; echo "$pending" >"$FAKE/put"; echo "gh: HTTP 409" >"$FAKE/put.fail"; echo "$merged" >"$FAKE/poll"; merge_sh
 check "merge.sh reads the pending merge of a 409" '[ "$code" -eq 0 ] && [ "$(calls "merge-async/$uuid")" -eq 1 ]'
-scene "$sha" '"2026-12-01T08:16:00Z"'; echo '{"details":{"uuid":"'$uuid'","expected_head_sha":"'$sha'"}}' >"$FAKE/put"; echo "gh: Conflict (HTTP 409)" >"$FAKE/put.fail"; echo "$merged" >"$FAKE/poll"; merge_sh
+scene "$sha" '"2026-12-01T08:16:00Z"'; echo '{"details":{"uuid":"'$uuid'","expected_head_sha":"'$sha'"}}' >"$FAKE/put"; echo "gh: HTTP 409" >"$FAKE/put.fail"; echo "$merged" >"$FAKE/poll"; merge_sh
 check "merge.sh reads the pending merge of a 409 with no status" '[ "$code" -eq 0 ] && [ "$(calls "merge-async/$uuid")" -eq 1 ]'
 scene "$sha" '"2026-12-01T08:16:00Z"'; echo "$merged" >"$FAKE/put"; merge_sh
 check "merge.sh gives exit 0 for a PUT that gives merged" '[ "$code" -eq 0 ] && [ "$(calls "merge-async/")" -eq 0 ]'
@@ -171,9 +173,9 @@ check "merge.sh gives exit 0 for a PUT that gives merged" '[ "$code" -eq 0 ] && 
 scene "$sha" null; merge_sh
 check "merge.sh refuses a PR above a PR of its stack that is not merged, and sends no PUT" \
   '[ "$code" -eq 1 ] && grep -qF "PR #9 is in a stack above PR #8, which is not merged: the async merge also merges each open PR below" "$FAKE/err" && [ "$(calls PUT)" -eq 0 ] && [ "$(calls "pr merge")" -eq 0 ]'
-scene "$sha" null; echo "gh: Bad Gateway (HTTP 502)" >"$FAKE/pull.fail"; merge_sh
+scene "$sha" null; echo "gh: HTTP 502" >"$FAKE/pull.fail"; merge_sh
 check "merge.sh refuses with no merge call when the read of the stack fails" \
-  '[ "$code" -eq 1 ] && grep -qF "cannot read the stack of PR #9: gh: Bad Gateway (HTTP 502)" "$FAKE/err" && [ "$(calls "PUT\|pr merge")" -eq 0 ]'
+  '[ "$code" -eq 1 ] && grep -qF "cannot read the stack of PR #9: gh: HTTP 502" "$FAKE/err" && [ "$(calls "PUT\|pr merge")" -eq 0 ]'
 scene "$sha" null; echo '{"number":9,"stack":{"id":4384901}}' >"$FAKE/pull"; merge_sh
 check "merge.sh refuses with no merge call when the shape of the stack is not known" \
   '[ "$code" -eq 1 ] && grep -qF "this shape is not known" "$FAKE/err" && [ "$(calls "PUT\|pr merge")" -eq 0 ]'
@@ -181,9 +183,12 @@ check "merge.sh refuses with no merge call when the shape of the stack is not kn
 scene "$sha" '"2026-12-01T08:16:00Z"'; echo "$pending" >"$FAKE/put"; echo "$failed" >"$FAKE/poll"; merge_sh
 check "merge.sh gives the reason of GitHub for a failed async merge at the same head" \
   '[ "$code" -eq 1 ] && grep -qF "the async merge of PR #9 failed: Repository rule violations found: 2 of 2 required status checks are expected." "$FAKE/err"'
-scene "$other" '"2026-12-01T08:16:00Z"'; echo "$failed" >"$FAKE/put"; echo "gh: Bad Request (HTTP 400)" >"$FAKE/put.fail"; merge_sh
+scene "$other" '"2026-12-01T08:16:00Z"'; echo "$failed" >"$FAKE/put"; echo "gh: HTTP 400" >"$FAKE/put.fail"; merge_sh
 check "merge.sh says that the head moved when the async merge fails and the head is not <coversSha>" \
   '[ "$code" -eq 1 ] && grep -qF "the head moved: the head of PR #9 is $other, not $sha" "$FAKE/err"'
+scene "$sha" '"2026-12-01T08:16:00Z"'; echo "$failed" >"$FAKE/put"; echo "gh: HTTP 400" >"$FAKE/put.fail"; merge_sh
+check "merge.sh gives the reason of GitHub for a PUT that gives 400 with failed, for which gh prints HTTP 400 with no parentheses" \
+  '[ "$code" -eq 1 ] && grep -qF "the async merge of PR #9 failed: Repository rule violations found" "$FAKE/err" && ! grep -qF "is not known" "$FAKE/err"'
 scene "$sha" '"2026-12-01T08:16:00Z"'; echo "$pending" >"$FAKE/put"; echo '{"status":"enqueued","details":{"message":"Pull Request added to the merge queue"}}' >"$FAKE/poll"; merge_sh
 check "merge.sh refuses a PR that the async merge put in a merge queue" \
   '[ "$code" -eq 1 ] && grep -qF "the async merge put the PR in a merge queue" "$FAKE/err"'
@@ -191,15 +196,15 @@ scene "$sha" '"2026-12-01T08:16:00Z"'; echo "$pending" >"$FAKE/put"; echo "$pend
 check "merge.sh stops with still pending at the time limit" \
   '[ "$code" -eq 1 ] && grep -qF "the async merge $uuid of PR #9 is still pending after 60 s" "$FAKE/err" && [ "$(calls "merge-async/$uuid")" -eq 30 ]'
 for head in "$sha" "$other"; do
-  scene "$head" '"2026-12-01T08:16:00Z"'; echo "${pending//$sha/$other}" >"$FAKE/put"; echo "gh: Conflict (HTTP 409)" >"$FAKE/put.fail"; merge_sh
+  scene "$head" '"2026-12-01T08:16:00Z"'; echo "${pending//$sha/$other}" >"$FAKE/put"; echo "gh: HTTP 409" >"$FAKE/put.fail"; merge_sh
   [ "$head" = "$sha" ] && want="the async merge of PR #9 failed: a pending async merge ($uuid) is for the head $other" || want="the head moved: the head of PR #9 is $other, not $sha"
   check "merge.sh reads no result of the pending merge of a 409 for another head, with the PR at the head ${head:0:7}" \
     '[ "$code" -eq 1 ] && grep -qF "$want" "$FAKE/err" && [ "$(calls "merge-async/$uuid")" -eq 0 ]'
 done
-scene "$sha" '"2026-12-01T08:16:00Z"'; echo "$pending" >"$FAKE/put"; echo "gh: Bad Gateway (HTTP 502)" >"$FAKE/poll.fail"; merge_sh
+scene "$sha" '"2026-12-01T08:16:00Z"'; echo "$pending" >"$FAKE/put"; echo "gh: HTTP 502" >"$FAKE/poll.fail"; merge_sh
 check "merge.sh says that the merge can be still pending when the read of the result fails" \
-  '[ "$code" -eq 1 ] && grep -qF "cannot read the async merge $uuid of PR #9, which can be still pending: gh: Bad Gateway (HTTP 502)" "$FAKE/err"'
-scene "$sha" '"2026-12-01T08:16:00Z"'; echo "gh: Not Found (HTTP 404)" >"$FAKE/stacks.fail"; merge_sh
+  '[ "$code" -eq 1 ] && grep -qF "cannot read the async merge $uuid of PR #9, which can be still pending: gh: HTTP 502" "$FAKE/err"'
+scene "$sha" '"2026-12-01T08:16:00Z"'; echo '{"message":"Not Found","status":"404"}' >"$FAKE/stacks"; echo "gh: Not Found (HTTP 404)" >"$FAKE/stacks.fail"; merge_sh
 check "merge.sh refuses with no merge call when the read of the PRs of the stack fails" \
   '[ "$code" -eq 1 ] && grep -qF "cannot read the stack 11 of PR #9: gh: Not Found (HTTP 404)" "$FAKE/err" && [ "$(calls "PUT\|pr merge")" -eq 0 ]'
 scene "$sha" null; echo '{"number":11,"pull_requests":[{"number":9,"state":"open","merged_at":null}]}' >"$FAKE/stacks"; merge_sh

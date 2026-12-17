@@ -524,8 +524,9 @@ describe("the merge check", () => {
     const { real, sent, puts } = stackGitHub(
       () => stackOf("2026-12-01T08:16:00Z"),
       () => {
+        // gh prints "gh: HTTP 400" for a body with no top-level message.
         const stdout = '{"status":"failed","details":{"message":"Repository rule violations found: 2 of 2 required status checks are expected."}}';
-        throw Object.assign(new Error("exit 1"), { stdout, stderr: "gh: Bad Request (HTTP 400)" });
+        throw Object.assign(new Error("exit 1"), { stdout, stderr: "gh: HTTP 400" });
       },
     );
     github.mergePr.mockImplementationOnce((input) => real.mergePr(input));
@@ -579,9 +580,9 @@ describe("the merge check", () => {
 
   it("keeps the hold of a merge that waits when the write of the merge verdict fails, and sends no merge", async () => {
     const { fake, github, runner, lines, later } = setup([watchRow()]);
-    github.mergePr.mockRejectedValueOnce(new MergeRetryError("the runner cannot read the stack of PR #9: gh: Bad Gateway (HTTP 502)"));
+    github.mergePr.mockRejectedValueOnce(new MergeRetryError("the runner cannot read the stack of PR #9: gh: HTTP 502"));
     await runner.checkMergeVerdicts();
-    const reason = "the merge failed: the runner cannot read the stack of PR #9: gh: Bad Gateway (HTTP 502)";
+    const reason = "the merge failed: the runner cannot read the stack of PR #9: gh: HTTP 502";
     fake.inProgress.list.mockResolvedValue([watchRow({ mergeVerdict: { decision: "hold", reasons: [reason], headSha: HEAD_SHA, at } })]);
     // The read passes now, and the runner is about to merge: the write of the merge verdict fails.
     let merges = 0;
@@ -600,6 +601,30 @@ describe("the merge check", () => {
     expect(merges).toBe(1);
     expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "merge", reasons: [], headSha: HEAD_SHA });
     expect(lines.at(-1)).toBe(`merge verdict WT-12: merged ${prUrl} at ccccccc`);
+  });
+
+  it("keeps the hold of a merge that waits when the write of the merge verdict writes nothing, and sends no merge", async () => {
+    const { fake, github, runner, lines, later } = setup([watchRow()]);
+    github.mergePr.mockRejectedValueOnce(new MergeRetryError("the runner cannot read the stack of PR #9: gh: HTTP 502"));
+    await runner.checkMergeVerdicts();
+    const reason = "the merge failed: the runner cannot read the stack of PR #9: gh: HTTP 502";
+    fake.inProgress.list.mockResolvedValue([watchRow({ mergeVerdict: { decision: "hold", reasons: [reason], headSha: HEAD_SHA, at } })]);
+    let merges = 0;
+    github.mergePr.mockImplementation(async (input) => {
+      await input.before?.();
+      merges++;
+    });
+    // The user set PR 11 on the watch after the read of the watch: the API writes no verdict of PR 9, and returns the
+    // watch with PR 11.
+    const stored = await fake.watches.mergeVerdict.getMockImplementation()!("w1", { prUrl, decision: "merge", reasons: [], headSha: HEAD_SHA });
+    fake.watches.mergeVerdict.mockResolvedValueOnce({ ...stored, prUrl: "https://github.com/buzdyk/watchtower/pull/11" });
+    const writes = fake.watches.mergeVerdict.mock.calls.length;
+    later();
+    await runner.checkMergeVerdicts();
+    expect(github.mergePr).toHaveBeenCalledTimes(2);
+    expect(merges).toBe(0);
+    expect(fake.watches.mergeVerdict).toHaveBeenCalledTimes(writes + 1);
+    expect(lines.at(-1)).toBe(`merge verdict WT-12: no write: the PR of the watch is not ${prUrl}`);
   });
 
   it("stores no hold for an async merge that is still pending, and sends the merge again on the next check", async () => {

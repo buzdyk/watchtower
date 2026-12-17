@@ -24,8 +24,21 @@ const MERGED = result("merged", { message: "Pull Request successfully merged", s
 const ENQUEUED = result("enqueued", { message: "Pull Request added to the merge queue" });
 const FAILED = result("failed", { message: "Repository rule violations found: 2 of 2 required status checks are expected." });
 
-// A response of gh that is not 2xx: gh prints the body on stdout and the HTTP status on stderr, and exits with 1.
-const http = (status: number, body = "") => Object.assign(new Error("exit 1"), { stdout: body, stderr: `gh: ${status === 409 ? "Conflict" : "Refused"} (HTTP ${status})` });
+// A response of gh that is not 2xx: gh prints the body on stdout and the HTTP status on stderr, and exits with 1. With
+// a top-level message in the body, gh prints "gh: <message> (HTTP <status>)". With none, also for a body that is not
+// JSON, it prints "gh: HTTP <status>" with no parentheses.
+const http = (status: number, body = "") => {
+  let message: unknown;
+  try {
+    message = (JSON.parse(body) as { message?: unknown } | null)?.message;
+  } catch {
+    message = undefined;
+  }
+  const stderr = typeof message === "string" && message ? `gh: ${message} (HTTP ${status})` : `gh: HTTP ${status}`;
+  return Object.assign(new Error("exit 1"), { stdout: body, stderr });
+};
+const NOT_FOUND = '{"message":"Not Found","status":"404"}';
+const BAD_GATEWAY = "<html><body><h1>502 Bad Gateway</h1></body></html>";
 
 type Reply = string | Error;
 // A fake gh. Each key gives the reply of one call, or the replies of its calls in order: the last reply repeats.
@@ -80,12 +93,12 @@ describe("mergePr of a PR in no stack", () => {
 
 describe("mergePr of a PR of a stack", () => {
   it.each<[string, Parameters<typeof setup>[0], string]>([
-    ["the read of the stack of the PR fails", { stack: http(502) }, "the runner cannot read the stack of PR #9: gh: Refused (HTTP 502)"],
+    ["the read of the stack of the PR fails", { stack: http(502, BAD_GATEWAY) }, "the runner cannot read the stack of PR #9: gh: HTTP 502"],
     ["the stack of the PR is not JSON", { stack: "<html>" }, 'GitHub gave the stack "<html>" for PR #9: the runner does not know this shape'],
     // An empty line is not "no stack": gh prints null for a PR in no stack.
     ["the read of the stack of the PR prints an empty line", { stack: "\n" }, 'GitHub gave the stack "" for PR #9: the runner does not know this shape'],
     ["the stack of the PR has no number", { stack: '{"id":4384901,"position":2}' }, 'GitHub gave the stack {"id":4384901,"position":2} for PR #9: the runner does not know this shape'],
-    ["the read of the stack fails", { stacks: http(404) }, "the runner cannot read the stack 11 of PR #9: gh: Refused (HTTP 404)"],
+    ["the read of the stack fails", { stacks: http(404, NOT_FOUND) }, "the runner cannot read the stack 11 of PR #9: gh: Not Found (HTTP 404)"],
     ["the PR is not at its position in the stack", { stacks: '[{"number":9,"merged_at":null}]' }, "with PR #9 at position 2: the runner does not know this shape"],
     // What gh prints with the filter for {"pull_requests":[{"number":8,"state":"closed"},{"number":9,"state":"open","merged_at":null}]}.
     ["a PR of the stack has no merged_at", { stacks: '[{"number":8},{"number":9,"merged_at":null}]\n' }, "the runner does not know this shape"],
@@ -122,7 +135,15 @@ describe("mergePr of a PR of a stack", () => {
   it.each<[string, Parameters<typeof setup>[0], string]>([
     ["the poll gives failed", { put: PENDING, poll: FAILED }, rule],
     ["PUT gives 400 with failed", { put: http(400, FAILED) }, rule],
-    ["PUT gives 403 with no result", { put: http(403, '{"message":"Resource not accessible by personal access token"}') }, "gh: Refused (HTTP 403)"],
+    // The status failed of the body wins over a stderr with no HTTP status.
+    ["PUT gives failed, and gh prints no HTTP status", { put: Object.assign(new Error("exit 1"), { stdout: FAILED, stderr: "gh: exit" }) }, rule],
+    // The reason of a failed read after a 409 is not the stderr of the PUT.
+    ["the poll after a 409 gives failed with no message", { put: http(409, PENDING), poll: result("failed", {}) }, 'GitHub gave the status "failed"'],
+    // gh prints "gh: HTTP 409" for this body: the 409 has no uuid, so the runner cannot read a pending merge.
+    ["PUT gives 409 with no uuid", { put: http(409, JSON.stringify({ details: {} })) }, "gh: HTTP 409"],
+    ["PUT gives 403 with no result", { put: http(403, '{"message":"Resource not accessible by personal access token"}') }, "gh: Resource not accessible by personal access token (HTTP 403)"],
+    // A response with an HTTP status is not "no response": the reason is what gh printed.
+    ["PUT gives 502 with an HTML body", { put: http(502, BAD_GATEWAY) }, "gh: HTTP 502"],
     ["PUT gives a status that the runner does not know", { put: result("paused", {}) }, 'GitHub gave the status "paused"'],
     ["the pending merge of a 409 is for another head", { put: http(409, PENDING.replace(head, moved)) }, `a pending async merge (${uuid}) is for the head ${moved}`],
   ])("refuses with the reason of GitHub, or throws HeadMovedError when the head moved: %s", async (_name, replies, reason) => {
@@ -149,9 +170,9 @@ describe("mergePr of a PR of a stack", () => {
     expect((err as Error).message).toBe(`the async merge ${uuid} of PR #9 is still pending after 60 s`);
     expect(delay).toHaveBeenCalledTimes(MERGE_POLL_LIMIT_MS / MERGE_POLL_INTERVAL_MS);
     expect(sent(`merge-async/${uuid}`)).toBe(MERGE_POLL_LIMIT_MS / MERGE_POLL_INTERVAL_MS);
-    const unread = await setup({ put: PENDING, poll: http(502) }).merge();
+    const unread = await setup({ put: PENDING, poll: http(502, BAD_GATEWAY) }).merge();
     expect(unread).toBeInstanceOf(MergePendingError);
-    expect((unread as Error).message).toBe(`the runner cannot read the async merge ${uuid} of PR #9: gh: Refused (HTTP 502)`);
+    expect((unread as Error).message).toBe(`the runner cannot read the async merge ${uuid} of PR #9: gh: HTTP 502`);
   });
 
   // GitHub can have the merge: the result is not known, so this is no hold.
