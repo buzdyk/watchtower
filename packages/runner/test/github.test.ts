@@ -811,7 +811,8 @@ describe("prMergeInput", () => {
       const path = args[2] ?? "";
       const out =
         args[1] === "view" ? pr
-        : args.at(-1) === ".stack" ? "null\n"
+        : args.at(-1) === ".stack" ? "\n"
+        : args.at(-1) === ".stack | tojson" ? "null\n"
         : path.includes("/actions/runs") ? runs
         : path.includes("/statuses") ? lines(checks.statuses)
         : args[1] === "--paginate" ? files

@@ -61,8 +61,8 @@ Merge only through `merge.sh`. It merges a PR in no GitHub stack with a merge co
 that merge for a PR of a stack, so `merge.sh` sends the asynchronous merge of the REST API and reads its result. That
 merge also merges each open PR below in the stack. So a PR above an open PR of its stack waits for it: `merge.sh`
 refuses it with "is in a stack above PR #M, which is not merged". Merge the PR below first, by its own cover of the
-head, then call `merge.sh` again for the PR above. When `merge.sh` says "still pending", call it again: a second call
-is safe.
+head, then call `merge.sh` again for the PR above. When `merge.sh` says "still pending" or "the result is not
+known", call it again: a second call is safe.
 
 A hand back: in `wt GET /watches/:id`, the last handoff run of the PR in `runs` has `handedBack: true`, and no dev run
 ended done after it. The issue is then in Scoping (`issueStatus`), and the PR is a draft (ADR 0039). After a hand back,

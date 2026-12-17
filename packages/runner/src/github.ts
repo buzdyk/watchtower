@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { CheckConclusion, ExchangeCommit, MergeInput } from "@watchtower/contract";
-import { HeadMovedError, MergePendingError, mergePr } from "./merge-async.ts";
+import { HeadMovedError, MergePendingError, type MergePrInput, MergeRetryError, mergePr } from "./merge-async.ts";
 import { FILES_READ, githubRepo } from "./ops.ts";
 import type { ExecFn } from "./worktree.ts";
 import { waited } from "./waited.ts";
@@ -109,8 +109,9 @@ export type GitHubPort = {
   prMergeInput: (input: { cwd: string; url: string }) => Promise<PrMergeInput>;
   // Merges the PR with a merge commit, only while its head is headSha. A moved head throws HeadMovedError. A PR of a
   // GitHub stack merges through the async merge (merge-async.ts), only when each PR below it in the stack is merged.
-  // An async merge that is still pending after the time limit throws MergePendingError.
-  mergePr: (input: { cwd: string; url: string; headSha: string }) => Promise<void>;
+  // An async merge that is still pending after the time limit throws MergePendingError. A merge that the runner did
+  // not send, and that a later check can send, throws MergeRetryError. before runs directly before the merge call.
+  mergePr: (input: MergePrInput) => Promise<void>;
   // The commit of the tag in the GitHub repo of origin of cwd, also of an annotated tag. Null when the repo has no such
   // tag.
   tagCommit: (input: { cwd: string; tag: string }) => Promise<string | null>;
@@ -126,7 +127,7 @@ export type GitHubPort = {
 // headBranch: the head branch of the PR (headRefName). The merge check holds the PR of the test branch (ADR 0027).
 export type PrMergeInput = MergeInput["pr"] & Pick<MergeInput, "checks" | "files"> & { headBranch: string };
 
-export { HeadMovedError, MergePendingError };
+export { HeadMovedError, MergePendingError, MergeRetryError, type MergePrInput };
 
 export type PrState = { state: "OPEN" | "CLOSED"; mergedAt: null } | { state: "MERGED"; mergedAt: string };
 

@@ -2,17 +2,6 @@
 // PUT .../merge for a PR of a stack: only the asynchronous merge REST API merges it. That merge also merges each open
 // PR below it in the stack, so the runner sends it only when each PR below is merged: a PR below merges first, by its
 // own verdict (ADR 0021). .claude/skills/oversee/merge.sh follows the same table for the overseer.
-//
-// The shapes of the reads, as GitHub gave them for a PR at position 2 of a stack of 2:
-//   GET repos/{repo}/pulls/{n}         .stack: {"id":4384901,"number":11,"position":2,"size":2,"base":{"ref":"main","sha":null}}
-//                                      A plain PR has no stack key.
-//   GET repos/{repo}/stacks/{number}   .pull_requests: [{"number":8,"state":"closed","merged_at":"2026-12-01T08:16:00Z",…},
-//                                      {"number":9,…}], from the bottom of the stack to its top.
-// The shapes of the merge, from the REST docs of GitHub (apiVersion 2026-03-10):
-//   PUT repos/{repo}/pulls/{n}/merge-async          202 or 409: {"status":"pending","details":{"uuid":…,"expected_head_sha":…}}
-//                                                   200: {"status":"merged" | "enqueued","details":{"message":…}}
-//                                                   400: {"status":"failed","details":{"message":…}}
-//   GET repos/{repo}/pulls/{n}/merge-async/{uuid}   {"status":"pending" | "merged" | "enqueued" | "failed","details":{"message":…}}
 
 import { prOf } from "./pr-url.ts";
 import type { ExecFn } from "./worktree.ts";
@@ -25,12 +14,22 @@ export class HeadMovedError extends Error {
   }
 }
 
-// The async merge did not end in the time limit of the poll, or the runner cannot read its result. The merge can
-// still end, so this is no hold: the next check sends the PUT again, and a 409 gives the uuid of the pending merge.
+// The async merge did not end in the time limit of the poll, or the runner does not know its result: a failed read,
+// a PUT with no HTTP response, or a pending merge with no uuid. The merge can still end, so this is no hold: the next
+// check sends the PUT again, and a 409 gives the uuid of the pending merge.
 export class MergePendingError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "MergePendingError";
+  }
+}
+
+// The runner sent no merge, and a later check at the same head can pass: a PR below in the stack is not merged, or the
+// read of the stack failed. The merge check holds the PR, and calls mergePr again on each check.
+export class MergeRetryError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "MergeRetryError";
   }
 }
 
@@ -69,15 +68,20 @@ function resultOf(stdout: string): MergeResult {
   return { status, uuid: d.uuid, expected: d.expected_head_sha, message: typeof d.message === "string" && d.message ? d.message : null };
 }
 
-// The PR below that is not merged, or null when each PR below is merged. Throws when the read fails or the shape is
-// not known: the caller sends no merge.
+// The filters of the two reads. gh prints an empty line for a null result, so tojson makes the stack of a plain PR the
+// text null. The second filter keeps an item with no merged_at apart from an item with a null merged_at.
+const STACK_FILTER = ".stack | tojson";
+const STACK_PRS_FILTER = '[.pull_requests[] | {number} + (if has("merged_at") then {merged_at} else {} end)]';
+
+// The PR below that is not merged, or null when each PR below is merged. Throws when the read fails (MergeRetryError)
+// or the shape is not known: the caller sends no merge.
 async function openBelow(api: GhApi, repo: string, number: number, stack: unknown): Promise<number | null> {
   const { number: stackNumber, position } = (stack && typeof stack === "object" ? stack : {}) as { number?: unknown; position?: unknown };
   if (!Number.isInteger(stackNumber) || !Number.isInteger(position) || (position as number) < 1) {
     throw new Error(`GitHub gave the stack ${JSON.stringify(stack)} for PR #${number}: the runner does not know this shape`);
   }
-  const read = await api([`repos/${repo}/stacks/${stackNumber}`, "--jq", "[.pull_requests[] | {number, merged_at}]"]);
-  if (!read.ok) throw new Error(`the runner cannot read the stack ${stackNumber} of PR #${number}: ${read.error}`);
+  const read = await api([`repos/${repo}/stacks/${stackNumber}`, "--jq", STACK_PRS_FILTER]);
+  if (!read.ok) throw new MergeRetryError(`the runner cannot read the stack ${stackNumber} of PR #${number}: ${read.error}`);
   let prs: unknown;
   try {
     prs = JSON.parse(read.stdout);
@@ -95,15 +99,17 @@ async function openBelow(api: GhApi, repo: string, number: number, stack: unknow
 }
 
 // Merges the PR through the async merge when it is in a stack, only while its head is headSha. False: the PR is in no
-// stack, and the caller merges it with gh pr merge. True: merged. A refusal throws an Error with the reason, and sends
-// no PUT when a PR below is not merged. A moved head throws HeadMovedError. A merge that is still pending after limit
-// throws MergePendingError. delay is the wait between two reads of the result.
+// stack, and the caller merges it with gh pr merge. True: merged. A refusal throws an Error with the reason. A PR below
+// that is not merged, or a failed read of the stack, sends no PUT and throws MergeRetryError. A moved head throws
+// HeadMovedError. A merge that is still pending after limit, or with a result that the runner does not know, throws
+// MergePendingError. delay is the wait between two reads of the result. before runs directly before the PUT.
 export async function mergeStacked({
   api,
   repo,
   number,
   headSha,
   delay,
+  before,
   interval = MERGE_POLL_INTERVAL_MS,
   limit = MERGE_POLL_LIMIT_MS,
 }: {
@@ -113,22 +119,23 @@ export async function mergeStacked({
   number: number;
   headSha: string;
   delay: (ms: number) => Promise<void>;
+  before?: (() => Promise<void>) | undefined;
   interval?: number;
   limit?: number;
 }): Promise<boolean> {
   const pull = `repos/${repo}/pulls/${number}`;
-  const read = await api([pull, "--jq", ".stack"]);
-  if (!read.ok) throw new Error(`the runner cannot read the stack of PR #${number}: ${read.error}`);
+  const read = await api([pull, "--jq", STACK_FILTER]);
+  if (!read.ok) throw new MergeRetryError(`the runner cannot read the stack of PR #${number}: ${read.error}`);
   let stack: unknown;
   try {
     stack = JSON.parse(read.stdout);
   } catch {
-    throw new Error(`GitHub gave the stack ${read.stdout.trim()} for PR #${number}: the runner does not know this shape`);
+    throw new Error(`GitHub gave the stack ${JSON.stringify(read.stdout.trim())} for PR #${number}: the runner does not know this shape`);
   }
   if (stack === null) return false;
   const below = await openBelow(api, repo, number, stack);
   if (below !== null) {
-    throw new Error(`PR #${number} is in a stack above PR #${below}, which is not merged: the async merge also merges each open PR below`);
+    throw new MergeRetryError(`PR #${number} is in a stack above PR #${below}, which is not merged: the async merge also merges each open PR below`);
   }
 
   // The async merge failed, with the reason of GitHub. With a head that is not headSha, the reason is the moved head.
@@ -140,6 +147,7 @@ export async function mergeStacked({
     throw new Error(`the async merge of PR #${number} failed: ${reason}`);
   };
 
+  await before?.();
   const put = await api(["-X", "PUT", `${pull}/merge-async`, "-f", "merge_method=merge", "-f", "merge_action=direct_merge", "-f", `sha=${headSha}`]);
   let result = resultOf(put.stdout);
   // 202, or 409 with the pending merge of an earlier PUT. A 409 can have no status.
@@ -161,27 +169,39 @@ export async function mergeStacked({
   }
   if (result.status === "merged") return true;
   if (result.status === "enqueued") throw new Error(`the async merge put the PR in a merge queue: PR #${number} is not merged`);
+  // GitHub can have the merge: a PUT with no HTTP response, or a pending merge with no uuid to read its result.
+  const unknown = !put.ok && !/\(HTTP \d{3}\)/.test(put.error) ? put.error : result.status === "pending" ? "GitHub gave the status pending with no uuid" : null;
+  if (unknown !== null) throw new MergePendingError(`the runner does not know the result of the async merge of PR #${number}: ${unknown}`);
   return failed(result.message ?? (put.ok ? `GitHub gave the status ${JSON.stringify(result.status)}` : put.error));
 }
 
 // What GitHub says when the head of the PR is not the head of --match-head-commit.
 const HEAD_MOVED = /head branch was modified/i;
 
+export type MergePrInput = { cwd: string; url: string; headSha: string; before?: (() => Promise<void>) | undefined };
+
 // mergePr of the GitHub port. A PR of a stack merges through the async merge, and a PR in no stack through gh pr
-// merge with a merge commit, only while its head is headSha. timeout is the time limit of each gh api call. failed
-// runs after a merge that failed, not after a merge that is still pending.
+// merge with a merge commit, only while its head is headSha. before runs directly before the merge call, and a throw
+// of before stops the merge. timeout is the time limit of each gh api call. failed runs after a merge call that failed,
+// not after a merge that is still pending or that the runner did not send.
 export async function mergePr(
-  { cwd, url, headSha }: { cwd: string; url: string; headSha: string },
+  { cwd, url, headSha, before }: MergePrInput,
   { exec, env, delay, timeout }: { exec: ExecFn; env: NodeJS.ProcessEnv; delay: (ms: number) => Promise<void>; timeout: number },
   failed: () => void,
 ): Promise<void> {
   const { repo, pr } = prOf(url);
+  let sent = false;
+  const start = async () => {
+    await before?.();
+    sent = true;
+  };
   try {
-    if (await mergeStacked({ api: ghApi(exec, { cwd, env, timeout }), repo, number: pr, headSha, delay })) return;
+    if (await mergeStacked({ api: ghApi(exec, { cwd, env, timeout }), repo, number: pr, headSha, delay, before: start })) return;
   } catch (err) {
-    if (!(err instanceof MergePendingError)) failed();
+    if (sent && !(err instanceof MergePendingError)) failed();
     throw err;
   }
+  await start();
   try {
     await exec("gh", ["pr", "merge", url, "--merge", "--match-head-commit", headSha], { cwd, env });
   } catch (err) {

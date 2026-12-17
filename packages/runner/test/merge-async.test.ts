@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createGitHub, HeadMovedError, MergePendingError } from "../src/github.ts";
+import { createGitHub, HeadMovedError, MergePendingError, MergeRetryError } from "../src/github.ts";
 import { MERGE_POLL_INTERVAL_MS, MERGE_POLL_LIMIT_MS } from "../src/merge-async.ts";
 import type { ExecFn } from "../src/worktree.ts";
 
@@ -9,12 +9,15 @@ const head = "c".repeat(40);
 const moved = "d".repeat(40);
 const uuid = "0b9c2a2e-5a4f-4c57-9d0e-3d1f4a1c7e11";
 
-// The reads, as GitHub gave them for buzdyk/asgn-01-pixelforge#9: position 2 of the stack 11, above #8. jq prints
-// null for a PR with no stack key.
+// The reads, as gh gave them for buzdyk/asgn-01-pixelforge#9: position 2 of the stack 11, above #8. For a PR with no
+// stack key, gh prints "null" for the filter .stack | tojson, and an empty line for the filter .stack.
+const STACK_FILTER = ".stack | tojson";
+const STACK_PRS_FILTER = '[.pull_requests[] | {number} + (if has("merged_at") then {merged_at} else {} end)]';
 const STACK = '{"base":{"ref":"main","sha":null},"id":4384901,"number":11,"position":2,"size":2}\n';
 const below = (mergedAt: string | null) => `[{"number":8,"merged_at":${JSON.stringify(mergedAt)}},{"number":9,"merged_at":null}]\n`;
 const MERGED_BELOW = below("2026-12-01T08:16:00Z");
-// The responses of the merge, from the REST docs of GitHub.
+// The responses of the merge. Only their structure (status, details.uuid, details.expected_head_sha, details.message
+// and details.sha) is from the REST docs of GitHub: the message texts are examples.
 const result = (status: string, details: Record<string, unknown>) => JSON.stringify({ status, details });
 const PENDING = result("pending", { message: "Merge request is pending.", uuid, merge_method: "merge", merge_action: "direct_merge", expected_head_sha: head });
 const MERGED = result("merged", { message: "Pull Request successfully merged", sha: "e".repeat(40) });
@@ -33,7 +36,9 @@ function setup(replies: { stack?: Reply; stacks?: Reply; head?: Reply; put?: Rep
     let reply: Reply | undefined;
     if (args[0] === "pr" && args[1] === "merge") reply = replies.merge ?? "";
     else if (args.includes("PUT")) reply = replies.put;
-    else if (path === "repos/o/r/pulls/9" && args.at(-1) === ".stack") reply = replies.stack ?? STACK;
+    else if (path === "repos/o/r/pulls/9" && args.at(-1) === ".stack") reply = "\n";
+    else if (path === "repos/o/r/pulls/9" && args.at(-1) === STACK_FILTER) reply = replies.stack ?? STACK;
+    else if (path === "repos/o/r") reply = '["o/r","main"]\n';
     else if (path === "repos/o/r/pulls/9" && args.at(-1) === ".head.sha") reply = replies.head ?? `${head}\n`;
     else if (path === "repos/o/r/stacks/11") reply = replies.stacks ?? MERGED_BELOW;
     else if (path === `repos/o/r/pulls/9/merge-async/${uuid}`) {
@@ -48,7 +53,7 @@ function setup(replies: { stack?: Reply; stacks?: Reply; head?: Reply; put?: Rep
   const github = createGitHub({ env, exec, delay });
   const calls = () => exec.mock.calls.map(([, args]) => args.join(" "));
   const sent = (text: string) => calls().filter((c) => c.includes(text)).length;
-  return { exec, delay, calls, sent, merge: () => github.mergePr({ cwd: "/repo", url, headSha: head }).then(() => "merged", (e: unknown) => e as Error) };
+  return { exec, delay, calls, sent, github, merge: () => github.mergePr({ cwd: "/repo", url, headSha: head }).then(() => "merged", (e: unknown) => e as Error) };
 }
 
 const PUT = `api -X PUT repos/o/r/pulls/9/merge-async -f merge_method=merge -f merge_action=direct_merge -f sha=${head}`;
@@ -57,7 +62,7 @@ describe("mergePr of a PR in no stack", () => {
   it("merges with a merge commit at the head that the rule read, and calls no async merge", async () => {
     const { exec, calls, merge } = setup({ stack: "null\n" });
     expect(await merge()).toBe("merged");
-    expect(calls()).toEqual(["api repos/o/r/pulls/9 --jq .stack", `pr merge ${url} --merge --match-head-commit ${head}`]);
+    expect(calls()).toEqual([`api repos/o/r/pulls/9 --jq ${STACK_FILTER}`, `pr merge ${url} --merge --match-head-commit ${head}`]);
     expect(exec).toHaveBeenLastCalledWith("gh", ["pr", "merge", url, "--merge", "--match-head-commit", head], { cwd: "/repo", env });
   });
 
@@ -76,11 +81,14 @@ describe("mergePr of a PR in no stack", () => {
 describe("mergePr of a PR of a stack", () => {
   it.each<[string, Parameters<typeof setup>[0], string]>([
     ["the read of the stack of the PR fails", { stack: http(502) }, "the runner cannot read the stack of PR #9: gh: Refused (HTTP 502)"],
-    ["the stack of the PR is not JSON", { stack: "<html>" }, "GitHub gave the stack <html> for PR #9: the runner does not know this shape"],
+    ["the stack of the PR is not JSON", { stack: "<html>" }, 'GitHub gave the stack "<html>" for PR #9: the runner does not know this shape'],
+    // An empty line is not "no stack": gh prints null for a PR in no stack.
+    ["the read of the stack of the PR prints an empty line", { stack: "\n" }, 'GitHub gave the stack "" for PR #9: the runner does not know this shape'],
     ["the stack of the PR has no number", { stack: '{"id":4384901,"position":2}' }, 'GitHub gave the stack {"id":4384901,"position":2} for PR #9: the runner does not know this shape'],
     ["the read of the stack fails", { stacks: http(404) }, "the runner cannot read the stack 11 of PR #9: gh: Refused (HTTP 404)"],
     ["the PR is not at its position in the stack", { stacks: '[{"number":9,"merged_at":null}]' }, "with PR #9 at position 2: the runner does not know this shape"],
-    ["a PR of the stack has no merged_at", { stacks: '[{"number":8},{"number":9,"merged_at":null}]' }, "the runner does not know this shape"],
+    // What gh prints with the filter for {"pull_requests":[{"number":8,"state":"closed"},{"number":9,"state":"open","merged_at":null}]}.
+    ["a PR of the stack has no merged_at", { stacks: '[{"number":8},{"number":9,"merged_at":null}]\n' }, "the runner does not know this shape"],
     // The trap: the async merge also merges each open PR below. A closed PR below is not merged too.
     ["a PR below is not merged", { stacks: below(null) }, "PR #9 is in a stack above PR #8, which is not merged: the async merge also merges each open PR below"],
   ])("refuses with no merge call when %s", async (_name, replies, reason) => {
@@ -90,6 +98,8 @@ describe("mergePr of a PR of a stack", () => {
     expect(err).not.toBeInstanceOf(HeadMovedError);
     expect(err).not.toBeInstanceOf(MergePendingError);
     expect((err as Error).message).toContain(reason);
+    // A PR below that is not merged and a failed read can pass on a later check. An unknown shape cannot.
+    expect(err instanceof MergeRetryError).toBe(!reason.includes("does not know this shape"));
     expect(sent("PUT")).toBe(0);
     expect(sent("pr merge")).toBe(0);
   });
@@ -102,7 +112,7 @@ describe("mergePr of a PR of a stack", () => {
   ])("merges through the async merge with the head as sha when %s", async (_name, replies, polls) => {
     const { calls, delay, sent, merge } = setup(replies);
     expect(await merge()).toBe("merged");
-    expect(calls().slice(0, 3)).toEqual(["api repos/o/r/pulls/9 --jq .stack", "api repos/o/r/stacks/11 --jq [.pull_requests[] | {number, merged_at}]", PUT]);
+    expect(calls().slice(0, 3)).toEqual([`api repos/o/r/pulls/9 --jq ${STACK_FILTER}`, `api repos/o/r/stacks/11 --jq ${STACK_PRS_FILTER}`, PUT]);
     expect(sent(`merge-async/${uuid}`)).toBe(polls);
     expect(delay.mock.calls).toEqual(Array.from({ length: polls }, () => [MERGE_POLL_INTERVAL_MS]));
     expect(sent("pr merge")).toBe(0);
@@ -142,5 +152,30 @@ describe("mergePr of a PR of a stack", () => {
     const unread = await setup({ put: PENDING, poll: http(502) }).merge();
     expect(unread).toBeInstanceOf(MergePendingError);
     expect((unread as Error).message).toBe(`the runner cannot read the async merge ${uuid} of PR #9: gh: Refused (HTTP 502)`);
+  });
+
+  // GitHub can have the merge: the result is not known, so this is no hold.
+  it.each<[string, Parameters<typeof setup>[0], string]>([
+    ["PUT gets no HTTP response", { put: Object.assign(new Error("exit 1"), { stderr: "timed out" }) }, "timed out"],
+    ["PUT gives 202 with pending and no uuid", { put: result("pending", {}) }, "GitHub gave the status pending with no uuid"],
+  ])("throws MergePendingError, and does not read the head, when %s", async (_name, replies, reason) => {
+    const { sent, merge } = setup(replies);
+    const err = await merge();
+    expect(err).toBeInstanceOf(MergePendingError);
+    expect((err as Error).message).toBe(`the runner does not know the result of the async merge of PR #9: ${reason}`);
+    expect(sent(".head.sha")).toBe(0);
+  });
+
+  // Only a failed merge clears the entry of the repo. A pending merge and a merge that the runner did not send do not.
+  it.each<[string, Parameters<typeof setup>[0], number]>([
+    ["a failed async merge", { put: http(400, FAILED) }, 2],
+    ["an async merge that is still pending", { put: PENDING, poll: PENDING }, 1],
+    ["a PR below that is not merged", { stacks: below(null) }, 1],
+  ])("reads the repo again only after a failed merge: %s", async (_name, replies, reads) => {
+    const { github, calls, merge } = setup(replies);
+    await github.repoInfo({ cwd: "/repo", repo: "o/r" });
+    expect(await merge()).toBeInstanceOf(Error);
+    await github.repoInfo({ cwd: "/repo", repo: "o/r" });
+    expect(calls().filter((c) => c.startsWith("api repos/o/r ")).length).toBe(reads);
   });
 });

@@ -9,7 +9,8 @@
 # merged: a PR above an open PR of its stack waits for it.
 #
 # MERGE_POLL_INTERVAL and MERGE_POLL_LIMIT: the seconds between two reads of the result, and the seconds after which
-# merge.sh stops with "still pending". A second call is then safe: GitHub gives the pending merge again.
+# merge.sh stops with "still pending". A second call is then safe: GitHub gives the pending merge again. The same
+# applies when merge.sh says "the result is not known": GitHub can have the merge.
 set -u
 n=${1:-}
 sha=${2:-}
@@ -36,8 +37,10 @@ fi
 number=${BASH_REMATCH[1]}
 position=${BASH_REMATCH[2]}
 
-# The PRs of the stack from its bottom to its top, each as <number>:<merged>. Each PR below must be merged.
-prs=$(gh api "repos/{owner}/{repo}/stacks/$number" --jq '.pull_requests | map("\(.number):\(.merged_at != null)") | join(" ")' 2>"$err") \
+# The PRs of the stack from its bottom to its top, each as <number>:<merged>. Each PR below must be merged. A PR with
+# no merged_at, or with one that is not null or text, is not a known shape.
+merged='if has("merged_at") | not then "missing" elif .merged_at == null then false elif (.merged_at | type) == "string" then true else "unknown" end'
+prs=$(gh api "repos/{owner}/{repo}/stacks/$number" --jq ".pull_requests | map(\"\\(.number):\\($merged)\") | join(\" \")" 2>"$err") \
   || refuse "cannot read the stack $number of PR #$n: $(why)"
 read -r -a list <<<"$prs"
 known=1
@@ -76,9 +79,10 @@ failed() {
 
 body=$(gh api -X PUT "$pull/merge-async" -f merge_method=merge -f merge_action=direct_merge -f "sha=$sha" 2>"$err")
 put=$?
+puterr=$(why)
 result "$body"
 # 202, or 409 with the pending merge of an earlier call. A 409 can have no status.
-if [[ $uuid =~ ^[0-9A-Za-z-]+$ && $uuid != - ]] && { [ "$status" = pending ] || { [ $put -ne 0 ] && grep -q 'HTTP 409' "$err"; }; }; then
+if [[ $uuid =~ ^[0-9A-Za-z-]+$ && $uuid != - ]] && { [ "$status" = pending ] || { [ $put -ne 0 ] && grep -q 'HTTP 409' <<<"$puterr"; }; }; then
   # The pending merge of a 409 can be for another head.
   [[ $expected == - || $expected == "$sha" ]] || failed "a pending async merge ($uuid) is for the head $expected"
   id=$uuid
@@ -96,6 +100,10 @@ case $status in
   merged) echo "merged PR #$n"; exit 0 ;;
   enqueued) refuse "the async merge put the PR in a merge queue: PR #$n is not merged" ;;
 esac
+# GitHub can have the merge: a PUT with no HTTP response, or a pending merge with no uuid to read its result.
+unknown="the result of the async merge of PR #$n is not known: call merge.sh again"
+if [ $put -ne 0 ] && ! grep -q 'HTTP [0-9][0-9][0-9]' <<<"$puterr"; then refuse "$unknown: $puterr"; fi
+if [ "$status" = pending ]; then refuse "$unknown: GitHub gave the status pending with no uuid"; fi
 if [ "$message" != - ]; then failed "$message"; fi
-if [ $put -ne 0 ]; then failed "$(why)"; fi
+if [ $put -ne 0 ]; then failed "$puterr"; fi
 failed "GitHub gave the status \"$status\""

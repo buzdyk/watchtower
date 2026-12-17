@@ -11,7 +11,7 @@ import {
   samePr,
   type Team,
 } from "@watchtower/contract";
-import { type GitHubPort, HeadMovedError, MergePendingError, type PrMergeInput } from "./github.ts";
+import { type GitHubPort, HeadMovedError, MergePendingError, MergeRetryError, type PrMergeInput } from "./github.ts";
 import { ACTIVE } from "./order.ts";
 import { prOf } from "./pr-url.ts";
 import { type CurrentPrRepo, type RunnerRepos, staleReason, type TargetPass, targetPrRepo } from "./repos.ts";
@@ -59,6 +59,10 @@ export function createMergeCheck({
   // replace the hold. A failed write of the hold is written on the next check. A new head, a PR that is not open or
   // a restart clears it.
   const failedMerges = new Map<string, { headSha: string; reason: string }>();
+  // The head of each watch whose merge the runner did not send (MergeRetryError), and the reason of its hold. At that
+  // head, each check calls mergePr again while the rule gives merge, and the hold stays the verdict until mergePr is
+  // about to send the merge: the verdict does not go between merge and hold. The same events clear it.
+  const retries = new Map<string, { headSha: string; reason: string }>();
   // The round head and the PR head of each watch at the last fetch for its commits after the round that did not fail.
   // The check fetches again only when one of the two moves.
   const fetchedHeads = new Map<string, string>();
@@ -68,7 +72,7 @@ export function createMergeCheck({
     const pass = repos?.pass("merge verdict");
     const watches = (await client.inProgress.list()).filter((w) => w.team === team);
     const ids = new Set(watches.map((w) => w.id));
-    for (const map of [lines, failedMerges, fetchedHeads]) for (const id of map.keys()) if (!ids.has(id)) map.delete(id);
+    for (const map of [lines, failedMerges, retries, fetchedHeads]) for (const id of map.keys()) if (!ids.has(id)) map.delete(id);
     for (const w of watches) {
       if (stopped()) return;
       // A merged PR goes to the merged-PR check. A watch with an active run gets no check: the run can push.
@@ -93,8 +97,9 @@ export function createMergeCheck({
     // the watch. The rule holds a closed PR, so its verdict is the hold one time, and then the same verdict.
     if (pr.state === "MERGED") return null;
     // The hold of a failed merge is for an open PR. A closed PR gets the hold of the rule, also at the same head.
-    if (pr.state !== "OPEN" || failedMerges.get(w.id)?.headSha !== pr.headSha) failedMerges.delete(w.id);
+    for (const map of [failedMerges, retries]) if (pr.state !== "OPEN" || map.get(w.id)?.headSha !== pr.headSha) map.delete(w.id);
     const failed = failedMerges.get(w.id);
+    const retry = retries.get(w.id);
     // The repo of the PR by its current name (WT-691), read once for the commits after the round, and compared with the
     // read of the target in the pass. A URL with an old name of the target is of the target. A failed read logs, and the
     // PR holds. A stale PR holds (WT-900).
@@ -113,7 +118,7 @@ export function createMergeCheck({
     };
     // A PR of the branch of the test PR gets a hold, also when the rule gives merge (ADR 0027): a check run starts
     // handoff runs on it, and a merge changes the base. The branch decides, in any repo: a hold is the safe side.
-    const verdict =
+    const ruled: MergeVerdict =
       pr.headBranch === RELEASE_TEST_BRANCH
         ? { decision: "hold" as const, reasons: [testHold(prUrl)] }
       : repoNow.stale
@@ -121,33 +126,60 @@ export function createMergeCheck({
       : failed
         ? { decision: "hold" as const, reasons: [failed.reason] }
         : await rule();
+    // The merge of this head waits (MergeRetryError), and the rule gives merge: the hold stays the verdict, and the
+    // check tries the merge again.
+    const again = retry !== undefined && ruled.decision === "merge";
+    const verdict: MergeVerdict = again ? { decision: "hold", reasons: [retry.reason] } : ruled;
+    // Writes the verdict. The line when the user set a new PR during the check: the API wrote nothing, and the check
+    // merges nothing.
+    const store = async (v: MergeVerdict): Promise<string | null> => {
+      const stored = await client.watches.mergeVerdict(w.id, { prUrl, ...v, headSha: pr.headSha });
+      if (!stored.prUrl || !samePr(stored.prUrl, prUrl)) return `merge verdict ${name}: no write: the PR of the watch is not ${prUrl}`;
+      log(`merge verdict ${name}: ${v.decision} at ${pr.headSha.slice(0, 7)}${v.reasons.length ? `: ${v.reasons.join("; ")}` : ""}`);
+      return null;
+    };
     // The verdict is stored before the merge: a merge always has its verdict on the watch.
     if (!sameVerdict(w.mergeVerdict, verdict, pr.headSha)) {
-      const stored = await client.watches.mergeVerdict(w.id, { prUrl, ...verdict, headSha: pr.headSha });
-      // The user set a new PR during the check: the API wrote nothing, and the check merges nothing.
-      if (!stored.prUrl || !samePr(stored.prUrl, prUrl)) return `merge verdict ${name}: no write: the PR of the watch is not ${prUrl}`;
-      log(`merge verdict ${name}: ${verdict.decision} at ${pr.headSha.slice(0, 7)}${verdict.reasons.length ? `: ${verdict.reasons.join("; ")}` : ""}`);
+      const line = await store(verdict);
+      if (line !== null) return line;
     }
     // With auto_merge never, the rule gives no merge. The check of the config also stops a merge.
-    if (verdict.decision !== "merge" || autoMerge() !== "rules") return null;
+    if ((verdict.decision !== "merge" && !again) || autoMerge() !== "rules") return null;
     // The pass reads the list of the watches once, and the user can start a run or set a new PR during the pass. So
     // the check reads the watch again directly before the merge.
     const current = await client.watches.get(w.id);
     if (!current.prUrl || !samePr(current.prUrl, prUrl)) return `merge verdict ${name}: no merge: the PR of the watch is not ${prUrl}`;
     const active = current.runs.find((r) => ACTIVE.includes(r.status));
     if (active) return `merge verdict ${name}: no merge: the ${active.kind} run ${active.id} is ${active.status}`;
+    // The hold of a merge that waits is the verdict on the watch. Directly before the merge, the merge verdict
+    // replaces it. A write that fails or writes nothing stops the merge.
+    let held = again;
+    const before = async (): Promise<void> => {
+      const line = await store(ruled).catch((err: unknown) => {
+        throw new NotStored(null, err);
+      });
+      if (line !== null) throw new NotStored(line, null);
+      held = false;
+      retries.delete(w.id);
+    };
     try {
-      await github.mergePr({ cwd: root, url: prUrl, headSha: pr.headSha });
+      await github.mergePr({ cwd: root, url: prUrl, headSha: pr.headSha, ...(again ? { before } : {}) });
     } catch (err) {
+      if (err instanceof NotStored && err.line !== null) return err.line;
+      if (err instanceof NotStored) throw err.error;
       // A push after the read: the next check reads the new head.
       if (err instanceof HeadMovedError) return `merge verdict ${name}: no merge: ${err.message}`;
       // The async merge of a PR of a stack is still pending: no hold. The next check sends the merge again.
       if (err instanceof MergePendingError) return `merge verdict ${name}: no merge yet: ${err.message}`;
       // The error is logged before the write of the hold: a failed write does not lose it.
       const reason = `the merge failed: ${err instanceof Error ? err.message : String(err)}`;
-      failedMerges.set(w.id, { headSha: pr.headSha, reason });
-      log(`merge verdict ${name}: no merge at ${pr.headSha.slice(0, 7)}: ${reason}`);
-      await client.watches.mergeVerdict(w.id, { prUrl, decision: "hold", reasons: [reason], headSha: pr.headSha });
+      // The runner sent no merge, and a later check can send it: the hold is not kept as a failed merge.
+      (err instanceof MergeRetryError ? retries : failedMerges).set(w.id, { headSha: pr.headSha, reason });
+      // The hold of a merge that still waits for the same reason is on the watch: the check writes and logs it once.
+      if (!(held && verdict.reasons[0] === reason)) {
+        log(`merge verdict ${name}: no merge at ${pr.headSha.slice(0, 7)}: ${reason}`);
+        await client.watches.mergeVerdict(w.id, { prUrl, decision: "hold", reasons: [reason], headSha: pr.headSha });
+      }
       return `merge verdict ${name}: hold at ${pr.headSha.slice(0, 7)}: ${reason}`;
     }
     log(`merge verdict ${name}: merged ${prUrl} at ${pr.headSha.slice(0, 7)}`);
@@ -219,6 +251,17 @@ export function createMergeCheck({
   }
 
   return { check };
+}
+
+// The write of the merge verdict before the merge of a head that waited wrote nothing (line), or failed (error).
+class NotStored extends Error {
+  readonly line: string | null;
+  readonly error: unknown;
+  constructor(line: string | null, error: unknown) {
+    super(line ?? "the write of the merge verdict failed");
+    this.line = line;
+    this.error = error;
+  }
 }
 
 type RepoNow = { current: CurrentPrRepo; target: string | null; stale: "failed" | "waited" | null };
