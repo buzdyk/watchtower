@@ -173,11 +173,18 @@ export function ToTeamOfItem({ team, path }: { team: Team; path: string }) {
   return <Navigate to={`${teamPath(team, path)}${search}${hash}`} replace />;
 }
 
-// title: the title of the page of an item, from its URL. A redirect that does not know its page has no title.
+// title: the title of the page of an item, from its URL. A redirect that does not know its page has no title. The
+// title is in the header of the page of an item, so the heading keeps its size when the page follows.
 function Loading({ title }: { title?: string }) {
   return (
     <section className="page" aria-labelledby={title === undefined ? undefined : "page-title"}>
-      {title !== undefined && <h1 id="page-title">{title}</h1>}
+      {title !== undefined && (
+        <header className="watch-header">
+          <div className="title-line">
+            <h1 id="page-title">{title}</h1>
+          </div>
+        </header>
+      )}
       <LoadStrip />
     </section>
   );

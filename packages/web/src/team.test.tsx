@@ -160,6 +160,8 @@ describe("an old URL of an item, with no team", () => {
     const heading = await within(screen.getByRole("main")).findByRole("heading", { level: 1, name });
     expect(heading).toHaveAttribute("id", "page-title");
     expect(heading.closest("section")).toHaveAttribute("aria-labelledby", "page-title");
+    // The header of the page of an item gives the heading its size: the heading keeps it when the page follows.
+    expect(heading.closest("header")).toHaveClass("watch-header");
     expect(at.path).toBe(path);
   });
 
