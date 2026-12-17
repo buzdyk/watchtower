@@ -94,7 +94,11 @@ if [ "$count" = 0 ]; then
   echo "PR #$pr has no open review thread."
   exit 0
 fi
-echo "PR #$pr: $count open review threads"
+if [ "$count" = 1 ]; then
+  echo "PR #$pr: 1 open review thread"
+else
+  echo "PR #$pr: $count open review threads"
+fi
 jq -r '
   .[]
   | "",

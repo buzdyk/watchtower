@@ -1,7 +1,8 @@
 #!/bin/bash
 # Checks bundles/starter/scripts/open-threads with a stub gh: the query that it sends, the open threads of two pages
-# as text and as JSON with the ID of each thread, a thread with more comments than the answer has, a PR with no open
-# thread, the bad arguments, a failed gh, and an answer of gh that is empty, has no PR or is not JSON.
+# as text and as JSON with the ID of each thread, a thread with more comments than the answer has, the count line of
+# a PR with one open thread, a PR with no open thread, the bad arguments, a failed gh, and an answer of gh that is
+# empty, has no PR or is not JSON.
 set -u
 cd "$(dirname "$0")/.."
 command -v jq >/dev/null || { echo "test/open-threads.sh: jq is missing: install jq" >&2; exit 1; }
@@ -77,6 +78,10 @@ check "--json gives more true only for the thread with more comments than the an
 check "the text has the mark of more comments one time, after the comments of that thread" \
   'text=$("$script" 12); [ "$(grep -c "more comments" <<<"$text")" = 1 ] &&
    [ "$(grep -A3 "^PRRT_long" <<<"$text" | tail -n 1)" = "  (more comments: these are only the oldest 2)" ]'
+
+page "$(thread PRRT_one false false 12 "Check the empty list.")" "$(thread PRRT_done true false 3 "Done.")" >"$GH_PAGES"
+check "the text of a PR with one open thread has the count line with the word thread, not threads" \
+  '[ "$("$script" 12 | head -n 1)" = "PR #12: 1 open review thread" ]'
 
 page "$(thread PRRT_done true false 3 "Done.")" >"$GH_PAGES"
 check "a PR with no open thread exits 0, with a line of text or an empty array" \
