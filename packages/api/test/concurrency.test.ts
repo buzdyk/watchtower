@@ -81,6 +81,8 @@ describe.skipIf(!serverUrl)("the api on one Postgres, from two api processes", (
       "SELECT tablename FROM pg_tables WHERE schemaname = 'public'",
     );
     await one.$client.query(`TRUNCATE ${rows.map((r) => `"${r.tablename}"`).join(", ")} CASCADE`);
+    // The TRUNCATE also removes the row of WT that the migration makes. A lease of a team with no row gets 400.
+    await one.$client.query("INSERT INTO teams (team, created_at) VALUES ('WT', now())");
   });
 
   // A watch on an issue whose first run is done: it takes a new run. An issue has one watch that is not done at most, so
