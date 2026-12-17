@@ -4,7 +4,7 @@
 
 [ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves `release_check_writes` and `merge_hold_paths` to the runner settings of the team in the store.
 
-Status: accepted
+Status: superseded by [0043](0043-watch-tower-has-no-release-checks.md)
 Date: 2026-11-07
 
 ## Context

@@ -1,6 +1,6 @@
 # 0024. A release runs the release checks in a read-only check run
 
-Status: accepted
+Status: superseded by [0043](0043-watch-tower-has-no-release-checks.md)
 Date: 2026-11-01
 
 [ADR 0027](0027-a-check-run-writes-to-one-test-pr-through-the-runner.md) gives a check run test tools that write to one test PR, when `release_check_writes` is on. This permits a write that this ADR rejects: a handoff run, a review thread or a reply round. The writes go only to the test PR and its watch. To set up the test PR, the runner also pushes the branch `watchtower/release-checks`, opens its PR, and makes its Linear issue and its watch.

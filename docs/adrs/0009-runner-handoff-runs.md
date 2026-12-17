@@ -1,5 +1,7 @@
 # 0009. Runner handoff runs
 
+> [ADR 0043](0043-watch-tower-has-no-release-checks.md) removes the release checks and the test PR that this ADR names.
+
 [ADR 0012](0012-handoff-runs-and-chats-get-the-github-token.md) gives `GH_TOKEN` to the session of a handoff run, which this ADR rejected. The push gate and the runner tools stay.
 
 [ADR 0013](0013-merge-runs-and-the-update-of-the-primary-checkout.md) gives `push_branch` to the merge runs.

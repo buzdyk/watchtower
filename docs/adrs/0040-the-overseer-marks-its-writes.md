@@ -1,5 +1,7 @@
 # 0040. The overseer marks its writes
 
+> [ADR 0043](0043-watch-tower-has-no-release-checks.md) removes the check run that this ADR names.
+
 Status: accepted
 Date: 2026-11-14
 

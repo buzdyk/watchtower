@@ -1,5 +1,7 @@
 # 0042. A dev run waits for open work that changes its paths
 
+> [ADR 0043](0043-watch-tower-has-no-release-checks.md) removes the release checks and the test PR that this ADR names.
+
 Status: accepted
 Date: 2026-11-27
 

@@ -1,5 +1,7 @@
 # 0025. Answer runs draft the replies of a review round
 
+> [ADR 0043](0043-watch-tower-has-no-release-checks.md) removes the release checks and the test PR that this ADR names.
+
 Status: accepted
 Date: 2026-10-31
 
