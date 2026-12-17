@@ -4,7 +4,7 @@ import { ApiRequestError, type Exchange, type ExchangeLabel, type Run, TEST_WATC
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.tsx";
 import { ClientProvider, type WebClient } from "../client.tsx";
-import { activity, ask, check, draft, draftDoc, extraction, finding, issue, message, question, review, run, runDocument, runnerState, search, usage, watch } from "../test/fixtures.ts";
+import { activity, ask, check, draft, draftDoc, extraction, finding, findingAnswer, issue, message, question, review, run, runDocument, runnerState, search, usage, watch } from "../test/fixtures.ts";
 import { mockClipboard } from "../test/clipboard.ts";
 import { changes, fakeClient, InTeam, reload, renderApp, setupUser, type View, view } from "../test/render.tsx";
 import { formatRelative } from "../time.ts";
@@ -868,6 +868,23 @@ describe("watch draft", () => {
     expect(tab(v, "Draft")).toHaveAccessibleName("Draft");
   });
 
+  // The panel cases are in Draft.test.tsx. This case checks that DraftTab keeps the draft that the publish gives back.
+  it("shows Publishing… after a click of Scoping complete, before the next load", async ({ signal }) => {
+    const user = setupUser(signal);
+    const ready = draft({ ...epic, docs: epic.docs.map((d) => ({ ...d, problems: [] })) });
+    const { client, v } = drafted({
+      getDraft: async () => ready,
+      ofIssue: async () => [],
+      completeDraft: async () => ({ ...ready, publishing: true }),
+    });
+    await user.click(await v.findByRole("tab", { name: "Draft" }));
+    const panel = within(v.getByRole("tabpanel", { name: "Draft" }));
+    await user.click(await panel.findByRole("button", { name: "Scoping complete" }));
+    const button = await panel.findByRole("button", { name: "Publishing…" });
+    expect(button).toBeDisabled();
+    expect(client.drafts.get).toHaveBeenCalledOnce();
+  });
+
   it("shows the tabs Messages, Runs, Path, Inbox, Activity, Draft and Actions, with Messages selected, and no tab, panel or log named Chat", async () => {
     const { v } = drafted();
     await v.findByRole("tab", { name: "Draft" });
@@ -1707,6 +1724,17 @@ describe("watch review", () => {
     expect(v.queryByRole("tab", { name: /could not load/ })).not.toBeInTheDocument();
     await openReview(user, v);
     expect(panel(v).getByRole("article", { name: "Round 1" })).toBeInTheDocument();
+  });
+
+  // The threads are in Reviews.test.tsx. This case checks the tab change that the page gives to the link.
+  it("opens the Inbox tab and focuses it on a click of the link of a filed extraction in a thread", async ({ signal }) => {
+    const user = setupUser(signal);
+    const answer = findingAnswer({ triage: "file", body: "Later.", extractionId: "e1", extractionStatus: "unfiled" });
+    const { v } = reviews(async () => [review({ findings: [finding({ label: "N1", severity: "non-blocking", status: "answered", answers: [answer] })] })]);
+    await openReview(user, v);
+    await user.click(within(panel(v).getByRole("list", { name: "Thread of N1" })).getByRole("link", { name: "Open the Inbox tab" }));
+    expect(v.getByRole("tab", { name: /^Inbox/ })).toHaveAttribute("aria-selected", "true");
+    expect(v.getByRole("tab", { name: /^Inbox/ })).toHaveFocus();
   });
 });
 
