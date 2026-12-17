@@ -384,39 +384,6 @@ describe("run card", () => {
     }
   });
 
-  it("shows the release of the active check run that a queued check run waits for, with a link to its watch", () => {
-    const release = { id: "rel1", sha: "1a2b3c4".padEnd(40, "0") };
-    const queued = card(run({ kind: "check", issue: null, waitsForCheck: { runId: "r0", watchId: "w0", release } }));
-    expect(queued).toHaveTextContent("Waiting for the check run of release 1a2b3c4.");
-    expect(within(queued).getByText("1a2b3c4")).toHaveAttribute("title", release.sha);
-    const link = within(queued).getByRole("link", { name: "Open the watch of the check run" });
-    expect(link).toHaveAttribute("href", "/watches/w0");
-    expect(link).toHaveAttribute("title", "Open the watch of the check run");
-    expect(link).toHaveTextContent(/^$/);
-    expect(link.closest(".run-held")).not.toBeNull();
-  });
-
-  it("copies the full SHA of the release that a queued check run waits for", async () => {
-    const writeText = mockClipboard();
-    const release = { id: "rel1", sha: "1a2b3c4".padEnd(40, "0") };
-    const queued = card(run({ kind: "check", issue: null, waitsForCheck: { runId: "r0", watchId: "w0", release } }));
-    const held = queued.querySelector(".run-held")!;
-    await act(async () => fireEvent.click(within(queued).getByRole("button", { name: "Copy SHA" })));
-    expect(writeText).toHaveBeenCalledWith(release.sha);
-  });
-
-  it("shows the release id when the release has no SHA, and another release when the check run has no release", () => {
-    const noSha = card(run({ kind: "check", issue: null, waitsForCheck: { runId: "r0", watchId: "w0", release: { id: "rel1", sha: null } } }));
-    expect(noSha).toHaveTextContent("Waiting for the check run of release rel1.");
-    cleanup();
-    const none = card(run({ kind: "check", issue: null, waitsForCheck: { runId: "r0", watchId: "w0", release: null } }));
-    expect(none).toHaveTextContent("Waiting for the check run of another release.");
-  });
-
-  it("shows no check wait on a run whose waitsForCheck is null", () => {
-    expect(card(run({ kind: "check", issue: null }))).not.toHaveTextContent("check run");
-  });
-
   it("shows no wait on a queued run that is not held", () => {
     expect(card(run({ kind: "dev" }))).not.toHaveTextContent("Waiting for");
   });
@@ -1036,20 +1003,6 @@ describe("agent status card", () => {
   it("says that no runner has claimed a queued run", () => {
     render(<AgentWorking run={run({ status: "queued" })} />);
     expect(card()).toHaveTextContent("Queued. No runner has claimed the run yet.");
-  });
-
-  it("says which check run a queued check run waits for, with a link to its watch", () => {
-    render(
-      <MemoryRouter>
-        <InTeam>
-          <AgentWorking
-            run={run({ kind: "check", issue: null, waitsForCheck: { runId: "r0", watchId: "w0", release: { id: "rel1", sha: "1a2b3c4".padEnd(40, "0") } } })}
-          />
-        </InTeam>
-      </MemoryRouter>,
-    );
-    expect(card()).toHaveTextContent(/Queued\. Waiting for the check run of release 1a2b3c4\.$/);
-    expect(within(card()).getByRole("link", { name: "Open the watch of the check run" })).toHaveAttribute("href", "/watches/w0");
   });
 
   it("says which blockers hold a queued dev run, with a link to each issue", () => {

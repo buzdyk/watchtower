@@ -9,7 +9,7 @@ export type WebClient = {
   // The marks of the user on the exchanges.
   exchanges: Pick<Client["exchanges"], "putMark" | "clearMark">;
   chats: Pick<Client["chats"], "start" | "list" | "get" | "messages" | "send" | "extractions" | "activity" | "startRun" | "close" | "open" | "refreshTitle">;
-  watches: Pick<Client["watches"], "create" | "list" | "get" | "extractions" | "asks" | "checks" | "documents" | "done" | "reopen" | "setPr" | "setFullHandoff" | "messages" | "addMessage" | "activity" | "startRun" | "replyRounds" | "path">;
+  watches: Pick<Client["watches"], "create" | "list" | "get" | "extractions" | "asks" | "documents" | "done" | "reopen" | "setPr" | "setFullHandoff" | "messages" | "addMessage" | "activity" | "startRun" | "replyRounds" | "path">;
   extractions: Pick<Client["extractions"], "list" | "get" | "file" | "drop" | "chat" | "fixHere" | "unfix">;
   asks: Pick<Client["asks"], "list" | "get" | "done" | "dismiss" | "chat">;
   replies: Pick<Client["replies"], "update">;
