@@ -22,7 +22,7 @@ import { run, runnerState, stackRow, stackRun, stacks } from "../test/fixtures.t
 import { mockClipboard } from "../test/clipboard.ts";
 import { OpsPage, RELEASES_PAGE } from "./OpsPage.tsx";
 import { STACK_REPORT_LIMIT_MS } from "./RunCard.tsx";
-import { changes, fakeClient, InTeam, reload, renderApp, setupUser, view, type View } from "../test/render.tsx";
+import { changes, fakeClient, InTeam, reload, setupUser, view, type View } from "../test/render.tsx";
 import { formatRelative } from "../time.ts";
 import { CLOCK_MS, FALLBACK_LOAD_MS } from "../useLive.ts";
 import { expectSmallIcons, expectWatchIcon } from "../test/iconLinks.ts";
@@ -2018,7 +2018,8 @@ describe("the Runners tab and the runner warning line", () => {
     reportedAt: ago(30_000),
     ...over,
   });
-  const lease = { runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: ago(-60_000) };
+  // A function: the lease ends 60 s after the test makes it, not 60 s after vitest collects the file.
+  const lease = () => ({ runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: ago(-60_000) });
   const checkoutReport = (over: Partial<CheckoutReport> = {}): CheckoutReport => ({
     status: "current",
     base: "main",
@@ -2041,7 +2042,7 @@ describe("the Runners tab and the runner warning line", () => {
     fakeClient({
       ops: async () => ops(),
       health: async () => ({ ok: true, contract: CONTRACT }),
-      runners: async () => [runnerState("WT", { lease, report: runnerReport() })],
+      runners: async () => [runnerState("WT", { lease: lease(), report: runnerReport() })],
       checkout: async () => ({ report: checkoutReport() }),
       disk: async () => ({ report: diskReport() }),
       ...over,
@@ -2070,7 +2071,7 @@ describe("the Runners tab and the runner warning line", () => {
 
   it("opens the Runners tab with the runner row of the team: head, running runs, checkout, disks and claim", async () => {
     const usageLimit = { since: ago(60 * 60_000), resetsAt: ago(-4 * 60 * 60_000), limit: "five_hour" };
-    const v = view(healthy({ runners: async () => [runnerState("WT", { lease, report: runnerReport({ usageLimit }) })] }), RUNNERS);
+    const v = view(healthy({ runners: async () => [runnerState("WT", { lease: lease(), report: runnerReport({ usageLimit }) })] }), RUNNERS);
     const panel = await within(page(v)).findByRole("tabpanel", { name: "Runners" });
     expect(tab(v, "Runners")).toHaveAttribute("aria-selected", "true");
     const row = await within(within(panel).getByRole("list", { name: "Runners" })).findByRole("article", { name: "WT" });
@@ -2081,47 +2082,23 @@ describe("the Runners tab and the runner warning line", () => {
     expect(within(row).getByText(/paused at a Claude usage limit/)).toBeInTheDocument();
   });
 
-  const expired = { ...lease, expiresAt: ago(60_000) };
-  it.each([
-    ["no runner holds the lease", { runners: async () => [runnerState("WT", { report: runnerReport() })] }, "offline"],
-    ["the lease is over", { runners: async () => [runnerState("WT", { lease: expired, report: runnerReport() })] }, "offline"],
-    ["the team has no runner report", { runners: async () => [] }, "offline"],
-    ["the runner has an older contract", { runners: async () => [runnerState("WT", { lease, report: runnerReport({ contract: "6" }) })] }, "older contract"],
-    ["the checkout is behind", { checkout: async () => ({ report: checkoutReport({ status: "skipped", behind: 2, reason: "dirty" }) }) }, "checkout behind"],
-    ["the checkout skipped with no count", { checkout: async () => ({ report: checkoutReport({ status: "skipped", behind: null, reason: "the fetch failed" }) }) }, "checkout not updated"],
-    ["no checkout report came", { checkout: async () => ({ report: null }) }, "no checkout report"],
-    ["the checkout report is old", { checkout: async () => ({ report: checkoutReport({ reportedAt: ago(6 * 60_000) }) }) }, "no checkout report"],
-    ["a disk is below the limit", { disk: async () => ({ report: diskReport({ held: true, disks: [{ path: "/", free: GIB, size: 100 * GIB, error: null }] }) }) }, "disk below the limit"],
-    ["the runner could not read a disk", { disk: async () => ({ report: diskReport({ disks: [{ path: "/", free: null, size: null, error: "EACCES" }] }) }) }, "a disk not read"],
-    ["no disk report came", { disk: async () => ({ report: null }) }, "no disk report"],
-    ["the disk report is old", { disk: async () => ({ report: diskReport({ reportedAt: ago(6 * 60_000) }) }) }, "no disk report"],
-    [
-      "LINEAR_TOKEN sees no Linear team",
-      { runners: async () => [runnerState("WT", { lease, report: runnerReport({ linear: { key: "WT", problem: "team", checkedAt: ago(60_000) } }) })] },
-      "Linear team not visible",
-    ],
-    [
-      "Linear refuses LINEAR_TOKEN",
-      { runners: async () => [runnerState("WT", { lease, report: runnerReport({ linear: { key: "WT", problem: "token", checkedAt: ago(60_000) } }) })] },
-      "Linear token refused",
-    ],
-    [
-      "the claim stopped",
-      { runners: async () => [runnerState("WT", { lease, report: runnerReport({ claimStop: { reason: "a bad run", since: ago(60_000), retryAt: ago(-60_000) } }) })] },
-      "claim stopped",
-    ],
-    [
-      "the usage is paused",
-      { runners: async () => [runnerState("WT", { lease, report: runnerReport({ usageLimit: { since: ago(60_000), resetsAt: ago(-60 * 60_000), limit: "five_hour" } }) })] },
-      "paused at a usage limit",
-    ],
-  ] as const)("warns on the other tabs when %s", async (_, over, state) => {
-    for (const path of ["/ops", COMMANDS, STACKS, HEALTH]) {
-      const { container, unmount } = renderApp(healthy(over), path);
-      const status = await within(page(within(container))).findByText(`Runner of WT: ${state}.`);
-      expect(status).toHaveAttribute("role", "status");
-      unmount();
-    }
+  // The 16 states of the line are a table of RunnerWarning.test.tsx. Here, one state shows that the page has the line
+  // on each tab other than Runners.
+  it.each(["/ops", COMMANDS, STACKS, HEALTH])("warns on the tab of %s", async (path) => {
+    const v = view(healthy({ runners: async () => [] }), path);
+    expect(await within(page(v)).findByText("Runner of WT: offline.")).toHaveAttribute("role", "status");
+  });
+
+  // Each time of a fixture is relative to the time of the test, not to the time when vitest collects the file: a slow
+  // file gets to this block more than 60 s later (WT-1213).
+  it("shows no warning line for a healthy runner when the clock is more than 60 s after the collection of the file", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(Date.now() + 61_000);
+    const client = healthy();
+    const v = view(client, "/ops");
+    await releaseButton(v);
+    await settled(client);
+    expect(warning(v)).toBeNull();
   });
 
   it.each([
@@ -2138,7 +2115,7 @@ describe("the Runners tab and the runner warning line", () => {
 
   it("does not blame the runner for a lease that ends after the refresh of the runners fails", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    let load: () => Promise<RunnerState[]> = async () => [runnerState("WT", { lease: { ...lease, expiresAt: ago(-30_000) }, report: runnerReport() })];
+    let load: () => Promise<RunnerState[]> = async () => [runnerState("WT", { lease: { ...lease(), expiresAt: ago(-30_000) }, report: runnerReport() })];
     const client = healthy({ runners: () => load() });
     const v = view(client, "/ops");
     await releaseButton(v);
@@ -2185,7 +2162,7 @@ describe("the Runners tab and the runner warning line", () => {
     ["the report has no check of Linear", null],
     ["LINEAR_TOKEN reads the Linear team", { key: "WT", problem: null, checkedAt: ago(60_000) }],
   ] as const)("shows no warning line when %s", async (_, linear) => {
-    const client = healthy({ runners: async () => [runnerState("WT", { lease, report: runnerReport({ linear }) })] });
+    const client = healthy({ runners: async () => [runnerState("WT", { lease: lease(), report: runnerReport({ linear }) })] });
     const v = view(client, "/ops");
     await releaseButton(v);
     await settled(client);
@@ -2195,7 +2172,7 @@ describe("the Runners tab and the runner warning line", () => {
   it("does not name a problem of Linear from the last load after a failed refresh of the runners", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const linear = { key: "WT", problem: "token" as const, checkedAt: ago(60_000) };
-    let load: () => Promise<RunnerState[]> = async () => [runnerState("WT", { lease: { ...lease, expiresAt: ago(-120_000) }, report: runnerReport({ linear }) })];
+    let load: () => Promise<RunnerState[]> = async () => [runnerState("WT", { lease: { ...lease(), expiresAt: ago(-120_000) }, report: runnerReport({ linear }) })];
     const client = healthy({ runners: () => load() });
     const v = view(client, "/ops");
     expect(await within(page(v)).findByText("Runner of WT: Linear token refused.")).toBeInTheDocument();
@@ -2243,7 +2220,7 @@ describe("the Runners tab and the runner warning line", () => {
 
   it("puts a state that comes later in the status that is already there", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    let load: () => Promise<RunnerState[]> = async () => [runnerState("WT", { lease, report: runnerReport() })];
+    let load: () => Promise<RunnerState[]> = async () => [runnerState("WT", { lease: lease(), report: runnerReport() })];
     const client = healthy({ runners: () => load() });
     const v = view(client, "/ops");
     await releaseButton(v);
@@ -2266,7 +2243,7 @@ describe("the Runners tab and the runner warning line", () => {
   });
 
   it("names the team of the page in the line, and the link stays under the team", async () => {
-    const v = view(healthy({ runners: async () => [runnerState("WT", { lease, report: runnerReport() }), runnerState("NS", { report: runnerReport() })] }), "/ns/ops");
+    const v = view(healthy({ runners: async () => [runnerState("WT", { lease: lease(), report: runnerReport() }), runnerState("NS", { report: runnerReport() })] }), "/ns/ops");
     // The route of the team waits for the teams of GET /teams before the page shows.
     const region = await v.findByRole("region", { name: "Ops" });
     expect(await within(region).findByText("Runner of NS: offline.")).toBeInTheDocument();
