@@ -12,10 +12,12 @@ import {
   createClient,
   type Team,
 } from "@watchtower/contract";
+import { readStarterBundle, STARTER_DIR } from "./starter-bundle.ts";
 
 // The bundle:seed command (ADR 0034, Seed): writes the instruction files as the first version of the bundle of WT,
 // through the api with WATCHTOWER_TOKEN. The files are from the export file of make bundle-export. With no export
-// file, it creates the bundle with no version, and reads no git commit: a person writes the bundle in /bundles/wt.
+// file, they are the starter bundle of the checkout (starter-bundle.ts). It reads no git commit. After the seed, a
+// person edits the bundle in /bundles/wt: a change to the starter bundle reaches only a store with no version.
 
 export const SEED_BUNDLE = "wt";
 export const SEED_TEAM: Team = "WT";
@@ -24,7 +26,8 @@ export const SEED_FILE = ".bundles/wt.json";
 
 const git = (cwd: string, args: string[]) => execFileSync("git", args, { cwd, maxBuffer: 64 * 1024 * 1024 });
 
-// The files of a seed, and where they are from: the export file. The note of the version names it.
+// The files of a seed, and where they are from: the export file or the starter bundle. The note of the version and
+// the printed line name it.
 export type SeedSource = { from: string; files: BundleFile[] };
 
 // The top of the git checkout at cwd.
@@ -53,34 +56,33 @@ export const seedFilePath = (top: string, env: string | undefined) => {
   return isAbsolute(file) ? file : join(top, file);
 };
 
-// The source of the seed. With no BUNDLE_SEED_FILE (file is undefined or empty): SEED_FILE when it exists, else null.
-// With BUNDLE_SEED_FILE: that file, and an error when it does not exist. top is the top of the checkout. It runs no
-// git.
-export function readSeedSource(top: string, file: string | undefined): SeedSource | null {
+// The name of the starter bundle in the note of the version and in the printed line.
+export const STARTER_FROM = `the starter bundle (${STARTER_DIR}/)`;
+
+// The source of the seed. With no BUNDLE_SEED_FILE (file is undefined or empty): SEED_FILE when it exists, else the
+// starter bundle, and an error that names its path when the checkout has no starter bundle. With BUNDLE_SEED_FILE:
+// that file, and an error when it does not exist. top is the top of the checkout. It runs no git.
+export function readSeedSource(top: string, file: string | undefined): SeedSource {
   const path = seedFilePath(top, file);
   if (existsSync(path)) return readSeedFile(path, top);
   if (file) throw new Error(`${path} does not exist`);
-  return null;
+  return { from: STARTER_FROM, files: readStarterBundle(top) };
 }
 
-// seeded: version 1 from the source. empty: no source, so the bundle has no version. exists: the bundle has a version.
-export type SeedResult = "seeded" | "empty" | "exists";
-
-// The line of a seed with no source.
-export const EMPTY_SEED_LINE = `bundle: ${SEED_BUNDLE} has no version: put an export file of make bundle-export at ${SEED_FILE} and run make up again, or write the bundle in /bundles/${SEED_BUNDLE}`;
+// seeded: version 1 from the source. exists: the bundle has a version.
+export type SeedResult = "seeded" | "exists";
 
 // The line that bundle:seed prints for the result. source is the source of a seeded result.
 export function seedLine(result: SeedResult, source: SeedSource | null): string {
   if (result === "seeded" && source) return `bundle: ${SEED_BUNDLE} version 1 from ${source.from}`;
-  if (result === "empty") return EMPTY_SEED_LINE;
   return `bundle: ${SEED_BUNDLE} is in the store, no seed`;
 }
 
 // Writes version 1 of the bundle from the source. It reads the source only for the write. With a version of the
 // bundle in the store, it writes no version. A bundle with no version, for example after a seed that stopped after
-// the create, gets its version 1. With no source (read gives null), the bundle stays with no version. When no bundle
-// has the team, for example after a seed that stopped after the write, the team gets the bundle. A team with a bundle
-// keeps it, also when it is another bundle.
+// the create, gets its version 1. It reads the source before the create: when the read fails, the seed fails and
+// creates no bundle. When no bundle has the team, for example after a seed that stopped after the write, the team
+// gets the bundle. A team with a bundle keeps it, also when it is another bundle.
 export async function seedBundle({
   client,
   writer,
@@ -90,7 +92,7 @@ export async function seedBundle({
 }: {
   client: Pick<Client, "bundles">;
   writer: BundleWriter;
-  read: () => SeedSource | null;
+  read: () => SeedSource;
   bundle?: string;
   team?: Team;
 }): Promise<SeedResult> {
@@ -105,6 +107,7 @@ export async function seedBundle({
   };
   let found = (await client.bundles.list()).find((b) => b.name === bundle);
   if (found?.current) return exists();
+  const source = read();
   if (!found) {
     try {
       found = await writer.create({ name: bundle });
@@ -112,11 +115,6 @@ export async function seedBundle({
       // Another seed created it after the list.
       if (!(err instanceof ApiRequestError && err.status === 409)) throw err;
     }
-  }
-  const source = read();
-  if (!source) {
-    await claimTeam();
-    return "empty";
   }
   try {
     await writer.write(bundle, { base: null, note: `Seed from ${source.from}`, files: source.files });

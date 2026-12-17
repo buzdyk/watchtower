@@ -97,12 +97,12 @@ check "the bundle export sends the token of the primary .env, and the output doe
   '[ "$(cat "$tmp/bundle-auth")" = "Bearer secret" ] && [[ $out != *secret* ]]'
 kill "$bundle_pid" 2>/dev/null; wait "$bundle_pid" 2>/dev/null
 out=$(WORKTREE_BUNDLE_SRC="$src" mw NAME=bundle-down 2>&1); rc=$?
-check "the primary api does not answer: exit 0, one WARN line that names the bundle with no version, no .bundles/wt.json" \
-  '[ $rc -eq 0 ] && [ "$(printf "%s\n" "$out" | grep -c "^WARN: no bundle of WT from the primary api at http://localhost:$bundle_port (bundle-export: the api at .*did not answer: .*); the stack of the worktree creates the bundle of WT with no version\.$")" -eq 1 ] && [ ! -e "$repo/.worktrees/bundle-down/.bundles/wt.json" ] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$repo/.worktrees/bundle-down" ] && [[ $out != *secret* ]]'
+check "the primary api does not answer: exit 0, one WARN line that names the starter bundle, no .bundles/wt.json" \
+  '[ $rc -eq 0 ] && [ "$(printf "%s\n" "$out" | grep -c "^WARN: no bundle of WT from the primary api at http://localhost:$bundle_port (bundle-export: the api at .*did not answer: .*); the stack of the worktree seeds the bundle of WT from the starter bundle (bundles/starter/)\.$")" -eq 1 ] && [ ! -e "$repo/.worktrees/bundle-down/.bundles/wt.json" ] && [ "$(printf "%s\n" "$out" | tail -1)" = "WORKTREE=$repo/.worktrees/bundle-down" ] && [[ $out != *secret* ]]'
 sed -i "s/^WATCHTOWER_API_PORT=.*/WATCHTOWER_API_PORT=8100/" "$repo/.env"
 out=$(mw NAME=bundle-none 2>&1); rc=$?
-check "a worktree with no pnpm install: exit 0, a line that names the bundle with no version, no WARN" \
-  '[ $rc -eq 0 ] && [[ $out == *"no bundle export in $repo/.worktrees/bundle-none (no pnpm install, or no bundle-export.ts): the stack of the worktree creates the bundle of WT with no version"* ]] && [[ $out != *WARN* ]] && [ ! -e "$repo/.worktrees/bundle-none/.bundles" ]'
+check "a worktree with no pnpm install: exit 0, a line that names the starter bundle, no WARN" \
+  '[ $rc -eq 0 ] && [[ $out == *"no bundle export in $repo/.worktrees/bundle-none (no pnpm install, or no bundle-export.ts): the stack of the worktree seeds the bundle of WT from the starter bundle (bundles/starter/)"* ]] && [[ $out != *WARN* ]] && [ ! -e "$repo/.worktrees/bundle-none/.bundles" ]'
 
 # An existing worktree is not changed.
 before=$(cat "$wt/.env")
