@@ -762,7 +762,7 @@ a {
   color: var(--danger-fg);
 }
 
-/* The placeholder of a first load: as wide as its box and about half as high as a .state box. The 150 ms delay hides
+/* The placeholder of a first load: as wide as its box and about half as high as a .state box. The 500 ms delay hides
    it on a fast load. */
 .load-strip {
   position: relative;
@@ -781,8 +781,8 @@ a {
   border-radius: var(--radius);
   opacity: 0;
   animation:
-    load-strip-in 0.2s ease-out 150ms forwards,
-    load-strip-move 1.6s linear 150ms infinite;
+    load-strip-in 0.4s ease-in 500ms forwards,
+    load-strip-move 1.6s linear 500ms infinite;
 }
 
 @keyframes load-strip-in {
@@ -800,7 +800,7 @@ a {
 
 @media (prefers-reduced-motion: reduce) {
   .load-strip {
-    animation: load-strip-in 0s 150ms forwards;
+    animation: load-strip-in 0s 500ms forwards;
   }
 }
 

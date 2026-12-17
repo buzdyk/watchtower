@@ -6,7 +6,7 @@ Each page of the web app is under a team. The first segment of the path holds th
 
 - The teams are the rows of `GET /teams`, live on the topic `teams` (WT-1150). A team with no runner report is a team too. `WT` is always a team: first when the list does not have it.
 - A lowercase key that is not in the teams after the load of `GET /teams` shows the not found page. The pages of items are the exception: see below. An uppercase key (`/WT/ops`) also shows the not found page.
-- Before the load, the page of a team other than `WT` shows the placeholder strip of a load (`LoadStrip`). The strip shows after 150 ms, and a screen reader reads `Loading…`.
+- Before the load, the page of a team other than `WT` shows the placeholder strip of a load (`LoadStrip`). The strip shows after 500 ms, and a screen reader reads `Loading…`.
 - After a failed first load, the page of a team other than `WT` shows the error of the load. A later good load shows the page.
 
 The Dashboard of a team is at `/:team/dashboard`. The path `/:team` goes to it, with the query and the hash. The Dashboard has its own path because a static segment of an old URL wins over `:team`: for a team `OPS`, `/ops` is the old URL of the Ops page, but `/ops/dashboard` is the Dashboard of `OPS`.
