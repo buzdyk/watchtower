@@ -22,7 +22,7 @@ import { run, runnerState, stackRow, stackRun, stacks } from "../test/fixtures.t
 import { mockClipboard } from "../test/clipboard.ts";
 import { OpsPage, RELEASES_PAGE } from "./OpsPage.tsx";
 import { STACK_REPORT_LIMIT_MS } from "./RunCard.tsx";
-import { changes, fakeClient, InTeam, reload, setupUser, view, type View } from "../test/render.tsx";
+import { changes, fakeClient, InTeam, reload, renderApp, setupUser, view, type View } from "../test/render.tsx";
 import { formatRelative } from "../time.ts";
 import { CLOCK_MS, FALLBACK_LOAD_MS } from "../useLive.ts";
 import { expectSmallIcons, expectWatchIcon } from "../test/iconLinks.ts";
@@ -2141,7 +2141,7 @@ describe("the Runners tab and the runner warning line", () => {
     const fresh = (over: Parameters<typeof fakeClient>[0] = {}) =>
       healthy({
         stacks: async () => stacks({ reportedAt: ago(0) }),
-        runners: async () => [runnerState("WT", { lease: { ...lease, expiresAt: ago(-60_000) }, report: runnerReport() })],
+        runners: async () => [runnerState("WT", { lease: { ...lease(), expiresAt: ago(-60_000) }, report: runnerReport() })],
         ...over,
       });
     const first = fresh();
