@@ -436,7 +436,7 @@ out=$(m BUNDLE_IMPORT=env bundle-import)
 check "bundle-import gives the command bundle wt, no directory, no force, the checkout and the api of the checkout" \
   'grep -qx "BUNDLE=wt" <<<"$out" && grep -qx "BUNDLE_DIR=" <<<"$out" && grep -qx "FORCE=" <<<"$out" && grep -qx "BUNDLE_ROOT=$PWD" <<<"$out" && grep -qx "WATCHTOWER_API_URL=http://localhost:$port" <<<"$out"'
 out=$(m BUNDLE_IMPORT=env BUNDLE=light BUNDLE_DIR=other FORCE=1 bundle-import)
-check "bundle-import gives the command BUNDLE, BUNDLE_DIR and FORCE" \
+check "bundle-import takes BUNDLE, BUNDLE_DIR and FORCE of the command line of make" \
   'grep -qx "BUNDLE=light" <<<"$out" && grep -qx "BUNDLE_DIR=other" <<<"$out" && grep -qx "FORCE=1" <<<"$out"'
 m runner >/dev/null
 old=$(cat "$tmp/runner.pid")
