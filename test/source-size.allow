@@ -19,7 +19,6 @@
 1067 packages/runner/src/ops-tools.ts:createOpsTools
 1017 packages/runner/src/poll.ts
 946 packages/runner/src/poll.ts:createPoll
-636 packages/runner/src/pr-flow.ts
 600 packages/runner/src/pr-flow.ts:createPrFlow
 745 packages/runner/src/prompts.ts
 624 packages/runner/src/runner.ts
@@ -28,7 +27,6 @@
 363 packages/runner/src/stacks.ts:createStackSweep
 1006 packages/runner/src/supervisor.ts
 757 packages/runner/src/supervisor.ts:createSupervisor
-674 packages/runner/src/tools.ts
 361 packages/runner/src/tools.ts:createToolset
 886 packages/web/src/pages/Extractions.tsx
 311 packages/web/src/pages/Extractions.tsx:ExtractionCard
