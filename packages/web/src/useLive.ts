@@ -45,6 +45,9 @@ export function useLive<T>(load: () => Promise<T>, topics?: readonly ChangeTopic
   const startedAt = useRef(0);
   const dataSeq = useRef(0);
   const errorSeq = useRef(0);
+  const mounted = useRef(false);
+  // The key of the data of the last render: undefined with no key, and before the data of the key.
+  const dataKey = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     loadRef.current = load;
@@ -98,12 +101,22 @@ export function useLive<T>(load: () => Promise<T>, topics?: readonly ChangeTopic
   // Each new data of the key goes to the cache: the data of a load and the change of an update. A load that ends
   // after the unmount sets no state, so the cache keeps what it had.
   useEffect(() => {
+    dataKey.current = state.data === undefined ? undefined : state.key;
     if (state.key !== undefined && state.data !== undefined) saveLive(state.key, state.data);
   }, [state.key, state.data]);
 
+  useEffect(() => {
+    mounted.current = true;
+    return () => void (mounted.current = false);
+  }, []);
+
   const update = useCallback((change: (data: T) => T) => {
     version.current += 1;
-    setState((prev) => (prev.data === undefined ? prev : { ...prev, data: change(prev.data) }));
+    if (mounted.current) return setState((prev) => (prev.data === undefined ? prev : { ...prev, data: change(prev.data) }));
+    // After the unmount, no state takes the change. It goes to the saved data of the key, so the next mount shows it.
+    const key = dataKey.current;
+    const data = saved<T>(key);
+    if (key !== undefined && data !== undefined) saveLive(key, change(data));
   }, []);
 
   // The hook gives no data and no error of another key.

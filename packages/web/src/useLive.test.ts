@@ -375,6 +375,19 @@ describe("useLive with saved data", () => {
     expect(keyed(() => new Promise<string[]>(() => {}), "list").result.current.data).toEqual(["a", "b"]);
   });
 
+  it("update after the unmount changes the saved data, and saves nothing for a key with no data", async () => {
+    const { result, unmount } = keyed(() => Promise.resolve(["a"]), "list");
+    await act(async () => {});
+    unmount();
+    result.current.update((list) => [...list, "b"]);
+    expect(keyed(() => new Promise<string[]>(() => {}), "list").result.current.data).toEqual(["a", "b"]);
+
+    const pending = keyed(() => new Promise<string[]>(() => {}), "other");
+    pending.unmount();
+    pending.result.current.update(() => ["x"]);
+    expect(keyed(() => new Promise<string[]>(() => {}), "other").result.current.data).toBeUndefined();
+  });
+
   it("drops a load that ends after the unmount, and the cache keeps what it had", async () => {
     await save("done:WT:50", "old");
     const late = deferred<string>();
