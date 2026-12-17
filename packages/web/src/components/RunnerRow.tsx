@@ -72,8 +72,9 @@ const labelOf = (run: Run) => (run.chatId !== null ? "Chat" : (run.issue ?? "Wat
 const nameOf = (run: Run) => (run.chatId !== null ? `Chat ${run.chatId}` : undefined);
 
 // The running runs of the team, each with a link to the page of its watch or chat. An ops run is not a run of the
-// runner: the supervisor runs it (ADR 0017). Nothing before the first load. After a failed refresh, the list of the
-// last load is old, so the line does not show it.
+// runner: the supervisor runs it (ADR 0017). On a first mount, nothing before the load. On a later mount, the saved
+// list (useLive) shows until the load ends. After a failed refresh, the list of the last load is old, so the line does
+// not show it.
 function RunningRuns({ team }: { team: Team }) {
   const client = useClient();
   const runs = useLive(() => client.runs.list({ team, status: "running" }), topicsOf("runs"), liveKey("runningRuns", team));
