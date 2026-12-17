@@ -60,9 +60,8 @@ export type GitHubPort = {
   // branch has no open PR.
   findOpenPr: (input: { cwd: string; branch: string }) => Promise<OpenPr | null>;
   // Pushes the sha, or HEAD when no sha is given, to the branch on origin, with no force. Git rejects a push that is
-  // not a fast-forward. force: git replaces the branch on origin, also when the push is not a fast-forward. Use it only
-  // on a branch that the runner owns.
-  pushHead: (input: { cwd: string; branch: string; sha?: string; force?: boolean }) => Promise<void>;
+  // not a fast-forward.
+  pushHead: (input: { cwd: string; branch: string; sha?: string }) => Promise<void>;
   // Sets the body of the PR.
   setPrBody: (input: { cwd: string; url: string; body: string }) => Promise<void>;
   // Marks a draft PR ready for review.
@@ -110,8 +109,7 @@ export type GitHubPort = {
   createRelease: (input: { cwd: string; tag: string; sha: string; notes: string; latest: boolean }) => Promise<string>;
 };
 
-// headBranch: the head branch of the PR (headRefName). The merge check holds the PR of the test branch (ADR 0027).
-export type PrMergeInput = MergeInput["pr"] & Pick<MergeInput, "checks" | "files"> & { headBranch: string };
+export type PrMergeInput = MergeInput["pr"] & Pick<MergeInput, "checks" | "files">;
 
 export { HeadMovedError, MergePendingError, MergeRetryError, type MergePrInput };
 
@@ -575,9 +573,9 @@ export function createGitHub({
       return { ...open, createdAt: openTime(open) };
     },
 
-    async pushHead({ cwd, branch, sha = "HEAD", force = false }) {
+    async pushHead({ cwd, branch, sha = "HEAD" }) {
       // No password prompt, and a time limit, as in a fetch.
-      await run("git", ["push", ...(force ? ["--force"] : []), "origin", `${sha}:refs/heads/${branch}`], cwd, {
+      await run("git", ["push", "origin", `${sha}:refs/heads/${branch}`], cwd, {
         env: { ...env, GIT_TERMINAL_PROMPT: "0" },
         timeout: PUSH_TIMEOUT_MS,
       });
@@ -683,7 +681,7 @@ export function createGitHub({
       const { repo, number } = prPath(url);
       const out = await run(
         "gh",
-        ["pr", "view", url, "--json", "state,isDraft,mergeable,headRefOid,headRefName,baseRefName,changedFiles"],
+        ["pr", "view", url, "--json", "state,isDraft,mergeable,headRefOid,baseRefName,changedFiles"],
         cwd,
       );
       const pr = JSON.parse(out) as Record<string, unknown>;
@@ -740,12 +738,8 @@ export function createGitHub({
       if (typeof pr.changedFiles !== "number" || count < pr.changedFiles) {
         throw new Error(`gh api listed ${count} files of ${url}, and the PR changes ${JSON.stringify(pr.changedFiles)}`);
       }
-      if (typeof pr.headRefName !== "string" || !pr.headRefName) {
-        throw new Error(`gh pr view gave the head branch ${JSON.stringify(pr.headRefName)} for ${url}`);
-      }
       return {
         base: pr.baseRefName,
-        headBranch: pr.headRefName,
         defaultBranch: await defaultBranch(repo, cwd),
         draft: pr.isDraft,
         state: pr.state,

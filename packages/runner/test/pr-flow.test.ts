@@ -30,7 +30,6 @@ function prFlowOf({
         blocked: null,
       })),
       unsettledPrs: vi.fn(async (_input: { team: string }): Promise<Array<{ watchId: string; prUrl: string }>> => []),
-      dropChecks: vi.fn(async (_id: string, _input: { prUrl: string; reason: string }): Promise<unknown[]> => []),
     },
     releases: { unpublished: vi.fn(async () => [release({ status: "done", number: 7, sha: "a".repeat(40) })]), publish: vi.fn() },
   };

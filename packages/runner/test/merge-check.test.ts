@@ -177,15 +177,6 @@ describe("the merge check", () => {
     expect(github.mergePr).not.toHaveBeenCalled();
   });
 
-  // WT-1223: the branch of the old test PR has no hold: the rule decides, as for each branch.
-  it("merges a PR of the branch watchtower/release-checks when the rule gives merge", async () => {
-    const store = await storeSettings({ mergeMain: "never", autoMerge: "rules" });
-    const { github, runner } = setup([watchRow()], { settings: store.settings, repos: fixedRepos("buzdyk/watchtower") });
-    github.prMergeInput.mockResolvedValue({ ...(await github.prMergeInput({ cwd: "/repo", url: prUrl })), headBranch: "watchtower/release-checks" });
-    await runner.checkMergeVerdicts();
-    expect(github.mergePr).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl, headSha: HEAD_SHA });
-  });
-
   it("holds a PR at the head of its round when the runner cannot read the current name of its repo", async () => {
     const repos = fixedRepos("acme/product");
     const { fake, github, runner } = setup([watchRow()], { repos });

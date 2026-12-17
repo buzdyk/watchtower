@@ -454,7 +454,6 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
         draft: false,
         state: "OPEN",
         headSha: HEAD_SHA,
-        headBranch: "buzdykgregory/wt-12-feature",
         mergeable: true,
         checks: [{ name: "test", conclusion: "success" }],
         files: ["packages/runner/src/runner.ts"],
