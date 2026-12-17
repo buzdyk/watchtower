@@ -77,15 +77,11 @@ const SEED: TeamSettings = {
     "packages/runner/src/issue-tools.ts",
     "packages/runner/src/scoping-tools.ts",
     "packages/runner/src/ops-tools.ts",
-    "packages/runner/src/test-tools.ts",
-    "packages/runner/src/test-pr.ts",
-    "packages/runner/src/pr-url.ts",
   ],
   testPaths: ["**/test/**", "**/tests/**", "**/__tests__/**", "**/spec/**", "**/*.test.*", "**/*.spec.*", "**/*_test.*", "**/test_*.*"],
   maxRuns: 5,
   // The seed has no maxOpenPrs: the read gives the default.
   maxOpenPrs: 4,
-  releaseCheckWrites: false,
   outputProofThreshold: 0.8,
   lightReviewThreshold: 0.8,
   skimMaxLines: 50,
@@ -218,9 +214,8 @@ describe("team settings", () => {
       [{ base: null, note: "", settings: { ...settings, autoMerge: "always" } }, "settings.autoMerge"],
       [{ base: null, note: "", settings: { ...settings, maxRuns: 0 } }, "settings.maxRuns"],
       [{ base: null, note: "", settings: { ...settings, maxRuns: 1.5 } }, "settings.maxRuns"],
-      [{ base: null, note: "", settings: { ...settings, releaseCheckWrites: 1 } }, "settings.releaseCheckWrites"],
-      [{ base: null, note: "", settings: { ...settings, releaseCheckWrites: "on" } }, "settings.releaseCheckWrites"],
-      [{ base: null, note: "", settings: { ...settings, releaseCheckWrites: undefined, releaseTestPr: 12 } }, "settings"],
+      [{ base: null, note: "", settings: { ...settings, releaseCheckWrites: true } }, "settings"],
+      [{ base: null, note: "", settings: { ...settings, releaseTestPr: 12 } }, "settings"],
       [{ base: null, note: "", settings: { ...settings, mergeHoldPaths: "docs/**" } }, "settings.mergeHoldPaths"],
       [{ base: null, note: "", settings: { ...settings, outputProofThreshold: 1.01 } }, "settings.outputProofThreshold"],
       [{ base: null, note: "", settings: { ...settings, outputProofThreshold: -0.1 } }, "settings.outputProofThreshold"],
@@ -307,19 +302,26 @@ describe("team settings", () => {
 
   // The test PR file force-pushes and writes with the tokens of the runner, as the test tools do (ADR 0027). The bundle
   // import calls createBundleWriter, as the bundle seed does (ADR 0036, Hold paths). Version 1 is from before the two.
-  it("the default hold paths hold the test PR file and the bundle import, and a WT write with autoMerge rules and the seed hold paths without them gets 400", async () => {
-    const later = ["packages/runner/src/test-pr.ts", "packages/api/src/bundle-import.ts"];
+  it("the default hold paths hold the bundle import, and a WT write with autoMerge rules and the seed hold paths without it gets 400", async () => {
+    const later = ["packages/api/src/bundle-import.ts"];
     for (const file of later) {
       expect(DEFAULT_TEAM_SETTINGS.mergeHoldPaths).toContain(file);
       expect(SEED.mergeHoldPaths).not.toContain(file);
       expect(existsSync(`${REPO_ROOT}${file}`), file).toBe(true);
     }
-    expect(DEFAULT_TEAM_SETTINGS.fullReviewPaths).toContain("packages/runner/src/test-pr.ts");
     const { call } = await setup();
     const res = await writer(call)("WT", 1, { ...SEED, autoMerge: "rules" });
     expect(res.status).toBe(400);
-    expect(issues(res.body)).toEqual([expect.stringMatching(/^settings\.mergeHoldPaths: .* Add: packages\/runner\/src\/test-pr\.ts, packages\/api\/src\/bundle-import\.ts\.$/)]);
+    expect(issues(res.body)).toEqual([expect.stringMatching(/^settings\.mergeHoldPaths: .* Add: packages\/api\/src\/bundle-import\.ts\.$/)]);
     expect((await call("GET", "/teams/WT/settings/versions")).body).toHaveLength(1);
+  });
+
+  // WT-1220: the test tools are gone, so no glob for them is a required hold path.
+  it("a WT write with autoMerge rules needs no hold path for the removed test tools", async () => {
+    const { call } = await setup();
+    const required = ["packages/api/src/bundle-import.ts"];
+    const mergeHoldPaths = [...SEED.mergeHoldPaths.filter((p) => !p.includes("test-tools") && !p.includes("test-pr") && !p.includes("pr-url")), ...required];
+    expect((await writer(call)("WT", 1, { ...SEED, autoMerge: "rules", mergeHoldPaths })).status).toBe(201);
   });
 
   it("a WT write with autoMerge never does not check the hold paths", async () => {

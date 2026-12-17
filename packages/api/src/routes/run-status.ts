@@ -24,7 +24,6 @@ import {
   endOpsWatch,
   isEnded,
   requireNoActiveRun,
-  requireNoOtherCheckRun,
   requireNotStopped,
   requireRun,
   type RunRow,
@@ -232,8 +231,6 @@ export function runStatusRoutes(db: Api) {
             await requireNoActiveRun(tx, run, run.id);
           }
         }
-        // A change to waiting or interrupted comes only from running, so only running needs the check.
-        if (input.status === "running") await requireNoOtherCheckRun(tx, run);
         // The change to running also sets the heartbeat. A waiting run keeps the heartbeat of its last turn,
         // and the heartbeat check of another runner must not find the new turn stale before its first beat.
         // It also sets chatBefore for the new turn, null when the input has none, so that the status of an

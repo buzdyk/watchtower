@@ -19,9 +19,7 @@ import { first, type Reader, type Store } from "../db/index.ts";
 import {
   activeRunStatuses,
   bundleVersions,
-  checks,
   fields,
-  releases,
   type Row,
   runnerReport,
   runStacks,
@@ -32,7 +30,6 @@ import {
   worktreeName,
 } from "../db/schema.ts";
 import { conflict, HttpError, issueHasActiveRun, notFound, now, watchHasActiveRun } from "../http.ts";
-import { endChecks } from "../routes/checks.ts";
 import { withdrawWaitingFixes } from "./extractions.ts";
 import { giveBackMessage } from "../routes/messages.ts";
 import { byOwner, ownedByTeam, ownerOf } from "../routes/owner.ts";
@@ -99,23 +96,20 @@ export function requireNotStopped(run: { stoppedAt: string | null }) {
 // of the replies ends with its own ack.
 const keptOnStop: WakeupReason[] = ["file-extraction", "send-replies"];
 
-// An ops run and a check run end their watch in the write that ends the run. A done watch keeps its doneAt. An
-// interrupted ops run keeps its watch open. Only a change from an active status to done or failed ends the watch:
-// a write to an ended run does not end a watch that the user opened again (WT-556).
-// A check run first gives its running checks to the user (ADR 0024). A release ops run first fails its running
-// release (ADR 0023). The checks of Mark done (doneBlocker) also apply: when a check fails, for example when a user
-// message waits, the watch stays open, and the end of the next turn ends it. An ops run also clears the drain record
-// that names it (WT-818).
+// An ops run ends its watch in the write that ends the run. A done watch keeps its doneAt. An interrupted ops run keeps
+// its watch open. Only a change from an active status to done or failed ends the watch: a write to an ended run does
+// not end a watch that the user opened again (WT-556). A release ops run first fails its running release (ADR 0023).
+// The checks of Mark done (doneBlocker) also apply: when a check fails, for example when a user message waits, the
+// watch stays open, and the end of the next turn ends it. An ops run also clears the drain record that names it
+// (WT-818).
 export async function endOpsWatch(tx: Store, before: RunRow, row: RunRow) {
-  if ((row.kind !== "ops" && row.kind !== "check") || isEnded(before.status) || !isEnded(row.status)) return;
-  if (row.kind === "ops") await clearDrain(tx, eq(runnerReport.drainOpsRunId, row.id));
-  // An ops run and a check run are runs of a watch.
-  if (row.kind === "check") await endChecks(tx, { ...row, watchId: row.watchId! });
+  if (row.kind !== "ops" || isEnded(before.status) || !isEnded(row.status)) return;
+  await clearDrain(tx, eq(runnerReport.drainOpsRunId, row.id));
   if (row.opsAction === "release") await failRunningRelease(tx, row.id, row.updatedAt);
   await closeOpsWatch(tx, row, row.updatedAt);
 }
 
-// The close of the watch by its ops run or check run: doneAt is at, the time of the write that closes the watch, and
+// The close of the watch by its ops run: doneAt is at, the time of the write that closes the watch, and
 // the doneReason is run-end. The feed reads the reason, not a time of the run: a later write to the run moves its
 // updatedAt, and the end of a chat turn in its chatBefore status sets its statusAt back (WT-896).
 async function closeOpsWatch(tx: Store, row: RunRow, at: string) {
@@ -123,24 +117,18 @@ async function closeOpsWatch(tx: Store, row: RunRow, at: string) {
   await closeIfNoBlocker(tx, row.watchId, at, "run-end");
 }
 
-// A delivered ack can come after the end of the turn that got the wakeup: a failed ack is sent again on a later
-// poll. The pending wakeup then kept the watch open at the end of the run, so the ack ends the watch after the
-// checks of Mark done. The ack ends it only when the run ran after the wakeup was made: a wakeup that a turn did
-// not get keeps the watch open until the end of its own turn. The ack ends the watch of an ended ops run or check
-// run, and the watch of a scoping run that ended done when its draft is published with a child
-// (closePublishedParent).
+// A delivered ack can come after the end of the turn that got the wakeup: a failed ack is sent again on a later poll.
+// The pending wakeup then kept the watch open at the end of the run, so the ack ends the watch after the checks of Mark
+// done. The ack ends it only when the run ran after the wakeup was made: a wakeup that a turn did not get keeps the
+// watch open until the end of its own turn. The ack ends the watch of an ended ops run, and the watch of a scoping run
+// that ended done when its draft is published with a child (closePublishedParent).
 export async function closeWatchAfterAck(tx: Store, wakeup: { runId: string; createdAt: string }) {
   const row = await first(tx.select(fields(runs)).from(runs).where(eq(runs.id, wakeup.runId)).limit(1));
   if (!row || !isEnded(row.status) || !row.lastHeartbeatAt) return;
   if (Date.parse(row.lastHeartbeatAt) < Date.parse(wakeup.createdAt)) return;
-  if (row.kind === "ops" || row.kind === "check") await closeOpsWatch(tx, row, now());
+  if (row.kind === "ops") await closeOpsWatch(tx, row, now());
   else if (row.kind === "scoping" && row.status === "done" && row.watchId !== null) await closePublishedParent(tx, row.watchId, now());
 }
-
-// The active check run that a queued check run waits for. See activeCheckRun.
-export type CheckWait = Run["waitsForCheck"];
-
-const isQueuedCheck = (run: { kind: RunRow["kind"]; status: RunRow["status"] }) => run.kind === "check" && run.status === "queued";
 
 // A run with the rows that toRun reads with it. usage: the sums of its usage rows. toRun gives null when queries is 0.
 export type RunRead = { run: RunRow; stack: StackRow | null; version: VersionRef; settings: SettingsRef; usage: UsageTotals | null };
@@ -149,16 +137,17 @@ export type RunRead = { run: RunRow; stack: StackRow | null; version: VersionRef
 // of its bundle version, with the team and the number of its settings version, and with the totals of its usage rows, or null when it has none.
 // Only an ops run has a summary and a follow-up. An old row of another kind can have a summary: the API drops it.
 // Run does not show turnWakeupId and turnRunner: only the change to running and the runner checks read them.
-// Only a queued check run gets the wait, and not when the wait is the run itself: a claim can start the run between
-// the two reads.
 // The shape goes through StoredHandoffShape: a shape from before the thresholds gets its threshold keys. A shape that
 // does not parse gives 500. The outcome goes through StoredHandoffOutcome: an outcome from before WT-921 gets rounds null.
 // Run.handBack has no at: only the digest of the watch reads it.
 // Run.chatBefore has only status and error: the two times of StoredChatBefore are for the change of status in the api.
-export function toRun(
-  { run: { turnWakeupId: _wakeup, turnRunner: _runner, stoppedBy: _by, stoppedVia: _via, handoffShape, handoffOutcome, handBack, chatBefore, ...rest }, stack, version, settings, usage }: RunRead,
-  wait: CheckWait,
-): Run {
+export function toRun({
+  run: { turnWakeupId: _wakeup, turnRunner: _runner, stoppedBy: _by, stoppedVia: _via, handoffShape, handoffOutcome, handBack, chatBefore, ...rest },
+  stack,
+  version,
+  settings,
+  usage,
+}: RunRead): Run {
   const row = {
     ...rest,
     handoffShape: handoffShape === null ? null : StoredHandoffShape.parse(handoffShape),
@@ -171,72 +160,11 @@ export function toRun(
     ...kind,
     bundleVersion: version,
     settingsVersion: settings,
-    waitsForCheck: isQueuedCheck(row) && wait?.runId !== row.id ? wait : null,
     usage: toUsage(usage),
   };
   if (!stack) return { ...run, stack: null };
   const { runId: _, ...report } = stack;
   return { ...run, stack: report satisfies RunStack };
-}
-
-// A check run is active: running, waiting or interrupted. A queued check run does not count. The check runs of a
-// team share the one test watch of the team, so the claim skips a queued check run of the team while one of the team
-// is active (ADR 0027, ADR 0033).
-const activeCheck = and(eq(runs.kind, "check"), inArray(runs.status, active.filter((s) => s !== "queued")));
-
-// The active check run of the team, other than exceptId, with the release of its checks, or null. The oldest one when
-// there are more. The checks of a check run all have the release that started the run.
-export async function activeCheckRun(store: Reader, team: Team, exceptId?: string): Promise<CheckWait> {
-  const row = await first(
-    store
-      .select({ runId: runs.id, watchId: runs.watchId, releaseId: releases.id, sha: releases.sha })
-      .from(runs)
-      .leftJoin(checks, eq(checks.checkRunId, runs.id))
-      .leftJoin(releases, eq(releases.id, checks.releaseId))
-      .where(and(activeCheck, ofTeam(team), exceptId ? ne(runs.id, exceptId) : undefined))
-      .orderBy(asc(runs.createdAt), asc(runs.seq), asc(checks.seq))
-      .limit(1),
-  );
-  if (!row) return null;
-  // A check run is a run of a check watch.
-  const { releaseId, sha, watchId, ...run } = row;
-  return { ...run, watchId: watchId!, release: releaseId === null ? null : { id: releaseId, sha } };
-}
-
-// Throws 409 that names the active check run of the team when the run is another check run of the team: a check run
-// does not start while another check run of its team is active, as in the claim (ADR 0027, ADR 0033). A check run is
-// a run of a check watch.
-export async function requireNoOtherCheckRun(store: Reader, run: RunRow): Promise<void> {
-  if (run.kind !== "check" || run.watchId === null) return;
-  const team = (await teamsOf(store, [run.watchId])).get(run.watchId);
-  const check = team ? await activeCheckRun(store, team, run.id) : null;
-  if (check) throw conflict(`another check run is active: ${check.runId}`);
-}
-
-// The team of each of the watches.
-async function teamsOf(store: Reader, watchIds: string[]): Promise<Map<string, Team>> {
-  if (watchIds.length === 0) return new Map();
-  const rows = await store.select({ id: watches.id, team: watches.team }).from(watches).where(inArray(watches.id, watchIds));
-  return new Map(rows.map((r) => [r.id, r.team]));
-}
-
-// The wait of a queued check run: the active check run of the team of its watch. Null for each other run.
-async function checkWaitOf(store: Reader, row: RunRow): Promise<CheckWait> {
-  if (!isQueuedCheck(row) || row.watchId === null) return null;
-  const team = (await teamsOf(store, [row.watchId])).get(row.watchId);
-  return team ? activeCheckRun(store, team) : null;
-}
-
-// The runs, each with its waitsForCheck. One read of the active check run for each team of a queued check run.
-export async function toRuns(store: Reader, rows: RunRead[]): Promise<Run[]> {
-  const queued = rows.filter((r) => isQueuedCheck(r.run) && r.run.watchId !== null);
-  const teamOfWatch = await teamsOf(store, [...new Set(queued.map((r) => r.run.watchId!))]);
-  const waits = new Map<Team, CheckWait>();
-  for (const team of new Set(teamOfWatch.values())) waits.set(team, await activeCheckRun(store, team));
-  return rows.map((r) => {
-    const team = r.run.watchId === null ? undefined : teamOfWatch.get(r.run.watchId);
-    return toRun(r, team === undefined ? null : (waits.get(team) ?? null));
-  });
 }
 
 // The runner sends the stack report of a worktree to the newest run of the worktree, over all watches and chats
@@ -293,19 +221,18 @@ export const selectRuns = (store: Reader) => {
     .leftJoinLateral(usage, sql`true`);
 };
 
+export const toRuns = (rows: RunRead[]): Run[] => rows.map(toRun);
+
 export const withStack = async (store: Reader, row: RunRow): Promise<Run> =>
-  toRun(
-    {
-      run: row,
-      stack: (await isNewestRun(store, row))
-        ? ((await first(store.select().from(runStacks).where(eq(runStacks.runId, row.id)).limit(1))) ?? null)
-        : null,
-      version: await versionRef(store, row.bundleVersionId),
-      settings: await settingsRef(store, row.settingsVersionId),
-      usage: await runUsageTotals(store, row.id),
-    },
-    await checkWaitOf(store, row),
-  );
+  toRun({
+    run: row,
+    stack: (await isNewestRun(store, row))
+      ? ((await first(store.select().from(runStacks).where(eq(runStacks.runId, row.id)).limit(1))) ?? null)
+      : null,
+    version: await versionRef(store, row.bundleVersionId),
+    settings: await settingsRef(store, row.settingsVersionId),
+    usage: await runUsageTotals(store, row.id),
+  });
 
 // Throws 409 when another active run exists for the issue, in the watch or in the chat. The store holds the rule:
 // the indexes runs_active_issue_unique, runs_active_watch_unique and runs_active_chat_unique. A write that this check
@@ -348,7 +275,7 @@ export async function activeOpsRun(store: Reader, team: Team, exceptId?: string)
       .orderBy(desc(runs.createdAt), desc(runs.seq))
       .limit(1),
   );
-  return row && toRun(row, null);
+  return row && toRun(row);
 }
 
 const badKind = (error: string) => new HttpError(400, { error, issues: [{ path: "kind", message: error }] });
@@ -384,7 +311,7 @@ export async function insertRun(
     .values({ id: randomUUID(), ...run, kind, prompt, baseSha, branch, fromSighting, status: "queued", createdAt: at, updatedAt: at, statusAt: at })
     .returning(fields(runs));
   // A new run has no stack report, no bundle version, no settings version and no usage row.
-  return toRun({ run: row!, stack: null, version: null, settings: null, usage: null }, null);
+  return toRun({ run: row!, stack: null, version: null, settings: null, usage: null });
 }
 
 // Stops the run with the error: the run fails and gets stoppedAt, the lock against each write that makes it active

@@ -8,7 +8,6 @@ export const CHANGE_TOPICS = [
   "bundles",
   "chats",
   "checkout_report",
-  "checks",
   "disk_report",
   "draft_docs",
   "drafts",

@@ -2,7 +2,6 @@ import { ApiRequestError, type InProgressWatch } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
 import type { RunnerDeps } from "../../src/runner.ts";
 import {
-  check as checkOf,
   deferred,
   extraction,
   fakeGitHub,
@@ -31,7 +30,6 @@ describe("watches that the merge of their PR ends", () => {
     startedBy: null,
     startedVia: null,
     fullHandoff: false,
-    testPr: false,
     issueTitle: "Store the runs",
     issueStatus: "In Review",
     runCount: 1,
@@ -932,11 +930,9 @@ describe("watches that the merge of their PR ends", () => {
     expect(r.target()).toBe("buzdyk/watchtower");
   });
 
-  it("the poll reads no waiting checks, drops no check and renames no PR URL of a done watch", async () => {
+  it("the poll renames no PR URL of a done watch", async () => {
     const { fake, runner, github } = open([], fixedRepos("buzdyk/watchtower"));
     await runner.checkMergedPrs();
-    expect(fake.checks.waiting).not.toHaveBeenCalled();
-    expect(fake.watches.dropChecks).not.toHaveBeenCalled();
     expect(fake.watches.setPr).not.toHaveBeenCalled();
     expect(github.prState).not.toHaveBeenCalled();
   });

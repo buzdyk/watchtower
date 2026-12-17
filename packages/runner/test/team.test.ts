@@ -139,13 +139,11 @@ describe("teamClient", () => {
     expect(fake.sightings.pendingHints).toHaveBeenCalledWith(NS);
   });
 
-  it("sends the team on the unpublished releases of the publish check and on the waiting checks of the merged-PR poll", async () => {
+  it("sends the team on the unpublished releases of the publish check", async () => {
     const { fake, client } = fakeClient();
     const api = teamClient(client, "WT");
     await api.releases.unpublished();
-    await api.checks.waiting({ team: "NS" });
     expect(fake.releases.unpublished).toHaveBeenCalledWith({ team: "WT" });
-    expect(fake.checks.waiting).toHaveBeenCalledWith({ team: "WT" });
   });
 
   it("puts the team of the runner over a team in the arguments", async () => {

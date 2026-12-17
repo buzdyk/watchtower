@@ -23,7 +23,6 @@ const run = {
   opsFollowUp: null,
   heldBy: [],
   heldByPaths: [],
-  waitsForCheck: null,
   fromSighting: false,
   stoppedAt: null,
   bundleVersionId: null,
@@ -241,7 +240,7 @@ describe("runs.failUnreadable", () => {
 
 describe("watches.create", () => {
   const started = {
-    watch: { id: "w1", issue: "WT-12", team: "WT", createdAt: run.createdAt, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null, startedVia: null, fullHandoff: false, testPr: false },
+    watch: { id: "w1", issue: "WT-12", team: "WT", createdAt: run.createdAt, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null, startedVia: null, fullHandoff: false },
     run: { ...run, status: "queued", claimedAt: null },
   };
   const input = { prompt: "Look into it", issue: "WT-12" };
@@ -451,7 +450,6 @@ describe("runs.addUsage and usage.prs", () => {
   it.each([
     ["the merged PRs", (api: Client) => api.usage.prs({ team: "NS" }), "http://api/usage/prs?team=NS"],
     ["the unpublished releases", (api: Client) => api.releases.unpublished({ team: "WT" }), "http://api/releases?unpublished=1&team=WT"],
-    ["the waiting checks", (api: Client) => api.checks.waiting({ team: "WT" }), "http://api/checks/waiting?team=WT"],
   ])("gets %s of the team with the team in the query", async (_name, get, url) => {
     const { fetch, api } = client(200, []);
     expect(await get(api)).toEqual([]);
@@ -578,7 +576,7 @@ describe("watches.list", () => {
 });
 
 describe("watches.getReadable", () => {
-  const watch = { id: "w1", issue: "WT-12", team: "WT", createdAt: run.createdAt, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null, startedVia: null, fullHandoff: false, testPr: false, suggestions: [], messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, searches: [], usage: null };
+  const watch = { id: "w1", issue: "WT-12", team: "WT", createdAt: run.createdAt, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null, startedVia: null, fullHandoff: false, suggestions: [], messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, searches: [], usage: null };
 
   it("gives a run of an unknown kind in unreadable, and the other runs in watch.runs in their order (WT-840)", async () => {
     const runs = [run, { ...run, id: "run2", kind: "deploy" }, { ...run, id: "run3" }];
@@ -599,7 +597,7 @@ describe("watches.getReadable", () => {
 
 describe("watches.setFullHandoff", () => {
   it("posts the flag to /watches/:id/full-handoff and parses the watch", async () => {
-    const watch = { id: "w1", issue: "WT-12", team: "WT", createdAt: run.createdAt, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null, startedVia: null, fullHandoff: true, testPr: false };
+    const watch = { id: "w1", issue: "WT-12", team: "WT", createdAt: run.createdAt, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null, startedVia: null, fullHandoff: true };
     const c = client(200, watch);
     expect(await c.api.watches.setFullHandoff("w1", { fullHandoff: true })).toEqual(watch);
     const [url, init] = c.fetch.mock.calls[0]!;
@@ -797,7 +795,6 @@ describe("the team of a route", () => {
       [(api) => api.chats.list({ closed: true, team: "NS" }), "http://api/chats?closed=true&team=NS"],
       [(api) => api.feed({ team: "NS" }), "http://api/feed?team=NS"],
       [(api) => api.issues.list({ team: "NS" }), "http://api/issues?team=NS"],
-      [(api) => api.checks.waiting(), "http://api/checks/waiting"],
     ];
     for (const [send, url] of calls) {
       const { fetch, api } = client(200, {});

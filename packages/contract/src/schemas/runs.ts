@@ -21,9 +21,8 @@ import { OpsAction, OpsFollowUp, StoredHandoffOutcome, StoredHandoffShape } from
 // POST /chats and a message of a chat make it. A chat has no issue (ADR 0037).
 // ops: one of the fixed ops actions, in a new watch without an issue (ADR 0017). Only POST /ops makes it, and
 // only the supervisor claims it and its wakeups.
-// check: does the release checks of a live release, in a new watch without an issue (ADR 0024). Only the api makes
-// it, when a release that brings the PR of a waiting check, or that starts after
-// its merge, becomes done. It only reads.
+// check: the run of a release check, in a watch without an issue (ADR 0024). Watch Tower has no release checks since
+// ADR 0043: no route makes a check run, and the 25 done ones keep the kind.
 export const RunKind = z.enum(["scoping", "dev", "review", "handoff", "merge", "answer", "chat", "ops", "check"]);
 // The reasoning effort of a run: the effort option of query() in the Agent SDK. The runModels of the team settings
 // give it for each kind.
@@ -180,18 +179,11 @@ export const Run = z.object({
   // and the paths of the line that its files overlap. Empty when the run is not held for an overlap. The claim skips a
   // run with a non-empty heldByPaths that is not forced, as it skips a run with a non-empty heldBy.
   heldByPaths: z.array(HeldByPaths),
-  // The active check run that a queued check run waits for: a check run of the team of its watch, other than this
-  // run, that is running, waiting or interrupted. The claim skips the queued check run until that run ends (ADR
-  // 0027). Computed on read. release: the release that started the active check run, null when no check of the run
-  // names one. Null for each other run.
-  waitsForCheck: z
-    .object({ runId: Id, watchId: Id, release: z.object({ id: Id, sha: Sha.nullable() }).nullable() })
-    .nullable(),
   // True only for the dev run that Dev on a sighting starts (POST /sightings/:id/decision, action dev).
   // The runner then accepts the live status in SIGHTING_DEV_STATUSES also. False for each other run.
   fromSighting: z.boolean(),
   // When the user or the overseer stopped the run (POST /runs/:id/stop) or canceled it (POST /runs/:id/cancel), or the
-  // api stopped it (the issue left its team, or the start of the watch of the test PR with stopFirstRun). A stopped run
+  // api stopped it (the issue left its team). A stopped run
   // is failed, and no later write makes it active again. Null: no one stopped the run. A canceled run has the error
   // CANCELED_BY_USER or CANCELED_BY_OVERSEER (isCanceled).
   stoppedAt: Timestamp.nullable(),
@@ -260,7 +252,7 @@ export const isBranchName = (name: string) =>
 // Starts a watch and its first run. Without kind, the first run is a scoping run. A watch needs an issue: a chat
 // starts at POST /chats (ADR 0038). The schema takes a null issue, so that its 400 names the chat.
 export const CreateWatch = z
-  .object({
+  .strictObject({
     prompt: z.string().default(""),
     issue: IssueKey.nullable().default(null),
     kind: StartKind.optional(),
@@ -272,13 +264,6 @@ export const CreateWatch = z
     // The branch of the first run. A handoff, a merge or an answer run of the watch then works on the open PR of this
     // branch, not of the branch of the issue.
     branch: z.string().trim().min(1).refine(isBranchName, { message: BRANCH_NAME_MESSAGE }).optional(),
-    // True: the API stops the first run in the same write, so that the watch is open with no active run. Only with
-    // branch: the stopped run holds the branch of the watch.
-    stopFirstRun: z.boolean().optional(),
-  })
-  .refine((w) => !w.stopFirstRun || w.branch !== undefined, {
-    message: "only a watch with a branch stops its first run",
-    path: ["stopFirstRun"],
   })
   .refine((w) => w.issue !== null, { message: START_A_CHAT, path: ["issue"] })
   .transform((w) => ({ ...w, issue: w.issue!, kind: w.kind ?? "scoping" }) satisfies { issue: string; kind: StartKind });
@@ -310,13 +295,10 @@ export const SIGHTING_DEV_STATUSES: readonly string[] = ["Backlog", "Scoping", S
 // expectedPrUrl is a precondition: the API writes only when the stored PR URL is exactly this URL, in the same
 // statement as the write. Else it writes nothing and gives the stored watch. Null means that the watch has no PR.
 export const GitHubPrUrl = z.string().regex(/^https:\/\/github\.com\/[^/\s?#]+\/[^/\s?#]+\/pull\/[1-9]\d*$/, "not a GitHub pull request URL");
-export const SetWatchPr = z.object({
+export const SetWatchPr = z.strictObject({
   prUrl: GitHubPrUrl,
   openedAt: Timestamp.optional(),
   expectedPrUrl: GitHubPrUrl.nullable().optional(),
-  // true: the PR is the test PR of the release checks (ADR 0027), and the watch gets testPr. Absent: testPr does not
-  // change.
-  testPr: z.literal(true).optional(),
 });
 
 // The body of POST /watches/:id/full-handoff: sets or clears the fullHandoff flag of the watch.

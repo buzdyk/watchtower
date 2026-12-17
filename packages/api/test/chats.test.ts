@@ -321,7 +321,7 @@ describe("Close and Open", () => {
   });
 });
 
-describe("a chat run makes no question, decision, ask, check or review", () => {
+describe("a chat run makes no question, decision, ask or review", () => {
   it("gives 400 on runId for each", async () => {
     const { call, client, db } = await setup();
     const { run } = await chatWithAgent(client);
@@ -329,7 +329,6 @@ describe("a chat run makes no question, decision, ask, check or review", () => {
       ["/questions", questionInput(run.id), "a chat run makes no question"],
       ["/questions/decisions", decisionInput(run.id), "a chat run makes no decision"],
       ["/asks", { runId: run.id, title: "Merge it", body: "Merge PR 7." }, "a chat run makes no ask"],
-      ["/checks", { runId: run.id, title: "Check it", body: "Open the page." }, "a chat run makes no check"],
       ["/reviews", reviewInput(run.id), "a chat run makes no review"],
     ];
     for (const [path, body, error] of refusals) {

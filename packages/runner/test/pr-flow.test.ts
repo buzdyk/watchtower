@@ -17,7 +17,6 @@ function prFlowOf({
 } = {}) {
   const client = {
     inProgress: { list: vi.fn(async () => []) },
-    checks: { waiting: vi.fn(async () => []) },
     watches: {
       prState: vi.fn(async (_id: string, input: { prUrl: string; state: string; at: string }) => ({
         url: input.prUrl,
@@ -41,7 +40,7 @@ function prFlowOf({
     samePrOfRepo: createSamePrOfRepo({ github: github as unknown as GitHubPort, cwd: "/repo" }),
     mergeMs: 60_000,
     maxMergeRuns: 2,
-    settings: () => ({ ...DEFAULT_TEAM_SETTINGS, mergeMain, autoMerge: "never", mergeHoldPaths: [], releaseCheckWrites: false }),
+    settings: () => ({ ...DEFAULT_TEAM_SETTINGS, mergeMain, autoMerge: "never", mergeHoldPaths: [] }),
     publishCwd,
   });
   return { flow, client, github, logs, stop: () => ((stopped = true), flow.stop()) };
@@ -70,11 +69,10 @@ describe("createPrFlow", () => {
     expect(client.inProgress.list).toHaveBeenCalledOnce();
   });
 
-  it("checks the merged PRs and reads no waiting checks", async () => {
+  it("checks the merged PRs", async () => {
     const { flow, client } = prFlowOf();
     await flow.checkMergedPrs();
     expect(client.inProgress.list).toHaveBeenCalledOnce();
-    expect(client.checks.waiting).not.toHaveBeenCalled();
   });
 
   it.each(["WT", "NS"] as const)("reads the unpublished releases of its team in the runner of %s", async (team) => {
@@ -114,7 +112,6 @@ describe("createPrFlow", () => {
     await Promise.all([flow.queueMerges(), flow.checkMergedPrs(), flow.checkMergeVerdicts(), flow.checkPublishes()]);
     expect(github.fetch).toHaveBeenCalledOnce();
     expect(client.inProgress.list).toHaveBeenCalledOnce();
-    expect(client.checks.waiting).not.toHaveBeenCalled();
     expect(client.releases.unpublished).not.toHaveBeenCalled();
   });
 

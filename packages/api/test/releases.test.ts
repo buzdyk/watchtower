@@ -246,21 +246,6 @@ describe("releases", () => {
     expect(res.body).toMatchObject({ prs: [], prsError: null });
   });
 
-  it("a done release with the PR of a waiting check starts no check: no watch, no run, and the check stays waiting", async () => {
-    const { client } = await setup();
-    const source = await agentRun(client, "WT-1");
-    await client.watches.setPr(source.watchId!, { prUrl: PR(7) });
-    const waiting = await client.checks.record({ runId: source.id, title: "The page loads", body: "GET / gives 200." });
-    const { run } = await startRelease(client);
-    const watchesBefore = await client.watches.list();
-    const runsBefore = await client.runs.list();
-    const done = await client.releases.finish(run.id, { status: "done", sha: SHA1, failedStep: null, prs: [pr(7)] });
-    expect(done).toMatchObject({ status: "done", number: 1, prs: [{ ...pr(7), issue: "WT-1" }], finishedAt: expect.any(String) });
-    expect(await client.watches.list()).toEqual(watchesBefore);
-    expect(await client.runs.list()).toEqual(runsBefore);
-    expect(await client.watches.checks(source.watchId!)).toEqual([waiting]);
-  });
-
   it("fills the issue of each PR from the newest watch with its PR URL, and null without one", async () => {
     const { client } = await setup();
     const { watch: old } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });

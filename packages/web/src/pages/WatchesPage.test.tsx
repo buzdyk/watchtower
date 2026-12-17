@@ -1,6 +1,6 @@
 import { act, cleanup, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiRequestError, CANCELED_BY_USER, DONE_LIMIT, type DoneIssue, type DoneRow, TEST_WATCH_FIRST_RUN } from "@watchtower/contract";
+import { ApiRequestError, CANCELED_BY_USER, DONE_LIMIT, type DoneIssue, type DoneRow } from "@watchtower/contract";
 import { doneWatch, inProgressWatch, issue, run, stackRow, stackRun, stacks, watch } from "../test/fixtures.ts";
 import { STACK_REPORT_LIMIT_MS } from "./RunStack.tsx";
 import { formatDate, formatRelative } from "../time.ts";
@@ -56,13 +56,6 @@ describe("watches in progress", () => {
     const v = view(fakeClient({ inProgress: async () => rows }), `/watches/${stage}`);
     expect(await v.findByRole("heading", { level: 1, name: title })).toBeInTheDocument();
     expect(cardLabels(await v.findAllByRole("article"))).toEqual(labels);
-  });
-
-  it("shows a watch with testPr as a watch of its section, with no line of the test watch", async () => {
-    const rows = [inProgressWatch({ id: "w8", issue: "WT-8", testPr: true, latestRun: run({ kind: "handoff", status: "failed", error: TEST_WATCH_FIRST_RUN }) })];
-    const v = view(fakeClient({ inProgress: async () => rows }), "/watches/handoff");
-    expect(await v.findAllByRole("article")).toHaveLength(1);
-    expect(v.queryByRole("group", { name: "Release checks: test PR, keep open" })).not.toBeInTheDocument();
   });
 
   it("titles an ops watch with the label of its action and a check watch with Release check", async () => {
@@ -327,11 +320,6 @@ describe("done list", () => {
     expect(within(doneWatch!).getByRole("link", { name: "WT-2" })).toHaveAttribute("href", "/issues/WT-2");
     expect(within(doneWatch!).getByRole("link", { name: "WT-2: Not synced from Linear yet" })).toHaveAttribute("href", "/wt/watches/w2");
     expect(v.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
-  });
-
-  it("shows no label of the test watch on a done watch with testPr", async () => {
-    const v = view(fakeClient({ done: async () => [watchRow({ id: "w8", issue: "WT-8", testPr: true, doneAt: "2026-10-20T12:00:00.000Z" })] }), "/watches/done");
-    expect(await v.findByRole("article")).not.toHaveTextContent("Release checks: test PR, keep open");
   });
 
   it("shows the key, the done date and the title of a done watch, with the title one time", async () => {

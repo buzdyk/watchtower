@@ -15,7 +15,7 @@ import {
 } from "@watchtower/contract";
 import { chats, extractions, messages, questions, releases, runs, watches } from "../src/db/schema.ts";
 import { addUserMessage } from "../src/routes/messages.ts";
-import { agentRun, decisionInput, issueInput, questionInput, setup, startChecks, TOKEN, prefixTeam } from "./helpers.ts";
+import { agentRun, decisionInput, issueInput, questionInput, insertCheckRun, setup, TOKEN, prefixTeam } from "./helpers.ts";
 
 // The ID of the event of GET /feed that asks a question that the agent did not decide.
 const questionAskedEventId = (questionId: string) => `question:${questionId}-asked`;
@@ -93,20 +93,11 @@ describe("watches.started_by", () => {
     expect(byId(await all(client, "watchtower"), id)).toBeUndefined();
   });
 
-  it("Jev or the runner starts a watch (POST /watches with startedBy, a release check): watchtower", async () => {
+  it("Jev or the runner starts a watch (POST /watches with startedBy): watchtower", async () => {
     const { client } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-2", status: "Todo" })]);
     const runner = await client.watches.create({ issue: "WT-2", kind: "dev", startedBy: "watchtower" }, { team: "WT" });
     expect(runner.watch.startedBy).toBe("watchtower");
-
-    const source = await agentRun(client, "WT-1");
-    await client.watches.setPr(source.watchId!, { prUrl: PR(7) });
-    await client.checks.record({ runId: source.id, title: "The page loads", body: "GET / gives 200." });
-    const { run } = await client.ops.start({ action: "release", team: "WT" });
-    await client.runs.claim({ kind: "ops", team: "WT" });
-    await startChecks(client, await client.releases.finish(run.id, { status: "done", sha: SHA, failedStep: null, prs: [{ number: 7, title: "PR 7", url: PR(7) }] }));
-    const check = (await client.runs.list()).find((r) => r.kind === "check")!;
-    expect(await startedBy(client, check.watchId!)).toBe("watchtower");
   });
 
   it("an agent tool starts a watch: agent", async () => {
@@ -634,24 +625,6 @@ describe("GET /feed", () => {
       expect(await reasonOf(db, run.watchId!)).toBeNull();
     });
 
-    it("a close of a check watch by the end of its check run gets run-end", async () => {
-      const { client, db } = await setup();
-      const source = await agentRun(client, "WT-1");
-      await client.watches.setPr(source.watchId!, { prUrl: PR(7) });
-      await client.checks.record({ runId: source.id, title: "The page loads", body: "GET / gives 200." });
-      const { run } = await client.ops.start({ action: "release", team: "WT" });
-      await client.runs.claim({ kind: "ops", team: "WT" });
-      await startChecks(client, await client.releases.finish(run.id, { status: "done", sha: SHA, failedStep: null, prs: [{ number: 7, title: "PR 7", url: PR(7) }] }));
-      await client.runs.update(run.id, { status: "done" });
-      const check = (await client.runs.claim({ team: "WT" }))!;
-      expect(check.kind).toBe("check");
-      await client.runs.update(check.id, { status: "done" });
-      expect((await client.watches.get(check.watchId!)).doneAt).not.toBeNull();
-      await db.update(watches).set({ doneReason: null }).where(eq(watches.id, check.watchId!));
-      await db.execute(sql.raw(backfill));
-      expect(await reasonOf(db, check.watchId!)).toBe("run-end");
-    });
-
     it("a close with the time of the merge keeps a null reason", async () => {
       const { client, db } = await setup();
       const { run, doneAt } = await closedOps(client);
@@ -678,19 +651,10 @@ describe("GET /feed", () => {
     });
   });
 
-  it("watch done: watchtower when the end of its check run closed it, and the title Release check", async () => {
-    const { client } = await setup();
-    const source = await agentRun(client, "WT-1");
-    await client.watches.setPr(source.watchId!, { prUrl: PR(7) });
-    await client.checks.record({ runId: source.id, title: "The page loads", body: "GET / gives 200." });
-    const { run } = await client.ops.start({ action: "release", team: "WT" });
-    await client.runs.claim({ kind: "ops", team: "WT" });
-    await startChecks(client, await client.releases.finish(run.id, { status: "done", sha: SHA, failedStep: null, prs: [{ number: 7, title: "PR 7", url: PR(7) }] }));
-    await client.runs.update(run.id, { status: "done" });
-    const check = (await client.runs.claim({ team: "WT" }))!;
-    expect(check.kind).toBe("check");
-    await client.runs.update(check.id, { status: "done" });
-    expect(byId(await all(client), `watch:${check.watchId}-done`)).toMatchObject({
+  it("watch done: a done check watch of the removed release checks keeps the title Release check", async () => {
+    const { client, db } = await setup();
+    const { watchId } = await insertCheckRun(db);
+    expect(byId(await all(client), `watch:${watchId}-done`)).toMatchObject({
       actor: "watchtower",
       text: "Closed at the end of the run.",
       watchTitle: "Release check",

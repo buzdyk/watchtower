@@ -16,7 +16,7 @@ import {
   type MetricsRun,
   ModelKind,
   type RunKind,
-  StoredTeamSettingsObject,
+  StoredTeamSettings,
 } from "@watchtower/contract";
 import type { Api, Reader } from "../db/index.ts";
 import {
@@ -45,7 +45,7 @@ const EARLIEST = Date.parse("0001-01-01T00:00:00.000Z");
 const endOf = (status: string, statusAt: string) => (status === "done" || status === "failed" ? statusAt : null);
 
 // The runModels of a stored settings version, read as GET /teams/:team/settings reads them (ADR 0036, Read).
-const runModelsOf = (settings: unknown) => StoredTeamSettingsObject.shape.runModels.parse((settings as { runModels?: unknown } | null)?.runModels);
+const runModelsOf = (settings: unknown) => StoredTeamSettings.shape.runModels.parse((settings as { runModels?: unknown } | null)?.runModels);
 
 const gap = (from: string | null, to: string | null) => (from === null || to === null ? null : Date.parse(to) - Date.parse(from));
 

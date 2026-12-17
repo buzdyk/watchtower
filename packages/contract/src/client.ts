@@ -99,19 +99,6 @@ export type RequestOptions = { timeoutMs?: number };
 // The team of a route that keeps one state for each team (ADR 0033). Each call has it: the api gives 400 with no team.
 export type TeamOption = { team: s.Team };
 
-// The time that live.get waits for the api.
-export const LIVE_GET_TIMEOUT_MS = 10_000;
-
-// True for a path of the api from its root that live.get can send. A path that starts with // or with no / can
-// leave the api. The feed of GET /events, and each path under it, does not end. fetch and the api change a path with
-// %, \, a . or .. segment or a control character or space, for example /./events into /events, so the check
-// refuses these paths.
-export function isLivePath(path: string): boolean {
-  const route = path.split(/[?#]/)[0]!;
-  if (/[\x00-\x20\x7f]/.test(path) || /[%\\]/.test(route) || route.split("/").some((s) => s === "." || s === "..")) return false;
-  return path.startsWith("/") && !path.startsWith("//") && !/^\/events(?:[/?#]|$)/.test(path);
-}
-
 export type Client = ReturnType<typeof createClient>;
 
 // The request functions of a client.
@@ -409,14 +396,8 @@ export function createClient(options: ClientOptions) {
         call("GET", `/watches/${id(watchId)}/extractions`, z.array(s.Extraction)),
       // Oldest first.
       asks: (watchId: string) => call("GET", `/watches/${id(watchId)}/asks`, z.array(s.Ask)),
-      // The checks that the runs of the watch recorded, and the checks of its check run. Oldest first.
-      checks: (watchId: string) => call("GET", `/watches/${id(watchId)}/checks`, z.array(s.Check)),
       // The Linear documents of each run of the watch. Newest updatedAt first.
       documents: (watchId: string) => call("GET", `/watches/${id(watchId)}/documents`, z.array(s.RunDocument)),
-      // The runner drops the waiting checks of the watch, and gets the checks that became dropped. When prUrl is not
-      // the PR of the watch, or the reason is closed and the watch is open, the call writes nothing and returns [].
-      dropChecks: (watchId: string, input: s.DropChecks) =>
-        call("POST", `/watches/${id(watchId)}/checks/drop`, z.array(s.Check), input),
       // Newest first.
       replyRounds: (watchId: string) =>
         call("GET", `/watches/${id(watchId)}/reply-rounds`, z.array(s.ReplyRound)),
@@ -436,24 +417,6 @@ export function createClient(options: ClientOptions) {
     searches: {
       // A search of the web on the watch of the run. 409 when the run ended.
       record: (input: s.RecordSearch) => call("POST", "/searches", s.Search, input),
-    },
-    checks: {
-      // A waiting release check on the watch of the run (ADR 0024).
-      record: (input: s.RecordCheck) => call("POST", "/checks", s.Check, input),
-      // One item for each watch with a PR and at least one waiting check, for the merged-PR poll of the runner. team:
-      // only the watches of the team.
-      waiting: (params: { team?: s.Team } = {}) => call("GET", `/checks/waiting${query(params)}`, z.array(s.WaitingChecks)),
-      // The result of the check run. 409 for a check that is not running or not of the run.
-      result: (checkId: string, input: s.RecordCheckResult) =>
-        call("POST", `/checks/${id(checkId)}/result`, s.Check, input),
-    },
-    // A GET on any route of the api but the feed of GET /events, which does not end. path: a path of the api from
-    // its root, such as "/releases". The body is not parsed. ApiTimeoutError after LIVE_GET_TIMEOUT_MS.
-    live: {
-      get: (path: string) => {
-        if (!isLivePath(path)) throw new Error(`not a path of the api for live_get: ${path}`);
-        return request("GET", path, undefined, { timeoutMs: LIVE_GET_TIMEOUT_MS });
-      },
     },
     // A page of the events feed: the open questions first, then the events, newest first. Its next is the before of
     // the page after it.

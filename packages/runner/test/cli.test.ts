@@ -47,7 +47,7 @@ async function cli(args: string[], env: Record<string, string> = {}): Promise<un
         res.end(JSON.stringify({ chat, run: run({ watchId: null, chatId: "c1", issue: null, kind: "chat", status: "queued" }) }));
         return;
       }
-      const watch = { id: "w1", issue: "WT-1", createdAt: "2026-01-01T00:00:00.000Z", doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null, fullHandoff: false, testPr: false };
+      const watch = { id: "w1", issue: "WT-1", createdAt: "2026-01-01T00:00:00.000Z", doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null, fullHandoff: false };
       res.writeHead(201, { "content-type": "application/json" });
       res.end(JSON.stringify({ watch, run: run({ watchId: "w1", issue: "WT-1", kind: "scoping", status: "queued" }) }));
     });

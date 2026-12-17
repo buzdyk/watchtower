@@ -23,7 +23,6 @@ const watchRow = (over: Partial<InProgressWatch> = {}): InProgressWatch => ({
   startedBy: null,
   startedVia: null,
   fullHandoff: false,
-  testPr: false,
   issueTitle: "Store the runs",
   issueStatus: "In Review",
   runCount: 1,
@@ -213,8 +212,7 @@ describe("the merge check", () => {
       startedBy: null,
       startedVia: null,
       fullHandoff: false,
-      testPr: false,
-    }));
+        }));
     await runner.checkMergeVerdicts();
     expect(github.mergePr).not.toHaveBeenCalled();
     expect(lines).toEqual([`merge verdict WT-12: no write: the PR of the watch is not ${prUrl}`]);

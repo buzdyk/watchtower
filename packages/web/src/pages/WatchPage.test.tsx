@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useNavigate } from "react-router";
-import { ApiRequestError, type Exchange, type ExchangeLabel, type Run, TEST_WATCH_FIRST_RUN, type WatchWithRuns } from "@watchtower/contract";
+import { ApiRequestError, type Exchange, type ExchangeLabel, type Run, type WatchWithRuns } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.tsx";
 import { ClientProvider, type WebClient } from "../client.tsx";
@@ -187,18 +187,6 @@ describe("watch messages", () => {
       .map((a) => within(a).getByText(/^(done|queued)$/).textContent);
     expect(shown).toEqual(["queued", "done"]);
     expect(client.watches.messages).toHaveBeenCalledTimes(1);
-  });
-
-  it("shows no line of the test watch and no Holds the branch on the first run of a watch with testPr", async ({ signal }) => {
-    const user = setupUser(signal);
-    const holder = run({ id: "r1", kind: "handoff", status: "failed", error: TEST_WATCH_FIRST_RUN });
-    const v = view(fakeClient({ getWatch: async () => ({ ...withRuns(holder), testPr: true }) }), "/wt/watches/w1");
-    await openRuns(user, v);
-    const list = v.getByRole("list", { name: "Runs" });
-    expect(await within(list).findByText("failed")).toHaveClass("badge-failed");
-    expect(within(list).queryByText("Holds the branch")).not.toBeInTheDocument();
-    expect(v.queryByText("Release checks: test PR, keep open")).not.toBeInTheDocument();
-    expect(v.queryByText(/When this watch is done, the runner makes a new watch\./)).not.toBeInTheDocument();
   });
 
   it("shows the stack of a run on its card, and loads again when a stack report changes", async ({ signal }) => {

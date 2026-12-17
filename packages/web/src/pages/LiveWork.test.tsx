@@ -28,20 +28,6 @@ describe("LiveWork", () => {
     expect(within(live).getByRole("link", { name: "NS-2" })).toBeInTheDocument();
   });
 
-  it("shows the stage of a watch with testPr, not the label of the test watch", () => {
-    render(
-      <MemoryRouter>
-        <TeamContext.Provider value="WT">
-          <LiveWork watches={[inProgressWatch({ id: "w8", issue: "WT-8", testPr: true, latestRun: run({ kind: "handoff" }) })]} sightings={[]} stale={false} />
-        </TeamContext.Provider>
-      </MemoryRouter>,
-    );
-    const live = screen.getByRole("region", { name: "Live work" });
-    const cell = within(within(live).getByRole("link", { name: "WT-8" }).closest("tr")!).getByRole("cell", { name: /Handoff/ });
-    expect(cell).toHaveTextContent("Handoff");
-    expect(live).not.toHaveTextContent("Release checks: test PR, keep open");
-  });
-
   it("links each row to the Path of its watch", () => {
     render(
       <MemoryRouter>

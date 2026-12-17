@@ -10,8 +10,6 @@ import type {
   BundleFile,
   BundleVersion,
   Activity,
-  Check,
-  WaitingChecks,
   UnsettledPr,
   Client,
   CreateExtractionHint,
@@ -247,7 +245,6 @@ export function run(over: Partial<Run> = {}): Run {
     opsFollowUp: null,
     heldBy: [],
     heldByPaths: [],
-    waitsForCheck: null,
     fromSighting: false,
     stoppedAt: null,
     bundleVersionId: null,
@@ -280,7 +277,6 @@ export function watchWithRuns(over: Partial<WatchWithRuns> = {}): WatchWithRuns 
     startedBy: null,
     startedVia: null,
     fullHandoff: false,
-    testPr: false,
     runs: [],
     suggestions: [],
     searches: [],
@@ -571,25 +567,6 @@ export function extraction(over: Partial<Extraction> = {}): Extraction {
   };
 }
 
-export function check(over: Partial<Check> = {}): Check {
-  return {
-    id: "c1",
-    watchId: "w1",
-    runId: "run1",
-    title: "The Asks page lists the asks",
-    body: "GET /asks gives 200.",
-    status: "waiting",
-    releaseId: null,
-    checkRunId: null,
-    resultBody: null,
-    extractionId: null,
-    askId: null,
-    createdAt: "2026-10-20T10:00:00.000Z",
-    doneAt: null,
-    ...over,
-  };
-}
-
 export function draft(over: Partial<ScopingDraft> = {}): ScopingDraft {
   return {
     root: "WT-12",
@@ -819,7 +796,7 @@ export function fakeClient() {
       list: vi.fn(async (_params?: { issue?: string; issues?: string[] }): Promise<Watch[]> => []),
       // A new watch on the issue, with its first run queued.
       create: vi.fn(async (input: { issue?: string | null; kind?: string; startedBy?: string }) => ({
-        watch: { id: `w-${input.issue}`, issue: input.issue ?? null, createdAt: now, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null, fullHandoff: false, testPr: false },
+        watch: { id: `w-${input.issue}`, issue: input.issue ?? null, createdAt: now, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null, fullHandoff: false },
         run: run({ id: `run-${input.issue}`, watchId: `w-${input.issue}`, issue: input.issue ?? null, kind: "dev", status: "queued" }),
       })),
       // The rule of the API: a URL that is not a GitHub pull request URL fails, as the 400 of the route does.
@@ -838,7 +815,6 @@ export function fakeClient() {
         startedBy: null,
         startedVia: null,
         fullHandoff: false,
-        testPr: false,
       })),
       // No done watch of the team has a PR with no merge and no close in the PR log.
       unsettledPrs: vi.fn(async (_input: TeamOption): Promise<UnsettledPr[]> => []),
@@ -866,7 +842,6 @@ export function fakeClient() {
             startedBy: null,
             startedVia: null,
             fullHandoff: false,
-            testPr: false,
           },
           blocked: null,
         }),
@@ -886,16 +861,11 @@ export function fakeClient() {
         startedBy: null,
         startedVia: null,
         fullHandoff: false,
-        testPr: false,
       })),
       // The user ends the watch.
-      done: vi.fn(async (id: string) => ({ id, issue: "WT-12", createdAt: now, doneAt: now, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null, fullHandoff: false, testPr: false })),
+      done: vi.fn(async (id: string) => ({ id, issue: "WT-12", createdAt: now, doneAt: now, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null, fullHandoff: false })),
       messages: vi.fn(async (_watchId: string): Promise<Message[]> => []),
       extractions: vi.fn(async (_watchId: string): Promise<Extraction[]> => []),
-      // Oldest first.
-      checks: vi.fn(async (_watchId: string): Promise<Check[]> => []),
-      // No waiting check to drop.
-      dropChecks: vi.fn(async (_watchId: string, _input: { prUrl: string; reason: "closed" | "other-repo" }): Promise<Check[]> => []),
       // Newest first.
       replyRounds: vi.fn(async (_watchId: string): Promise<ReplyRound[]> => []),
     },
@@ -1014,19 +984,11 @@ export function fakeClient() {
         closedAt: null,
       })),
     },
-    checks: {
-      // No watch with waiting checks.
-      waiting: vi.fn(async (): Promise<WaitingChecks[]> => []),
-      record: vi.fn(async (input: { runId: string; title: string; body: string }): Promise<Check> => check({ runId: input.runId, title: input.title, body: input.body })),
-      result: vi.fn(async (id: string, input: { runId: string; result: Check["status"]; body: string }): Promise<Check> =>
-        check({ id, status: input.result, checkRunId: input.runId, resultBody: input.body }),
-      ),
-    },
     searches: {
       record: vi.fn(async (input: RecordSearch): Promise<Search> => ({ id: "s1", watchId: "w1", chatId: null, createdAt: now, ...input, injection: input.injection ?? null })),
     },
     // list and finish: the release of the ops run ops1, running, the first release by default. get: a done release
-    // at MAIN_SHA, for the release checks.
+    // at MAIN_SHA.
     releases: {
       list: vi.fn(async (): Promise<ReleaseListItem[]> => [releaseItem()]),
       // The rule of the API: the input parses, the issue of each PR is null, and a done release gets the highest
