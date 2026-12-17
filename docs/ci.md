@@ -68,9 +68,11 @@ and its limit. The time of a test includes its `beforeEach` and `afterEach` hook
 limit of the test itself, or `testTimeout` of the config. A skipped test is not in the report.
 `scripts/test-report` reads the reports. Below the table of files of a package, it prints a table of
 the slowest tests: the file, the test, the time, the limit, and the time as a percent of the limit.
-A test that passed its limit has a percent of 100 or more. Each web test takes at most 50% of its limit on `ubuntu-latest`: make a slow test faster first, and give it a limit of its own only with a reason in a comment at the test. The name of a test is plain text in the
-table. The second argument of the script sets the number of files and the number of tests in the
-tables. A report of an older format, with no tests, gets no test table. A package with a vitest
+A test that passed its limit has a percent of 100 or more. Each web test takes at most 50% of its
+limit on `ubuntu-latest`: make a slow test faster first, and give it a limit of its own only with a
+reason in a comment at the test. The name of a test is plain text in the table. The second argument
+of the script sets the number of files and the number of tests in the tables. A report of an older
+format, with no tests, gets no test table. A package with a vitest
 config and no report gets a "no report" row: `pnpm -r` stops after a failed package, and a vitest
 that crashes writes no report. When the dir does not exist (a failed typecheck skips `pnpm test`, or
 the first vitest crashes), each package gets a "no report" row. The step also runs after a failed
