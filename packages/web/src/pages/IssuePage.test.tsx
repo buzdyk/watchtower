@@ -229,6 +229,26 @@ describe("issue page tabs", () => {
     expect(v.getByRole("tab", { name: "Watches" })).toHaveAttribute("aria-selected", "false");
   });
 
+  // The saved data selects Watches. A focus in the tab list selects the tab that shows, so the first load does not
+  // move the tab from under the focus.
+  it("keeps the tab of the saved data when a tab has the focus before the first load of a second mount ends", async () => {
+    let open = false;
+    let end!: () => void;
+    const held = new Promise<void>((resolve) => void (end = resolve));
+    const first = renderApp(fakeClient({ open: async () => [], runs }), "/wt/issues/WT-86");
+    expect(await within(first.container).findByRole("tab", { name: "Watches" })).toHaveAttribute("aria-selected", "true");
+    first.unmount();
+    open = true;
+    const v = view(fakeClient({ open: () => held.then(() => (open ? [question({ issue: "WT-86" })] : [])), runs }), "/wt/issues/WT-86");
+    const watches = await v.findByRole("tab", { name: "Watches" });
+    act(() => watches.focus());
+    await act(async () => end());
+    await waitFor(() => expect(v.getByRole("tab", { name: /^Questions/ })).toHaveTextContent(/^Questions 1 that waits$/));
+    expect(watches).toHaveAttribute("aria-selected", "true");
+    expect(watches).toHaveAttribute("tabindex", "0");
+    expect(watches).toHaveFocus();
+  });
+
   it("moves between the tabs with the arrow keys, and wraps at the ends", async ({ signal }) => {
     const user = setupUser(signal);
     const v = view(fakeClient(), "/wt/issues/WT-86");

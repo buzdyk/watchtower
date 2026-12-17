@@ -63,7 +63,8 @@ export function IssuePage({ issue, row }: { issue: string; row: IssueRow }) {
   const id = useId();
   // The tab of the first load of this mount that ends. A later load does not change it.
   const [first, setFirst] = useState<Tab | null>(null);
-  // The tab that the user selected.
+  // The tab that the user selected. A focus in the tab list selects the tab that shows then, so a load does not move
+  // the tab from under the focus.
   const [picked, setPicked] = useState<Tab | null>(null);
   const state = useLive(async (): Promise<IssueData> => {
     const [open, answered, runs, watches] = await Promise.all([
@@ -139,7 +140,7 @@ export function IssuePage({ issue, row }: { issue: string; row: IssueRow }) {
       )}
       {data && tab && (
         <>
-          <div className="tabs" role="tablist" aria-label="Issue" onKeyDown={onKeyDown}>
+          <div className="tabs" role="tablist" aria-label="Issue" onKeyDown={onKeyDown} onFocus={() => setPicked((was) => was ?? tab)}>
             {tabs.map((t) => (
               <button
                 key={t.key}
