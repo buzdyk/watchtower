@@ -189,9 +189,6 @@ function OpsTeam({ team }: { team: string }) {
       <p className="visually-hidden" role="status">
         {announcement}
       </p>
-      {state.loading && (
-        <LoadStrip />
-      )}
       {state.error && (
         <p className="state state-error" role="alert">
           {data ? "Could not refresh. Showing the last data." : `Could not load: ${state.error.message}`}
@@ -262,13 +259,12 @@ function OpsTeam({ team }: { team: string }) {
           {tab === t.key && t.key === "releases" && (
             <>
               {team === MAIN_TEAM && drainLine}
-              {data && (
-                <ReleaseStart
-                  followUp={team === MAIN_TEAM ? pendingFollowUp(data, data.last.release ?? null) : null}
-                  disabled={disabled}
-                  onStart={start}
-                />
-              )}
+              {/* The button shows before the load of the ops, disabled, so the strip of the list is below it. */}
+              <ReleaseStart
+                followUp={data && team === MAIN_TEAM ? pendingFollowUp(data, data.last.release ?? null) : null}
+                disabled={disabled}
+                onStart={start}
+              />
               <Releases
                 releases={releases.data}
                 op={data?.last.release ?? null}
@@ -280,6 +276,7 @@ function OpsTeam({ team }: { team: string }) {
             </>
           )}
           {tab === t.key && t.key === "commands" && drainLine}
+          {tab === t.key && t.key === "commands" && state.loading && <LoadStrip />}
           {tab === t.key && t.key === "commands" && data && (
             <ol className="stack" aria-label="Ops actions">
               {commands.map((action) => (

@@ -130,6 +130,21 @@ describe("ops page", () => {
     expect(line).toHaveTextContent(/^$/);
   });
 
+  it("shows the Release button, disabled, above the one strip while the ops and the releases load", async () => {
+    const held = () => new Promise<never>(() => {});
+    const v = view(fakeClient({ ops: held, releases: held }), "/ops");
+    const button = await releaseButton(v);
+    expect(button).toBeDisabled();
+    const strip = within(page(v)).getByText("Loading…");
+    expect(button.compareDocumentPosition(strip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("shows the one strip of the Commands tab in its panel while the ops load", async () => {
+    const v = view(fakeClient({ ops: () => new Promise<never>(() => {}) }), COMMANDS);
+    const panel = await within(page(v)).findByRole("tabpanel", { name: "Commands" });
+    expect(panel).toContainElement(within(page(v)).getByText("Loading…"));
+  });
+
   it("tells to start the devcontainer of another team again when its supervisor does not report", async () => {
     const v = view(fakeClient({ ops: async () => ops({ supervisor: null }), runners: async () => [runnerState("WT"), runnerState("NS")] }), "/ns/ops?tab=commands");
     const status = await within(await v.findByRole("region", { name: "Ops" })).findByText("Supervisor of NS not running: start its devcontainer again.");
