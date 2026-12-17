@@ -17,13 +17,6 @@ async function runWithPr(client: Client, issue: string, n: number, url = PR(n)) 
   return run;
 }
 
-// The runner saw the merge of the PR of the watch of the run at this time. The running run keeps the watch open.
-async function merge(client: Client, run: { watchId: string | null }, mergedAt = new Date().toISOString()) {
-  const { prUrl } = await client.watches.get(run.watchId!);
-  const result = await client.watches.merged(run.watchId!, { prUrl: prUrl!, mergedAt });
-  expect(result.watch).toMatchObject({ prMergedAt: mergedAt, doneAt: null });
-}
-
 const checkRuns = async (client: Client) => (await client.runs.list()).filter((r) => r.kind === "check");
 
 // A release that the supervisor ends with the status and these PRs. The ops run ends too.

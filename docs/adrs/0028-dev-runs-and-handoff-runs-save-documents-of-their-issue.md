@@ -1,5 +1,7 @@
 # 0028. Dev runs and handoff runs save documents of their issue
 
+> [ADR 0043](0043-watch-tower-has-no-release-checks.md) removes the check run that this ADR names.
+
 Status: accepted
 Date: 2026-11-07
 
