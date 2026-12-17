@@ -14,6 +14,7 @@ import { MAIN_TEAM, useRunners, useTeams, useTeamsFailed, useTeamsPending } from
 import { isItemPath, TeamContext, teamPath, useLastTeam, useTeam, writeLastTeam } from "./team.tsx";
 import { UnfiledExtractionsProvider } from "./unfiledExtractions.tsx";
 import { useLive } from "./useLive.ts";
+import { LoadStrip } from "./components/LoadStrip.tsx";
 
 // The team of the first segment of the path, the lowercase key: a team of GET /teams, or any team on the page of an
 // item (a watch of a deleted team has no other page), else null. For a team that is not WT, unknown is true after a
@@ -174,9 +175,7 @@ export function ToTeamOfItem({ team, path }: { team: Team; path: string }) {
 function Loading() {
   return (
     <section className="page">
-      <p className="state" role="status">
-        Loading…
-      </p>
+      <LoadStrip />
     </section>
   );
 }

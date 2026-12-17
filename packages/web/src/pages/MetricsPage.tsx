@@ -32,6 +32,7 @@ import { shortTokens } from "../usage.ts";
 import { useLive } from "../useLive.ts";
 import { watchPath } from "../owner.ts";
 import { useTeam } from "../team.tsx";
+import { LoadStrip } from "../components/LoadStrip.tsx";
 
 const TABS = [
   { key: "time", label: "Time" },
@@ -257,9 +258,7 @@ function MetricsBody({ team, from, to, tab, by }: { team: string; from: string; 
     );
   if (!live.data)
     return (
-      <p className="state" role="status">
-        Loading…
-      </p>
+      <LoadStrip />
     );
   return <Groups prs={live.data} tab={tab} by={by} />;
 }
@@ -717,9 +716,7 @@ function JevBody({ team, from, to }: { team: string; from: string; to: string })
     );
   if (!live.data)
     return (
-      <p className="state" role="status">
-        Loading…
-      </p>
+      <LoadStrip />
     );
   return <JevTables agreement={live.data} />;
 }

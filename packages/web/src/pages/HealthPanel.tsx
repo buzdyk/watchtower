@@ -5,6 +5,7 @@ import { Time } from "../components/Time.tsx";
 import { formatDuration } from "../time.ts";
 import { useNow } from "../useLive.ts";
 import { runPath } from "../owner.ts";
+import { LoadStrip } from "../components/LoadStrip.tsx";
 
 // The live state of the runner of the team: the slots, the failures of the last hour, the restarts and the
 // heartbeat gaps of the last 24 h. The tab only reads. It is not a live region: a screen reader does not announce a
@@ -17,9 +18,7 @@ export function HealthPanel({ health, loading, error }: { health?: Health; loadi
         Health
       </h2>
       {loading && (
-        <p className="state" role="status">
-          Loading…
-        </p>
+        <LoadStrip />
       )}
       {error && (
         <p className="state state-error" role="alert">
