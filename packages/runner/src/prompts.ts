@@ -1,8 +1,5 @@
 import { type Client, drainedNote, type Finding, type FindingAnswer, type HandoffConfig, type OpsAction, type Question, type Review, type RunKind, type Team, type Wakeup } from "@watchtower/contract";
 import { PLUGIN } from "./bundle.ts";
-import { checkRunLine, checkRunLines } from "./check-run-prompts.ts";
-export { checkPrompt, type CheckOfRun } from "./check-run-prompts.ts";
-import { testPrErrorLines, testPrLines } from "./check-test-pr.ts";
 import { DISK_PATHS } from "./disk.ts";
 import { handoffMessage, type CappedShape, type Shape } from "./handoff/blocks.ts";
 import type { LinearIssue } from "./linear.ts";
@@ -54,11 +51,6 @@ const ASK_LINES = [
   "When the run cannot go on without a decision or an action of the user, call ask_question, not record_ask.",
   "If record_ask fails, write the action and its steps in your reply.",
 ];
-
-// A check that needs the change on main and live waits for a release with record_check, and is no ask (ADR 0024). A
-// chat has no record_check. The runner of each team records the checks of its team (ADR 0033).
-const CHECK_LINE =
-  "When a check can be done only after the change is on main and live, call record_check with a short title, what to check and what shows that it passed. Do not call record_ask for it: the first release that brings the PR, or that starts after its merge, runs the check.";
 
 // A full disk stops the step. The agent does not work around it with files of other runs.
 const DF_COMMAND = `df -h ${DISK_PATHS.join(" ")}`;
@@ -191,7 +183,7 @@ export function systemAppend(
 ): string {
   const decide = chat
     ? [CHAT_ASK_LINE, ...(!issue && linear ? [SUGGEST_LINE] : [])]
-    : [...DECIDE_LINES, RECORD_BAR, ...ASK_LINES, CHECK_LINE, ENOSPC_LINE];
+    : [...DECIDE_LINES, RECORD_BAR, ...ASK_LINES, ENOSPC_LINE];
   const read = linear && !chat ? LINEAR_READ_LINES : [];
   return [
     "You run inside Watch Tower. Use the mcp__watchtower__ tools to reach it.",
@@ -223,35 +215,6 @@ const LINEAR_READ_LINES = [
   "Use the mcp__linear__ tools to read Linear: other issues, projects, milestones, relations and comments.",
   "Linear is read-only for you. The mcp__linear__ tools only read.",
 ];
-
-// The system prompt of a check run (ADR 0024). It has no record_decision and no record_check, and it writes no file.
-// testPr: the number of the test PR when the run has the test tools (ADR 0027), the error of its setup when the runner
-// could not find or open it, else null.
-// bundle: the plugin directory of the turn (ADR 0034). agents: the content of the AGENTS.md of the team (teamAgentsLines).
-// project: the run is of a team other than WT. It has no live stack and no test tools (ADR 0033).
-export function checkSystemAppend(
-  linear: boolean,
-  test: number | { error: string } | null,
-  bundle: string | null,
-  agents: string | null,
-  project: boolean,
-): string {
-  const testPr = project || typeof test !== "number" ? null : test;
-  return [
-    "You run inside Watch Tower. Use the mcp__watchtower__ tools to reach it.",
-    ...(bundle ? [bundleLine(bundle)] : []),
-    ...DECIDE_LINES,
-    ...ASK_LINES,
-    ...EXTRACTION_LINES,
-    checkRunLine(testPr !== null, project),
-    ...checkRunLines(testPr !== null, project),
-    ...LOAD_LINES,
-    ...(testPr !== null ? testPrLines(testPr) : []),
-    ...(!project && test !== null && typeof test === "object" ? testPrErrorLines(test.error) : []),
-    ...(linear ? LINEAR_READ_LINES : []),
-    ...teamAgentsLines(agents),
-  ].join("\n");
-}
 
 // The PR of a run on a PR, and the stored shape of a handoff run.
 type OnPr = { pr: number; merge?: boolean; answer?: boolean; shape?: Shape | null };

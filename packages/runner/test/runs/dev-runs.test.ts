@@ -11,7 +11,6 @@ import {
   assistant,
   askInput,
   calling,
-  check as checkOf,
   fakeClient,
   init,
   issue,
@@ -322,7 +321,6 @@ describe("dev runs", () => {
       ["handoff", run({ kind: "handoff" }), inReview],
       ["merge", run({ kind: "merge" }), inReview],
       ["answer", run({ kind: "answer" }), inReview],
-      ["check", run({ id: "cr1", watchId: "wc1", issue: null, kind: "check", prompt: "" }), inReview],
       ["chat", run({ issue: null, kind: "chat", prompt: "Hi" }), inReview],
     ] as const)("gives a %s run the request of its kind", async (kind, queued, found) => {
       const shared = fakeClient();
@@ -340,9 +338,6 @@ describe("dev runs", () => {
         },
       });
       fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
-      if (kind === "check") {
-        fake.watches.checks.mockResolvedValue([checkOf({ id: "c1", watchId: "w1", status: "running", releaseId: "rel1", checkRunId: "cr1" })]);
-      }
       await runner.claim();
       await runner.idle();
       expect(calls).toHaveLength(1);

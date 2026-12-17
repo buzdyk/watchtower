@@ -7,7 +7,6 @@ import {
   type ReplyRound,
   type ReplyRoundStatus,
   type TeamSettings,
-  type WaitingChecks,
 } from "@watchtower/contract";
 import type { FetchQueue } from "./fetch-queue.ts";
 import type { PrState } from "./github.ts";
@@ -15,7 +14,7 @@ import { createMergeCheck } from "./merge-check.ts";
 import { ACTIVE } from "./order.ts";
 import { periodic } from "./periodic.ts";
 import { createPublishCheck } from "./publish-check.ts";
-import { prRepo, type RunnerRepos, staleReason, type TargetPass, targetPrRepo, withPrRepo } from "./repos.ts";
+import { prRepo, type RunnerRepos, staleReason, type TargetPass, targetPrRepo } from "./repos.ts";
 import type { SamePrOfRepo } from "./same-pr.ts";
 import type { RunnerContext } from "./context.ts";
 
@@ -34,12 +33,12 @@ function unsent(round: ReplyRound): boolean {
   return live.length === 0 || live.some((r) => r.postedAt === null);
 }
 
-// The PR flow of the runner in the background: the merge queue, the merged PRs, the waiting checks, the leftover
+// The PR flow of the runner in the background: the merge queue, the merged PRs, the leftover
 // extractions, the merge check (merge-check.ts) and the publish check (publish-check.ts).
 export function createPrFlow(
   {
     client,
-    // The PR flow acts only on the watches of the team, and polls only the waiting checks of the team (ADR 0033).
+    // The PR flow acts only on the watches of the team (ADR 0033).
     team,
     github,
     linear,
@@ -100,17 +99,13 @@ export function createPrFlow(
   // of the two commits moves.
   const closedIssues = new Map<string, string>();
   // Checks the PRs of the open watches for a merge in the background, at most once each mergeMs, and ends the
-  // watch of a merged PR. Then the runner polls the watches of its team with waiting checks. mergeMain does not turn it off.
-  // Each of the two passes reads the target once, after its list (RunnerRepos).
+  // watch of a merged PR. mergeMain does not turn it off. The pass reads the target once, after its list (RunnerRepos).
   const endingMerged = periodic({
     name: "merged check",
     every: mergeMs,
     run: () => {
       const merged = repos?.pass("merged check");
-      const waiting = repos?.pass("waiting checks");
-      return endMergedWatches(merged)
-        .catch((err) => log(`merged check: ${err}`))
-        .then(() => pollWaitingChecks(waiting).catch((err) => log(`merged check of waiting checks: ${err}`)));
+      return endMergedWatches(merged).catch((err) => log(`merged check: ${err}`));
     },
     now,
     log,
@@ -118,8 +113,6 @@ export function createPrFlow(
   // The last line of the check of merged PRs for each watch: a blocked Mark done or an error. The same line
   // logs once.
   const mergedLines = new Map<string, string>();
-  // The same for each watch of the poll of waiting checks.
-  const waitingLines = new Map<string, string>();
   // The PR URL of each open watch whose PR closed with no merge at the last merged check.
   const closedPrs = new Map<string, string>();
   // The PR state that the merged check last reported to the PR log of the API (POST /watches/:id/pr-state) for each
@@ -375,55 +368,6 @@ export function createPrFlow(
     }
   }
 
-  // The watches with a PR and waiting checks (ADR 0024). A failure for one watch logs, and the next check tries again.
-  async function pollWaitingChecks(pass: TargetPass | undefined): Promise<void> {
-    if (stopped()) return;
-    const items = await client.checks.waiting({ team });
-    const ids = new Set(items.map((w) => w.watchId));
-    for (const id of waitingLines.keys()) if (!ids.has(id)) waitingLines.delete(id);
-    for (const w of items) {
-      if (stopped()) return;
-      let line: string | null;
-      try {
-        line = await pollWaiting(w, pass);
-      } catch (err) {
-        line = `merged check watch ${w.watchId}: ${err}`;
-      }
-      if (line && waitingLines.get(w.watchId) !== line) log(line);
-      if (line) waitingLines.set(w.watchId, line);
-      else waitingLines.delete(w.watchId);
-    }
-  }
-
-  // The line to log for a watch with waiting checks, else null. Only a release of the target repo runs a check. A PR of
-  // another repo by its current name or of a repo that gives 404 drops its checks, after a read of the target in the
-  // pass. A stale PR (targetPrRepo) waits for the next pass. A done watch with an old name of the target gets the URL
-  // with the current name, as GitHub gives it, so that a release lists it. An open watch keeps its URL. For a done
-  // watch with no known merge, a closed PR goes to the PR log and drops its checks, and a merge (also through a chain)
-  // sets prMergedAt.
-  async function pollWaiting({ watchId, prUrl, doneAt, prMergedAt }: WaitingChecks, pass: TargetPass | undefined): Promise<string | null> {
-    if (!prUrl) return null;
-    const name = `watch ${watchId}`;
-    const { current, target, stale } = await targetPrRepo(prUrl, pass, (repo) => github.repoInfo({ cwd: root, repo }));
-    if (stale) return `merged check ${name}: ${staleReason(prUrl, stale)}, so its checks wait for the next check`;
-    if (current && current.repo !== target) return drop(watchId, prUrl, "other-repo", name);
-    if (doneAt && current?.repo && prRepo(prUrl) !== current.repo) {
-      const renamed = await rename(watchId, prUrl, current.gitHubName ?? current.repo, name);
-      if (!renamed) return null;
-      prUrl = renamed;
-    }
-    if (!doneAt || prMergedAt) return null;
-    const pr = await github.prState({ cwd: root, url: prUrl });
-    // The close goes to the PR log before the drop: a failed report keeps the checks, so the next check reports again.
-    if (pr.state === "CLOSED") return (await reportPrState(watchId, prUrl, pr, name)) ? drop(watchId, prUrl, "closed", name) : null;
-    if (pr.state !== "MERGED") return null;
-    const landed = await landedAt(prUrl, pr, pass);
-    if (!landed.landed) return landed.line && `merged check ${name}: ${prUrl} merged into ${pr.base}, but its release checks wait: ${landed.line}`;
-    await client.watches.merged(watchId, { prUrl, mergedAt: landed.mergedAt });
-    log(`merged check ${name}: ${prUrl} of the done watch merged, so a release after the merge starts its release checks`);
-    return null;
-  }
-
   // The close time of a closed PR, as GitHub gives it. The PR log keeps the first close, so each write of a close takes
   // this time, not the time of the check. The GitHub port gives a close time for each closed PR.
   function closeTime(pr: { closedAt: string | null }): string {
@@ -444,8 +388,8 @@ export function createPrFlow(
   }
 
   // One pass over the done watches of the team whose current PR has no merge and no close in the PR log (WT-1056).
-  // The merged check reads only open watches, and pollWaiting only done watches with waiting checks. A merge takes
-  // the rule of pollWaiting, a close the close time of GitHub. The pass counts as done after its list (listed).
+  // The merged check reads only open watches. A merge takes
+  // the rule of the merged check, a close the close time of GitHub. The pass counts as done after its list (listed).
   async function settlePrs(signal: AbortSignal): Promise<void> {
     const items = await client.watches.unsettledPrs({ team });
     listed = true;
@@ -476,28 +420,6 @@ export function createPrFlow(
       }
     }
     if (items.length > 0) log(`unsettled PRs: read ${items.length} PRs of done watches: ${merged} merged, ${closed} closed`);
-  }
-
-  // Sets the PR URL of the watch to the URL with the current name of its repo, and gives that URL. The watch keeps
-  // prOpenedAt. Null when the PR of the watch is another URL now: the next poll reads that URL. The API writes only
-  // while the stored URL is still prUrl (expectedPrUrl), so a PR that a turn sets after the read stays.
-  async function rename(watchId: string, prUrl: string, repo: string, name: string): Promise<string | null> {
-    const { watch } = await client.watches.getReadable(watchId);
-    if (watch.prUrl !== prUrl) return null;
-    const url = withPrRepo(prUrl, repo);
-    const set = await client.watches.setPr(watchId, { prUrl: url, ...(watch.prOpenedAt && { openedAt: watch.prOpenedAt }), expectedPrUrl: prUrl });
-    if (set.prUrl !== url) return null;
-    log(`merged check ${name}: the repo of ${prUrl} is now ${repo}, so the watch gets the PR URL ${url}`);
-    return url;
-  }
-
-  // Drops the waiting checks of the watch for the reason, with one line for the checks that the API dropped.
-  async function drop(watchId: string, prUrl: string, reason: "closed" | "other-repo", name: string): Promise<null> {
-    const dropped = await client.watches.dropChecks(watchId, { prUrl, reason });
-    const why = reason === "closed" ? "closed without a merge" : "is in another repo than the origin of WATCHTOWER_REPO";
-    const n = dropped.length;
-    if (n > 0) log(`merged check ${name}: ${prUrl} ${why}, so the runner dropped ${n} waiting release ${n === 1 ? "check" : "checks"}`);
-    return null;
   }
 
   // The base that a PR merges into, and the repo of its chain of base PRs (ADR 0024). A PR of the target repo, by its

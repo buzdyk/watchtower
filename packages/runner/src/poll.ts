@@ -15,6 +15,7 @@ import { abortable } from "./abort.ts";
 import type { Acks } from "./acks.ts";
 import { answerComment } from "./activity.ts";
 import { NO_TURN, type Outcome, STOPPED } from "./agent-turn.ts";
+import { failCheckRun } from "./check-run.ts";
 import type { createClaim } from "./claim.ts";
 import { isStopped, message } from "./errors.ts";
 import { LinearLastingError, LinearWorkspaceError } from "./linear.ts";
@@ -41,8 +42,7 @@ const ANSWERED = new Set<string>(["question-answered", "review-answered"]);
 // gets no more resumes.
 const GIVE_UP_THROWS = 5;
 const GIVE_UP_MS = 10 * 60_000;
-// The kinds of run that need an open issue at each resume. A check, chat or ops run has no issue, and the runner
-// starts no review run.
+// The kinds of run that need an open issue at each resume. A chat or ops run has no issue.
 const ISSUE_KINDS = new Set<string>(["scoping", "dev", "handoff", "merge", "answer"]);
 
 // The block of an answer or chat-reply wakeup whose change to running got a 409. owner and issue: the id of the watch
@@ -254,6 +254,7 @@ export function createPoll(
       await client.wakeups.ack(wakeup.id);
       return "done";
     }
+    if (r.kind === "check") return await failCheckRun(client, r, wakeup, wakeups);
     if (!r.sdkSessionId) {
       // The run has no Agent SDK session ID. A chat message does not change its status or its error, and
       // the runner gives it back: it waits for a run with a session.
@@ -601,9 +602,8 @@ export function createPoll(
     }
   }
 
-  // The questions of the answer wakeups, in the order of the questions. The API lists the questions of a
-  // run new first, and breaks a tie on the time with the order of the writes. A question that the list does
-  // not have comes at the end.
+  // The questions of the answer wakeups, in the order of the questions. The API lists the questions of a run new first,
+  // and breaks a tie on the time with the order of the writes. A question that the list does not have comes at the end.
   async function batchQuestions(runId: string, wakeups: Wakeup[]): Promise<Question[]> {
     const ids = new Set(wakeups.map((w) => w.refId));
     const listed = (await client.questions.list({ runId })).filter((q) => ids.has(q.id)).reverse();
@@ -612,7 +612,7 @@ export function createPoll(
     return [...listed, ...(await Promise.all(missing.map((id) => client.questions.get(id))))];
   }
 
-  // A question with no issue, for example of an ops or a check run, gets no Linear comment.
+  // A question with no issue, for example of an ops or a chat run, gets no Linear comment.
   async function logAnswer(questionId: string): Promise<void> {
     try {
       const q = await client.questions.get(questionId);

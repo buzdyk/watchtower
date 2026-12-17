@@ -60,7 +60,6 @@ export function setup({
   shared,
   repos,
   identity,
-  releaseCheckWrites,
   webSearch,
   pollMs,
   changes,
@@ -89,7 +88,6 @@ export function setup({
   shared?: Pick<ReturnType<typeof fakeClient>, "fake" | "client">;
   repos?: RunnerDeps["repos"];
   identity?: RunnerDeps["identity"];
-  releaseCheckWrites?: boolean;
   webSearch?: RunnerDeps["webSearch"];
   pollMs?: number;
   changes?: ChangeStream;
@@ -124,7 +122,7 @@ export function setup({
     checkoutMs,
     maxMergeRuns,
     // The settings of the team: the given values over the defaults, or a holder that a test gives.
-    settings: settings ?? fixedSettings(team, { maxRuns, mergeMain, handoffAfterDev, releaseCheckWrites }),
+    settings: settings ?? fixedSettings(team, { maxRuns, mergeMain, handoffAfterDev }),
     prBase,
     now,
     heartbeatMs,

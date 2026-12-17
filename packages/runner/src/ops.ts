@@ -157,10 +157,10 @@ export function createOps({
   }
 
   // The PRs and the commits with no PR of the main line from prevSha to the end of the range (ADR 0023), oldest
-  // first. The URLs are on the GitHub repo of origin (readOrigin): the URLs with the current name, as the poll writes
-  // them on a done watch (ADR 0024). The end of the range is the newest commit that both HEAD and origin/main have:
-  // HEAD when origin/main has HEAD. So the list has no commit that only HEAD has (GitHub has no page for it), and no
-  // commit of origin/main that the release did not merge into HEAD.
+  // first. The URLs are on the GitHub repo of origin (readOrigin): the URLs with the current name. The end of the
+  // range is the newest commit that both HEAD and origin/main have: HEAD when origin/main has HEAD. So the list has no
+  // commit that only HEAD has (GitHub has no page for it), and no commit of origin/main that the release did not merge
+  // into HEAD.
   async function mergedPrs(prevSha: string): Promise<MainLine> {
     const { gitHubName, why } = await origin(cwd);
     if (!gitHubName) throw new Error(`the supervisor cannot read the GitHub repo of the origin of the checkout: ${why}`);

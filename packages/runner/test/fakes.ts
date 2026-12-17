@@ -400,7 +400,6 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
     exchangeCommits: vi.fn(async (_input: { cwd: string; from: string }): Promise<ExchangeCommit[]> => []),
     // HEAD is at origin/<branch>.
     fastForward: vi.fn(async (_input: { cwd: string; branch: string }) => ({ ahead: 0, behind: 0 })),
-    resetToOrigin: vi.fn(async (_input: { cwd: string; branch: string }) => {}),
     behind: vi.fn(async (_input: { cwd: string; branch: string; base: string }) => 0),
     branchFiles: vi.fn(async (_input: { cwd: string; branch: string; base: string }): Promise<string[]> => []),
     conflicts: vi.fn(async (_input: { cwd: string; branch: string; base: string; head?: string }) => false),
@@ -422,7 +421,6 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
       }),
     ),
     pushHead: vi.fn(async (_input: { cwd: string; branch: string; sha?: string; force?: boolean }) => {}),
-    commitFile: vi.fn(async (_input: { cwd: string; base: string; path: string; content: string; message: string }) => "e".repeat(40)),
     setPrBody: vi.fn(async (_input: { cwd: string; url: string; body: string }) => {}),
     markPrReady: vi.fn(async (_input: { cwd: string; url: string }) => {}),
     markPrDraft: vi.fn(async (_input: { cwd: string; url: string }) => {}),
@@ -448,10 +446,6 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
     })),
     replyToThread: vi.fn(async (_input: { cwd: string; threadId: string; body: string }) => {}),
     resolveThread: vi.fn(async (_input: { cwd: string; threadId: string }) => {}),
-    commentPr: vi.fn(async (input: { cwd: string; url: string; body: string }) => `${input.url}#issuecomment-1`),
-    reviewComment: vi.fn(
-      async (input: { cwd: string; url: string; commitId: string; path: string; line: number; body: string }) => `${input.url}#discussion_r1`,
-    ),
     // An open PR that passes each row of the merge rule but the review round.
     prMergeInput: vi.fn(
       async (_input: { cwd: string; url: string }): Promise<PrMergeInput> => ({
@@ -460,7 +454,6 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
         draft: false,
         state: "OPEN",
         headSha: HEAD_SHA,
-        headBranch: "buzdykgregory/wt-12-feature",
         mergeable: true,
         checks: [{ name: "test", conclusion: "success" }],
         files: ["packages/runner/src/runner.ts"],
@@ -1347,7 +1340,7 @@ export const claimReport = (report: Pick<ReportRunner, "claimStop" | "usageLimit
 export const WT = { team: "WT" } as const;
 
 // The claim stop and the usage limit of each runner report. The repo, the contract version and the team are the same on
-// each report: the tests of the report check them.
+// each report: runs/runner-team.test.ts checks them.
 export const claimCalls = (report: { mock: { calls: unknown[][] } }) =>
   report.mock.calls.map(([input]) => {
     const { claimStop, usageLimit } = input as ReportRunner;

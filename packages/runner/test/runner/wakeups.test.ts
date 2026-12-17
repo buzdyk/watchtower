@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { ApiRequestError, RUN_IS_RUNNING } from "@watchtower/contract";
+import { NO_CHECK_RUN } from "../../src/check-run.ts";
 import { fixedSettings } from "../../src/config.ts";
 import { LinearLastingError } from "../../src/linear.ts";
 import { POST_TIMEOUT_MS } from "../../src/post.ts";
@@ -260,6 +261,26 @@ describe("wakeups", () => {
     expect(calls).toHaveLength(0);
     expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
     expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "failed", error: "No Agent SDK session to resume." });
+  });
+
+  // The runner starts no check run, also when a stored check run has a session.
+  it.each([
+    { reason: "runner-restarted", status: "interrupted", ack: ["w1"], failed: true },
+    { reason: "question-answered", status: "waiting", ack: ["w1"], failed: true },
+    { reason: "chat-reply", status: "waiting", ack: ["w1", { delivered: false }], failed: true },
+    // A chat message changes neither the status nor the error of an ended check run.
+    { reason: "chat-reply", status: "done", ack: ["w1", { delivered: false }], failed: false },
+    { reason: "chat-reply", status: "failed", ack: ["w1", { delivered: false }], failed: false },
+  ] as const)("starts no turn for a $status check run with a session on a $reason wakeup", async ({ reason, status, ack, failed }) => {
+    const { fake, runner, calls } = setup(ends);
+    fake.runs.get.mockResolvedValue(stored({ kind: "check", issue: null, status }));
+    fake.watches.messages.mockResolvedValue([message({ id: "m1" })]);
+    fake.wakeups.pending.mockResolvedValue([wakeup({ reason, refId: reason === "chat-reply" ? "m1" : "q1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(fake.runs.update.mock.calls).toEqual(failed ? [["run1", { status: "failed", error: NO_CHECK_RUN }]] : []);
+    expect(fake.wakeups.ack).toHaveBeenCalledWith(...ack);
   });
 
   it("gives back a chat reply to a run that has no SDK session ID, and keeps its error", async () => {

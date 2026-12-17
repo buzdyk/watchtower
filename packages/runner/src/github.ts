@@ -1,6 +1,4 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { CheckConclusion, ExchangeCommit, MergeInput } from "@watchtower/contract";
@@ -31,10 +29,6 @@ export type GitHubPort = {
   // of HEAD that origin/<branch> does not have. behind: the commits of origin/<branch> that HEAD does not have. When
   // both are more than 0, the two diverged, and git changes nothing.
   fastForward: (input: { cwd: string; branch: string }) => Promise<{ ahead: number; behind: number }>;
-  // Moves the branch of the worktree, checked out at HEAD, to origin/<branch> with git reset --hard. The commits of the
-  // branch that origin/<branch> does not have go, and so do the changes of the worktree. Use it only on a branch that
-  // the runner owns.
-  resetToOrigin: (input: { cwd: string; branch: string }) => Promise<void>;
   // The number of commits on origin/<base> that origin/<branch> does not have.
   behind: (input: { cwd: string; branch: string; base: string }) => Promise<number>;
   // The files that origin/<branch> changes since its merge base with origin/<base>, from the fetched refs of cwd: git diff
@@ -66,12 +60,8 @@ export type GitHubPort = {
   // branch has no open PR.
   findOpenPr: (input: { cwd: string; branch: string }) => Promise<OpenPr | null>;
   // Pushes the sha, or HEAD when no sha is given, to the branch on origin, with no force. Git rejects a push that is
-  // not a fast-forward. force: git replaces the branch on origin, also when the push is not a fast-forward. Use it only
-  // on a branch that the runner owns.
-  pushHead: (input: { cwd: string; branch: string; sha?: string; force?: boolean }) => Promise<void>;
-  // Makes a commit on the ref base that adds the file at path with the content, and gives its sha. The worktree, the
-  // index and the branches of cwd do not change: git writes the commit with a temporary index.
-  commitFile: (input: { cwd: string; base: string; path: string; content: string; message: string }) => Promise<string>;
+  // not a fast-forward.
+  pushHead: (input: { cwd: string; branch: string; sha?: string }) => Promise<void>;
   // Sets the body of the PR.
   setPrBody: (input: { cwd: string; url: string; body: string }) => Promise<void>;
   // Marks a draft PR ready for review.
@@ -99,11 +89,6 @@ export type GitHubPort = {
   replyToThread: (input: { cwd: string; threadId: string; body: string }) => Promise<void>;
   // Resolves the review thread, with GraphQL resolveReviewThread.
   resolveThread: (input: { cwd: string; threadId: string }) => Promise<void>;
-  // Posts a comment on the PR, and gives the URL of the comment.
-  commentPr: (input: { cwd: string; url: string; body: string }) => Promise<string>;
-  // Posts a review thread on a line of a file of the PR at the commit, on the side of the new code, and gives the URL
-  // of its comment.
-  reviewComment: (input: { cwd: string; url: string; commitId: string; path: string; line: number; body: string }) => Promise<string>;
   // The facts of the PR that the merge rule reads (MergeInput in the contract), and the default branch of its repo.
   // A failed read throws: the runner never leaves out a check or a file that it cannot read.
   prMergeInput: (input: { cwd: string; url: string }) => Promise<PrMergeInput>;
@@ -124,8 +109,7 @@ export type GitHubPort = {
   createRelease: (input: { cwd: string; tag: string; sha: string; notes: string; latest: boolean }) => Promise<string>;
 };
 
-// headBranch: the head branch of the PR (headRefName). The merge check holds the PR of the test branch (ADR 0027).
-export type PrMergeInput = MergeInput["pr"] & Pick<MergeInput, "checks" | "files"> & { headBranch: string };
+export type PrMergeInput = MergeInput["pr"] & Pick<MergeInput, "checks" | "files">;
 
 export { HeadMovedError, MergePendingError, MergeRetryError, type MergePrInput };
 
@@ -251,13 +235,6 @@ function prPath(url: string): { repo: string; number: string } {
   return { repo: match[1]!, number: match[2]! };
 }
 
-// The URL of a new comment, as gh api --jq .html_url gives it.
-function commentUrl(out: string, cmd: string): string {
-  const url = out.trim();
-  if (!/^https:\/\/github\.com\/\S+$/.test(url)) throw new Error(`${cmd} gave the URL ${JSON.stringify(url)}`);
-  return url;
-}
-
 const execFile_ = promisify(execFile);
 // execFile, which settles after the command exits also on an abort of the signal: execFile itself rejects at the
 // abort, before the command exits.
@@ -279,9 +256,6 @@ const FETCH_TIMEOUT_MS = 60_000;
 // A push stops after this time. A push waits in the queue of the fetches of the runner, so a push that hangs must
 // not hold the queue.
 const PUSH_TIMEOUT_MS = 120_000;
-// The author and the committer of a commit of commitFile.
-const COMMIT_NAME = "Watch Tower";
-const COMMIT_EMAIL = "watchtower@users.noreply.github.com";
 // The most PRs of a branch that gh pr list gives.
 const BRANCH_PRS_LIMIT = 30;
 const REPLY_MUTATION =
@@ -517,10 +491,6 @@ export function createGitHub({
       return { ahead, behind };
     },
 
-    async resetToOrigin({ cwd, branch }) {
-      await run("git", ["reset", "--hard", "--quiet", `origin/${branch}`], cwd);
-    },
-
     async behind({ cwd, branch, base }) {
       const out = await run("git", ["rev-list", "--count", `origin/${branch}..origin/${base}`], cwd);
       return Number(out.trim());
@@ -603,30 +573,12 @@ export function createGitHub({
       return { ...open, createdAt: openTime(open) };
     },
 
-    async pushHead({ cwd, branch, sha = "HEAD", force = false }) {
+    async pushHead({ cwd, branch, sha = "HEAD" }) {
       // No password prompt, and a time limit, as in a fetch.
-      await run("git", ["push", ...(force ? ["--force"] : []), "origin", `${sha}:refs/heads/${branch}`], cwd, {
+      await run("git", ["push", "origin", `${sha}:refs/heads/${branch}`], cwd, {
         env: { ...env, GIT_TERMINAL_PROMPT: "0" },
         timeout: PUSH_TIMEOUT_MS,
       });
-    },
-
-    async commitFile({ cwd, base, path, content, message }) {
-      const dir = await mkdtemp(join(tmpdir(), "watchtower-commit-"));
-      try {
-        const file = join(dir, "content");
-        await writeFile(file, content);
-        // The temporary index keeps the index of cwd as it is. The name of the runner is the author and the committer.
-        const own = { ...env, GIT_INDEX_FILE: join(dir, "index"), GIT_AUTHOR_NAME: COMMIT_NAME, GIT_AUTHOR_EMAIL: COMMIT_EMAIL, GIT_COMMITTER_NAME: COMMIT_NAME, GIT_COMMITTER_EMAIL: COMMIT_EMAIL };
-        const git = async (args: string[]) => (await run("git", args, cwd, { env: own })).trim();
-        const blob = await git(["hash-object", "-w", file]);
-        await git(["read-tree", base]);
-        await git(["update-index", "--add", "--cacheinfo", `100644,${blob},${path}`]);
-        const tree = await git(["write-tree"]);
-        return await git(["commit-tree", tree, "-p", base, "-m", message]);
-      } finally {
-        await rm(dir, { recursive: true, force: true });
-      }
     },
 
     async setPrBody({ cwd, url, body }) {
@@ -722,40 +674,6 @@ export function createGitHub({
 
     // -f sends each value as a string: gh reads no file for a value that starts with @. Only the line goes with -F,
     // as a number.
-    async commentPr({ cwd, url, body }) {
-      const { repo, number } = prPath(url);
-      const out = await run("gh", ["api", `repos/${repo}/issues/${number}/comments`, "-f", `body=${body}`, "--jq", ".html_url"], cwd, {
-        timeout: FETCH_TIMEOUT_MS,
-      });
-      return commentUrl(out, "gh api issues comments");
-    },
-
-    async reviewComment({ cwd, url, commitId, path, line, body }) {
-      const { repo, number } = prPath(url);
-      const out = await run(
-        "gh",
-        [
-          "api",
-          `repos/${repo}/pulls/${number}/comments`,
-          "-f",
-          `body=${body}`,
-          "-f",
-          `commit_id=${commitId}`,
-          "-f",
-          `path=${path}`,
-          "-F",
-          `line=${line}`,
-          "-f",
-          "side=RIGHT",
-          "--jq",
-          ".html_url",
-        ],
-        cwd,
-        { timeout: FETCH_TIMEOUT_MS },
-      );
-      return commentUrl(out, "gh api pulls comments");
-    },
-
     // The head comes first, and the files after it. A push between the two reads gives the files of a newer head,
     // and the merge at the old head then fails: the runner never merges other files than the files that the
     // rule read.
@@ -763,7 +681,7 @@ export function createGitHub({
       const { repo, number } = prPath(url);
       const out = await run(
         "gh",
-        ["pr", "view", url, "--json", "state,isDraft,mergeable,headRefOid,headRefName,baseRefName,changedFiles"],
+        ["pr", "view", url, "--json", "state,isDraft,mergeable,headRefOid,baseRefName,changedFiles"],
         cwd,
       );
       const pr = JSON.parse(out) as Record<string, unknown>;
@@ -820,12 +738,8 @@ export function createGitHub({
       if (typeof pr.changedFiles !== "number" || count < pr.changedFiles) {
         throw new Error(`gh api listed ${count} files of ${url}, and the PR changes ${JSON.stringify(pr.changedFiles)}`);
       }
-      if (typeof pr.headRefName !== "string" || !pr.headRefName) {
-        throw new Error(`gh pr view gave the head branch ${JSON.stringify(pr.headRefName)} for ${url}`);
-      }
       return {
         base: pr.baseRefName,
-        headBranch: pr.headRefName,
         defaultBranch: await defaultBranch(repo, cwd),
         draft: pr.isDraft,
         state: pr.state,
