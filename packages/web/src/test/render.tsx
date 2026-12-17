@@ -105,8 +105,6 @@ export function fakeClient(overrides: {
   getExtraction?: WebClient["extractions"]["get"];
   // The asks of a watch.
   asks?: () => Promise<Ask[]>;
-  // The release checks of a watch.
-  checks?: WebClient["watches"]["checks"];
   // The Linear documents of the runs of a watch.
   documents?: WebClient["watches"]["documents"];
   // The reply rounds of a watch, newest first.
@@ -268,7 +266,6 @@ export function fakeClient(overrides: {
       ),
       extractions: vi.fn<WebClient["watches"]["extractions"]>(overrides.extractions ?? (() => Promise.resolve([]))),
       asks: vi.fn<WebClient["watches"]["asks"]>(overrides.asks ?? (() => Promise.resolve([]))),
-      checks: vi.fn<WebClient["watches"]["checks"]>(overrides.checks ?? (() => Promise.resolve([]))),
       documents: vi.fn<WebClient["watches"]["documents"]>(overrides.documents ?? (() => Promise.resolve([]))),
       done: vi.fn<WebClient["watches"]["done"]>(
         overrides.doneWatch ?? (() => Promise.reject(new Error("not stubbed"))),

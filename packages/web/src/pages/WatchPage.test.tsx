@@ -4,7 +4,7 @@ import { ApiRequestError, type Exchange, type ExchangeLabel, type Run, TEST_WATC
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.tsx";
 import { ClientProvider, type WebClient } from "../client.tsx";
-import { activity, ask, check, draft, draftDoc, extraction, finding, findingAnswer, issue, message, question, review, run, runDocument, runnerState, search, usage, watch } from "../test/fixtures.ts";
+import { activity, ask, draft, draftDoc, extraction, finding, findingAnswer, issue, message, question, review, run, runDocument, runnerState, search, usage, watch } from "../test/fixtures.ts";
 import { mockClipboard } from "../test/clipboard.ts";
 import { changes, fakeClient, InTeam, reload, renderApp, setupUser, type View, view } from "../test/render.tsx";
 import { formatRelative } from "../time.ts";
@@ -1499,17 +1499,11 @@ describe("the merge verdict on the watch page", () => {
 
 });
 
-// The checks tab went (WT-1224): the page shows no Checks tab, also when the store has checks, and loads none.
 describe("watch checks", () => {
-  it("has no Checks tab and loads no checks for a watch with checks in the store", async () => {
-    const client = fakeClient({
-      getWatch: async () => withRuns(started),
-      checks: async () => [check({ watchId: "w9", status: "running", releaseId: "rel1", checkRunId: "r1" })],
-    });
-    const v = view(client, "/wt/watches/w1");
-    await v.findByRole("log", { name: "Messages" });
+  it("has no Checks tab", async () => {
+    const v = view(fakeClient({ getWatch: async () => withRuns(started) }), "/wt/watches/w1");
+    await v.findByRole("tab", { name: "Runs" });
     expect(v.queryByRole("tab", { name: /^Checks/ })).not.toBeInTheDocument();
-    expect(client.watches.checks).not.toHaveBeenCalled();
   });
 });
 
