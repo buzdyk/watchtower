@@ -15,8 +15,8 @@ export class HeadMovedError extends Error {
 }
 
 // The async merge did not end in the time limit of the poll, or the runner does not know its result: a failed read,
-// a PUT with no HTTP response or with a 5xx, or a pending merge with no uuid. The merge can still end, so this is no hold: the next
-// check sends the PUT again, and a 409 gives the uuid of the pending merge.
+// a PUT with no HTTP response or with a 5xx, or a pending merge with no uuid. The merge can still end, so this is no
+// hold: the next check sends the PUT again, and a 409 gives the uuid of the pending merge.
 export class MergePendingError extends Error {
   constructor(message: string) {
     super(message);
