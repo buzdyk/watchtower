@@ -2,8 +2,8 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { BundleFile } from "@watchtower/contract";
 
-// The starter bundle (ADR 0034): the least files that the scoping, dev, handoff and answer runs of a team need, as
-// plain files of the repo. Each file is at its path in a bundle.
+// The starter bundle: the least files that the scoping, dev, handoff and answer runs of a team need, as plain files of
+// the repo. Each file is at its path in a bundle. ADR 0034 says what a bundle is. It does not name the starter bundle.
 
 // The directory of the starter bundle, from the top of the checkout.
 export const STARTER_DIR = "bundles/starter";
