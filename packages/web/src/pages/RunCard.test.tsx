@@ -300,32 +300,32 @@ describe("run card", () => {
       openPrs: { count, limit }, targetRepo: null, linear: null, reportedAt: minutesAgo(0),
     });
     // A lease that a runner holds, and one that ended.
-    const held = { runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: new Date(Date.now() + 60_000).toISOString() };
-    const ended = { ...held, expiresAt: minutesAgo(1) };
-    const atLimit = [runnerState("WT", { report: report(2, 2), lease: held })];
+    const held = () => ({ runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: new Date(Date.now() + 60_000).toISOString() });
+    const ended = () => ({ ...held(), expiresAt: minutesAgo(1) });
+    const atLimit = () => [runnerState("WT", { report: report(2, 2), lease: held() })];
 
     it("shows why a queued dev run waits at the limit", async () => {
-      const queued = await cardWithRunners(run({ kind: "dev", issue: "WT-12" }), atLimit);
+      const queued = await cardWithRunners(run({ kind: "dev", issue: "WT-12" }), atLimit());
       expect(queued).toHaveTextContent("Waiting for an open PR to merge or close: 2 open PRs, the limit is 2. A dev run that runs or is interrupted and has no PR yet counts as an open PR.");
     });
 
     // A run has no team: the open PRs are of the team of the page, not of the prefix of the key.
     it("shows the open PRs of the team of the page, not of the prefix of the key", async () => {
-      const ns = await cardWithRunners(run({ kind: "dev", issue: "DEV-12" }), [runnerState("NS", { report: report(2, 2), lease: held })], "NS");
+      const ns = await cardWithRunners(run({ kind: "dev", issue: "DEV-12" }), [runnerState("NS", { report: report(2, 2), lease: held() })], "NS");
       expect(ns).toHaveTextContent("Waiting for an open PR to merge or close: 2 open PRs, the limit is 2.");
       cleanup();
-      const dev = await cardWithRunners(run({ kind: "dev", issue: "DEV-12" }), [runnerState("DEV", { report: report(2, 2), lease: held })], "NS");
+      const dev = await cardWithRunners(run({ kind: "dev", issue: "DEV-12" }), [runnerState("DEV", { report: report(2, 2), lease: held() })], "NS");
       expect(dev).not.toHaveTextContent("Waiting for an open PR");
     });
 
     it("shows nothing under the limit, for a forced or a held run, for another kind, or for another team", async () => {
       const cases: [Run, RunnerState[]][] = [
-        [run({ kind: "dev", issue: "WT-12" }), [runnerState("WT", { report: report(1, 2), lease: held })]],
-        [run({ kind: "dev", issue: "WT-12", forcedAt: minutesAgo(1) }), atLimit],
-        [run({ kind: "dev", issue: "WT-12", heldBy: ["WT-7"] }), atLimit],
-        [run({ kind: "dev", issue: "WT-12", heldByPaths: [{ issue: "WT-993", paths: ["docs/"] }] }), atLimit],
-        [run({ kind: "handoff", issue: "WT-12" }), atLimit],
-        [run({ kind: "dev", issue: "WT-12", status: "running" }), atLimit],
+        [run({ kind: "dev", issue: "WT-12" }), [runnerState("WT", { report: report(1, 2), lease: held() })]],
+        [run({ kind: "dev", issue: "WT-12", forcedAt: minutesAgo(1) }), atLimit()],
+        [run({ kind: "dev", issue: "WT-12", heldBy: ["WT-7"] }), atLimit()],
+        [run({ kind: "dev", issue: "WT-12", heldByPaths: [{ issue: "WT-993", paths: ["docs/"] }] }), atLimit()],
+        [run({ kind: "handoff", issue: "WT-12" }), atLimit()],
+        [run({ kind: "dev", issue: "WT-12", status: "running" }), atLimit()],
       ];
       for (const [r, runners] of cases) {
         const article = await cardWithRunners(r, runners);
@@ -334,7 +334,7 @@ describe("run card", () => {
       }
       // The page of another team.
       for (const r of [run({ kind: "dev", issue: "NS-12" }), run({ kind: "dev", issue: "WT-12" })]) {
-        const article = await cardWithRunners(r, atLimit, "NS");
+        const article = await cardWithRunners(r, atLimit(), "NS");
         expect(article).not.toHaveTextContent("Waiting for an open PR");
         cleanup();
       }
@@ -342,7 +342,7 @@ describe("run card", () => {
 
     // A released lease keeps the last report: the count is current only while a runner holds the lease.
     it("shows nothing at the limit when no runner holds the lease", async () => {
-      for (const lease of [null, ended]) {
+      for (const lease of [null, ended()]) {
         const article = await cardWithRunners(run({ kind: "dev", issue: "WT-12" }), [runnerState("WT", { report: report(2, 2), lease })]);
         expect(article).not.toHaveTextContent("Waiting for an open PR");
         cleanup();
@@ -1081,7 +1081,7 @@ describe("agent status card", () => {
   // max_open_prs: the Messages tab of a watch says why its queued dev run waits, as the run card does.
   describe("at the limit of the open PRs", () => {
     const report = { claimStop: null, usageLimit: null, repo: null, contract: null, slots: null, host: null, code: null, openPrs: { count: 2, limit: 2 }, targetRepo: null, linear: null, reportedAt: minutesAgo(0) };
-    const held = { runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: new Date(Date.now() + 60_000).toISOString() };
+    const held = () => ({ runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: new Date(Date.now() + 60_000).toISOString() });
     const statusWith = async (r: Run, runners: RunnerState[]) => {
       const client = fakeClient({ runners: async () => runners });
       render(
@@ -1097,7 +1097,7 @@ describe("agent status card", () => {
     };
 
     it("says why a queued dev run waits", async () => {
-      await statusWith(run({ kind: "dev", issue: "WT-12" }), [runnerState("WT", { report, lease: held })]);
+      await statusWith(run({ kind: "dev", issue: "WT-12" }), [runnerState("WT", { report, lease: held() })]);
       await waitFor(() =>
         expect(card()).toHaveTextContent(
           "Queued. Waiting for an open PR to merge or close: 2 open PRs, the limit is 2. A dev run that runs or is interrupted and has no PR yet counts as an open PR.",
@@ -1108,8 +1108,8 @@ describe("agent status card", () => {
 
     it("says that no runner has claimed the run when no runner holds the lease, or for a forced run", async () => {
       const cases: [Run, RunnerState[]][] = [
-        [run({ kind: "dev", issue: "WT-12" }), [runnerState("WT", { report, lease: { ...held, expiresAt: minutesAgo(1) } })]],
-        [run({ kind: "dev", issue: "WT-12", forcedAt: minutesAgo(1) }), [runnerState("WT", { report, lease: held })]],
+        [run({ kind: "dev", issue: "WT-12" }), [runnerState("WT", { report, lease: { ...held(), expiresAt: minutesAgo(1) } })]],
+        [run({ kind: "dev", issue: "WT-12", forcedAt: minutesAgo(1) }), [runnerState("WT", { report, lease: held() })]],
       ];
       for (const [r, runners] of cases) {
         await statusWith(r, runners);

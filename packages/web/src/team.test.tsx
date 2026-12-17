@@ -607,8 +607,8 @@ describe("the signals of the switcher", () => {
     reportedAt: new Date().toISOString(),
     ...over,
   });
-  const held = { runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: new Date(Date.now() + 60_000).toISOString() };
-  const online = (team: string, over: Partial<RunnerReport> = {}) => runnerState(team, { report: report(over), lease: held });
+  const held = () => ({ runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: new Date(Date.now() + 60_000).toISOString() });
+  const online = (team: string, over: Partial<RunnerReport> = {}) => runnerState(team, { report: report(over), lease: held() });
   const withSignals = (over: Overrides = {}): Overrides =>
     twoTeams({
       runners: async () => [online("NS"), online("WT")],
@@ -667,11 +667,11 @@ describe("the signals of the switcher", () => {
   });
 
   it.each([
-    ["a released lease", runnerState("NS", { report: report(), lease: null })],
-    ["an expired lease", runnerState("NS", { report: report(), lease: { ...held, expiresAt: new Date(Date.now() - 1000).toISOString() } })],
-    ["no report", runnerState("NS", { lease: held })],
+    ["a released lease", () => runnerState("NS", { report: report(), lease: null })],
+    ["an expired lease", () => runnerState("NS", { report: report(), lease: { ...held(), expiresAt: new Date(Date.now() - 1000).toISOString() } })],
+    ["no report", () => runnerState("NS", { lease: held() })],
   ])("shows stopped for a runner with %s", async (_, ns) => {
-    renderAt("/wt", withSignals({ runners: async () => [ns, online("WT")] }));
+    renderAt("/wt", withSignals({ runners: async () => [ns(), online("WT")] }));
     await waitFor(() => expect(dotOf("NS")).toHaveClass("runner-dot-stopped"));
     expect(await nameOf("NS")).toBe("NS, runner stopped");
     expect(dotOf("WT")).toHaveClass("runner-dot-online");
