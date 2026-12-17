@@ -57,13 +57,13 @@ const openPrsReport = (count: number, limit: number) => ({
   openPrs: { count, limit }, targetRepo: null, linear: null, reportedAt: new Date().toISOString(),
 });
 // A lease that a runner holds.
-const held = { runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: new Date(Date.now() + 600_000).toISOString() };
+const held = () => ({ runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: new Date(Date.now() + 600_000).toISOString() });
 
 describe("process page", () => {
   // max_open_prs: the count and the limit of each team, from the report of its runner.
   it("shows the open PRs and the limit of each team with a limit", async () => {
     const report = openPrsReport;
-    const runners = async () => [runnerState("NS", { report: report(1, 4), lease: held }), runnerState("WT", { report: report(2, 2), lease: held }), runnerState("XY")];
+    const runners = async () => [runnerState("NS", { report: report(1, 4), lease: held() }), runnerState("WT", { report: report(2, 2), lease: held() }), runnerState("XY")];
     const v = view(fakeClient({ runners }), "/process");
     const list = await within(page(v)).findByRole("list", { name: "Open PRs" });
     expect(within(list).getAllByRole("listitem").map((l) => l.textContent)).toEqual([
@@ -74,7 +74,7 @@ describe("process page", () => {
 
   // A released lease keeps the last report: the count is current only while a runner holds the lease.
   it("shows no open PRs of a team whose runner holds no lease", async () => {
-    for (const lease of [null, { ...held, expiresAt: new Date(Date.now() - 60_000).toISOString() }]) {
+    for (const lease of [null, { ...held(), expiresAt: new Date(Date.now() - 60_000).toISOString() }]) {
       const runners = vi.fn(async () => [runnerState("WT", { report: openPrsReport(2, 2), lease })]);
       const v = view(fakeClient({ runners }), "/process");
       await within(page(v)).findByRole("heading", { name: "Process" });
@@ -89,7 +89,7 @@ describe("process page", () => {
   it("shows no open PRs after a failed refresh of the runners", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
-      const lease = { ...held, expiresAt: new Date(Date.now() + 10 * FALLBACK_LOAD_MS).toISOString() };
+      const lease = { ...held(), expiresAt: new Date(Date.now() + 10 * FALLBACK_LOAD_MS).toISOString() };
       let fail = false;
       const runners = vi.fn(async () => {
         if (fail) throw new Error("down");
@@ -108,7 +108,7 @@ describe("process page", () => {
   });
 
   it("shows no open PRs when no team has a limit", async () => {
-    const runners = vi.fn(async () => [runnerState("WT", { report: { ...openPrsReport(0, 1), openPrs: null }, lease: held })]);
+    const runners = vi.fn(async () => [runnerState("WT", { report: { ...openPrsReport(0, 1), openPrs: null }, lease: held() })]);
     const v = view(fakeClient({ runners }), "/process");
     await within(page(v)).findByRole("heading", { name: "Process" });
     await vi.waitFor(() => expect(runners).toHaveBeenCalled());
