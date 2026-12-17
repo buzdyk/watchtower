@@ -1,5 +1,7 @@
 # 0003. Workflow statuses
 
+> [ADR 0043](0043-watch-tower-has-no-release-checks.md) removes the release checks and the test PR that this ADR names.
+
 [ADR 0028](0028-dev-runs-and-handoff-runs-save-documents-of-their-issue.md) changes the In Review row: an issue is also In Review with a document of the issue and no PR.
 
 Status: accepted

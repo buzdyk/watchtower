@@ -1,5 +1,7 @@
 # 0033. Each team has its own devcontainer, runner and target repo
 
+> [ADR 0043](0043-watch-tower-has-no-release-checks.md) removes the release checks and the test PR that this ADR names.
+
 Status: accepted
 Date: 2026-11-10
 
