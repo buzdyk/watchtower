@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Client, INTERRUPT_LIMIT, type PutRelease, Release, releaseIs, Run } from "@watchtower/contract";
 import { eq } from "drizzle-orm";
 import { releases } from "../src/db/schema.ts";
-import { setup } from "./helpers.ts";
+import { agentRun, setup } from "./helpers.ts";
 
 const SHA1 = "1".repeat(40);
 const SHA2 = "2".repeat(40);

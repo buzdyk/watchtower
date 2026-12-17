@@ -42,8 +42,7 @@ import type { StackReportPort } from "./stack-report.ts";
 import type { StackSweepPort } from "./stacks.ts";
 import { createSlots } from "./slots.ts";
 import { createStacksJob } from "./stacks-job.ts";
-import { createTestPr } from "./test-pr.ts";
-import { isWatchTowerTeam, teamClient } from "./team.ts";
+import { teamClient } from "./team.ts";
 import { createTurns } from "./turns.ts";
 import { createWakeupActions } from "./wakeup-actions.ts";
 import type { WorktreePort } from "./worktree.ts";
@@ -61,9 +60,8 @@ export type QueryFn = (params: { prompt: string; options: Options }) => AsyncIte
 export type RunnerDeps = {
   client: Client;
   // The Watch Tower team of the runner (ADR 0033), from teamFromEnv. The runner claims, syncs, hints and runs the PR flow
-  // only for this team, and sends it on each route that keeps one state for each team (teamClient). The runner records
-  // the release checks of its team, runs its check runs and publishes its releases. Only a check run of WT gets the
-  // test tools (ADR 0027). Each turn loads the bundle of this team (ADR 0034).
+  // only for this team, and sends it on each route that keeps one state for each team (teamClient). The runner publishes
+  // the releases of its team. Each turn loads the bundle of this team (ADR 0034).
   team: Team;
   query: QueryFn;
   linear: LinearPort;
@@ -77,9 +75,7 @@ export type RunnerDeps = {
   // The token stays in the runner process. An agent gets neither the token nor the remote server.
   linearToken?: string;
   linearMcp?: typeof createLinearMcp;
-  // The GitHub repo of WATCHTOWER_REPO. The runner report sends it, and the merged-PR poll of the runner drops the
-  // waiting checks of a PR in another repo. Without it, the report has no repo and the poll drops no check of another
-  // repo.
+  // The GitHub repo of WATCHTOWER_REPO. The runner report sends it. Without it, the report has no repo.
   repos?: RunnerRepos;
   // The host and the code version of the runner, for the runner report. Without it, the report has neither.
   identity?: RunnerIdentity;
@@ -136,7 +132,7 @@ export type RunnerDeps = {
   // runner queues no merge run while this many are active. 0: the runner queues no merge run.
   maxMergeRuns?: number;
   // The runner settings of the team (ADR 0036, config.ts): merge_main, handoff_after_dev, dev_after_scoping,
-  // auto_merge, merge_hold_paths, full_review_paths, release_check_writes and max_runs. The next decision of each job
+  // auto_merge, merge_hold_paths, full_review_paths and max_runs. The next decision of each job
   // reads the current value. serve reads them again on each ready of changes and on each change of SETTINGS_TOPIC.
   // Without it, the defaults, with no read.
   settings?: RunnerSettings;
@@ -215,22 +211,12 @@ export function createRunner({
   // Each new issue of the team goes to the Linear team of the settings of the team, and in its Linear project when it
   // has one.
   const linear = ofTeam(linearPort, team, () => settings.current());
-  // True when the check runs can get the test tools: only WT has the test PR (ADR 0027, ADR 0033).
-  const testTeam = isWatchTowerTeam(team);
   const search = webSearch ?? createWebSearch({ query, client, env, log, jev });
   if (repos && repos.target() === null) {
-    // Without the repo, the report has no repo, and the merged-PR poll cannot compare a PR with it.
+    // Without the repo, the report has no repo.
     const because = repos.why ? ` (${repos.why})` : "";
-    log(`repo: the runner cannot read the GitHub repo of the origin of WATCHTOWER_REPO${because}, so until a later read works the runner report has no repo, and the poll drops no check of another repo`);
+    log(`repo: the runner cannot read the GitHub repo of the origin of WATCHTOWER_REPO${because}, so until a later read works the runner report has no repo`);
   }
-  // The check runs of WT write to the test PR (ADR 0027) when releaseCheckWrites of the settings is on. Without the
-  // target repo, the gate cannot tell the test PR from a PR of another repo, so a check run gets no test tools.
-  const logTestPr = () => {
-    if (testTeam && settings.current().releaseCheckWrites && !repos?.target()) {
-      log("release_check_writes: the runner cannot read the GitHub repo of the origin of WATCHTOWER_REPO, so no check run gets the test tools until a later read works");
-    }
-  };
-  logTestPr();
   // True after stop(). A resume turn that begins later is aborted at once: stop() came during an await of its
   // resume. The background jobs stop on their own stop(). The work of the background jobs that is not a Job (the
   // ports, the loops in a job) reads it.
@@ -276,11 +262,9 @@ export function createRunner({
   let wakeServe: () => void = () => {};
   // The slots of maxRuns: the claimed runs and the resume turns, with the stop of each run by the user.
   const slots = createSlots({ maxRuns: settings.current().maxRuns, wake: () => wakeServe() });
-  // A new max_runs applies to the next claim and resume: a lower one stops no turn. A new release_check_writes logs
-  // again when a check run cannot get its test tools.
+  // A new max_runs applies to the next claim and resume: a lower one stops no turn.
   settings.onChange((next, prev) => {
     if (next.maxRuns !== prev.maxRuns) slots.setMaxRuns(next.maxRuns);
-    if (next.releaseCheckWrites !== prev.releaseCheckWrites) logTestPr();
   });
   // One connection to the Linear MCP server for all the agents.
   const linearRemote = linearToken ? linearMcp(linearToken) : undefined;
@@ -327,10 +311,6 @@ export function createRunner({
   const notes = createNotes({ client, log });
   // The worktree of a run.
   const { liveWorktree, ensureWorktree } = createRunWorktree(ctx, { worktrees, stacks, fetchOrigin });
-  // The test PR of the check runs (ADR 0027): each turn of a check run finds it, or opens it with its issue and its
-  // watch. Only a check run of WT gets it: a project repo has no test PR, also with release_check_writes on (ADR 0033).
-  const testPrs = createTestPr(ctx, { github: queuedGithub, target: () => repos?.target() ?? null, fetchOrigin: (cwd) => fetchOrigin(cwd) });
-  const testPr = async () => (testTeam && settings.current().releaseCheckWrites ? await testPrs.ensure() : null);
   // The bundle of the team, for each turn (ADR 0034). When this runner first holds the lease, it removes the
   // directories that an earlier runner left in the root.
   const bundles = createBundles({ client, team, root: bundleRoot, ...(bundleFs && { fs: bundleFs }), log });
@@ -342,7 +322,6 @@ export function createRunner({
     order,
     linearRemote,
     toolset,
-    testPr,
     settings,
     search,
     bundles,

@@ -7,7 +7,6 @@ import {
   ChatListItem,
   ChatWithRuns,
   DEFAULT_TEAM_SETTINGS,
-  Check,
   DoneWatch,
   DraftDoc,
   Extraction,
@@ -113,7 +112,6 @@ export function run(overrides: Partial<Run> = {}): Run {
     opsFollowUp: null,
     heldBy: [],
     heldByPaths: [],
-    waitsForCheck: null,
     fromSighting: false,
     stoppedAt: null,
     bundleVersionId: null,
@@ -160,7 +158,6 @@ export function watch(overrides: Partial<Watch> = {}): Watch {
     mergeVerdict: null,
     startedBy: null,
     fullHandoff: false,
-    testPr: false,
     ...overrides,
   });
 }
@@ -206,25 +203,6 @@ export function ask(overrides: Partial<Ask> = {}): Ask {
     startedChatId: null,
     createdAt: "2026-10-20T10:04:00.000Z",
     closedAt: null,
-    ...overrides,
-  });
-}
-
-export function check(overrides: Partial<Check> = {}): Check {
-  return Check.parse({
-    id: "c1",
-    watchId: "w1",
-    runId: "r1",
-    title: "The Asks page lists the asks",
-    body: "GET /asks gives 200 with a list.",
-    status: "waiting",
-    releaseId: null,
-    checkRunId: null,
-    resultBody: null,
-    extractionId: null,
-    askId: null,
-    createdAt: "2026-10-20T10:05:00.000Z",
-    doneAt: null,
     ...overrides,
   });
 }

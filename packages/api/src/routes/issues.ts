@@ -24,7 +24,6 @@ import { fields, issueBlockers, issues, issueStatusSpans, issueSync, issueSyncSt
 import { notFound, now, parseJson, readBody, teamOf, teamQuery, tokenTeamOf, validate } from "../http.ts";
 import { blockersOf, byKey } from "./blockers.ts";
 import { failPublishesOf } from "./drafts.ts";
-import { dropChecks } from "./checks.ts";
 import { active, stopRun } from "../store/runs.ts";
 import { sight } from "./sightings.ts";
 import { closeWaits } from "../store/watches.ts";
@@ -78,8 +77,8 @@ async function deleteWatchedSightingsOf(tx: Store, keys: string[], team?: Team) 
 // The issue of each key left its team (ADR 0033). Its open watch ends: doneAt, doneBy watchtower, doneReason left-team.
 // Its active runs stop with ISSUE_LEFT_TEAM and the writer watchtower (stopRun), after each publish that waits for the
 // runner fails with PUBLISH_ISSUE_LEFT_TEAM (failPublishesOf). The watch keeps the key: a move back does not open it
-// again, and reopen gives 409 while the issue has another key. As in Mark done, the waits close and a watch with no PR
-// drops its waiting checks. The caller deletes the watched sighting of the watch first (deleteWatchedSightingsOf).
+// again, and reopen gives 409 while the issue has another key. As in Mark done, the waits close. The caller deletes the
+// watched sighting of the watch first (deleteWatchedSightingsOf).
 // team: only the watches of the team.
 async function endWatchesOf(tx: Store, keys: string[], team?: Team) {
   if (!keys.length) return;
@@ -91,8 +90,8 @@ async function endWatchesOf(tx: Store, keys: string[], team?: Team) {
 }
 
 // Ends each open watch as Watch Tower: its publishes that wait for the runner fail with publishError, its active runs
-// stop with runError, its waits close, and a watch with no PR drops its waiting checks. doneReason left-team: the
-// issue left its team (endWatchesOf), or the team went (the delete of a team, ADR 0033).
+// stop with runError, and its waits close. doneReason left-team: the issue left its team (endWatchesOf), or the team
+// went (the delete of a team, ADR 0033).
 export async function endWatches(tx: Store, open: { id: string; prUrl: string | null }[], { runError, publishError }: { runError: string; publishError: string }) {
   for (const watch of open) {
     // A done or failed scoping run can have a publish that waits too: each run of the watch, not only the active ones.
@@ -101,7 +100,6 @@ export async function endWatches(tx: Store, open: { id: string; prUrl: string | 
     const busy = await tx.select(fields(runs)).from(runs).where(and(eq(runs.watchId, watch.id), inArray(runs.status, active)));
     for (const run of busy) await stopRun(tx, run, runError, { actor: "watchtower", via: null });
     await closeWaits(tx, watch.id);
-    await dropChecks(tx, watch);
     await tx
       .update(watches)
       .set({ doneAt: now(), doneBy: "watchtower", doneVia: null, doneReason: "left-team" })

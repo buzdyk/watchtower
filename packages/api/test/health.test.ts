@@ -68,25 +68,21 @@ describe("GET /teams/:team/health", () => {
     expect((await client.teams.health("NS")).slots.active).toEqual({ ...zero, dev: 1 });
   });
 
-  it("counts a queued run that a blocker holds or that waits for a check in queued, but not in oldestQueuedAt", async () => {
+  it("counts a queued run that a blocker holds in queued, but not in oldestQueuedAt", async () => {
     const { client, db } = await setup();
     await runWith(client, db, "WT-1", { kind: "dev", status: "queued", statusAt: iso(T0), heldBy: ["WT-9"] });
-    await runWith(client, db, "WT-2", { kind: "check", status: "running", statusAt: iso(T0 + 1_000) });
-    await runWith(client, db, "WT-3", { kind: "check", status: "queued", statusAt: iso(T0 + 2_000) });
-    await runWith(client, db, "WT-4", { kind: "review", status: "queued", statusAt: iso(T0 + 3_000) });
-    await runWith(client, db, "WT-5", { kind: "dev", status: "queued", statusAt: iso(T0 + 4_000) });
+    await runWith(client, db, "WT-2", { kind: "review", status: "queued", statusAt: iso(T0 + 1_000) });
+    await runWith(client, db, "WT-3", { kind: "dev", status: "queued", statusAt: iso(T0 + 2_000) });
     const { slots } = await client.teams.health("WT");
-    expect(slots.queued).toEqual({ ...zero, dev: 2, check: 1, review: 1 });
-    expect(slots.oldestQueuedAt).toBe(iso(T0 + 3_000));
+    expect(slots.queued).toEqual({ ...zero, dev: 2, review: 1 });
+    expect(slots.oldestQueuedAt).toBe(iso(T0 + 1_000));
   });
 
-  it("gives a queued check run as the oldest when no check run of the team is active", async () => {
+  // WT-1220: a queued check run of an old store waits for no other check run.
+  it("gives a queued check run as the oldest while another check run of the team runs", async () => {
     const { client, db } = await setup();
     await runWith(client, db, "WT-1", { kind: "check", status: "queued", statusAt: iso(T0) });
-    await runWith(client, db, "WT-2", { kind: "dev", status: "queued", statusAt: iso(T0 + 1_000) });
-    // A running check run of another team does not hold the queued check run of WT.
-    await client.runner.report({ claimStop: null, usageLimit: null }, { team: "NS" });
-    await runWith(client, db, "NS-1", { kind: "check", status: "running", statusAt: iso(T0 - 1_000) });
+    await runWith(client, db, "WT-2", { kind: "check", status: "running", statusAt: iso(T0 - 1_000) });
     expect((await client.teams.health("WT")).slots.oldestQueuedAt).toBe(iso(T0));
   });
 

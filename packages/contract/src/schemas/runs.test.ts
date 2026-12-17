@@ -20,35 +20,14 @@ describe("the team of a watch, a claim and a list", () => {
       mergeVerdict: null,
       startedBy: null,
       fullHandoff: false,
-      testPr: false,
     };
     expect(Watch.parse(watch).team).toBe("WT");
   });
 
-  // The flag of the watch of the test PR of the release checks (ADR 0027).
-  it("gives testPr false to a watch with no testPr, for example from an older api", () => {
-    const watch = {
-      id: "00000000-0000-4000-8000-000000000001",
-      issue: "WT-1",
-      createdAt: "2026-10-20T10:00:00.000Z",
-      doneAt: null,
-      prUrl: null,
-      prOpenedAt: null,
-      prMergedAt: null,
-      mergeDoneAt: null,
-      mergeVerdict: null,
-      startedBy: null,
-      fullHandoff: false,
-    };
-    expect(Watch.parse(watch).testPr).toBe(false);
-    expect(Watch.parse({ ...watch, testPr: true }).testPr).toBe(true);
-  });
-
-  it("takes testPr true or no testPr on the PR of a watch, and refuses testPr false", () => {
-    const prUrl = "https://github.com/buzdyk/watchtower/pull/130";
-    expect(SetWatchPr.parse({ prUrl }).testPr).toBeUndefined();
-    expect(SetWatchPr.parse({ prUrl, testPr: true }).testPr).toBe(true);
-    expect(SetWatchPr.safeParse({ prUrl, testPr: false }).success).toBe(false);
+  // WT-1220: a body with a removed key gets 400, as the strict schemas refuse each unknown key.
+  it("refuses testPr on the PR of a watch and stopFirstRun on a new watch", () => {
+    expect(SetWatchPr.safeParse({ prUrl: "https://github.com/buzdyk/watchtower/pull/130", testPr: true }).success).toBe(false);
+    expect(CreateWatch.safeParse({ issue: "WT-12", branch: "b", stopFirstRun: true }).success).toBe(false);
   });
 
   it("needs the team in a claim and a team query, and no team in a run list (WT-794)", () => {

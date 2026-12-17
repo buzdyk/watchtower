@@ -1470,7 +1470,6 @@ button.icon-button:disabled {
 }
 
 .badge-waiting,
-.badge-needs-user,
 .badge-queued,
 .badge-publishing {
   color: var(--attention-fg);
@@ -1478,7 +1477,6 @@ button.icon-button:disabled {
 }
 
 .badge-done,
-.badge-passed,
 .badge-published {
   color: var(--success-fg);
   background: var(--success-muted);
@@ -1510,10 +1508,7 @@ button.icon-button:disabled {
   background: var(--neutral-muted);
 }
 
-/* The label of the watch of the test PR of the release checks: Watch Tower owns the watch, so it has the role of the
-   Watch Tower actor. */
-.badge-actor-watchtower,
-.badge-test-pr {
+.badge-actor-watchtower {
   color: var(--done-fg);
   background: var(--done-muted);
 }

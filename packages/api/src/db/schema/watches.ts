@@ -34,14 +34,12 @@ export const watches = pgTable(
     doneBy: text("done_by").$type<Actor>(),
     doneVia: text("done_via").$type<Via>(),
     // Why Watch Tower ended the watch: left-team when its issue left its team (endWatchesOf), run-end when its ops run
-    // or check run closed it (closeOpsWatch). A run-end that a migration found keeps the doneBy of the old close. Null for
+    // closed it (closeOpsWatch). A run-end that a migration found keeps the doneBy of the old close. Null for
     // each other done, for an open watch, and for an end from before the column that the migrations did not find.
     // Watch does not show it.
     doneReason: text("done_reason").$type<DoneReason>(),
     // True: each handoff run of the watch gets the full shape (Watch.fullHandoff). False for a watch from before the column.
     fullHandoff: boolean("full_handoff").notNull().default(false),
-    // True for the watch of the test PR of the release checks (Watch.testPr, ADR 0027).
-    testPr: boolean("test_pr").notNull().default(false),
   },
   (t) => [
     index("watches_issue_idx").on(t.issue),
@@ -54,9 +52,9 @@ export const watches = pgTable(
 // (samePr) replaces the URL of the watch, the row of that URL gets the new URL. openedAt is the prOpenedAt of the
 // watch when it got the PR, mergedAt the first prMergedAt. closedAt: the close time of GitHub of a PR closed with no
 // merge. A closedAt that a runner before WT-1056 wrote is the time of its check. closedAt goes back to null when the
-// runner sees the PR open again. The runner reports the close or merge of a done watch while the watch has waiting
-// release checks, and once at each start of the runner for its current PR (GET /watches/unsettled-prs): a null
-// mergedAt or closedAt of a done watch with no waiting release checks is known only as of the last start of the runner.
+// runner sees the PR open again. The runner reports the close or merge of a done watch once at each start of the
+// runner for its current PR (GET /watches/unsettled-prs): a null mergedAt or closedAt of a done watch is known only as
+// of the last start of the runner.
 export const watchPrs = pgTable(
   "watch_prs",
   {

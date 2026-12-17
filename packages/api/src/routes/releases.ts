@@ -16,7 +16,6 @@ import {
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { extractions, fields, releases, runs, watches } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, teamQuery, validate } from "../http.ts";
-import { startChecks } from "./checks.ts";
 import { pendingFiles } from "../store/extractions.ts";
 import { isEnded, requireRun } from "../store/runs.ts";
 
@@ -231,8 +230,7 @@ function isSameEnd(release: Release, input: PutRelease): boolean {
 // run ended. Else 409 when the run is done or failed, and when the release already ended done or failed. 400 when an
 // extractionId of testFailures is not an extraction of the run. A late PUT
 // on an ended run does not change its release, so the prevSha of the next release stays.
-// A done release is live: it starts the check run of the waiting checks whose PR it brings, or whose PR merged
-// before it started, in the same write (ADR 0024). A retry starts no check again.
+// A done release starts no check run: the waiting checks stay waiting (ADR 0043).
 export async function finishRelease(tx: Store, runId: string, input: PutRelease): Promise<Release> {
   const run = await requireRun(tx, runId);
   const isRelease = run.kind === "ops" && run.opsAction === "release";
@@ -253,7 +251,5 @@ export async function finishRelease(tx: Store, runId: string, input: PutRelease)
     .returning(fields(releases));
   // The WHERE is a second protection.
   if (!row) throw conflict(releaseIs("not running"));
-  const ended = await withIssuesOf(tx, row);
-  if (ended.status === "done") await startChecks(tx, ended);
-  return ended;
+  return withIssuesOf(tx, row);
 }

@@ -1,11 +1,13 @@
-import { cleanup, render, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import type { Answer, Question } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
-import { ClientProvider } from "../../client.tsx";
+import { ClientProvider, useClient } from "../../client.tsx";
 import { IssueTitlesProvider } from "../../issueTitles.tsx";
 import { question } from "../../test/fixtures.ts";
 import { fakeClient, InTeam, setupUser, type View } from "../../test/render.tsx";
+import { useEffect, useState } from "react";
+import { ApiRequestError } from "@watchtower/contract";
 import { useChatBoxes } from "../ChatBox.tsx";
 import { noWaitText, QuestionList } from "./QuestionList.tsx";
 
@@ -227,5 +229,238 @@ describe("the boxes of the questions", () => {
       get.mockRestore();
       set.mockRestore();
     }
+  });
+});
+
+// The list as the page keeps it: an answer replaces the question, and the answered question gets the focus. A 409 reads
+// the question that has the answer from another place.
+describe("the answer of a question in the list of the page", () => {
+  const answeredBy = (optionKey: string) => ({ optionKey, text: null, answeredBy: "user" as const, answeredAt: at, via: null });
+  const sent = (optionKey = "linear") => question({ status: "answered", answer: answeredBy(optionKey) });
+
+  function Page({ rows }: { rows: Question[] }) {
+    const client = useClient();
+    const boxes = useChatBoxes();
+    const [shown, setShown] = useState(rows);
+    const [focusId, setFocusId] = useState<string | null>(null);
+    useEffect(() => setShown(rows), [rows]);
+    const answered = (q: Question) => {
+      setShown((list) => list.map((x) => (x.id === q.id ? q : x)));
+      setFocusId(q.id);
+    };
+    return (
+      <QuestionList
+        idPrefix="p"
+        questions={shown}
+        stoppedRuns={new Set()}
+        watchDone={false}
+        focusId={focusId}
+        box={boxes.box}
+        onAnswered={answered}
+        onGone={(q) => void client.questions.get(q.id).then(answered, () => {})}
+      />
+    );
+  }
+
+  function page(rows: Question[], more: Parameters<typeof fakeClient>[0] = {}) {
+    const client = fakeClient(more);
+    const tree = (next: Question[]) => (
+      <ClientProvider client={client}>
+        <MemoryRouter>
+          <InTeam>
+            <IssueTitlesProvider>
+              <Page rows={next} />
+            </IssueTitlesProvider>
+          </InTeam>
+        </MemoryRouter>
+      </ClientProvider>
+    );
+    const r = render(tree(rows));
+    return { client, v: within(r.container), rerender: (next: Question[]) => r.rerender(tree(next)) };
+  }
+
+  it("shows the question with its issue, context and options, and marks the recommended option", () => {
+    const { v } = page([question({ recommendation: "linear" })]);
+    const q = card(v);
+    expect(within(q).getByRole("link", { name: "WT-12" })).toHaveAttribute("href", "/issues/WT-12");
+    expect(within(q).getByText(/resume sessions after a restart/)).toBeInTheDocument();
+    expect(within(q).getByRole("radio", { name: "SQLite file" })).toHaveAccessibleDescription("One file next to the API.");
+    expect(within(q).getByRole("radio", { name: "Linear agent sessions Recommended" })).toBeInTheDocument();
+  });
+
+  it("sends the chosen option only after confirm and keeps the answered question", async ({ signal }) => {
+    const user = setupUser(signal);
+    const { client, v } = page([question()], { answer: async () => sent() });
+    const confirm = within(card(v)).getByRole("button", { name: "Confirm answer" });
+    expect(confirm).toBeDisabled();
+    await user.click(within(card(v)).getByRole("radio", { name: "Linear agent sessions" }));
+    expect(client.questions.answer).not.toHaveBeenCalled();
+    await user.click(confirm);
+    expect(client.questions.answer).toHaveBeenCalledWith("q1", { optionKey: "linear", text: null });
+    await waitFor(() => expect(within(card(v)).queryByRole("radio")).not.toBeInTheDocument());
+    expect(within(card(v)).getByText("answered")).toBeInTheDocument();
+    expect(within(card(v)).getByText("Linear agent sessions")).toBeInTheDocument();
+    expect(card(v)).toHaveFocus();
+  });
+
+  it("does not move the focus to an answered question on load", () => {
+    const { v } = page([sent("sqlite")]);
+    expect(card(v)).not.toHaveFocus();
+  });
+
+  it("sends a free-text answer", async ({ signal }) => {
+    const user = setupUser(signal);
+    const { client, v } = page([question()], { answer: async () => sent() });
+    await user.click(v.getByRole("radio", { name: "Write my own answer" }));
+    const confirm = v.getByRole("button", { name: "Confirm answer" });
+    expect(confirm).toBeDisabled();
+    await user.type(v.getByRole("textbox", { name: "Free-text answer" }), "  Postgres  ");
+    await user.click(confirm);
+    expect(client.questions.answer).toHaveBeenCalledWith("q1", { optionKey: null, text: "Postgres" });
+  });
+
+  it("keeps the card and shows the error when the answer fails", async ({ signal }) => {
+    const user = setupUser(signal);
+    const { client, v } = page([question()], { answer: () => Promise.reject(new ApiRequestError(500, { error: "database is locked" })) });
+    await user.click(v.getByRole("radio", { name: /SQLite file/ }));
+    await user.click(v.getByRole("button", { name: "Confirm answer" }));
+    expect(await within(card(v)).findByRole("alert")).toHaveTextContent("database is locked");
+    expect(client.questions.get).not.toHaveBeenCalled();
+    expect(within(card(v)).getByRole("radio", { name: /SQLite file/ })).toBeEnabled();
+    expect(within(card(v)).getByRole("button", { name: "Confirm answer" })).toBeEnabled();
+  });
+
+  it("shows the question as answered when the answer gets a 409", async ({ signal }) => {
+    const user = setupUser(signal);
+    const { client, v } = page([question()], {
+      answer: () => Promise.reject(new ApiRequestError(409, { error: "question is already answered" })),
+      getQuestion: async () => sent(),
+    });
+    await user.click(v.getByRole("radio", { name: /SQLite file/ }));
+    await user.click(v.getByRole("button", { name: "Confirm answer" }));
+    await waitFor(() => expect(within(card(v)).queryByRole("radio")).not.toBeInTheDocument());
+    expect(client.questions.get).toHaveBeenCalledWith("q1");
+    expect(within(card(v)).getByText("answered")).toBeInTheDocument();
+    expect(within(card(v)).getByText("Linear agent sessions")).toBeInTheDocument();
+    expect(card(v)).toHaveFocus();
+    expect(v.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("keeps the card disabled with no alert when the answer gets a 409 and the get fails, until the next load shows it as answered", async ({ signal }) => {
+    const user = setupUser(signal);
+    const { client, v, rerender } = page([question()], {
+      answer: () => Promise.reject(new ApiRequestError(409, { error: "question is already answered" })),
+      getQuestion: () => Promise.reject(new Error("network down")),
+    });
+    await user.click(v.getByRole("radio", { name: /SQLite file/ }));
+    await user.click(v.getByRole("button", { name: "Confirm answer" }));
+    await waitFor(() => expect(client.questions.get).toHaveBeenCalledWith("q1"));
+    await act(async () => {});
+    expect(v.queryByRole("alert")).not.toBeInTheDocument();
+    expect(within(card(v)).getByRole("radio", { name: /SQLite file/ })).toBeDisabled();
+    expect(within(card(v)).getByRole("button", { name: "Sending…" })).toBeDisabled();
+
+    rerender([sent()]);
+    expect(within(card(v)).queryByRole("radio")).not.toBeInTheDocument();
+    // An answer from another place: the question starts minimized, with the answer on its line.
+    expect(within(card(v)).getByRole("button", { name: "Show" })).toHaveAttribute("aria-expanded", "false");
+    const line = within(card(v)).getByText("answered").closest("p")!;
+    expect(line).toBeVisible();
+    expect(line).toHaveTextContent("Linear agent sessions");
+    expect(v.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  describe("the box of the question", () => {
+    const key = "wt.chat.box.question.q1";
+    const toggle = (v: View) => within(card(v)).getByRole("button", { name: /^(Minimize|Show)$/ });
+    const answer = async (user: ReturnType<typeof setupUser>, v: View) => {
+      await user.click(v.getByRole("radio", { name: /Linear agent sessions/ }));
+      await user.click(v.getByRole("button", { name: "Confirm answer" }));
+    };
+
+    it("keeps a question that the user answers on the page open, with the focus on it", async ({ signal }) => {
+      const user = setupUser(signal);
+      const { v } = page([question()], { answer: async () => sent() });
+      await answer(user, v);
+      await waitFor(() => expect(within(card(v)).getByText("answered")).toBeInTheDocument());
+      expect(toggle(v)).toHaveAccessibleName("Minimize");
+      expect(toggle(v)).toHaveAttribute("aria-expanded", "true");
+      expect(within(card(v)).getByRole("heading", { name: "Which store holds agent messages?" })).toBeVisible();
+      expect(toggle(v)).toHaveAccessibleDescription("Which store holds agent messages?");
+      expect(card(v)).toHaveFocus();
+    });
+
+    it("opens a question that the user answers on the page when a load shows the answer before the answer returns", async ({ signal }) => {
+      const user = setupUser(signal);
+      const held = { resolve: () => {} };
+      const { v, rerender } = page([question()], {
+        answer: () =>
+          new Promise((done) => {
+            held.resolve = () => done(sent());
+          }),
+      });
+      await answer(user, v);
+      rerender([sent()]);
+      expect(within(card(v)).getByText("answered")).toBeInTheDocument();
+      await act(async () => held.resolve());
+      await waitFor(() => expect(toggle(v)).toHaveAccessibleName("Minimize"));
+      expect(toggle(v)).toHaveAttribute("aria-expanded", "true");
+      expect(within(card(v)).getByRole("heading", { name: "Which store holds agent messages?" })).toBeVisible();
+      expect(card(v)).toHaveFocus();
+    });
+
+    it("shows the error of an answer that fails after the user minimized the question", async ({ signal }) => {
+      const user = setupUser(signal);
+      const held = { reject: (_err: Error) => {} };
+      const { v } = page([question()], {
+        answer: () =>
+          new Promise((_, fail) => {
+            held.reject = fail;
+          }),
+      });
+      await answer(user, v);
+      await user.click(toggle(v));
+      expect(toggle(v)).toHaveAttribute("aria-expanded", "false");
+      await act(async () => held.reject(new Error("network down")));
+      expect(await v.findByRole("alert")).toHaveTextContent("Could not send the answer: network down");
+      expect(v.getByRole("alert")).toBeVisible();
+      expect(toggle(v)).toHaveAccessibleName("Minimize");
+      expect(toggle(v)).toHaveAttribute("aria-expanded", "true");
+      // The page opened the question, not the user, so the store keeps the choice of the user.
+      expect(localStorage.getItem(key)).toBe("min");
+    });
+
+    it("keeps an answered question minimized when the answer of a minimized card fails after a load shows the answer", async ({ signal }) => {
+      const user = setupUser(signal);
+      const held = { reject: (_err: Error) => {} };
+      const { v, rerender } = page([question()], {
+        answer: () =>
+          new Promise((_, fail) => {
+            held.reject = fail;
+          }),
+      });
+      await answer(user, v);
+      await user.click(toggle(v));
+      expect(toggle(v)).toHaveAttribute("aria-expanded", "false");
+      // An answer from another place: the card goes, and the answered question takes its box.
+      rerender([sent()]);
+      expect(within(card(v)).getByText("answered")).toBeInTheDocument();
+      expect(toggle(v)).toHaveAttribute("aria-expanded", "false");
+      await act(async () => held.reject(new ApiRequestError(500, { error: "database is locked" })));
+      expect(toggle(v)).toHaveAccessibleName("Show");
+      expect(toggle(v)).toHaveAttribute("aria-expanded", "false");
+      expect(v.queryByRole("alert")).not.toBeInTheDocument();
+    });
+
+    it("starts a question minimized when its answer fails in the open card and a load then shows the answer", async ({ signal }) => {
+      const user = setupUser(signal);
+      const { v, rerender } = page([question()], { answer: () => Promise.reject(new ApiRequestError(500, { error: "database is locked" })) });
+      await answer(user, v);
+      expect(await v.findByRole("alert")).toHaveTextContent("database is locked");
+      rerender([sent()]);
+      expect(within(card(v)).getByText("answered")).toBeInTheDocument();
+      expect(toggle(v)).toHaveAccessibleName("Show");
+      expect(toggle(v)).toHaveAttribute("aria-expanded", "false");
+    });
   });
 });

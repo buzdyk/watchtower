@@ -35,7 +35,6 @@ const NAMES: Record<keyof TeamSettings, string> = {
   skimMaxLines: "skim_max_lines",
   maxHandoffRounds: "max_handoff_rounds",
   runModels: "run_models",
-  releaseCheckWrites: "release_check_writes",
   maxOpenPrs: "max_open_prs",
   linearProject: "linear_project",
   linearTeam: "linear_team",

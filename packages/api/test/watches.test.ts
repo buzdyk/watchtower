@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq, type SQL } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BRANCH_NAME_MESSAGE, TEST_WATCH_FIRST_RUN } from "@watchtower/contract";
+import { BRANCH_NAME_MESSAGE } from "@watchtower/contract";
 import { runs, watchFields, watches } from "../src/db/schema.ts";
 import { requireNoActiveRun } from "../src/store/runs.ts";
 import { closedInStore, requireDevStatus } from "../src/store/watches.ts";
@@ -79,30 +79,17 @@ describe("watches", () => {
     }
   });
 
-  // The watch of the test PR of the release checks (ADR 0027): the runner starts it with the branch of the test PR, and
-  // its first run stops in the same write, so no claim takes it and the watch has no active run.
-  it("starts a watch whose first run holds the branch and is stopped, so the watch has no active run and takes a new run", async () => {
-    const { call, client, db } = await setup();
-    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "handoff", branch: "watchtower/release-checks", stopFirstRun: true, startedBy: "watchtower" }, { team: "WT" });
-    expect(watch).toMatchObject({ issue: "WT-1", doneAt: null, startedBy: "watchtower", testPr: true });
-    expect(run).toMatchObject({ kind: "handoff", branch: "watchtower/release-checks", status: "failed", error: TEST_WATCH_FIRST_RUN });
-    expect(run.stoppedAt).not.toBeNull();
-    // Watch Tower stopped the first run: the stopper and the actor of its feed event are watchtower, not the user.
-    expect(await db.select({ by: runs.stoppedBy, via: runs.stoppedVia }).from(runs).where(eq(runs.id, run.id))).toEqual([{ by: "watchtower", via: null }]);
-    const { events } = await client.feed({ limit: 100 });
-    expect(events.find((e) => e.id === `run:${run.id}-failed`)).toMatchObject({ actor: "watchtower", via: null, kind: "run-failed" });
-    expect((await client.watches.get(watch.id)).runs.map((r) => r.branch)).toEqual(["watchtower/release-checks"]);
-    const next = await client.runs.create({ watchId: watch.id, kind: "handoff" });
-    expect(next).toMatchObject({ status: "queued", branch: null });
-
-    // A branch with no stop queues the run with the branch.
-    const queued = await client.watches.create({ issue: "WT-2", kind: "handoff", branch: "feature/x" }, { team: "WT" });
-    expect(queued.run).toMatchObject({ status: "queued", branch: "feature/x", stoppedAt: null });
-    expect(queued.watch.testPr).toBe(false);
-
-    const bad = await call("POST", "/watches?team=WT", { issue: "WT-3", kind: "handoff", stopFirstRun: true });
-    expect(bad.status).toBe(400);
-    expect(bad.body.issues).toEqual([{ path: "stopFirstRun", message: "only a watch with a branch stops its first run" }]);
+  // WT-1220: the keys of the removed test watch get 400, as each key that the body does not name.
+  it("returns 400 for stopFirstRun on a new watch and for testPr on the PR of a watch, and writes nothing", async () => {
+    const { call, client } = await setup();
+    await syncTodo(client);
+    const start = await call("POST", "/watches?team=WT", { issue: "WT-1", kind: "handoff", branch: "feature/x", stopFirstRun: true });
+    expect(start.status).toBe(400);
+    expect(await client.watches.list()).toEqual([]);
+    const { watch } = await client.watches.create({ issue: "WT-1" }, { team: "WT" });
+    const pr = await call("POST", `/watches/${watch.id}/pr`, { prUrl: "https://github.com/buzdyk/watchtower/pull/10", testPr: true });
+    expect(pr.status).toBe(400);
+    expect((await client.watches.get(watch.id)).prUrl).toBeNull();
   });
 
   // The runner gives the branch to git as an argument: a name that git does not take, or that reads as an option, gets
@@ -110,12 +97,12 @@ describe("watches", () => {
   it("returns 400 for a branch that is not a git branch name, and starts no watch", async () => {
     const { call, client } = await setup();
     for (const branch of ["-x", "--upload-pack=x", "a b", "a..b", "a~1", "a:b", "x/", "/x", "a//b", "x.lock", "a/.b", "x.", "@", "a@{1}", "a\tb", "a\\b"]) {
-      const res = await call("POST", "/watches?team=WT", { issue: "WT-3", kind: "handoff", branch, stopFirstRun: true });
+      const res = await call("POST", "/watches?team=WT", { issue: "WT-3", kind: "handoff", branch });
       expect(res.status, branch).toBe(400);
       expect(res.body.issues, branch).toEqual([{ path: "branch", message: BRANCH_NAME_MESSAGE }]);
     }
     expect(await client.watches.list({ issue: "WT-3" })).toEqual([]);
-    const ok = await call("POST", "/watches?team=WT", { issue: "WT-3", kind: "handoff", branch: "watchtower/release-checks", stopFirstRun: true, startedBy: "watchtower" });
+    const ok = await call("POST", "/watches?team=WT", { issue: "WT-3", kind: "handoff", branch: "watchtower/x", startedBy: "watchtower" });
     expect(ok.status).toBe(201);
   });
 
@@ -730,19 +717,6 @@ describe("mark a watch done on the merge of its PR", () => {
     const merged = await client.watches.merged(watch.id, { prUrl: other, mergedAt: "2026-10-28T10:00:00.000Z" });
     expect(merged.watch).toMatchObject({ prMergedAt: "2026-10-28T10:00:00.000Z", doneAt: merged.watch.mergeDoneAt });
     expect(merged.watch.mergeDoneAt).not.toBeNull();
-  });
-
-  // The runner gives the test PR to an open watch of the test issue that it did not start (ADR 0027).
-  it("gives the watch testPr on a PR with testPr, also with the same URL, and keeps testPr on a PR with no testPr", async () => {
-    const { client, watch } = await withPr();
-    expect(watch.testPr).toBe(false);
-    expect(await client.watches.setPr(watch.id, { prUrl: pr })).toMatchObject({ prUrl: pr, testPr: false });
-    expect(await client.watches.setPr(watch.id, { prUrl: pr, testPr: true })).toMatchObject({ prUrl: pr, testPr: true });
-    const other = "https://github.com/buzdyk/watchtower/pull/11";
-    expect(await client.watches.setPr(watch.id, { prUrl: other })).toMatchObject({ prUrl: other, testPr: true });
-    expect(await client.watches.get(watch.id)).toMatchObject({ prUrl: other, testPr: true });
-    const fresh = await client.watches.create({ issue: "WT-2", kind: "handoff" }, { team: "WT" });
-    expect(await client.watches.setPr(fresh.watch.id, { prUrl: other, testPr: true })).toMatchObject({ prUrl: other, testPr: true });
   });
 
   it("keeps prMergedAt and mergeDoneAt on a new URL of the same PR", async () => {

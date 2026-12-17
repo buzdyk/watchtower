@@ -4,7 +4,7 @@ import { HEARTBEAT_GAP_MS, type Health, HealthQuery, RunKind } from "@watchtower
 import { type Api, first } from "../db/index.ts";
 import { runnerLeaseLog, runnerReport, runs } from "../db/schema.ts";
 import { pathTeamOf, validate } from "../http.ts";
-import { activeCheckRun, ofTeam } from "../store/runs.ts";
+import { ofTeam } from "../store/runs.ts";
 
 const HOUR_MS = 60 * 60_000;
 // The window of the restarts and the heartbeat gaps when the query gives no since.
@@ -50,12 +50,10 @@ export function healthRoutes(db: Api) {
     const active = noRuns();
     const queued = noRuns();
     for (const run of open) if (run.kind) (run.status === "running" ? active : queued)[run.kind]++;
-    // A queued check run waits for the active check run of the team (Run.waitsForCheck), so it is not free while one is active.
-    const checkWaits = open.some((r) => r.kind === "check" && r.status === "queued") && (await activeCheckRun(db, team)) !== null;
     // The supervisor claims the ops runs (ofClaimer), so an ops run does not wait for a slot of the runner. A run
     // can go back to queued, so its wait starts at its statusAt.
     const free = open.filter(
-      (r) => r.status === "queued" && r.kind !== "ops" && r.heldBy.length === 0 && (r.heldByPaths.length === 0 || r.forcedAt !== null) && !(checkWaits && r.kind === "check"),
+      (r) => r.status === "queued" && r.kind !== "ops" && r.heldBy.length === 0 && (r.heldByPaths.length === 0 || r.forcedAt !== null),
     );
     const oldestQueuedAt = free.reduce<string | null>(
       (oldest, r) => (oldest === null || Date.parse(r.statusAt) < Date.parse(oldest) ? r.statusAt : oldest),

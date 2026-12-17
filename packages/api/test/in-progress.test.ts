@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { RELEASE_TEST_BRANCH } from "@watchtower/contract";
 import { issueInput, questionInput, setup, syncTodo } from "./helpers.ts";
 
 const extraction = { title: "Retry the Linear sync", body: "It stops after one error.", team: "WT" } as const;
@@ -49,13 +48,13 @@ describe("in progress", () => {
     });
   });
 
-  // A run gets its branch at the start of its turn: a new run of the test watch has no branch while it is queued. The
-  // runner reads the branch of the watch to leave the test PR out of max_open_prs (ADR 0027).
+  // A run gets its branch at the start of its turn: a new run has no branch while it is queued.
   it("gives the branch of the newest run that has a branch as the branch of the watch", async () => {
     const { client } = await setup();
     await syncTodo(client);
-    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "handoff", branch: RELEASE_TEST_BRANCH, stopFirstRun: true }, { team: "WT" });
-    expect(run.branch).toBe(RELEASE_TEST_BRANCH);
+    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "handoff", branch: "wt-1-first" }, { team: "WT" });
+    expect(run.branch).toBe("wt-1-first");
+    await client.runs.update(run.id, { status: "failed", error: "Stopped." });
     const newer = await client.runs.create({ watchId: watch.id, kind: "handoff" });
     await client.runs.update(newer.id, { status: "done", branch: "wt-1-newer" });
     const newest = await client.runs.create({ watchId: watch.id, kind: "handoff" });
@@ -63,21 +62,6 @@ describe("in progress", () => {
 
     const [row] = await client.inProgress.list();
     expect(row).toMatchObject({ runCount: 3, branch: "wt-1-newer", latestRun: { id: newest.id, status: "queued", branch: null } });
-  });
-
-  // The web shows the test watch in its own line and with its label (ADR 0027). The body of the api, not the client:
-  // the parse of the client gives false when the body has no testPr.
-  it("gives testPr on the test watch in progress and in the done list, and false on each other watch", async () => {
-    const { client, call } = await setup();
-    const test = await client.watches.create({ issue: "WT-1", kind: "handoff", branch: RELEASE_TEST_BRANCH, stopFirstRun: true }, { team: "WT" });
-    const other = await client.watches.create({ issue: "WT-2" }, { team: "WT" });
-    const open = (await call("GET", "/in-progress")).body as { id: string; testPr?: boolean }[];
-    expect(new Map(open.map((r) => [r.id, r.testPr]))).toEqual(new Map([[test.watch.id, true], [other.watch.id, false]]));
-    await client.runs.update(other.run.id, { status: "done" });
-    for (const id of [test.watch.id, other.watch.id]) await client.watches.done(id);
-    const done = (await call("GET", "/done")).body as { kind: string; watch?: { id: string; testPr?: boolean } }[];
-    const watches = done.flatMap((r) => (r.kind === "watch" && r.watch ? [[r.watch.id, r.watch.testPr] as const] : []));
-    expect(new Map(watches)).toEqual(new Map([[test.watch.id, true], [other.watch.id, false]]));
   });
 
   it("gives a watch whose runs have no branch no branch", async () => {

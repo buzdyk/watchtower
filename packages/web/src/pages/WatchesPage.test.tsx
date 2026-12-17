@@ -1,6 +1,6 @@
 import { act, cleanup, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiRequestError, CANCELED_BY_USER, DONE_LIMIT, type DoneIssue, type DoneRow, TEST_WATCH_FIRST_RUN } from "@watchtower/contract";
+import { ApiRequestError, CANCELED_BY_USER, DONE_LIMIT, type DoneIssue, type DoneRow } from "@watchtower/contract";
 import { doneWatch, inProgressWatch, issue, run, stackRow, stackRun, stacks, watch } from "../test/fixtures.ts";
 import { STACK_REPORT_LIMIT_MS } from "./RunStack.tsx";
 import { formatDate, formatRelative } from "../time.ts";
@@ -58,65 +58,6 @@ describe("watches in progress", () => {
     expect(cardLabels(await v.findAllByRole("article"))).toEqual(labels);
   });
 
-  // The watch of the test PR of the release checks (ADR 0027) is in no section: each section shows it in one line above
-  // its watches, with the label, and the nav counts leave it out.
-  it("shows the test watch in one line above the watches of each section, with the label, and not in Handoff or its count", async () => {
-    const rows = [
-      inProgressWatch({ id: "w3", issue: "WT-3", latestRun: run({ kind: "handoff" }) }),
-      inProgressWatch({
-        id: "w8",
-        issue: "WT-8",
-        testPr: true,
-        prUrl: "https://github.com/buzdyk/watchtower/pull/130",
-        latestRun: run({ kind: "handoff", status: "failed", error: TEST_WATCH_FIRST_RUN }),
-      }),
-    ];
-    for (const stage of ["handoff", "dev"]) {
-      const v = view(fakeClient({ inProgress: async () => rows }), `/watches/${stage}`);
-      const line = await v.findByRole("group", { name: "Release checks: test PR, keep open" });
-      expect(line).toHaveTextContent("Release checks: test PR, keep open");
-      expect(within(line).getByRole("link", { name: "WT-8" })).toHaveAttribute("href", "/wt/watches/w8");
-      expect(within(line).getByRole("link", { name: "Pull request #130" })).toBeInTheDocument();
-      // The first run only holds the branch: nothing failed.
-      expect(line).not.toHaveTextContent(/failed/);
-      if (stage === "handoff") {
-        expect(cardLabels(await v.findAllByRole("article"))).toEqual(["WT-3: Sync the issues"]);
-        const side = v.getByRole("navigation", { name: "Main" });
-        expect(await within(side).findByRole("link", { name: /^Handoff\s*1\s*open$/ })).toBeInTheDocument();
-      } else {
-        expect(await v.findByText("No watches in dev.")).toBeInTheDocument();
-      }
-      cleanup();
-    }
-  });
-
-  // The stage pages do not show the test watch: its line shows the newest run when the run is active, failed or waiting.
-  // A canceled run shows nothing.
-  it("shows the newest run of the test watch in its line when the run failed, waits or is active, and not when it is done or canceled", async () => {
-    const testWatch = (id: string, status: "failed" | "waiting" | "running" | "done") =>
-      inProgressWatch({ id, issue: id.toUpperCase(), testPr: true, latestRun: run({ kind: "handoff", status, error: status === "failed" ? "The agent crashed." : null }) });
-    const canceled = inProgressWatch({
-      id: "wt-5",
-      issue: "WT-5",
-      testPr: true,
-      latestRun: run({ kind: "answer", status: "failed", error: CANCELED_BY_USER, stoppedAt: "2026-01-01T00:00:00.000Z" }),
-    });
-    const rows = [testWatch("wt-1", "failed"), testWatch("wt-2", "waiting"), testWatch("wt-3", "running"), testWatch("wt-4", "done"), canceled];
-    const v = view(fakeClient({ inProgress: async () => rows }), "/watches/handoff");
-    const line = await v.findByRole("group", { name: "Release checks: test PR, keep open" });
-    expect(within(line).getByText("handoff failed")).toHaveClass("badge-failed");
-    expect(within(line).getByText("handoff waiting")).toHaveClass("badge-waiting");
-    expect(within(line).getByText("handoff running")).toHaveClass("badge-running");
-    expect(line).not.toHaveTextContent(/handoff done/);
-    expect(line).not.toHaveTextContent(/answer failed/);
-  });
-
-  it("shows no line of the test watch when no open watch has testPr", async () => {
-    const v = view(fakeClient({ inProgress: async () => [inProgressWatch({ id: "w3", issue: "WT-3", latestRun: run({ kind: "handoff" }) })] }), "/watches/handoff");
-    expect(await v.findAllByRole("article")).toHaveLength(1);
-    expect(v.queryByRole("group", { name: "Release checks: test PR, keep open" })).not.toBeInTheDocument();
-  });
-
   it("titles an ops watch with the label of its action and a check watch with Release check", async () => {
     const v = view(
       fakeClient({
@@ -151,21 +92,6 @@ describe("watches in progress", () => {
   it("shows no overlap wait for a queued dev run with no heldByPaths", async () => {
     const v = view(fakeClient({ inProgress: async () => [inProgressWatch({ latestRun: run({ kind: "dev" }) })] }), "/watches/dev");
     expect(await v.findByRole("article")).not.toHaveTextContent("same paths");
-  });
-
-  it("shows the active check run that the queued check run of a watch waits for, with a link to its watch", async () => {
-    const release = { id: "rel1", sha: "1a2b3c4".padEnd(40, "0") };
-    const waits = run({ kind: "check", issue: null, waitsForCheck: { runId: "r0", watchId: "w0", release } });
-    const v = view(fakeClient({ inProgress: async () => [inProgressWatch({ issue: null, latestRun: waits })] }), "/watches/scoping");
-    const card = await v.findByRole("article");
-    expect(card).toHaveTextContent("Waiting for the check run of release 1a2b3c4.");
-    expect(within(card).getByRole("link", { name: "Open the watch of the check run" })).toHaveAttribute("href", "/watches/w0");
-  });
-
-  it("shows no check wait for a run whose waitsForCheck is null", async () => {
-    const latestRun = run({ kind: "check", issue: null });
-    const v = view(fakeClient({ inProgress: async () => [inProgressWatch({ issue: null, latestRun })] }), "/watches/scoping");
-    expect(await v.findByRole("article")).not.toHaveTextContent("check run");
   });
 
   it("shows the empty text of the section", async () => {
@@ -394,21 +320,6 @@ describe("done list", () => {
     expect(within(doneWatch!).getByRole("link", { name: "WT-2" })).toHaveAttribute("href", "/issues/WT-2");
     expect(within(doneWatch!).getByRole("link", { name: "WT-2: Not synced from Linear yet" })).toHaveAttribute("href", "/wt/watches/w2");
     expect(v.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
-  });
-
-  it("shows the label of the test watch on a done test watch, and not on another done watch", async () => {
-    const v = view(
-      fakeClient({
-        done: async () => [
-          watchRow({ id: "w8", issue: "WT-8", testPr: true, doneAt: "2026-10-20T12:00:00.000Z" }),
-          watchRow({ id: "w2", issue: "WT-2", doneAt: "2026-10-20T11:00:00.000Z" }),
-        ],
-      }),
-      "/watches/done",
-    );
-    const [test, other] = (await v.findAllByRole("article")) as [HTMLElement, HTMLElement];
-    expect(test).toHaveTextContent("Release checks: test PR, keep open");
-    expect(other).not.toHaveTextContent("Release checks: test PR, keep open");
   });
 
   it("shows the key, the done date and the title of a done watch, with the title one time", async () => {

@@ -279,30 +279,6 @@ describe("a stop of the turn during a tool call", () => {
     expect(fake.extractions.fixed).not.toHaveBeenCalled();
   });
 
-  it("test_post: a stop while the test watch is read does not read the test PR on GitHub", async () => {
-    const { fake, client } = fakeClient();
-    const github = fakeGitHub();
-    const abort = new AbortController();
-    const testUrl = "https://github.com/buzdyk/watchtower/pull/123";
-    fake.watches.list.mockImplementationOnce(async () => {
-      abort.abort(STOPPED_BY_USER);
-      return [watchWithRuns({ id: "wt", prUrl: testUrl })];
-    });
-    const toolset = createToolset({
-      client,
-      runId: "cr1",
-      issue: null,
-      kind: "check",
-      test: { pr: 123, repo: "buzdyk/watchtower", github, cwd: "/repo" },
-      signal: abort.signal,
-    });
-    const res = await toolset.tools.find((t) => t.name === "test_post")!.handler({ pr: 123, body: "A comment." }, {});
-    expect(res.isError).toBe(true);
-    expect((res.content[0] as { text: string }).text).toBe(STOPPED_TEXT);
-    expect(github.prHead).not.toHaveBeenCalled();
-    expect(github.commentPr).not.toHaveBeenCalled();
-  });
-
   it("record_extraction: a stop before the call records nothing", async () => {
     const { fake, call, text, stop } = setup();
     stop();

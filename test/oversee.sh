@@ -245,14 +245,7 @@ check "the handoff-ended row does not merge after a hand back" \
   'grep -E "^\| A handoff run ends done \| The PR has a hand back \(see below\): do not merge, and start no handoff\." "$skill/SKILL.md" | grep -q .'
 
 # Each reason text that SKILL.md quotes is in the source that writes it: the merge rule or the merge check.
-check "SKILL.md never merges a test PR of the release checks" \
-  'grep -qE "^Never merge a test PR of the release checks \(ADR 0027\)" "$skill/SKILL.md"'
-# The test PR: the overseer reads the head branch of the PR live (ADR 0027), not only the merge verdict, which can be
-# null right after a handoff ends done. The branch is the one that the runner owns: RELEASE_TEST_BRANCH of the contract.
-testpr=$(grep -E "^Never merge a test PR of" -A7 "$skill/SKILL.md" | tr "\n" " ")
-check "the test PR rule reads the head branch of the PR (gh pr view N --json headRefName) and names the branch of the contract" \
-  'echo "$testpr" | grep -qF "\`gh pr view N --json headRefName\`" && echo "$testpr" | grep -qF "Do not merge a PR whose \`headRefName\` is \`watchtower/release-checks\`" && grep -qF "export const RELEASE_TEST_BRANCH = \"watchtower/release-checks\";" packages/contract/src/settings.ts'
-for reason in "pushed after review" "on the branch watchtower/release-checks" "is a test PR of the release checks, on the branch watchtower/release-checks: the runner does not merge it (ADR 0027)"; do
+for reason in "pushed after review"; do
   check "SKILL.md quotes the reason \"$reason\", and the source writes it" \
     'tr "\n" " " <"$skill/SKILL.md" | grep -qF "\"$reason" && cat packages/contract/src/merge.ts packages/runner/src/merge-check.ts | grep -qF "$reason"'
 done

@@ -5,7 +5,6 @@ import {
   type MergeInput,
   mergeVerdict,
   type MergeVerdict,
-  RELEASE_TEST_BRANCH,
   type Review,
   type Run,
   samePr,
@@ -116,12 +115,8 @@ export function createMergeCheck({
       const v = await ruleVerdict(w, prUrl, name, pr, nameError === null ? repoNow : undefined);
       return nameError !== null && v.decision === "merge" ? { decision: "hold", reasons: [nameError] } : v;
     };
-    // A PR of the branch of the test PR gets a hold, also when the rule gives merge (ADR 0027): a check run starts
-    // handoff runs on it, and a merge changes the base. The branch decides, in any repo: a hold is the safe side.
     const ruled: MergeVerdict =
-      pr.headBranch === RELEASE_TEST_BRANCH
-        ? { decision: "hold" as const, reasons: [testHold(prUrl)] }
-      : repoNow.stale
+      repoNow.stale
         ? { decision: "hold" as const, reasons: [staleReason(prUrl, repoNow.stale)] }
       : failed
         ? { decision: "hold" as const, reasons: [failed.reason] }
@@ -274,10 +269,4 @@ function sameVerdict(stored: InProgressWatch["mergeVerdict"], verdict: MergeVerd
     stored.reasons.length === verdict.reasons.length &&
     stored.reasons.every((reason, i) => reason === verdict.reasons[i])
   );
-}
-
-// The reason of the hold of the test PR (ADR 0027). The text names the branch as it is, so that test/oversee.sh finds the
-// reason that the overseer skill quotes.
-function testHold(prUrl: string): string {
-  return `PR #${prOf(prUrl).pr} is a test PR of the release checks, on the branch watchtower/release-checks: the runner does not merge it (ADR 0027)`;
 }

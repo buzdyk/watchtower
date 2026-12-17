@@ -1,5 +1,7 @@
 # 0030. A search session reads the web for scoping runs and chats
 
+> [ADR 0043](0043-watch-tower-has-no-release-checks.md) removes the release checks and the test PR that this ADR names.
+
 [ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves `merge_hold_paths` to the runner settings of the team in the store.
 
 Status: accepted

@@ -469,7 +469,6 @@ describe("a resume on a closed issue", () => {
   });
 
   it.each([
-    ["a check run", { kind: "check" as const }],
     ["a chat run", { kind: "chat" as const }],
   ])("does not read the issue for %s", async (_name, over) => {
     const { fake, runner, linear, calls } = setup(async function* () {

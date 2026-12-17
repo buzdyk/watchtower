@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PROJECT_RELEASE_STEPS } from "../src/ops-project-release.ts";
-import { answerPrompt, answersPrompt, checkPrompt, checkSystemAppend, handoffPrompt, issuePrompt, mergePrompt, OPS_RESTART_PROMPT, opsPrompt, opsRestartPrompt, opsSystemPrompt, prNumber, resolverPrompt, resumePrompt, skillPrompt, systemAppend, chatPrompt, chatReplyPrompt } from "../src/prompts.ts";
+import { answerPrompt, answersPrompt, handoffPrompt, issuePrompt, mergePrompt, OPS_RESTART_PROMPT, opsPrompt, opsRestartPrompt, opsSystemPrompt, prNumber, resolverPrompt, resumePrompt, skillPrompt, systemAppend, chatPrompt, chatReplyPrompt } from "../src/prompts.ts";
 import { TEAM_AGENTS_HEADING, teamAgentsLines } from "../src/team-agents.ts";
 import { fakeClient, HANDOFF_CONFIG, issue, question, review, verdictOf, wakeup } from "./fakes.ts";
 
@@ -143,55 +143,15 @@ describe("record_ask in the prompts", () => {
   });
 });
 
-describe("record_check_result in the prompts", () => {
-  it("tells a check run to give the URL of the page of the action of a needs-user result", () => {
-    for (const append of [checkSystemAppend(false, null, null, null, false), checkSystemAppend(true, 12, null, null, false)]) {
-      expect(append).toContain(
-        "For needs-user, the body gives the steps of the user. When the action of the user has a page, give its URL in url and a short label in urlLabel.",
-      );
-    }
-  });
-});
-
-// The primary checkout of a project can stay behind the release: the prompt gives its HEAD commit and the rule.
-describe("the HEAD commit of the checkout in the prompt of a check run", () => {
-  const release = "a".repeat(40);
-  const behind = "b".repeat(40);
-  it.each<[string, string | null, string]>([
-    ["HEAD at the release", release, "The HEAD commit of the primary checkout of the runner is this sha."],
-    ["HEAD behind the release", behind, `The HEAD commit of the primary checkout of the runner is ${behind}, not this sha. A check that depends on code newer than ${behind} ends needs-user, with the steps of the user in the body.`],
-    ["no HEAD", null, "The runner cannot read the HEAD commit of the primary checkout. Take it as behind this sha. A check that depends on code newer than HEAD ends needs-user"],
-  ])("gives a check run of a project the line of %s", (_case, head, line) => {
-    expect(checkPrompt(release, [], "NS", head)).toContain(line);
-  });
-
-  it("gives a check run of a project with HEAD at the release no rule of newer code", () => {
-    expect(checkPrompt(release, [], "NS", release)).not.toContain("newer than");
-  });
-
-  it("gives a check run of WT no HEAD line", () => {
-    expect(checkPrompt(release, [], "WT", behind)).not.toMatch(/HEAD commit|newer than/);
-  });
-});
-
-// No team gets the line of record_ask for a check that needs main.
-describe("record_check in the prompts", () => {
+describe("no record_check in the prompts", () => {
   it.each([
     ["dev", systemAppend(true, true)],
     ["handoff", systemAppend(true, true, { pr: 42 })],
     ["answer", systemAppend(true, true, { pr: 42, answer: true })],
-  ])("tells a %s run to call record_check, not record_ask, for a check that needs main", (_kind, append) => {
-    expect(append).toContain("When a check can be done only after the change is on main and live, call record_check");
-    expect(append).toContain("Do not call record_ask for it");
-    expect(append).not.toContain("live, call record_ask");
-  });
-
-  it("gives a check run of a project no test tools and no live stack, also with a test PR or its error", () => {
-    for (const append of [checkSystemAppend(true, null, null, null, true), checkSystemAppend(true, 7, null, null, true), checkSystemAppend(true, { error: "no PR" }, null, null, true)]) {
-      expect(append).toContain("This is a check run. It does the release checks of a release of main in the repo, and it only reads.");
-      expect(append).toContain("for example because it needs a write, or the host: a rebuild, a browser or a login.");
-      expect(append).not.toMatch(/test tools|test PR|live stack runs|live Watch Tower api/);
-    }
+    ["chat", systemAppend(true, false, undefined, true, true)],
+  ])("gives a %s run no line of record_check", (_kind, append) => {
+    expect(append).not.toContain("record_check");
+    expect(append).not.toContain("on main and live");
   });
 });
 
@@ -360,8 +320,6 @@ describe("bundle lines", () => {
       systemAppend(true, true, { pr: 42, merge: true }, false, false, dir),
       systemAppend(true, true, undefined, false, true, dir),
       systemAppend(true, false, undefined, true, true, dir),
-      checkSystemAppend(true, null, dir, null, false),
-      checkSystemAppend(true, 7, dir, null, false),
     ];
     for (const append of sessions) expect(append.split("\n").filter((l) => l === line)).toHaveLength(1);
     expect(systemAppend(true, true)).not.toContain("plugin directory");
@@ -929,8 +887,6 @@ describe("the rule of no load in the prompts", () => {
     "skim handoff": systemAppend(true, true, { pr: 42, shape: { proof: "output", review: "skim" } }),
     merge: systemAppend(true, true, { pr: 42, merge: true }),
     answer: systemAppend(true, true, { pr: 42, answer: true }, false, false, "/b/x"),
-    check: checkSystemAppend(true, null, null, null, false),
-    "check with the test tools": checkSystemAppend(true, 7, "/b/x", null, false),
   };
 
   // A run that changes code runs a whole suite two times, and only the failing test files between them (WT-1101).
@@ -940,18 +896,13 @@ describe("the rule of no load in the prompts", () => {
     /^For the last check, run the tests of each changed package once more, after the fixes\.$/m,
     /^Do not run a whole suite in a loop, for any reason: no `for` or `while` loop, no script that runs the suite again, and no rerun of the same suite with no change of code between\.$/m,
   ];
-  const checks = ["check", "check with the test tools"];
 
   it.each(Object.entries(runs))("gives the rule to a %s run", (_kind, append) => {
     for (const line of lines) expect(append).toMatch(line);
   });
 
-  it.each(Object.entries(runs).filter(([kind]) => !checks.includes(kind)))("gives the rule of the failing test files to a %s run", (_kind, append) => {
+  it.each(Object.entries(runs))("gives the rule of the failing test files to a %s run", (_kind, append) => {
     for (const line of suite) expect(append).toMatch(line);
-  });
-
-  it("gives no rule of the failing test files to a check run: it changes no code", () => {
-    for (const kind of checks) for (const line of suite) expect(runs[kind as keyof typeof runs]).not.toMatch(line);
   });
 
   it("gives no rule to a chat or a scoping run: they have no Bash", () => {
@@ -1003,8 +954,6 @@ describe("the AGENTS.md of the team in the system prompt", () => {
     ["answer", true, (a) => systemAppend(true, true, { pr: 12, answer: true }, false, false, "/b", true, a)],
     ["answer with no plugin directory", false, (a) => systemAppend(true, true, { pr: 12, answer: true }, false, false, null, true, a)],
     ["chat", false, (a) => systemAppend(true, false, undefined, true, true, "/b", true, a)],
-    ["check", false, (a) => checkSystemAppend(true, 12, "/b", a, false)],
-    ["check with a test PR error", false, (a) => checkSystemAppend(false, { error: "no PR" }, "/b", a, false)],
   ])("the %s append ends with the section, has the subagent line: %s, and has neither with no content or only whitespace", (_name, subagent, build) => {
     const lines = build(agents).split("\n");
     expect(build(agents).endsWith(`\n${section}`)).toBe(true);

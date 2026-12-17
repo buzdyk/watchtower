@@ -182,25 +182,6 @@ describe("POST /runs/:id/stop", () => {
     expect(await pendingOf(client, later)).toEqual([expect.objectContaining({ reason: "chat-reply", refId: message.id })]);
   });
 
-  it("ends the check watch of a claimed check run, and its open checks need the user", async () => {
-    const { client } = await setup();
-    const source = await agentRun(client, "WT-1");
-    await client.watches.setPr(source.watchId!, { prUrl: "https://github.com/buzdyk/watchtower/pull/7" });
-    const recorded = await client.checks.record({ runId: source.id, title: "The Asks page lists the asks", body: "GET /asks gives 200." });
-    const { run: ops } = await client.ops.start({ action: "release", team: "WT" });
-    await client.runs.claim({ kind: "ops", team: "WT" });
-    const pr = { number: 7, title: "PR 7", url: "https://github.com/buzdyk/watchtower/pull/7" };
-    await client.releases.finish(ops.id, { status: "done", sha: "a".repeat(40), failedStep: null, prs: [pr] });
-    await client.runs.update(ops.id, { status: "done" });
-    const checkRun = (await client.runs.claim({ team: "WT" }))!;
-    expect(checkRun).toMatchObject({ kind: "check", status: "running" });
-    await client.runs.stop(checkRun.id);
-    expect((await client.watches.get(checkRun.watchId!)).doneAt).not.toBeNull();
-    expect(await client.watches.checks(checkRun.watchId!)).toEqual([
-      expect.objectContaining({ id: recorded.id, status: "needs-user", askId: expect.any(String) }),
-    ]);
-  });
-
   it("returns 409 while a publish of the draft of the run waits for the runner, with no write", async () => {
     const { call, client } = await setup();
     const run = await runIn(client, "running");

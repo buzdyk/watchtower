@@ -25,7 +25,7 @@ const lastOf = async (store: Reader, team: Team, action: OpsAction): Promise<Run
       .orderBy(desc(runs.createdAt), desc(runs.seq))
       .limit(1),
   );
-  return row ? toRun(row, null) : null;
+  return row ? toRun(row) : null;
 };
 
 const supervisor = async (store: Reader, team: Team): Promise<SupervisorReport | null> =>
@@ -83,7 +83,7 @@ export function opsRoutes(db: Api) {
           .returning(fields(runs));
         if (action === "release") await addRelease(tx, row!.id, team, at);
         // A new run has no stack report, no bundle version and no settings version.
-        return { run: toRun({ run: row!, stack: null, version: null, settings: null, usage: null }, null), started: true };
+        return { run: toRun({ run: row!, stack: null, version: null, settings: null, usage: null }), started: true };
       });
       return c.json(result.run satisfies Run, result.started ? 201 : 409);
     })

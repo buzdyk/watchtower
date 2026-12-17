@@ -292,22 +292,6 @@ describe("issues", () => {
     );
   });
 
-  it("drops the waiting checks of the ended watch of a removed key when the watch has no PR, as Mark done does", async () => {
-    const { client } = await setup();
-    const run = await startRun(client, "WT-4");
-    await client.runs.update(run.id, { status: "running" });
-    const recorded = await client.checks.record({ runId: run.id, title: "The Asks page lists the asks", body: "GET /asks gives 200." });
-    await client.issues.remove(["WT-4"], { team: "WT" });
-    expect(await client.watches.checks(run.watchId!)).toEqual([
-      expect.objectContaining({
-        id: recorded.id,
-        status: "dropped",
-        resultBody: "The watch closed with no PR, so no release brings it.",
-        doneAt: expect.any(String),
-      }),
-    ]);
-  });
-
   it("closes the waits of the ended watch of a removed key, so the runner resumes no run of the done watch", async () => {
     const { client } = await setup();
     const run = await startRun(client, "WT-4");
@@ -1100,11 +1084,6 @@ describe("the row team of an issue", () => {
     await client.runs.update(run.id, { status: "running" });
     await client.drafts.open("DEV-1", { runId: run.id, members: [{ key: "DEV-1", updatedAt: at }] });
     expect(await rowTeams(db, "draft", "DEV-1")).toEqual(["WT"]);
-    // The check: the team of its watch.
-    const nsRun = (await client.watches.create({ issue: "DEV-1" })).run;
-    await client.runs.update(nsRun.id, { status: "running" });
-    const check = await client.checks.record({ runId: nsRun.id, title: "Check the page", body: "It loads." });
-    expect(await rowTeams(db, "check", check.id)).toEqual(["NS"]);
   });
 
   it("stores the Linear team of the last sync, and gives it on the cursor", async () => {

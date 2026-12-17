@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ApiRequestError, type InProgressWatch, RELEASE_TEST_BRANCH, Run, RUN_IS_NOT_RUNNING, UnreadableBodyError, UnreadableRunError, type Wakeup } from "@watchtower/contract";
+import { ApiRequestError, type InProgressWatch, Run, RUN_IS_NOT_RUNNING, UnreadableBodyError, UnreadableRunError, type Wakeup } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { describe, expect, it, vi } from "vitest";
 import { CONTRACT_STOP, PROJECT_CONTRACT_STOP } from "../../src/claim.ts";
@@ -106,17 +106,6 @@ describe("claim", () => {
       await runner.idle();
       expect(calls).toHaveLength(1);
       expect(fake.runner.report).toHaveBeenLastCalledWith(expect.objectContaining({ openPrs: { count: 2, limit: 3 } }), WT);
-    });
-
-    // The watch of the test PR of the release checks does not count: it has testPr. A PR of another watch counts.
-    it("does not count the watch of the test PR of the release checks", async () => {
-      const store = await storeSettings({ maxOpenPrs: 2 });
-      const { fake, runner } = setup({ queue: [], settings: store.settings });
-      const other = { ...openPr(1), id: "w7", issue: "WT-7", branch: "greg/wt-7-x" } as InProgressWatch;
-      const testPr = { ...openPr(7), id: "w-test", issue: "WT-99", testPr: true, branch: RELEASE_TEST_BRANCH, latestRun: run({ kind: "handoff", status: "queued", branch: null }) } as InProgressWatch;
-      fake.inProgress.list.mockResolvedValue([other, testPr]);
-      await runner.claim();
-      expect(fake.runner.report).toHaveBeenCalledWith(expect.objectContaining({ openPrs: { count: 1, limit: 2 } }), WT);
     });
 
     it("claims with no skipDev when the setting has no limit", async () => {

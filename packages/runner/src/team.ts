@@ -52,7 +52,6 @@ type TeamCalls = {
   // The publish check and the merged-PR poll of the runner of each team. With no team, the api gives the rows of each
   // team (WT-1170).
   releases: "unpublished";
-  checks: "waiting";
 };
 
 // The call with no team in its last argument: the client of the team sends it.
@@ -128,9 +127,6 @@ export function teamClient(client: Client, team: Team): TeamClient {
     releases: {
       unpublished: (params = {}) => client.releases.unpublished({ ...params, team }),
     },
-    checks: {
-      waiting: (params = {}) => client.checks.waiting({ ...params, team }),
-    },
   };
   const groups = Object.fromEntries(
     Object.entries(calls).map(([group, own]) => [group, withCalls(client[group as keyof TeamCalls], own)]),
@@ -146,7 +142,7 @@ function withCalls<T extends object, C extends object>(target: T | undefined, ca
   }) as unknown as Omit<T, keyof C> & C;
 }
 
-// The team of Watch Tower (ADR 0033). Only its check runs have a live stack and the test PR of ADR 0027.
+// The team of Watch Tower (ADR 0033). Its runner publishes in its own checkout (ADR 0026).
 export const WATCH_TOWER_TEAM = "WT";
 
 export function isWatchTowerTeam(team: Team): boolean {

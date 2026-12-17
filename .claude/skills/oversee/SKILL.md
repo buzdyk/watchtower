@@ -75,15 +75,6 @@ is not closed (`coversSha` null), or it covers an older head. Do not read the co
 the merge check skips a watch with an active run, and it runs only once a minute. So right after a handoff ends done,
 the verdict can be null or at an older head.
 
-Never merge a test PR of the release checks (ADR 0027), also when a closed round covers its head. A test PR is a PR
-whose head branch is `watchtower/release-checks`: the runner owns that branch, and opens a new PR on it when the old
-one closes. Before each merge, read the head branch of the PR live: `gh pr view N --json headRefName`. Do not merge a
-PR whose `headRefName` is `watchtower/release-checks`, whatever the setting `releaseCheckWrites` of the team. Do not
-read the test PR only from the stored merge verdict: right after a handoff ends done, the verdict can be null. A
-verdict with a reason that contains "on the branch watchtower/release-checks" is a second signal: also then do not
-merge. An example of the reason: "is a test PR of the release checks, on the branch watchtower/release-checks: the
-runner does not merge it (ADR 0027)".
-
 Merge at once. Do not wait for remote CI: the handoff runs the tests. GitHub gives `mergeable` UNKNOWN for some
 seconds after a merge: wait and read it again.
 
@@ -138,7 +129,7 @@ A part of a larger issue is not a duplicate: file it and link it.
 ## 5. Asks
 
 An ask that you can do (a Linear edit, a store change, a read-only check): do it, then
-`wt POST /asks/:id/done`. An ask for the user (a release check that restarts a runner, a devcontainer
+`wt POST /asks/:id/done`. An ask for the user (a devcontainer
 rebuild, a settings change): leave it open and list it for the user.
 
 A change to a skill or a binding goes into the store as a new bundle version

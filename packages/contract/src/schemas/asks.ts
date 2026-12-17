@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { Id, IssueKey, TeamFilter, Timestamp } from "./base.ts";
-import { RunKind, SetWatchPr } from "./runs.ts";
+import { RunKind } from "./runs.ts";
 
 // --- Asks --------------------------------------------------------------------
 
@@ -83,95 +83,7 @@ export const RecordAsk = z
   })
   .refine(hasUrlForLabel, LABEL_NEEDS_URL);
 
-// --- Release checks ----------------------------------------------------------
-
-// A check that an agent can do only after the PR of its watch is on main and live (ADR 0024). The agent records it
-// with record_check, and the run goes on. It waits for the first done release that brings the PR of its watch,
-// or that starts after the merge of the PR. That release starts one check run, which does each check of the
-// release and records a result for each. waiting: no done release started it yet. running: a check run has it.
-// passed, failed, needs-user: the result of the check run. dropped: no release can bring the PR: the watch closed
-// with no PR, the PR closed without a merge, or the PR is in another repo than the repo of the runner of its team.
-// resultBody says why.
-export const CheckStatus = z.enum(["waiting", "running", "passed", "failed", "needs-user", "dropped"]);
-
-// The result that a check run gives for a check.
-export const CheckResultKind = z.enum(["passed", "failed", "needs-user"]);
-
-export const Check = z.object({
-  id: Id,
-  // The watch of the run that recorded the check. Its PR decides the release.
-  watchId: Id,
-  runId: Id,
-  title: z.string(),
-  // What to check, and what shows that it passed.
-  body: z.string(),
-  status: CheckStatus,
-  // The release that started the check run. Null while waiting, and for a dropped check.
-  releaseId: Id.nullable(),
-  // The check run of the release. Null while waiting, and for a dropped check.
-  checkRunId: Id.nullable(),
-  // What the agent of the check run saw. Null until the result. For a dropped check: why no release runs it.
-  resultBody: z.string().nullable(),
-  // The extraction of a failed check, on the watch of the check run.
-  extractionId: Id.nullable(),
-  // The ask of a needs-user check, on the watch of the check run.
-  askId: Id.nullable(),
-  createdAt: Timestamp,
-  // When the check got its result, or was dropped. Null while waiting or running.
-  doneAt: Timestamp.nullable(),
-});
-
-// The body of POST /checks. The API finds the watch from the run. A chat, an ops and a check run record no check.
-export const RecordCheck = z.object({
-  runId: Id,
-  title: z.string().trim().min(1),
-  // What to check, and what shows that it passed. A check without it does not tell the check run what to do.
-  body: z.string().trim().min(1),
-  // As in CreateQuestion.
-  toolCallId: z.string().min(1).optional(),
-});
-
-// The body of POST /checks/:id/result. runId: the check run of the check. A second result gives 409.
-export const RecordCheckResult = z
-  .object({
-    runId: Id,
-    result: CheckResultKind,
-    // What the agent saw. For needs-user: the steps of the user.
-    body: z.string().trim().min(1),
-    // As in RecordAsk. The API copies them to the ask of a needs-user result. A passed or failed result makes no ask,
-    // but the API still refuses a url or a label that RecordAsk refuses.
-    url: ActionUrl.optional(),
-    urlLabel: UrlLabel.optional(),
-  })
-  .refine(hasUrlForLabel, LABEL_NEEDS_URL);
-
-// One item of GET /checks/waiting: a watch with a PR and at least one waiting check. The merged-PR poll of the
-// runner reads it (ADR 0024). A waiting check of a watch with no PR is not in the list: Mark done drops it.
-export const WaitingChecks = z.object({
-  watchId: Id,
-  prUrl: z.string().nullable(),
-  doneAt: Timestamp.nullable(),
-  prMergedAt: Timestamp.nullable(),
-});
-
-// Why the runner drops the waiting checks of a watch. closed: the PR of the done watch closed without a merge.
-// other-repo: the PR is in another repo than the repo of the runner of its team, and only a release of that repo runs
-// the check.
-export const DropReason = z.enum(["closed", "other-repo"]);
-
-// The body of POST /watches/:id/checks/drop. prUrl: the PR that the runner read. The API drops only while it is the
-// PR of the watch, in the same repo. It drops for closed only on a done watch: the user can reopen the PR of an open watch.
-export const DropChecks = z.object({ prUrl: SetWatchPr.shape.prUrl, reason: DropReason });
-
 export type AskListQuery = z.input<typeof AskListQuery>;
 export type AskStatus = z.infer<typeof AskStatus>;
 export type Ask = z.infer<typeof Ask>;
 export type RecordAsk = z.input<typeof RecordAsk>;
-export type CheckStatus = z.infer<typeof CheckStatus>;
-export type CheckResultKind = z.infer<typeof CheckResultKind>;
-export type Check = z.infer<typeof Check>;
-export type RecordCheck = z.input<typeof RecordCheck>;
-export type RecordCheckResult = z.input<typeof RecordCheckResult>;
-export type WaitingChecks = z.infer<typeof WaitingChecks>;
-export type DropReason = z.infer<typeof DropReason>;
-export type DropChecks = z.input<typeof DropChecks>;

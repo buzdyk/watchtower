@@ -7,8 +7,7 @@ export const LOAD_LINES = [
 ];
 
 // The reruns of a run that changes code and runs its tests: a dev, a handoff, a merge or an answer run (WT-1101). A
-// whole suite runs two times, before and after the fixes. Between them, only the failing test files run. A check run
-// changes no code, so it gets only LOAD_LINES.
+// whole suite runs two times, before and after the fixes. Between them, only the failing test files run.
 const FAILING_FILES = "rerun only the failing test files (`vitest run <file> …`, or `-t <name>` for one test), until they pass";
 const NO_SUITE_LOOP = "no `for` or `while` loop, no script that runs the suite again, and no rerun of the same suite with no change of code between";
 export const SUITE_LINES = [

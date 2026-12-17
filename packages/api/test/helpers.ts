@@ -1,12 +1,13 @@
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 import { eq, type Logger } from "drizzle-orm";
 import { afterAll, afterEach, inject } from "vitest";
-import { createClient, type Client, type Run, type UpsertIssue } from "@watchtower/contract";
+import { createClient, type Client, type Run, type Team, type UpsertIssue } from "@watchtower/contract";
 import { createApp } from "../src/app.ts";
 import { ChangeFeed, CHANGES_CHANNEL, type Listen } from "../src/changes.ts";
 import type { Store } from "../src/db/index.ts";
-import { runs, teams as teamRows } from "../src/db/schema.ts";
+import { fields, runs, teams as teamRows, watchFields, watches } from "../src/db/schema.ts";
 import { pgliteDb } from "./pglite.ts";
 
 export const TOKEN = "test-token";
@@ -259,3 +260,27 @@ export const issueInput = (over: Partial<UpsertIssue> = {}): UpsertIssue => ({
 export const syncTodo = async (client: Client, issue = "WT-1") => {
   await client.issues.upsert([issueInput({ key: issue, status: "Todo" })]);
 };
+
+// A check run of a watch with no issue. The api has no route that makes one.
+export async function insertCheckRun(
+  db: Store,
+  { team = "WT", status = "done", watchDone = true }: { team?: Team; status?: Run["status"]; watchDone?: boolean } = {},
+): Promise<{ watchId: string; runId: string }> {
+  const at = new Date().toISOString();
+  const [watch] = await db
+    .insert(watches)
+    .values({
+      id: randomUUID(),
+      issue: null,
+      team,
+      createdAt: at,
+      startedBy: "watchtower",
+      ...(watchDone ? { doneAt: at, doneBy: "watchtower" as const, doneReason: "run-end" as const } : {}),
+    })
+    .returning(watchFields);
+  const [run] = await db
+    .insert(runs)
+    .values({ id: randomUUID(), watchId: watch!.id, issue: null, kind: "check", prompt: "", status, createdAt: at, updatedAt: at, statusAt: at })
+    .returning(fields(runs));
+  return { watchId: watch!.id, runId: run!.id };
+}

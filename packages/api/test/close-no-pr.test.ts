@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { Client } from "@watchtower/contract";
 import { END_RUNNER, questionInput, setup, syncTodo } from "./helpers.ts";
 
-// A watch with no PR closes when its work is over. A parent watch closes when its draft is published with a child. A
-// check, ops or parent watch that unfiled extractions kept open closes when the last one is filed or dropped.
+// A watch with no PR closes when its work is over. A parent watch closes when its draft is published with a child. An
+// ops or parent watch that unfiled extractions kept open closes when the last one is filed or dropped.
 
 const spec = "## What\nStore runs.\n\n## Scope\nThe API.\n\n## Done when\nTests pass.\n\n## Open\nNone.";
 const members = [
@@ -11,7 +11,6 @@ const members = [
   { key: "WT-2", updatedAt: "2026-10-21T10:00:00.000Z" },
 ];
 const extraction = { title: "Retry the Linear sync", body: "It stops after one error.", team: "WT" } as const;
-const SHA = "a".repeat(40);
 const PR = (n: number) => `https://github.com/buzdyk/watchtower/pull/${n}`;
 
 // A running scoping run on WT-1 with an open draft of the epic WT-1 and WT-2. prior: makes the watch of WT-1 and
@@ -62,25 +61,6 @@ async function devRun(client: Client, watchId: string, prUrl: string, extract = 
   const recorded = extract ? await client.extractions.record({ runId: dev.id, ...extraction }) : null;
   await client.runs.update(dev.id, { status: "done", runner: END_RUNNER });
   return recorded?.id ?? null;
-}
-
-// A check of a watch with PR 7, a done release with PR 7, and its check run that failed the check and ended. The
-// extraction of the failed check keeps the check watch open.
-async function failedCheck(client: Client) {
-  const source = (await client.watches.create({ issue: "WT-5" }, { team: "WT" })).run;
-  await client.runs.update(source.id, { status: "running" });
-  await client.watches.setPr(source.watchId!, { prUrl: PR(7) });
-  const recorded = await client.checks.record({ runId: source.id, title: "The Asks page lists the asks", body: "GET /asks gives 200." });
-  const { run: ops } = await client.ops.start({ action: "release", team: "WT" });
-  await client.runs.claim({ kind: "ops", team: "WT" });
-  await client.releases.finish(ops.id, { status: "done", sha: SHA, failedStep: null, prs: [{ number: 7, title: "PR 7", url: PR(7) }] });
-  await client.runs.update(ops.id, { status: "done" });
-  const checkRun = (await client.runs.claim({ team: "WT" }))!;
-  expect(checkRun.kind).toBe("check");
-  const failed = await client.checks.result(recorded.id, { runId: checkRun.id, result: "failed", body: "GET /asks gave 500." });
-  await client.runs.update(checkRun.id, { status: "done" });
-  expect((await client.watches.get(checkRun.watchId!)).doneAt).toBeNull();
-  return { checkRun, extractionId: failed.extractionId! };
 }
 
 describe("close of a parent watch", () => {
@@ -192,17 +172,6 @@ describe("close of a parent watch", () => {
     expect(await doneAt()).toBeNull();
   });
 
-  it("a parent watch that closes drops its waiting checks with the no-pr reason", async () => {
-    const { client, run, publish, doneAt } = await epic();
-    const recorded = await client.checks.record({ runId: run.id, title: "The Asks page lists the asks", body: "GET /asks gives 200." });
-    await client.runs.update(run.id, { status: "done" });
-    await publish();
-    expect(await doneAt()).not.toBeNull();
-    expect(await client.watches.checks(run.watchId!)).toEqual([
-      expect.objectContaining({ id: recorded.id, status: "dropped", resultBody: "The watch closed with no PR, so no release brings it." }),
-    ]);
-  });
-
   // A chat-reply wakeup with no ack is a blocker of Mark done (messageWaits), so closeWaits finds no such wakeup at the
   // close. The resume of the run gives the message to the agent, and the end of the run closes the watch.
   it("stays open while a chat-reply wakeup has no ack, and closes when the resumed run ends done", async () => {
@@ -270,21 +239,6 @@ describe("close of a parent watch", () => {
 });
 
 describe("close after the last unfiled extraction", () => {
-  it("closes a check watch when the extraction of the failed check is dropped", async () => {
-    const { client } = await setup();
-    const { checkRun, extractionId } = await failedCheck(client);
-    await client.extractions.drop(extractionId);
-    expect((await client.watches.get(checkRun.watchId!)).doneAt).not.toBeNull();
-  });
-
-  it("closes a check watch when the extraction of the failed check is filed", async () => {
-    const { client } = await setup();
-    const { checkRun, extractionId } = await failedCheck(client);
-    await client.extractions.file(extractionId);
-    await client.extractions.link(extractionId, { issue: "WT-9" });
-    expect((await client.watches.get(checkRun.watchId!)).doneAt).not.toBeNull();
-  });
-
   it("closes an ops watch only after its last unfiled extraction", async () => {
     const { client } = await setup();
     const { run } = await client.ops.start({ action: "pull", team: "WT" });
