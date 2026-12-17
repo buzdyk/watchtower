@@ -261,8 +261,7 @@ export const syncTodo = async (client: Client, issue = "WT-1") => {
   await client.issues.upsert([issueInput({ key: issue, status: "Todo" })]);
 };
 
-// A check run of a watch that has no issue, as the release checks wrote it before WT-1220: the api has no route that
-// makes one. A test of the history of a done check watch and of the migration of the removed feature uses it.
+// A check run of a watch with no issue. The api has no route that makes one.
 export async function insertCheckRun(
   db: Store,
   { team = "WT", status = "done", watchDone = true }: { team?: Team; status?: Run["status"]; watchDone?: boolean } = {},

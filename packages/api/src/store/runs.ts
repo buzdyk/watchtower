@@ -96,12 +96,12 @@ export function requireNotStopped(run: { stoppedAt: string | null }) {
 // of the replies ends with its own ack.
 const keptOnStop: WakeupReason[] = ["file-extraction", "send-replies"];
 
-// An ops run ends its watch in the write that ends the run. A done watch keeps its doneAt. An
-// interrupted ops run keeps its watch open. Only a change from an active status to done or failed ends the watch:
-// a write to an ended run does not end a watch that the user opened again (WT-556).
-// A release ops run first fails its running release (ADR 0023). The checks of Mark done (doneBlocker) also apply: when a check fails, for example when a user
-// message waits, the watch stays open, and the end of the next turn ends it. An ops run also clears the drain record
-// that names it (WT-818).
+// An ops run ends its watch in the write that ends the run. A done watch keeps its doneAt. An interrupted ops run keeps
+// its watch open. Only a change from an active status to done or failed ends the watch: a write to an ended run does
+// not end a watch that the user opened again (WT-556). A release ops run first fails its running release (ADR 0023).
+// The checks of Mark done (doneBlocker) also apply: when a check fails, for example when a user message waits, the
+// watch stays open, and the end of the next turn ends it. An ops run also clears the drain record that names it
+// (WT-818).
 export async function endOpsWatch(tx: Store, before: RunRow, row: RunRow) {
   if (row.kind !== "ops" || isEnded(before.status) || !isEnded(row.status)) return;
   await clearDrain(tx, eq(runnerReport.drainOpsRunId, row.id));
@@ -117,11 +117,11 @@ async function closeOpsWatch(tx: Store, row: RunRow, at: string) {
   await closeIfNoBlocker(tx, row.watchId, at, "run-end");
 }
 
-// A delivered ack can come after the end of the turn that got the wakeup: a failed ack is sent again on a later
-// poll. The pending wakeup then kept the watch open at the end of the run, so the ack ends the watch after the
-// checks of Mark done. The ack ends it only when the run ran after the wakeup was made: a wakeup that a turn did
-// not get keeps the watch open until the end of its own turn. The ack ends the watch of an ended ops run, and the watch of a scoping run that ended done when its draft is published with a child
-// (closePublishedParent).
+// A delivered ack can come after the end of the turn that got the wakeup: a failed ack is sent again on a later poll.
+// The pending wakeup then kept the watch open at the end of the run, so the ack ends the watch after the checks of Mark
+// done. The ack ends it only when the run ran after the wakeup was made: a wakeup that a turn did not get keeps the
+// watch open until the end of its own turn. The ack ends the watch of an ended ops run, and the watch of a scoping run
+// that ended done when its draft is published with a child (closePublishedParent).
 export async function closeWatchAfterAck(tx: Store, wakeup: { runId: string; createdAt: string }) {
   const row = await first(tx.select(fields(runs)).from(runs).where(eq(runs.id, wakeup.runId)).limit(1));
   if (!row || !isEnded(row.status) || !row.lastHeartbeatAt) return;
