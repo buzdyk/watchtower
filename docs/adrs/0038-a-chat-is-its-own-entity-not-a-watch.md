@@ -1,5 +1,7 @@
 # 0038. A chat is its own entity, not a watch
 
+> [ADR 0043](0043-watch-tower-has-no-release-checks.md) removes the tool `record_check` that this ADR names.
+
 Status: accepted
 Date: 2026-11-14
 

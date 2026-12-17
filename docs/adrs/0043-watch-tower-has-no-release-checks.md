@@ -42,7 +42,8 @@ this ADR.
   [ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md).
 - The overseer merges a PR of any branch under the rule of
   [ADR 0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md).
-- The ADRs 0003, 0009, 0023, 0025, 0026, 0030, 0033, 0036 and 0042 carry a note that names this ADR.
+- The ADRs 0003, 0009, 0023, 0025, 0026, 0028, 0030, 0033, 0034, 0036, 0038, 0040 and 0042 carry a
+  note that names this ADR.
 - The glossary has no row for the release check.
 
 ## Related
