@@ -2360,13 +2360,17 @@ describe("watch header", () => {
     expect(v.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("marks the key when the issue does not load", async () => {
+  it.each([
+    ["the key", [], "WT-12 could not load"],
+    ["the title of the issue titles", [titled], "Store the agent messages could not load"],
+  ])("marks %s when the issue does not load", async (_, listed, name) => {
     const client = fakeClient({
       getWatch: async () => withRuns(started),
+      issues: async () => listed,
       getIssue: () => Promise.reject(new ApiRequestError(500, { error: "the store is down" })),
     });
     const v = view(client, "/wt/watches/w1");
-    expect(await v.findByRole("heading", { level: 1, name: "WT-12 could not load" })).toBeInTheDocument();
+    expect(await v.findByRole("heading", { level: 1, name })).toBeInTheDocument();
     expect(status(v)).not.toBeInTheDocument();
   });
 
