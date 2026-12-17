@@ -30,6 +30,7 @@ import { ownerPath, runPath, watchPath } from "../owner.ts";
 import { formatDuration } from "../time.ts";
 import { teamPath, useTeam } from "../team.tsx";
 import { ReleaseSummary, ReleaseTestFailures } from "./ReleaseParts.tsx";
+import { LoadStrip } from "../components/LoadStrip.tsx";
 
 // The label of the button of each action.
 export const OPS_ACTIONS: Record<OpsAction, string> = {
@@ -189,9 +190,7 @@ function OpsTeam({ team }: { team: string }) {
         {announcement}
       </p>
       {state.loading && (
-        <p className="state" role="status">
-          Loading…
-        </p>
+        <LoadStrip />
       )}
       {state.error && (
         <p className="state state-error" role="alert">
@@ -531,9 +530,7 @@ function StacksPanel({ snapshot, loading, error }: { snapshot?: Stacks; loading:
         Stacks
       </h2>
       {loading && (
-        <p className="state" role="status">
-          Loading…
-        </p>
+        <LoadStrip />
       )}
       {error && (
         <p className="state state-error" role="alert">
@@ -665,9 +662,7 @@ function Releases({
     // No heading: the tab names the panel, and the list has its own name.
     <section className="ops-releases">
       {loading && (
-        <p className="state" role="status">
-          Loading…
-        </p>
+        <LoadStrip />
       )}
       {error && (
         <p className="state state-error" role="alert">

@@ -57,6 +57,7 @@ import { chatPath, ownerPath } from "../owner.ts";
 import { startedWords } from "../writer.ts";
 import { teamPath, useTeam } from "../team.tsx";
 import { ToTeamOfItem } from "../teamRoutes.tsx";
+import { LoadStrip } from "../components/LoadStrip.tsx";
 
 // One watch in tabs. Messages: the prompts of its runs, the messages of the user and of the agent,
 // and the issue lists of the agent, newest first, below the message box. A done watch and an ops watch have no message box.
@@ -93,9 +94,7 @@ function RunRedirectTo({ runId }: { runId: string }) {
           Could not load: {error.message}. <Link to={watches}>Go to the watches</Link>
         </p>
       ) : (
-        <p className="state" role="status">
-          Loading…
-        </p>
+        <LoadStrip />
       )}
     </section>
   );
@@ -117,9 +116,7 @@ function MovedChat({ id }: { id: string }) {
           Could not load: {notFound ? "watch not found" : error.message}. <Link to={teamPath(team, "/watches")}>Go to the watches</Link>
         </p>
       ) : (
-        <p className="state" role="status">
-          Loading…
-        </p>
+        <LoadStrip />
       )}
     </section>
   );

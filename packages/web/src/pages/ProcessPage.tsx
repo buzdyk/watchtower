@@ -19,6 +19,7 @@ import { topicsOf } from "../topics.ts";
 import { LiveWork } from "./LiveWork.tsx";
 import { liveKey, useLive } from "../useLive.ts";
 import { useTeam } from "../team.tsx";
+import { LoadStrip } from "../components/LoadStrip.tsx";
 
 // The specs on GitHub: the intro of the Model section links to them.
 const SPECS_URL = "https://github.com/buzdyk/watchtower/tree/main/specs/quint";
@@ -51,9 +52,7 @@ export function ProcessPage() {
         Process
       </h1>
       {state.loading && (
-        <p className="state" role="status">
-          Loading…
-        </p>
+        <LoadStrip />
       )}
       {state.error && (
         <p className="state state-error" role="alert">
