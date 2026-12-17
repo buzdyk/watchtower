@@ -34,7 +34,8 @@ export const writerHeaders: MiddlewareHandler = async (c, next) => {
 export const writerOf = (c: Context): Writer => c.get("writer") ?? USER;
 
 // Who starts a watch or a chat: the body names the starter, the user without one. A start of the user takes the
-// writer of the request. Another starter (the runner, a sighting) keeps its own name and has no via.
+// writer of the request, as Scope or Dev on a sighting does. Another starter (the runner, an agent) keeps its own
+// name and has no via.
 export function startedBy(body: Actor, writer: Writer): { startedBy: Actor; startedVia: Via } {
   return body === "user" ? { startedBy: writer.actor, startedVia: writer.via } : { startedBy: body, startedVia: null };
 }

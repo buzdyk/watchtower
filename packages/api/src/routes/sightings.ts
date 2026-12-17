@@ -19,6 +19,7 @@ import { fields, issues, sightingHints, sightings, watches } from "../db/schema.
 import { conflict, notFound, now, readBody, teamQuery, validate } from "../http.ts";
 import { blockersOf } from "./blockers.ts";
 import { startWatch } from "../store/watches.ts";
+import { startedBy, writerOf } from "../writer.ts";
 
 // The precision of toISOString(), as issues.updated_at has, so that a hint matches its issue.
 const iso = (at: string) => new Date(at).toISOString();
@@ -133,6 +134,7 @@ export function sightingRoutes(db: Api) {
     })
     // A dismiss changes only the sighting, not Linear. Scope starts a watch on the issue with a scoping run,
     // and dev with a dev run, with the message as its prompt. A dev run needs the issue in SIGHTING_DEV_STATUSES.
+    // The watch records the writer of the request as its starter (ADR 0040), as POST /watches does.
     .post("/:id/decision", async (c) => {
       const input = await readBody(c, DecideSighting);
       const id = c.req.param("id");
@@ -157,7 +159,7 @@ export function sightingRoutes(db: Api) {
             kind,
             prompt: input.message ?? "",
             fromSighting: kind === "dev",
-            startedBy: "watchtower",
+            ...startedBy("user", writerOf(c)),
           });
         }
         return requireSighting(tx, id);
