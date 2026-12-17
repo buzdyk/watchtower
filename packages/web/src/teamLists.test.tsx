@@ -167,9 +167,7 @@ describe("the nav counts", () => {
     await user.click(aside.getByRole("button", { name: /^Team [A-Z]+(\.|$)/ }));
     await user.click(await within(aside.getByRole("dialog", { name: "Teams" })).findByRole("link", { name: /^NS,/ }));
     await waitFor(() => expect(client.chats.list).toHaveBeenCalledWith({ closed: false, team: "NS" }));
-    // Routing shows only with open sightings or on its page, so before the release it has no link.
-    expect(side.queryByRole("link", { name: /^Routing/ })).not.toBeInTheDocument();
-    for (const [name] of COUNTS.slice(1)) expect(side.getByRole("link", { name })).toBeInTheDocument();
+    for (const [name] of COUNTS) expect(side.getByRole("link", { name })).toBeInTheDocument();
     release();
     for (const [name, one, more] of COUNTS) {
       expect(await side.findByRole("link", { name: countName(name, one, more, 2) })).toBeInTheDocument();

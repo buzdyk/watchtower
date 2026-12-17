@@ -181,7 +181,7 @@ describe("layout", () => {
     const v = view(fakeClient({ sightings: async () => [sighting()] }));
     const side = v.getByRole("navigation", { name: "Main" });
     expect(v.getAllByText("Watch Tower").length).toBeGreaterThan(0);
-    await within(side).findByRole("link", { name: /^Routing/ });
+    await within(side).findByRole("link", { name: /^Routing\s*1\s*open$/ });
     expect(within(side).getAllByRole("link").map((l) => l.textContent)).toEqual([
       "Routing 1 open",
       "Questions",
@@ -486,8 +486,6 @@ describe("layout", () => {
   });
 
   describe("the Routing item", () => {
-    const routing = (nav: HTMLElement) => within(nav).queryByRole("link", { name: /^Routing/ });
-
     it("shows with the count when the load gives open sightings, in the side menu and the mobile menu", async ({ signal }) => {
       const user = setupUser(signal);
       const v = view(fakeClient({ sightings: async () => [sighting(), sighting({ id: "si2", issue: "WT-31" })] }));
@@ -497,22 +495,18 @@ describe("layout", () => {
       expect(within(popup(v)!).getByRole("link", { name: /^Routing\s*2\s*open$/ })).toBeInTheDocument();
     });
 
-    it("is not in the nav when the load gives no open sightings, in the side menu and the mobile menu", async ({ signal }) => {
+    it.for([
+      ["before the first load is done", () => new Promise<never>(() => {})],
+      ["when the load gives no open sightings", async () => []],
+    ] as const)("shows with no count %s, in the side menu and the mobile menu", async ([, sightings], { signal }) => {
       const user = setupUser(signal);
-      const v = view(fakeClient());
+      const v = view(fakeClient({ sightings }));
       const side = v.getByRole("navigation", { name: "Main" });
+      expect(within(side).getByRole("link", { name: "Routing" })).toBeInTheDocument();
       expect(await within(v.getByRole("main")).findByText("0 in the last 30 days")).toBeInTheDocument();
-      expect(routing(side)).toBeNull();
+      expect(within(side).getByRole("link", { name: "Routing" })).toBeInTheDocument();
       await user.click(menuButton(v));
-      expect(within(popup(v)!).getByRole("link", { name: "Questions" })).toBeInTheDocument();
-      expect(routing(popup(v)!)).toBeNull();
-    });
-
-    it("is not in the nav before the first load is done", async () => {
-      const v = view(fakeClient({ sightings: () => new Promise(() => {}) }));
-      const side = v.getByRole("navigation", { name: "Main" });
-      expect(await within(v.getByRole("main")).findByText("0 in the last 30 days")).toBeInTheDocument();
-      expect(routing(side)).toBeNull();
+      expect(within(popup(v)!).getByRole("link", { name: "Routing" })).toBeInTheDocument();
     });
 
     it("shows with the failed mark when the first load fails", async () => {
@@ -527,63 +521,15 @@ describe("layout", () => {
       expect(await within(side).findByRole("link", { name: /^Routing\s*could not load$/ })).toBeInTheDocument();
     });
 
-    it("stays on its page when the count goes to 0, and goes when the user goes to another page", async ({ signal }) => {
-      const user = setupUser(signal);
-      const v = view(
-        fakeClient({ sightings: async () => [sighting()], decide: async () => sighting({ status: "dismissed" }) }),
-        "/inbox/routing",
-      );
-      const side = v.getByRole("navigation", { name: "Main" });
-      expect(await within(side).findByRole("link", { name: /^Routing\s*1\s*open$/ })).toBeInTheDocument();
-      await user.click(await v.findByRole("button", { name: "Dismiss" }));
-      expect(await v.findByText("No open sightings.")).toBeInTheDocument();
-      expect(within(side).getByRole("link", { name: "Routing" })).toHaveAttribute("aria-current", "page");
-      await user.click(within(side).getByRole("link", { name: "Questions" }));
-      expect(await v.findByRole("heading", { level: 1, name: "Questions" })).toBeInTheDocument();
-      expect(routing(side)).toBeNull();
-    });
-
-    it("moves the focus to Questions when it goes while it has the focus", async () => {
+    it("keeps the focus when its count goes to 0", async () => {
       let open = [sighting()];
       const v = view(fakeClient({ sightings: async () => open }), "/inbox/questions");
       const side = v.getByRole("navigation", { name: "Main" });
       const link = await within(side).findByRole("link", { name: /^Routing\s*1\s*open$/ });
       act(() => link.focus());
-      expect(link).toHaveFocus();
       open = [];
       await act(async () => changes.change("sightings"));
-      await waitFor(() => expect(routing(side)).toBeNull());
-      expect(within(side).getByRole("link", { name: "Questions" })).toHaveFocus();
-    });
-
-    it("leaves the focus where it is when it goes while it does not have the focus", async () => {
-      let open = [sighting()];
-      const v = view(fakeClient({ sightings: async () => open }), "/inbox/questions");
-      const side = v.getByRole("navigation", { name: "Main" });
-      await within(side).findByRole("link", { name: /^Routing\s*1\s*open$/ });
-      const events = within(side).getByRole("link", { name: "Ops" });
-      act(() => events.focus());
-      open = [];
-      await act(async () => changes.change("sightings"));
-      await waitFor(() => expect(routing(side)).toBeNull());
-      expect(events).toHaveFocus();
-    });
-
-    it("leaves the focus where it is when it goes after a change of its count while it had the focus", async () => {
-      let open = [sighting(), sighting({ id: "si2", issue: "WT-31" })];
-      const v = view(fakeClient({ sightings: async () => open }), "/inbox/questions");
-      const side = v.getByRole("navigation", { name: "Main" });
-      const link = await within(side).findByRole("link", { name: /^Routing\s*2\s*open$/ });
-      act(() => link.focus());
-      open = [sighting()];
-      await act(async () => changes.change("sightings"));
-      await within(side).findByRole("link", { name: /^Routing\s*1\s*open$/ });
-      const events = within(side).getByRole("link", { name: "Ops" });
-      act(() => events.focus());
-      open = [];
-      await act(async () => changes.change("sightings"));
-      await waitFor(() => expect(routing(side)).toBeNull());
-      expect(events).toHaveFocus();
+      expect(await within(side).findByRole("link", { name: "Routing" })).toHaveFocus();
     });
 
     it("keeps the page when the user opens it with no open sightings", async () => {

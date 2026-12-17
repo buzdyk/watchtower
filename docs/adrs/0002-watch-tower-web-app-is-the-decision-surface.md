@@ -46,9 +46,8 @@ the asking agent back to work.
   Done and a link to the watch of each ask.
 - Events is at `/events`, outside the inbox. Events shows the events of all runs: questions,
   decisions, run status and PRs. Each event of a run links to the chat of its watch.
-- Routing shows in the nav only when it has open sightings or its load fails. On the Routing
-  page it stays in the nav until the user goes to another page. The Routing page and the Routing
-  line on the Dashboard stay at all times.
+- Each item of the inbox shows in the nav at all times, also before its load and with no open
+  items, so that a load does not move the nav. An item with no open items has no count.
 - The answer form shows the context, the options with the recommendation, and a free-text
   answer. The issue page and Events show a question with a link to the chat of its watch, and
   no answer form.
