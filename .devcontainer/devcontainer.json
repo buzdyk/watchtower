@@ -1,6 +1,7 @@
 {
   "name": "Watch Tower",
-  "image": "mcr.microsoft.com/devcontainers/base:bookworm",
+  // The base image, with sshd and Rex (Dockerfile).
+  "build": { "dockerfile": "Dockerfile" },
 
   // Short in-container path instead of the default /workspaces/<repo>.
   "workspaceMount": "source=${localWorkspaceFolder},target=/workspace,type=bind",
@@ -30,11 +31,14 @@
   "initializeCommand": "touch .devcontainer/.env && mkdir -p .devcontainer/claude && { docker network create watchtower-shared >/dev/null 2>&1 || docker network inspect watchtower-shared >/dev/null; }",
   // Watch Tower web app (4800 in the container), published on host loopback port 4900 only.
   // Tailscale serve on the host exposes it to the tailnet.
+  // sshd for a Rex client (ssh-start.sh), published on host loopback port 2222 only: the client
+  // jumps through the sshd of the host. Never publish it on 0.0.0.0.
   // The shared network: a project devcontainer reaches the api of this devcontainer at http://watchtower:8100
   // (docs/project-devcontainer.md).
   "runArgs": [
     "--env-file", "${localWorkspaceFolder}/.devcontainer/.env",
     "-p", "127.0.0.1:4900:4800",
+    "-p", "127.0.0.1:2222:2222",
     "--network", "watchtower-shared",
     "--network-alias", "watchtower"
   ],

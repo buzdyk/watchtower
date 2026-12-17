@@ -154,7 +154,7 @@ describe("dev runs", () => {
     expect(github.openDraftPr.mock.calls[0]![0].body).toBe(
       [
         "Adds a table.",
-        "## Decisions made without asking\n\n- **SQLite or Postgres?**: SQLite. Keep it local.",
+        "## Decisions\n\n- **SQLite or Postgres?**: SQLite. Keep it local.",
         "Linear: [WT-12](https://linear.app/vibegarage/issue/WT-12)",
       ].join("\n\n"),
     );

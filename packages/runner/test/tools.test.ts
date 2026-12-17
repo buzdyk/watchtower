@@ -884,7 +884,7 @@ describe("issue tools", () => {
       [
         "Adds a table.",
         "",
-        "## Decisions made without asking",
+        "## Decisions",
         "",
         "- **Which store?**: SQLite. Reason d1.",
         "- **Which port?**: Postgres. Reason d2.",
