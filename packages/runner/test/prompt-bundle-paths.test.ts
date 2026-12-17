@@ -3,7 +3,7 @@ import type { RunKind } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { ANSWER_SKILLS, HANDOFF_PR_SKILLS } from "../src/agent-turn.ts";
 import { PLUGIN } from "../src/bundle.ts";
-import { BLOCKS, type Shape, handoffSkills } from "../src/handoff/blocks.ts";
+import { type Shape, handoffSkills } from "../src/handoff/blocks.ts";
 import {
   CHECKOUT_PATHS,
   OPS_RESTART_PROMPT,
@@ -13,14 +13,13 @@ import {
   USAGE_LIMIT_PROMPT,
   answerPrompt,
   checkSystemAppend,
-  handoffPrompt,
   issuePrompt,
   mergePrompt,
   opsPrompt,
   opsSystemPrompt,
   systemAppend,
 } from "../src/prompts.ts";
-import { issue } from "./fakes.ts";
+import { HANDOFF_CONFIG, issue } from "./fakes.ts";
 
 // Each bundle of a team needs each file that a prompt names (WT-430).
 
@@ -55,7 +54,6 @@ function promptTexts(): string[] {
       checkSystemAppend(true, 12, bundle, null, false),
     ]),
     ...KINDS.map((kind) => issuePrompt(kind, issue())),
-    ...SHAPES.map((shape) => handoffPrompt(12, { ...shape, maxRounds: 2 })),
     answerPrompt(12),
     mergePrompt(12, "main"),
     opsSystemPrompt(),
@@ -80,6 +78,13 @@ function namedPaths(text: string, skill: RegExp, keep: (name: string) => boolean
   return [...found].filter((path) => !CHECKOUT_PATHS.includes(path)).sort();
 }
 
+// The SKILL.md of each skill that the runner loads into a session: of the table of the test fixture for a shape, of
+// /handoff-pr for a handoff run with no shape, and of /answer-pr.
+function loadedPaths(): string[] {
+  const skills = new Set([...SHAPES.flatMap((shape) => handoffSkills(shape, HANDOFF_CONFIG)), ...HANDOFF_PR_SKILLS, ...ANSWER_SKILLS]);
+  return [...skills].map((name) => `docs/skills/${name}/SKILL.md`);
+}
+
 describe("PROMPT_BUNDLE_PATHS", () => {
   it("has each skill, docs/agents/ path and scripts/ path in the text of the prompts", () => {
     const named = namedPaths(promptTexts().join("\n"), new RegExp(`/${PLUGIN}:([\\w-]+)`, "g"));
@@ -87,16 +92,15 @@ describe("PROMPT_BUNDLE_PATHS", () => {
     expect(named.filter((path) => !PROMPT_BUNDLE_PATHS.includes(path))).toEqual([]);
   });
 
-  it("has each skill, docs/agents/ path and scripts/ path in the source of the prompts, of the answer tools, of the gate and of the handoff blocks, also in a branch that promptTexts does not render", () => {
+  // The handoff blocks are of the bundle version (ADR 0034): checkHandoffFiles checks the skills that they call.
+  it("has each skill, docs/agents/ path and scripts/ path in the source of the prompts, of the answer tools and of the gate, also in a branch that promptTexts does not render", () => {
     const source = ["prompts.ts", "answer-tools.ts", "gate.ts"]
       .map((file) => readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8"))
       .join("\n");
-    const blocks = Object.values(BLOCKS).join("\n");
     const code = source.replace(/^\s*\/\/.*$/gm, "");
     const named = [
       ...namedPaths(code, /\/\$\{PLUGIN\}:([\w-]+)/g),
       ...namedPaths(code, BARE_SKILL, isRepoSkill),
-      ...namedPaths(blocks, BARE_SKILL, isRepoSkill),
     ];
     expect(named.filter((path) => !PROMPT_BUNDLE_PATHS.includes(path))).toEqual([]);
   });
@@ -107,13 +111,11 @@ describe("PROMPT_BUNDLE_PATHS", () => {
   });
 
   it("has the SKILL.md of each skill that the runner loads into a session", () => {
-    const skills = new Set([...SHAPES.flatMap((shape) => handoffSkills(shape)), ...HANDOFF_PR_SKILLS, ...ANSWER_SKILLS]);
-    const paths = [...skills].map((name) => `docs/skills/${name}/SKILL.md`);
-    expect(paths.filter((path) => !PROMPT_BUNDLE_PATHS.includes(path))).toEqual([]);
+    expect(loadedPaths().filter((path) => !PROMPT_BUNDLE_PATHS.includes(path))).toEqual([]);
   });
 
-  it("has only paths that a prompt names", () => {
+  it("has only paths that a prompt names, and the skills that the runner loads", () => {
     const named = namedPaths(promptTexts().join("\n"), new RegExp(`/${PLUGIN}:([\\w-]+)`, "g"));
-    expect([...PROMPT_BUNDLE_PATHS].sort()).toEqual(named);
+    expect([...PROMPT_BUNDLE_PATHS].sort()).toEqual([...new Set([...named, ...loadedPaths()])].sort());
   });
 });

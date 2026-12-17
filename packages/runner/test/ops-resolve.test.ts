@@ -31,7 +31,6 @@ import {
 } from "../src/ops.ts";
 import { REPEATED_CHANGE, mergePrompt, resolverPrompt } from "../src/prompts.ts";
 import { TEAM_AGENTS_HEADING } from "../src/team-agents.ts";
-import { BLOCKS } from "../src/handoff/blocks.ts";
 import { createResolveSession, RESOLVER_TIMEOUT_MS, type ResolveSession, type ResolveSessionInput } from "../src/resolver.ts";
 import { assistant, BUNDLE_FILES, bundleVersion, init, question, releaseItem, result } from "./fakes.ts";
 import { callTool, fakeOrigin, HEALTHY, opsSetup, stubDocker } from "./ops-fakes.ts";
@@ -1261,9 +1260,8 @@ describe("the AGENTS.md of the team in the resolver session", () => {
 });
 
 describe("the rule for a repeated change", () => {
-  it("is in the merge run, the default merge-base block and the resolver session", () => {
+  it("is in the merge run and the resolver session", () => {
     expect(mergePrompt(42, "main")).toContain(REPEATED_CHANGE);
-    expect(BLOCKS.mergeBase.replace(/\n\s*/g, " ")).toContain(REPEATED_CHANGE);
     const prompt = resolverPrompt({ head: "a".repeat(40), origin: "b".repeat(40), files: ["ops.ts"], branch: "release-merge-ops1" });
     expect(prompt).toContain(REPEATED_CHANGE);
     expect(prompt).toContain("Do not fetch");

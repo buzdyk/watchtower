@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { PROJECT_RELEASE_STEPS } from "../src/ops-project-release.ts";
 import { answerPrompt, answersPrompt, checkPrompt, checkSystemAppend, handoffPrompt, issuePrompt, mergePrompt, OPS_RESTART_PROMPT, opsPrompt, opsRestartPrompt, opsSystemPrompt, prNumber, resolverPrompt, resumePrompt, skillPrompt, systemAppend, chatPrompt, chatReplyPrompt } from "../src/prompts.ts";
 import { TEAM_AGENTS_HEADING, teamAgentsLines } from "../src/team-agents.ts";
-import { fakeClient, issue, question, review, verdictOf, wakeup } from "./fakes.ts";
+import { fakeClient, HANDOFF_CONFIG, issue, question, review, verdictOf, wakeup } from "./fakes.ts";
 
 describe("record_extraction in the prompts", () => {
   it("tells each run to call record_extraction for work that has no ticket", () => {
@@ -219,11 +219,10 @@ describe("suggest_issues in the prompts", () => {
 
 describe("handoff prompts", () => {
   it("start the run with the steps of its shape on the PR, not with /handoff-pr (ADR 0031)", () => {
-    const prompt = handoffPrompt(prNumber("https://github.com/buzdyk/watchtower/pull/42"), { proof: "shots", review: "full", maxRounds: 2 });
-    expect(prompt).toMatch(/^Get PR #42 ready for review: proof shots, review full, at most 2 review rounds after the first review\. Do the steps below in order\./);
+    const prompt = handoffPrompt(prNumber("https://github.com/buzdyk/watchtower/pull/42"), { proof: "shots", review: "full", maxRounds: 2 }, HANDOFF_CONFIG);
+    expect(prompt).toMatch(/^Handoff of PR #42\. Proof: shots\. Review: full\. Cap: 2\./);
     expect(prompt).not.toContain("/handoff-pr");
     expect(prompt).not.toContain("{{pr}}");
-    expect(prompt).toContain("scripts/open-threads 42");
     expect(() => prNumber("https://github.com/buzdyk/watchtower")).toThrow("is not the URL of a GitHub PR");
   });
 

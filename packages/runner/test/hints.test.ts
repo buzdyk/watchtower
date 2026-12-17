@@ -102,8 +102,8 @@ describe("jevFromEnv", () => {
   });
 });
 
-// The git blob of nestscout spikes/wt-22-decision-classifier/schemas/v3/routing.json. A change to the
-// copy must come from a change to that file.
+// The git blob of the source of the copy: the routing schema (v3) of the spike of the decision classifier (WT-22). That
+// file is in another repo, not in this one. A change to the copy must come from a change to that file.
 const ROUTING_BLOB = "7f847151fc970191eb56ffba5a87c48d57ef2455";
 
 describe("jev-routing.json", () => {

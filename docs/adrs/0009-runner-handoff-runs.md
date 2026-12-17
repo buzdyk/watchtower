@@ -10,7 +10,7 @@
 
 [ADR 0028](0028-dev-runs-and-handoff-runs-save-documents-of-their-issue.md) renames `save_proof_document` to `save_issue_document`, gives it and `upload_proof` to dev runs too, and records each save in the api.
 
-[ADR 0031](0031-the-runner-picks-the-shape-of-a-handoff-run.md) changes the first message of a handoff run: it is the instructions of the shape of the run, from the runner package, not `/handoff-pr <PR number>`. The session of a run with a shape lists only the skills of the blocks of that shape. A run whose first message is `/handoff-pr <PR number>` has no shape, and its session keeps the skill list below.
+[ADR 0031](0031-the-runner-picks-the-shape-of-a-handoff-run.md) changes the first message of a handoff run: it is the instructions of the shape of the run, from the handoff files of the bundle version of the run ([ADR 0034](0034-the-store-holds-the-instructions-of-the-runs.md)), not `/handoff-pr <PR number>`. The session of a run with a shape lists only the skills of the blocks of that shape. A run whose first message is `/handoff-pr <PR number>` has no shape, and its session keeps the skill list below.
 
 [ADR 0039](0039-a-handoff-run-hands-back-its-pr.md) gives a handoff run `hand_back`: it puts its PR back to draft and moves the issue to Scoping.
 

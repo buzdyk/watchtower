@@ -1,16 +1,13 @@
-import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { FIXTURE_BLOCKS, FIXTURE_TABLE, fixtureHandoffFiles } from "./handoff-fixture.ts";
 import { checkHandoffFiles, HANDOFF_TABLE, pickHandoffShape } from "./handoff-table.ts";
 
-// The default handoff files of the runner, at their paths in a bundle, and the skills that the default table loads.
-const DIR = new URL("../../runner/src/handoff/", import.meta.url);
-const DEFAULTS = readdirSync(DIR)
-  .filter((name) => name.endsWith(".md") || name === "shapes.json")
-  .map((name) => ({ path: `handoff/${name}`, content: readFileSync(new URL(name, DIR), "utf8") }));
+// The handoff files of the test fixture, at their paths in a bundle, and the skills that its table loads.
+const DEFAULTS = fixtureHandoffFiles().map(({ path, content }) => ({ path, content }));
 const SKILLS = ["grill-pr", "grill-pr-review", "proof-pr"].map((name) => ({ path: `docs/skills/${name}/SKILL.md`, content: "# skill\n" }));
-const TABLE = JSON.parse(DEFAULTS.find((f) => f.path === HANDOFF_TABLE)!.content);
+const TABLE = FIXTURE_TABLE;
 
-// The default files with a changed table, a changed or dropped block, and the skills.
+// The files of the fixture with a changed table, a changed or dropped block, and the skills.
 function version({ table = TABLE, drop = [], blocks = {}, skills = SKILLS }: { table?: unknown; drop?: string[]; blocks?: Record<string, string>; skills?: typeof SKILLS } = {}) {
   const files = DEFAULTS.filter((f) => !drop.includes(f.path)).map((f) => (f.path === HANDOFF_TABLE ? { ...f, content: JSON.stringify(table) } : f));
   for (const [name, content] of Object.entries(blocks)) {
@@ -28,12 +25,12 @@ const errorsOf = (files: { path: string; content: string }[]) => {
 const withRules = (axis: "review" | "proof", rules: unknown[]) => ({ ...TABLE, rules: { ...TABLE.rules, [axis]: rules } });
 
 describe("checkHandoffFiles (ADR 0031, ADR 0034)", () => {
-  it("passes the default files with the skills, and gives their table and blocks", () => {
+  it("passes the files of the fixture with the skills, and gives their table and blocks", () => {
     const checked = checkHandoffFiles(version());
     expect(checked && "config" in checked).toBe(true);
     if (!checked || !("config" in checked)) return;
     expect(checked.config.table).toEqual(TABLE);
-    expect(Object.keys(checked.config.blocks).sort()).toEqual(DEFAULTS.filter((f) => f.path.endsWith(".md")).map((f) => f.path.slice(8, -3)).sort());
+    expect(checked.config.blocks).toEqual(FIXTURE_BLOCKS);
   });
 
   it("gives null for a version with no handoff files", () => {

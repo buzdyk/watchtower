@@ -161,9 +161,9 @@ export function createClaim(
     // Picks the shape of a handoff run (ADR 0031).
     handoffShape: ReturnType<typeof createHandoffShape>;
     // The current version of the bundle of the team, with its handoff files (ADR 0034): the pick of the shape and the
-    // first message of a handoff run read them, and the turn loads the same version. Without it, the default handoff
-    // files, and the turn reads the version.
-    handoffBundle?: () => Promise<{ version: BundleVersion; config: HandoffConfig }>;
+    // first message of a handoff run read them, and the turn loads the same version. It throws for a version with no
+    // handoff config: the run fails at the claim.
+    handoffBundle: () => Promise<{ version: BundleVersion; config: HandoffConfig }>;
     // The maxHandoffRounds of the current settings of the team: the round cap of a run whose stored shape has no cap, a
     // shape from before WT-921.
     maxHandoffRounds: () => number;
@@ -345,7 +345,7 @@ export function createClaim(
         await step("the fast-forward of the branch", fastForward(cwd, branch));
         // The blocks and the shape table of the turn: of the current version of the bundle, read at each claim, so that
         // a new version applies with no restart of the runner. A run that has its shape keeps it (below).
-        const pinned = handoffBundle ? await step("the read of the instruction bundle", handoffBundle()) : undefined;
+        const pinned = await step("the read of the instruction bundle", handoffBundle());
         // A run that has its shape keeps it, and Jev gets no second call (ADR 0031), apart from a run with no Agent SDK
         // session whose stored range, or skim of the size rule with no range, is from before HEAD: the shape misses the
         // commits of a push after the pick, and the agent did not run on it. The claim then picks again, also when it
@@ -398,7 +398,7 @@ export function createClaim(
             if (checked.dropped) log(`run ${r.id}: ${checked.dropped}. The handoff reads the branch against ${base}.`);
             range = checked.range;
           }
-          const input = { fullHandoff: watch.fullHandoff, worktree: cwd, base: `origin/${base}`, title: issue.title, description: issue.description, range, ...(pinned ? { table: pinned.config.table } : {}) };
+          const input = { fullHandoff: watch.fullHandoff, worktree: cwd, base: `origin/${base}`, title: issue.title, description: issue.description, range, table: pinned.config.table };
           let picked = await step("the pick of the handoff shape", handoffShape(r.id, input, setup));
           // A skim of the size rule with no range keeps the HEAD that it read, for the compare of a later claim.
           if (picked.reviewReason === "size" && !picked.range) {
@@ -426,8 +426,8 @@ export function createClaim(
         // The shape gives the steps of the first message, and the turn gives the skills and the lines of the shape. The
         // claimed run has no shape on a first start: the run gets the picked shape, so that the blocks and the stored
         // shape agree.
-        const prompt = withUserMessage(await withEarlier("handoff", handoffPrompt(prNumber(prUrl), { ...shape, maxRounds }, pinned?.config)), r.prompt);
-        const input = { kind: "handoff", prompt, cwd, branch: branch, worktree: cwd, prUrl, ...(pinned ? { bundle: pinned.version } : {}) } as const;
+        const prompt = withUserMessage(await withEarlier("handoff", handoffPrompt(prNumber(prUrl), { ...shape, maxRounds }, pinned.config)), r.prompt);
+        const input = { kind: "handoff", prompt, cwd, branch: branch, worktree: cwd, prUrl, bundle: pinned.version } as const;
         await start({ ...r, handoffShape: shape }, input, stopBeats);
         return;
       }

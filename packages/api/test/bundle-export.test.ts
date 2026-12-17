@@ -8,7 +8,7 @@ import { exportVersion, fetchBundle, SKILLS_MANIFEST, skillsReport, writeSkills 
 import { readSeedFile, readSeedSource, SEED_FILE, seedBundle } from "../src/bundle-seed.ts";
 import { setup, TOKEN } from "./helpers.ts";
 
-// The top of the checkout of this test: its .gitignore and the pinned commit.
+// The top of the checkout of this test: its .gitignore.
 const checkout = execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: import.meta.dirname }).toString().trim();
 
 const dirs: string[] = [];
@@ -306,8 +306,7 @@ describe("make bundle-export and bundle:seed", () => {
     const v = version(v1Files, 3);
     exportVersion(v, join(dir, "other/wt.json"));
     expect(readSeedSource(dir, "other/wt.json")).toEqual({ from: "other/wt.json, version 3 of bundle wt", files: v1Files });
-    expect(readSeedSource(join(dir, "scripts"), "other/wt.json").files).toEqual(v1Files);
-    expect(readSeedSource(dir, join(dir, "other/wt.json")).files).toEqual(v1Files);
+    expect(readSeedSource(dir, join(dir, "other/wt.json"))!.files).toEqual(v1Files);
   });
 
   it("fails when BUNDLE_SEED_FILE names a file that does not exist", () => {

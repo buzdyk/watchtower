@@ -4,8 +4,7 @@ import { join } from "node:path";
 import type { HookCallback, HookInput, Options } from "@anthropic-ai/claude-agent-sdk";
 import { ApiRequestError, ApiTimeoutError, type Run, type Team } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { bundleRootFor, createBundles, nodeBundleFs, repoSkillsOf, skillsOf } from "../src/bundle.ts";
-import { defaultHandoffFiles } from "../src/handoff/blocks.ts";
+import { bundleRootFor, createBundles, NoBundleError, nodeBundleFs, repoSkillsOf, skillsOf } from "../src/bundle.ts";
 import { handoffPrompt } from "../src/prompts.ts";
 import { TEAM_AGENTS_HEADING } from "../src/team-agents.ts";
 import { createRunner } from "../src/runner.ts";
@@ -33,6 +32,8 @@ import {
   wakeup,
   watchWithRuns,
   fakeProcesses,
+  HANDOFF_CONFIG,
+  HANDOFF_FILES,
 } from "./fakes.ts";
 
 // Each turn loads the bundle of the team of the runner into its session (ADR 0034, WT-790).
@@ -127,7 +128,7 @@ describe("the bundle of each turn", () => {
     it(`a ${kind.name} run loads the plugin directory of its turn, records the version before the query, and lists only wt: skills`, async () => {
       const { fake, runner, calls, fs, seen } = setup({ queue: [kind.run()], ...(kind.found && { found: kind.found }) });
       kind.prepare?.(fake);
-      fake.teams.bundle.mockResolvedValue(bundleVersion({ files: [...BUNDLE_FILES, agentsFile("# Rules\n\nUse tabs.\n")] }));
+      fake.teams.bundle.mockResolvedValue(bundleVersion({ files: [...BUNDLE_FILES, ...HANDOFF_FILES, agentsFile("# Rules\n\nUse tabs.\n")] }));
       await runner.claim();
       await runner.idle();
       expect(fake.teams.bundle).toHaveBeenCalledWith("WT");
@@ -216,7 +217,7 @@ describe("the first messages and the chat prompt", () => {
     const handoff = setup({ queue: [run({ kind: "handoff" })], found: inReview });
     await handoff.runner.claim();
     await handoff.runner.idle();
-    expect(handoff.calls[0]!.prompt).toBe(handoffPrompt(9, { proof: "shots", review: "full", maxRounds: 2 }));
+    expect(handoff.calls[0]!.prompt).toBe(handoffPrompt(9, { proof: "shots", review: "full", maxRounds: 2 }, HANDOFF_CONFIG));
     expect(append(handoff.calls[0]!.options)).toContain("In the files of that directory and in the steps of your first message, the paths docs/skills/, docs/agents/ and scripts/ are relative to that directory");
     expect(append(handoff.calls[0]!.options)).toContain("A file that is not in that directory, for example scripts/install-deps or scripts/mode-repro, is in the checkout.");
     const answer = setup({ queue: [run({ kind: "answer" })], found: inReview });
@@ -243,7 +244,7 @@ describe("the chat reply prompt", () => {
   async function reply(kind: "chat" | "handoff", text: string) {
     const { fake, runner, calls } = setup({ found: inReview });
     fake.teams.bundle.mockResolvedValue(
-      bundleVersion({ files: [...BUNDLE_FILES, { path: "docs/skills/adr/SKILL.md", content: "---\nname: adr\n---\n", executable: false }] }),
+      bundleVersion({ files: [...BUNDLE_FILES, ...HANDOFF_FILES, { path: "docs/skills/adr/SKILL.md", content: "---\nname: adr\n---\n", executable: false }] }),
     );
     const waiting = { status: "waiting" as const, sdkSessionId: "sdk-1" };
     fake.runs.get.mockResolvedValue(
@@ -560,7 +561,7 @@ describe("the end of the turn and the start of the runner", () => {
       number: 7,
       files: [
         ...BUNDLE_FILES,
-        ...defaultHandoffFiles().map((f) => (f.path === "handoff/close.md" ? { ...f, content: "## 6. Close\n\nStop." } : f)),
+        ...HANDOFF_FILES.map((f) => (f.path === "handoff/close.md" ? { ...f, content: "## 6. Close\n\nStop." } : f)),
         { path: "AGENTS.md", content: "Pinned rules.", executable: false },
       ],
     });
@@ -571,6 +572,16 @@ describe("the end of the turn and the start of the runner", () => {
     expect(turn.handoff.blocks.close).toBe("## 6. Close\n\nStop.");
     // The handoff files are not part of the plugin.
     expect([...fs.files.keys()].some((path) => path.includes("/handoff/"))).toBe(false);
+  });
+
+  // The runner has no handoff files of its own: the handoff config of a version with none throws NoBundleError, so a
+  // resumed handoff turn on it fails with the error.
+  it("throws NoBundleError for the handoff config of a version with no handoff files", async () => {
+    const { client } = fakeClient();
+    const bundles = createBundles({ client, team: "WT", root: ROOT, fs: memoryBundleFs(), log: () => {} });
+    const turn = await bundles.load("run1", bundleVersion({ number: 5, files: BUNDLE_FILES }));
+    expect(() => turn.handoff).toThrow(NoBundleError);
+    expect(() => turn.handoff).toThrow("No handoff files: version 5 of bundle wt has no handoff files. A handoff run needs them: write them in /bundles/wt.");
   });
 
   it("writes the manifest of the runner over a bundle file at .claude-plugin/plugin.json", async () => {

@@ -1,6 +1,7 @@
 import type { RunnerRepos, TargetPass, TargetRead } from "../src/repos.ts";
 import type { TeamClient } from "../src/team.ts";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
+import { FIXTURE_BLOCKS, FIXTURE_TABLE, fixtureHandoffFiles } from "../../contract/src/handoff-fixture.ts";
 import type { ModelUsage, Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type {
   PendingChatTitle,
@@ -106,7 +107,13 @@ export function linearComment(body: string, createdAt = now): LinearComment {
   return { body, createdAt };
 }
 
-// The bundle files of a version: the skills of the handoff and the answer runs, a binding and a script.
+// The handoff config of the handoff files of the test fixture (HANDOFF_FILES).
+export const HANDOFF_CONFIG = { table: FIXTURE_TABLE, blocks: FIXTURE_BLOCKS };
+// The handoff files of the test fixture, at their paths in a bundle.
+export const HANDOFF_FILES: BundleFile[] = fixtureHandoffFiles();
+
+// The bundle files of a version that the turn writes: the skills of the handoff and the answer runs, a binding and a
+// script.
 export const BUNDLE_FILES: BundleFile[] = [
   { path: "docs/agents/runner-tools.md", content: "# Runner tools\n", executable: false },
   { path: "docs/skills/answer-pr/SKILL.md", content: "---\nname: answer-pr\n---\nAnswer.\n", executable: false },
@@ -117,8 +124,9 @@ export const BUNDLE_FILES: BundleFile[] = [
   { path: "scripts/open-threads", content: "#!/bin/sh\n", executable: true },
 ];
 
+// A version with the files of BUNDLE_FILES and the handoff files of the test fixture.
 export function bundleVersion(over: Partial<BundleVersion> = {}): BundleVersion {
-  return { id: "bv1", bundle: "wt", number: 1, note: "seed", createdAt: now, files: BUNDLE_FILES, ...over };
+  return { id: "bv1", bundle: "wt", number: 1, note: "seed", createdAt: now, files: [...BUNDLE_FILES, ...HANDOFF_FILES], ...over };
 }
 // The time that the PR of the fake GitHub opened (createdAt), before the runs of the tests.
 export const PR_OPENED_AT = "2026-10-22T09:00:00.000Z";

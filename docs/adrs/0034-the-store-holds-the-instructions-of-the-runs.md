@@ -26,7 +26,7 @@ Its `AGENTS.md` still applies, and wins over the `AGENTS.md` of the team.
 | Point | Decision |
 | -- | -- |
 | Bundle | A bundle is a named set of files: skills, bindings and scripts, at the paths that the skills use, the handoff files, and the `AGENTS.md` of the team at its root. One file of a bundle is a skill, a binding, a script, a handoff file or the `AGENTS.md` of the team. The system prompt of each turn of an agent run, a chat, a check run and the resolver session of the team holds the `AGENTS.md` of the team. Each subagent of a run gets it too. So the code rules of a team are in its bundle, and its project repos carry no trace of Watch Tower. |
-| Handoff files | The blocks of the first message of a handoff run and the shape table that picks the blocks and the skills of each shape, in `handoff/` ([ADR 0031](0031-the-runner-picks-the-shape-of-a-handoff-run.md)). The runner reads them from the version at each claim of a handoff run, with a cache by the ID of the version, and does not write them to the plugin directory. The api refuses a version whose handoff files fail the checks of ADR 0031, and the runner uses the handoff files of the last version that passed them since the runner started; before that, the default files. The predicates of the rules, the facts that they read, the runner tools and the merge check stay in the runner. |
+| Handoff files | The blocks of the first message of a handoff run and the shape table that picks the blocks and the skills of each shape, in `handoff/` ([ADR 0031](0031-the-runner-picks-the-shape-of-a-handoff-run.md)). The runner reads them from the version at each claim of a handoff run, with a cache by the ID of the version, and does not write them to the plugin directory. The api refuses a version whose handoff files fail the checks of ADR 0031, and the runner uses the handoff files of the last version that passed them since the runner started. The runner has no handoff files of its own: with no good handoff files, a handoff run fails at the claim. The predicates of the rules, the facts that they read, the runner tools and the merge check stay in the runner. |
 | Version | Each change to a bundle makes a new version. The store keeps all versions. A version does not change. |
 | Team | Each team has one bundle. The api gives the runner the current version of the bundle of its team. |
 | Load | The runner writes the bundle version to a directory for each run. It loads the directory through the `plugins` option of the Agent SDK. Each run, chat and check run loads it. |
@@ -34,13 +34,13 @@ Its `AGENTS.md` still applies, and wins over the `AGENTS.md` of the team.
 | Record | Each run records the bundle version that it loaded. The watch page shows it. |
 | Edit | A person edits a bundle in the web app. The web app shows the diff of each version. A run cannot write a bundle. A run that finds a change to an instruction calls `record_extraction`. |
 | Process profile | The process profile of a team ([ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md), process profile) is its bundle. A `light` team gets a bundle with fewer steps. |
-| Seed | The first version of the `WT` bundle on a new stack is the export file of `make bundle-export` when it exists. Else it is a copy of `docs/skills/`, `docs/agents/`, `scripts/prose-lint`, `scripts/prose-lint.d/` and `scripts/open-threads` from the last commit of `main` with these files, with the git file mode. |
+| Seed | The first version of the `WT` bundle on a new stack is the export file of `make bundle-export` when it exists. Else the seed creates the bundle with no version, and a person writes it in `/bundles/wt`. The seed reads no git commit. |
 | Git | The instruction files are not in the watchtower repo. `.claude/skills/` and its links are not in it. The exception is `scripts/prose-lint` with `scripts/prose-lint.d/`: CI and the hook run it, so it stays in git, and the bundle has a copy. The sessions of a person in `/workspace` get the `WT` bundle with `make skills`, which writes it to the checkout as ignored files. |
 
 Rejected:
 
 - Instructions in the runner package: each change needs a release and a new install in each
-  devcontainer. The runner package keeps only the default handoff files, for a version with none.
+  devcontainer. The runner package holds no instruction text, also no handoff files.
 - Instructions in the git of each target repo: each change needs a PR in each repo, and the
   copies drift.
 - Git as the source, with a sync to the store on merge: a change still needs a PR.

@@ -47,8 +47,10 @@ SDK session picks again when HEAD moved after the pick.
 
 The bundle of the team ([ADR 0034](0034-the-store-holds-the-instructions-of-the-runs.md)) holds
 the instruction blocks and the shape table of a handoff run. The predicates of the table are
-runner code. The api refuses a version whose handoff files fail the checks. The runner then uses
-the last good version, or its default files. A resume loads the version that the run recorded.
+runner code. The runner has no handoff files of its own. The api refuses a version whose handoff
+files fail the checks. The runner then uses the last good version since its start. With no
+handoff files, or with no good version, a handoff run fails at the claim. A resume loads the
+version that the run recorded.
 A run with a shape lists only the skills of its review, not `handoff-pr`. A run from before
 shapes has no shape and keeps `handoff-pr`.
 

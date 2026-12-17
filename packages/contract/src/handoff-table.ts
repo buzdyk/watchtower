@@ -181,7 +181,7 @@ function blocksOfShape(table: HandoffTable, shape: Pick<HandoffShape, "review" |
 }
 
 // The handoff config of the files of a version, the errors that refuse it, or null with no handoff files.
-// skills: the skills of the version. null skips the skill check: the default files of the runner have no skills.
+// skills: the skills of the version. null skips the skill check.
 export function checkHandoffFiles(
   files: { path: string; content: string }[],
   skills: string[] | null = bundleSkills(files.map((f) => f.path)),

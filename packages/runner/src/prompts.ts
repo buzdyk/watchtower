@@ -79,8 +79,9 @@ function subagentLoadLine(pr: number): string {
 const OPEN_FINDING_LINE =
   "A finding of a grill or a review that you do not fix is an extraction: call record_extraction for it. Do not put it only in the PR body.";
 
-// Each skill, binding or script of the bundle that a prompt or a handoff block names. Each bundle of a team needs them
-// (ADR 0034).
+// Each skill, binding or script of the bundle that a prompt names, and the SKILL.md of each skill that the runner loads
+// into a session. Each bundle of a team needs them (ADR 0034). The handoff blocks are of the bundle: checkHandoffFiles
+// checks the skills that they call.
 export const PROMPT_BUNDLE_PATHS: readonly string[] = [
   "docs/skills/handoff-pr/SKILL.md",
   "docs/skills/answer-pr/SKILL.md",
@@ -88,7 +89,6 @@ export const PROMPT_BUNDLE_PATHS: readonly string[] = [
   "docs/skills/grill-pr-review/SKILL.md",
   "docs/skills/proof-pr/SKILL.md",
   "docs/agents/runner-tools.md",
-  "docs/agents/review-lens.md",
   "scripts/open-threads",
 ];
 
@@ -279,9 +279,8 @@ export function answerPrompt(pr: number): string {
 }
 
 // The first message of a handoff run: the steps of its shape, in place of /handoff-pr (ADR 0031), from the handoff files
-// of the bundle version of the turn, the default files with no config. The header block holds the run section and the
-// Agents section of docs/skills/handoff-pr/SKILL.md that apply to a handoff run.
-export function handoffPrompt(pr: number, shape: CappedShape, config?: HandoffConfig): string {
+// of the bundle version of the turn.
+export function handoffPrompt(pr: number, shape: CappedShape, config: HandoffConfig): string {
   return handoffMessage(pr, shape, config);
 }
 
@@ -289,8 +288,8 @@ export function handoffPrompt(pr: number, shape: CappedShape, config?: HandoffCo
 const NO_FULL_SUITE =
   "Do not run the full suite, for example `make test` or the root `pnpm test`: it is the CI job of the PR. Start each test once in the foreground and wait for its exit.";
 
-// The rule for a conflict where one side only repeats a change of a merged PR (ADR 0041). The merge run, the merge-base
-// block (handoff/merge-base.md) and the resolver session of op_resolve have the same line.
+// The rule for a conflict where one side only repeats a change of a merged PR (ADR 0041). The merge run and the resolver
+// session of op_resolve have the same line.
 export const REPEATED_CHANGE =
   "When one side of a conflict only repeats a change that a merged PR already made on the base, keep the side of the base: the merged PR has the reviewed form of the change.";
 

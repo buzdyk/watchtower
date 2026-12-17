@@ -10,7 +10,7 @@ import {
   branchLines,
   createHandoffShape,
   markTests,
-  pickShape,
+  pickShape as pickWith,
   rangeLineCounts,
   rangeMergesOnly,
   type ShapeThresholds,
@@ -20,6 +20,7 @@ import {
 import { afterRound, reviewRange } from "../src/review-range.ts";
 import { AFTER_MERGE_STATE, AFTER_ROUND_STATE, type BranchFile, createJev, type HandoffAnswer, handoffFilesText, handoffState, type JevPort } from "../src/jev.ts";
 import handoff from "../src/jev-handoff.json" with { type: "json" };
+import { FIXTURE_TABLE } from "../../contract/src/handoff-fixture.ts";
 
 // The thresholds and the size limit of DEFAULT_TEAM_SETTINGS, as the runner reads them from the settings of the team.
 const THRESHOLDS: ShapeThresholds = {
@@ -34,7 +35,9 @@ const FILES: BranchFile[] = [
   { path: "packages/runner/test/claim.test.ts", added: 40, removed: 0 },
 ];
 const ISSUE = { title: "Runner: the shape", description: "Pick the shape." };
-const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", ...ISSUE };
+// The pick with the shape table of the test fixture: a bundle version gives the table.
+const pickShape = (facts: Parameters<typeof pickWith>[0]) => pickWith(facts, FIXTURE_TABLE);
+const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", table: FIXTURE_TABLE, ...ISSUE };
 
 function setup({
   answer,
@@ -543,7 +546,7 @@ describe("the Jev handoff call", () => {
     const jev = createJev("t", { env: { GH_TOKEN: "runner-gh-value" }, log: (m) => logs.push(m), fetch });
     const pick = createHandoffShape({ jev, maxRounds: () => 2, testPaths: () => DEFAULT_TEAM_SETTINGS.testPaths, reviewPaths: () => REVIEW_PATHS, thresholds: () => THRESHOLDS, log: (m) => logs.push(m) });
 
-    const shape = await pick("run1", { fullHandoff: false, worktree: repo(), base: "main", title: "Use runner-gh-value", description: "Spec." });
+    const shape = await pick("run1", { fullHandoff: false, worktree: repo(), base: "main", table: FIXTURE_TABLE, title: "Use runner-gh-value", description: "Spec." });
 
     const body = JSON.parse(String(fetch.mock.calls[0]![1]?.body));
     expect(body.questions).toEqual(handoff.questions);
@@ -598,7 +601,7 @@ describe("the Jev handoff call", () => {
     expect(await branchLineCounts(dir, "stack")).toEqual({ files: [{ path: "feat.ts", added: 1, removed: 0 }], paths: ["feat.ts"] });
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async (_call: { files: BranchFile[] }, _signal?: AbortSignal) => jevAnswer(0.9, 0.9)) } satisfies JevPort;
     const pick = createHandoffShape({ jev, maxRounds: () => 2, testPaths: () => DEFAULT_TEAM_SETTINGS.testPaths, reviewPaths: () => REVIEW_PATHS, thresholds: () => THRESHOLDS, log: () => {} });
-    expect(await pick("run1", { fullHandoff: false, worktree: dir, base: "stack", ...ISSUE })).toMatchObject({ review: "skim", reviewReason: "size" });
+    expect(await pick("run1", { fullHandoff: false, worktree: dir, base: "stack", table: FIXTURE_TABLE, ...ISSUE })).toMatchObject({ review: "skim", reviewReason: "size" });
   });
 
   // With no reflog of stack, git finds no fork point, and the files start at the merge base, the commit of main.
@@ -621,7 +624,7 @@ describe("the Jev handoff call", () => {
     const dir = stackedRepo({ reset: true });
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async (_call: { files: BranchFile[] }, _signal?: AbortSignal) => jevAnswer(0.9, 0.9)) } satisfies JevPort;
     const pick = createHandoffShape({ jev, maxRounds: () => 2, testPaths: () => DEFAULT_TEAM_SETTINGS.testPaths, reviewPaths: () => REVIEW_PATHS, thresholds: () => THRESHOLDS, log: () => {} });
-    expect(await pick("run1", { fullHandoff: false, worktree: dir, base: "stack", ...ISSUE })).toMatchObject({
+    expect(await pick("run1", { fullHandoff: false, worktree: dir, base: "stack", table: FIXTURE_TABLE, ...ISSUE })).toMatchObject({
       review: "full",
       reviewReason: "review-path",
       reviewPaths: ["packages/api/migrations/0001_x.sql"],
@@ -644,7 +647,7 @@ describe("the Jev handoff call", () => {
   it("a non-ASCII path under a full review path gives the full review with the reason review-path", async () => {
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async (_call: { files: BranchFile[] }, _signal?: AbortSignal) => jevAnswer(0.9, 0.9)) } satisfies JevPort;
     const pick = createHandoffShape({ jev, maxRounds: () => 2, testPaths: () => DEFAULT_TEAM_SETTINGS.testPaths, reviewPaths: () => REVIEW_PATHS, thresholds: () => THRESHOLDS, log: () => {} });
-    const shape = await pick("run1", { fullHandoff: false, worktree: repo(), base: "main", ...ISSUE });
+    const shape = await pick("run1", { fullHandoff: false, worktree: repo(), base: "main", table: FIXTURE_TABLE, ...ISSUE });
     expect(shape).toMatchObject({ proof: "output", proofReason: "jev", review: "full", reviewReason: "review-path", reviewPaths: ["docs/adrs/0032-café.md"] });
     expect(jev.handoff.mock.calls[0]![0].files.map((f) => f.path)).toContain("docs/adrs/0032-café.md");
   });
@@ -838,7 +841,7 @@ describe("the branch before the pick (WT-833)", () => {
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => jevAnswer(0.9, 0.5)) } satisfies JevPort;
     return createHandoffShape({ jev, maxRounds: () => 2, testPaths: () => DEFAULT_TEAM_SETTINGS.testPaths, reviewPaths: () => [], thresholds: () => ({ output: 0.8, light: 0.8, skimMaxLines: 50 }), log: () => {} });
   };
-  const pickInput = (worktree: string) => ({ fullHandoff: false, worktree, base: "origin/main", ...ISSUE });
+  const pickInput = (worktree: string) => ({ fullHandoff: false, worktree, base: "origin/main", table: FIXTURE_TABLE, ...ISSUE });
 
   it("before the fast-forward, the counts miss the 300 lines and the pick gives skim", async () => {
     const worktree = behindWorktree();
@@ -924,7 +927,7 @@ describe("the range of a handoff run after a closed round", () => {
     expect(range).toEqual({ from: covers, to: head, commits: [head] });
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => jevAnswer(0.9, 0.9)) } satisfies JevPort;
     const pick = createHandoffShape({ jev, maxRounds: () => 2, testPaths: () => DEFAULT_TEAM_SETTINGS.testPaths, reviewPaths: () => ["feat.ts", "other.ts"], thresholds: () => THRESHOLDS, log: () => {} });
-    const shape = await pick("run1", { fullHandoff: false, worktree: dir, base: "origin/main", ...ISSUE, range });
+    const shape = await pick("run1", { fullHandoff: false, worktree: dir, base: "origin/main", table: FIXTURE_TABLE, ...ISSUE, range });
     // The own changes of the merge against the merge that git makes again: the conflict and its fix in a.ts.
     expect(jev.handoff).toHaveBeenCalledWith({ ...ISSUE, files: [{ path: "a.ts", added: 1, removed: 5, test: false }], range: "merge" }, undefined);
     // The state of Jev says that the run reviews again only the changes of the merge.
@@ -945,10 +948,10 @@ describe("the range of a handoff run after a closed round", () => {
     const handoff = vi.fn(async () => jevAnswer(0.9, 0.1));
     const settings = { maxRounds: () => 2, testPaths: () => [], reviewPaths: () => [], thresholds: () => THRESHOLDS, log: () => {} };
     const pick = createHandoffShape({ jev: { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff }, ...settings });
-    const shape = await pick("run1", { fullHandoff: false, worktree: dir, base: "origin/main", ...ISSUE, range });
+    const shape = await pick("run1", { fullHandoff: false, worktree: dir, base: "origin/main", table: FIXTURE_TABLE, ...ISSUE, range });
     expect(shape).toMatchObject({ proof: "output", proofReason: "jev", review: "full", reviewReason: "jev-unsure", codeLines: 300, range: { ...range, files: ["fix.ts"] } });
     expect(HandoffShape.safeParse(shape).success).toBe(true);
-    const noJev = await createHandoffShape({ jev: undefined, ...settings })("run1", { fullHandoff: false, worktree: dir, base: "origin/main", ...ISSUE, range });
+    const noJev = await createHandoffShape({ jev: undefined, ...settings })("run1", { fullHandoff: false, worktree: dir, base: "origin/main", table: FIXTURE_TABLE, ...ISSUE, range });
     expect(noJev).toMatchObject({ proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev", reviewPaths: null, range: { ...range, files: null } });
     expect(HandoffShape.safeParse(noJev).success).toBe(true);
   });
@@ -959,11 +962,11 @@ describe("the range of a handoff run after a closed round", () => {
     expect(range?.commits).toHaveLength(2);
     expect(await rangeMergesOnly(mixed.dir, range!.commits, "origin/main")).toBe(false);
     const pick = createHandoffShape({ jev: undefined, maxRounds: () => 2, testPaths: () => [], reviewPaths: () => [], thresholds: () => THRESHOLDS, log: () => {} });
-    expect(await pick("run1", { fullHandoff: false, worktree: mixed.dir, base: "origin/main", ...ISSUE, range })).toMatchObject({ review: "full", reviewReason: "no-jev" });
+    expect(await pick("run1", { fullHandoff: false, worktree: mixed.dir, base: "origin/main", table: FIXTURE_TABLE, ...ISSUE, range })).toMatchObject({ review: "full", reviewReason: "no-jev" });
     const merged = mergedRepo({ conflict: true });
     const only = reviewRange(await after(merged.dir, merged.covers));
     expect(await rangeMergesOnly(merged.dir, only!.commits, "origin/main")).toBe(true);
-    expect(await pick("run1", { fullHandoff: false, worktree: merged.dir, base: "origin/main", ...ISSUE, range: only })).toMatchObject({ review: "skim", reviewReason: "merge" });
+    expect(await pick("run1", { fullHandoff: false, worktree: merged.dir, base: "origin/main", table: FIXTURE_TABLE, ...ISSUE, range: only })).toMatchObject({ review: "skim", reviewReason: "merge" });
   });
 
   it("rangeMergesOnly: a merge of a branch that is not on the base is not a merge of the base, and a commit that git cannot read throws", async () => {
@@ -1004,7 +1007,7 @@ describe("the range of a handoff run after a closed round", () => {
     expect(await rangeMergesOnly(dir, range!.commits, "origin/main")).toBe(false);
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => jevAnswer(0.9, 0.1)) } satisfies JevPort;
     const pick = createHandoffShape({ jev, maxRounds: () => 2, testPaths: () => [], reviewPaths: () => [], thresholds: () => THRESHOLDS, log: () => {} });
-    const shape = await pick("run1", { fullHandoff: false, worktree: dir, base: "origin/main", ...ISSUE, range });
+    const shape = await pick("run1", { fullHandoff: false, worktree: dir, base: "origin/main", table: FIXTURE_TABLE, ...ISSUE, range });
     expect(jev.handoff).toHaveBeenCalledWith({ ...ISSUE, files: [{ path: "a.ts", added: 1, removed: 1, test: false }], range: "round" }, undefined);
     const state = handoffState({ ...ISSUE, files: [], range: "round" });
     expect(state).toContain(AFTER_ROUND_STATE);

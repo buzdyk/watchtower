@@ -6,7 +6,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { RunnerDeps } from "../../src/runner.ts";
 import { POST_TIMEOUT_MS } from "../../src/post.ts";
 import { handoffPrompt } from "../../src/prompts.ts";
-import { defaultHandoffFiles, handoffSkills } from "../../src/handoff/blocks.ts";
+import { handoffSkills } from "../../src/handoff/blocks.ts";
+import { FIXTURE_TABLE, fixtureHandoffFiles } from "../../../contract/src/handoff-fixture.ts";
 import { pluginSkill } from "../../src/bundle.ts";
 import {
   askInput,
@@ -26,6 +27,7 @@ import {
   type Script,
   bundleVersion,
   BUNDLE_FILES,
+  HANDOFF_CONFIG,
 } from "../fakes.ts";
 import { SAFE_PROMPT, setup } from "../runs-harness.ts";
 
@@ -89,9 +91,9 @@ describe("handoff runs", () => {
     expect(github.ownCommits).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", from: covers, to: fix, base: "main" });
     const range = { from: covers, to: fix, commits: [fix], files: null };
     expect(runUpdates()[0]).toEqual(["run9", { handoffShape: expect.objectContaining({ proof: "shots", review: "full", range }), runner: RUNNER_ID }]);
-    expect(calls[0]!.prompt).toBe(handoffPrompt(9, { proof: "shots", review: "full", range, maxRounds: 2 }));
-    expect(calls[0]!.prompt).toContain(`The newest review round of the PR covers \`${covers}\`.`);
-    expect(calls[0]!.prompt.indexOf("## The range of this review")).toBeLessThan(calls[0]!.prompt.indexOf("## 0. Merge the base"));
+    expect(calls[0]!.prompt).toBe(handoffPrompt(9, { proof: "shots", review: "full", range, maxRounds: 2 }, HANDOFF_CONFIG));
+    expect(calls[0]!.prompt).toContain(`Range from \`${covers}\`:\n- \`${fix}\``);
+    expect(calls[0]!.prompt.indexOf("Range from")).toBeLessThan(calls[0]!.prompt.indexOf("## A. Base"));
   });
 
   // A cut before the agent started sent the run back to the queue with its stored shape, and the user then pushed U. The
@@ -117,31 +119,12 @@ describe("handoff runs", () => {
     expect(github.ownCommits).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", from: covers, to: u, base: "main" });
     const range = { from: covers, to: u, commits: [u, t], files: null };
     expect(runUpdates()[0]).toEqual(["run9", { handoffShape: expect.objectContaining({ proof: "shots", review: "full", range }), runner: RUNNER_ID }]);
-    expect(calls[0]!.prompt).toBe(handoffPrompt(9, { proof: "shots", review: "full", range, maxRounds: 2 }));
+    expect(calls[0]!.prompt).toBe(handoffPrompt(9, { proof: "shots", review: "full", range, maxRounds: 2 }, HANDOFF_CONFIG));
     expect(calls[0]!.prompt).toContain(u);
     expect(calls[0]!.prompt).toContain(t);
     expect(lines.filter((l) => l.includes("picks the shape again"))).toEqual([
       "run run9: the stored handoff range ends at ddddddd, and HEAD is eeeeeee, so the claim picks the shape again: the handoff shape is shots (no-jev) and full (no-jev) of ccccccc..eeeeeee, at most 2 review rounds",
     ]);
-  });
-
-  it("tell the agent of a ranged run that a merge with conflicts of step 0 is in the range: the base can move after the pick, and a resume reuses the shape (WT-895)", async () => {
-    const covers = "c".repeat(40);
-    const fix = "d".repeat(40);
-    const { fake, runner, calls, github } = setup({ queue: [handoffRun({ id: "run9" })], found: inReview });
-    fake.watches.get.mockResolvedValue(
-      watchWithRuns({
-        prUrl,
-        runs: [run({ id: "run1", kind: "dev", status: "done" }), run({ id: "run2", kind: "handoff", status: "done" }), run({ id: "run3", kind: "merge", status: "done" }), handoffRun({ id: "run9", status: "running" })],
-      }),
-    );
-    fake.reviews.list.mockResolvedValue([{ ...review(), coversSha: covers }]);
-    github.head.mockResolvedValue(fix);
-    github.ownCommits.mockResolvedValue([fix]);
-    await runner.claim();
-    await runner.idle();
-    expect(calls[0]!.prompt).toContain("## The range of this review");
-    expect(calls[0]!.prompt).toContain("- When step 0 makes a merge with conflicts, its merge commit is also in the range.");
   });
 
   it("read the whole branch and log one line when the base conflicts with the branch, a commit of the range merges more than the base, or a check fails (WT-895)", async () => {
@@ -206,8 +189,8 @@ describe("handoff runs", () => {
       const range = { from: covers, to: fix, commits: [fix], files: null };
       expect([name, runUpdates()[0]]).toEqual([name, ["run9", { handoffShape: expect.objectContaining({ range }), runner: RUNNER_ID }]]);
       expect(github.ownCommits).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", from: covers, to: fix, base: "main" });
-      expect(calls[0]!.prompt).toContain("This handoff run comes after a closed review round.");
-      expect(calls[0]!.prompt.indexOf("## The range of this review")).toBeLessThan(calls[0]!.prompt.indexOf("## 0. Merge the base"));
+      expect(calls[0]!.prompt).toContain(`Range from \`${covers}\`:`);
+      expect(calls[0]!.prompt.indexOf("Range from")).toBeLessThan(calls[0]!.prompt.indexOf("## A. Base"));
     }
   });
 
@@ -419,22 +402,18 @@ describe("handoff runs", () => {
     withPr(fake);
     await runner.claim();
     await runner.idle();
-    expect(calls[0]!.prompt).toBe(handoffPrompt(9, { proof: "output", review: "light", maxRounds: 2 }));
+    expect(calls[0]!.prompt).toBe(handoffPrompt(9, { proof: "output", review: "light", maxRounds: 2 }, HANDOFF_CONFIG));
     expect(calls[0]!.prompt).toContain("`/proof-pr 9 output`");
     // A light review runs no /grill-pr agent, and the steps replace handoff-pr.
-    expect(calls[0]!.options.skills).toEqual(handoffSkills(shape).map(pluginSkill));
+    expect(calls[0]!.options.skills).toEqual(handoffSkills(shape, HANDOFF_CONFIG).map(pluginSkill));
     expect(calls[0]!.options.skills).toEqual(["wt:grill-pr-review", "wt:proof-pr"]);
     expect((calls[0]!.options.systemPrompt as { append: string }).append).toContain("Follow the steps in your first message");
   });
 
   it("a handoff turn loads the bundle version of its claim and lists the skills of the shape from its table", async () => {
     // Version 7 of the claim: the full review runs /grill-pr-review. Version 8 is the current version.
-    const handoff = defaultHandoffFiles();
-    const table = JSON.parse(handoff.find((f) => f.path === "handoff/shapes.json")!.content);
-    table.reviews.full.skills = ["grill-pr-review", "proof-pr"];
-    const files = handoff.map((f) =>
-      f.path === "handoff/shapes.json" ? { ...f, content: JSON.stringify(table) } : f.path === "handoff/full-review.md" ? { ...f, content: "## 2. Review\n\nRun `/grill-pr-review` on PR #{{pr}}." } : f,
-    );
+    const table = { ...FIXTURE_TABLE, reviews: { ...FIXTURE_TABLE.reviews, full: { block: "full-review", skills: ["grill-pr-review", "proof-pr"] } } };
+    const files = fixtureHandoffFiles({ table, blocks: { "full-review": "## B. Full\n\nRun `/grill-pr-review` on PR #{{pr}}." } });
     const v7 = bundleVersion({ id: "bv7", number: 7, files: [...BUNDLE_FILES, ...files] });
     const shape = { proof: "shots", proofReason: "jev-unsure", review: "full", reviewReason: "jev-unsure", model: "jev@1", pOutput: 0.1, pLight: 0.1, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] as string[], codeLines: 40, testLines: 0, maxRounds: 2 } as const;
     const { fake, runner, calls } = setup({ queue: [], found: inReview });
@@ -454,7 +433,7 @@ describe("handoff runs", () => {
     github.head.mockResolvedValue("f".repeat(40));
     await runner.claim();
     await runner.idle();
-    expect(calls[0]!.prompt).toBe(handoffPrompt(9, { proof: "output", review: "skim", maxRounds: 2 }));
+    expect(calls[0]!.prompt).toBe(handoffPrompt(9, { proof: "output", review: "skim", maxRounds: 2 }, HANDOFF_CONFIG));
     expect(calls[0]!.options.skills).toEqual(["wt:proof-pr"]);
     const append = (calls[0]!.options.systemPrompt as { append: string }).append;
     expect(append).toContain("You, the main agent, hold the two seats, and start no subagent.");
@@ -467,7 +446,7 @@ describe("handoff runs", () => {
     await runner.claim();
     await runner.idle();
     expect(calls[0]!.prompt).toBe(SAFE_PROMPT);
-    expect(calls[0]!.options.skills).toEqual(handoffSkills({ proof: "shots", review: "full" }).map(pluginSkill));
+    expect(calls[0]!.options.skills).toEqual(handoffSkills({ proof: "shots", review: "full" }, HANDOFF_CONFIG).map(pluginSkill));
     const append = (calls[0]!.options.systemPrompt as { append: string }).append;
     expect(append).toContain("Follow the steps in your first message");
     expect(append).toContain("close_review, as the steps say.");
@@ -717,15 +696,13 @@ describe("handoff runs", () => {
 
   it("load the bundle version that the run recorded on a resume of a run with a shape, not the current version (ADR 0034)", async () => {
     // Version 10 of the claim: the full review also loads grill-pr-review. Version 11 is the current version, with the
-    // default skills.
-    const handoff = defaultHandoffFiles();
-    const table = JSON.parse(handoff.find((f) => f.path === "handoff/shapes.json")!.content);
-    table.reviews.full.skills = ["grill-pr", "grill-pr-review", "proof-pr"];
-    const v10 = bundleVersion({ id: "bv10", number: 10, files: [...BUNDLE_FILES, ...handoff.map((f) => (f.path === "handoff/shapes.json" ? { ...f, content: JSON.stringify(table) } : f))] });
+    // skills of the fixture.
+    const table = { ...FIXTURE_TABLE, reviews: { ...FIXTURE_TABLE.reviews, full: { block: "full-review", skills: ["grill-pr", "grill-pr-review", "proof-pr"] } } };
+    const v10 = bundleVersion({ id: "bv10", number: 10, files: [...BUNDLE_FILES, ...fixtureHandoffFiles({ table })] });
     const shape = { proof: "shots", proofReason: "jev-unsure", review: "full", reviewReason: "jev-unsure", model: "jev@1", pOutput: 0.1, pLight: 0.1, outputThreshold: 0.8, lightThreshold: 0.8, skimMaxLines: 50, reviewPaths: [] as string[], codeLines: 40, testLines: 0, maxRounds: 2 } as const;
     const { fake, runner, calls } = resumeHandoff({ handoffShape: shape, bundleVersionId: "bv10", bundleVersion: { bundle: "wt", number: 10 } });
     fake.bundles.version.mockResolvedValue(v10);
-    fake.teams.bundle.mockResolvedValue(bundleVersion({ id: "bv11", number: 11, files: [...BUNDLE_FILES, ...handoff] }));
+    fake.teams.bundle.mockResolvedValue(bundleVersion({ id: "bv11", number: 11 }));
     await runner.poll();
     await runner.idle();
     expect(fake.bundles.version).toHaveBeenCalledWith("wt", 10);

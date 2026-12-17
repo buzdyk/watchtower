@@ -49,7 +49,8 @@ export type TurnBundle = {
   // The content of the AGENTS.md of the team (teamAgentsOf), null when the version has none.
   agents: string | null;
   // The handoff files of the version: its blocks and its shape table (ADR 0031). A getter: only a handoff turn reads
-  // them, so the check and the log of a version with no handoff files come only for a handoff run.
+  // them, so the check of the handoff files comes only for a handoff run. Throws NoBundleError for a version with no
+  // handoff config.
   readonly handoff: HandoffConfig;
   // Removes the directory. It logs its errors.
   remove: () => Promise<void>;
@@ -100,6 +101,13 @@ export function createBundles({
 
   // The handoff config of each version, with a cache by the ID of the version.
   const handoffs = createHandoffConfigs({ log });
+  // The handoff config of the version. Throws NoBundleError for a version with no config: the run fails at the claim,
+  // or at the turn of a resumed run.
+  const handoffConfig = (version: BundleVersion): HandoffConfig => {
+    const result = handoffs.forVersion(version);
+    if ("error" in result) throw new NoBundleError(result.error);
+    return result.config;
+  };
   const reason = (err: unknown) => message(err).replace(/\.+$/, "");
 
   // The current version of the bundle of the team. Throws NoBundleError on a 404, an error or no answer of the api.
@@ -112,10 +120,11 @@ export function createBundles({
   }
 
   // The current version of the bundle of the team, with its handoff config: the claim of a handoff run picks the shape
-  // and builds the first message from it, and the turn loads the same version (load).
+  // and builds the first message from it, and the turn loads the same version (load). Throws NoBundleError for a version
+  // with no handoff config.
   async function handoff(): Promise<{ version: BundleVersion; config: HandoffConfig }> {
     const version = await current();
-    return { version, config: handoffs.forVersion(version) };
+    return { version, config: handoffConfig(version) };
   }
 
   // The version of a bundle by its number: the version that a resumed handoff run recorded (bundleVersion of the run).
@@ -169,7 +178,7 @@ export function createBundles({
       skills: skillsOf(version.files),
       agents: teamAgentsOf(version.files),
       get handoff() {
-        return handoffs.forVersion(version);
+        return handoffConfig(version);
       },
       remove,
     };

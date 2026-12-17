@@ -35,62 +35,49 @@ use fake timers. A spawn, a real git repo or a fresh store needs a reason. The r
 review lens §3.9a (`docs/agents/review-lens.md`). The CI job shows the wall time of each package
 and its 10 slowest test files in the job summary (`docs/ci.md`).
 
-## Work tracking
+## Issues and ADRs
 
-Issues, specs and plans live in Linear, team `WT`. See `docs/agents/issue-tracker.md`.
-Ground rules are ADRs in `docs/adrs/`. Create and update them through the skill
-(`docs/skills/adr/SKILL.md`, Claude: `/adr`), and only when a ground rule changes. The
-mechanism stays in the code, the tests and the specs, not in an ADR.
+The Linear team `WT` holds the issues, the specs and the plans. The rules for them are in
+`docs/agents/issue-tracker.md`. An ADR in `docs/adrs/` records a ground rule. Write or change an
+ADR only when a ground rule changes, and only with the `/adr` skill
+(`docs/skills/adr/SKILL.md`). An ADR does not hold the mechanism: the code, the tests and the
+specs hold it.
 
 ## Agent skills
 
-The skills, the bindings and the scripts that they run are the `WT` bundle in the store, not
-files in git ([ADR 0034](docs/adrs/0034-the-store-holds-the-instructions-of-the-runs.md)).
-`make skills` writes the current version into the checkout as ignored files: each skill at
-`docs/skills/<name>/SKILL.md`, each binding in `docs/agents/`, and a link
-`.claude/skills/<name>` to `docs/skills/<name>`, through which Claude discovers and
-slash-invokes the skill. Other agents read the same files via this section. Run `make skills`
-again after a change to the bundle. It skips a path that git tracks: `scripts/prose-lint` stays
-in git for CI and the hook. A change to a skill or a binding goes through the web app
-(`/bundles/wt`), not through the files of the checkout: `make skills` writes over them.
-Frontmatter keys beyond `name`/`description` (e.g. `allowed-tools`) are Claude-harness config,
-ignored elsewhere. The bindings are the repo facts, tool mappings and shared method that the
-skills resolve against (e.g. `docs/agents/review-lens.md`).
+The store holds the skills, the bindings and their scripts as the `WT` bundle
+([ADR 0034](docs/adrs/0034-the-store-holds-the-instructions-of-the-runs.md)). Git does not hold
+them. `make skills` writes the current version of the bundle into the checkout, and git ignores
+the files that it writes:
 
-### Grill the PR before review
+- a skill goes to `docs/skills/<name>/SKILL.md`;
+- a binding goes to `docs/agents/`;
+- a link `.claude/skills/<name>` points to `docs/skills/<name>`. Claude finds the skill and its
+  slash command through this link. Other agents read the same file through this section.
 
-Before requesting review, run the review lens over the PR diff. The lens is
-`docs/agents/review-lens.md`; the skill applies it. See `docs/skills/grill-pr/SKILL.md` (Claude: `/grill-pr`).
+Run `make skills` again when the bundle changes. It does not write a path that git tracks, so
+`scripts/prose-lint` stays in git for the CI job and the hook. To change a skill or a binding,
+use the web app at `/bundles/wt`. Do not edit the files in the checkout: the next
+`make skills` replaces them.
 
-### Review someone else's PR
+The frontmatter of a skill can have keys other than `name` and `description`, for example
+`allowed-tools`. Only the Claude harness reads these keys. A binding gives the facts of the
+repo, the map of the tools and the method that more than one skill uses. The skills read the
+bindings, for example `docs/agents/review-lens.md`.
 
-The same lens from the reviewer's seat: findings become draft review comments, the set is
-worked with the user until confirmed, then posted to GitHub as one review. See
-`docs/skills/grill-pr-review/SKILL.md` (Claude: `/grill-pr-review`).
+| Skill | Use it to |
+| --- | --- |
+| `/grill-pr` | Apply the review lens (`docs/agents/review-lens.md`) to the diff of your own PR, before you ask for review. |
+| `/grill-pr-review` | Apply the same lens to the PR of another person. You and the user agree on the draft comments, then the skill posts them to GitHub as one review. |
+| `/handoff-pr` | Make a PR ready for review: grill it as the author and then as the reviewer, fix the findings, and record the proof. |
+| `/proof-pr` | Record the proof of a PR. A web change gets shots or a video. An api or runner change gets the commands that you ran, with what they printed. The proof goes to the Linear issue, in a Linear document in order, with a link from the PR body. |
+| `/answer-pr` | Answer a review round in one pass: put each thread in fix, answer or file, add a pinning test for each fix, grill the fix commits again, then push and reply. |
+| `/commit` | Commit on the current branch: the docs in one commit, then the other files as whole files. Only the user starts it. |
 
-### Hand a PR off for review
+The file of each skill is `docs/skills/<name>/SKILL.md`.
 
-An orchestrator that grills a PR from the author's seat and then the reviewer's, fixes as
-it goes, and records the proof. See `docs/skills/handoff-pr/SKILL.md` (Claude: `/handoff-pr`).
+## Writing style
 
-### Prove a PR
-
-Screenshots or video for a web change, commands and their output for an api or runner change,
-uploaded to the Linear issue, put in order in a Linear document on the issue and linked from
-the PR body. See `docs/skills/proof-pr/SKILL.md` (Claude: `/proof-pr`).
-
-### Answer a review round
-
-Work the whole round in one pass: triage each thread to fix, answer or file, write the pinning
-test for every fix, re-grill the fix commits, then push and reply together. See
-`docs/skills/answer-pr/SKILL.md` (Claude: `/answer-pr`).
-
-### Commit
-
-Docs as one commit, then the rest in whole-file buckets, on the current branch. User-invoked
-only. See `docs/skills/commit/SKILL.md` (Claude: `/commit`).
-
-### Prose
-
-Write prose in ASD-STE100 Simplified Technical English: one word per meaning, short sentences,
-active voice. See `docs/agents/prose.md`. `scripts/prose-lint <path>` flags the patterns it can find.
+All prose follows Simplified Technical English (ASD-STE100). Use one word for one meaning, short
+sentences and the active voice. The rules are in `docs/agents/prose.md`. Run
+`scripts/prose-lint <path>` to find the patterns that a script can find.

@@ -94,14 +94,15 @@ RUNNER_CWD ?= $(CURDIR)/packages/runner
 # handover_supervisor reads. The cmdline of a pid file is read from /proc. The test points PROC at a fake dir.
 PROC ?= /proc
 # The seed of the WT bundle (ADR 0034). make up runs it after compose up. It waits for the api, and writes no
-# version when the store has the bundle. The test points SEED at a stub.
+# version when the store has the bundle. With no export file, it creates the bundle with no version and reads no git
+# commit. The test points SEED at a stub.
 SEED ?= pnpm --filter @watchtower/api bundle:seed
 # make skills and make bundle-export read the bundle of WT from the api (ADR 0034). tsx runs the command with no pnpm,
 # so that a failure prints only its reason. The test points BUNDLE_ROOT at a temp checkout.
 BUNDLE_EXPORT ?= packages/api/node_modules/.bin/tsx packages/api/src/bundle-export.ts
 BUNDLE_ROOT ?= $(CURDIR)
 # The export file of make bundle-export, from the top of the checkout. Empty: .bundles/wt.json, and bundle:seed reads it
-# when it exists, else the pinned commit. Set: bundle:seed reads that file, and fails when it does not exist.
+# when it exists, else it writes no version. Set: bundle:seed reads that file, and fails when it does not exist.
 BUNDLE_SEED_FILE ?=
 # The recipes give these to the command in its env, not with export: the env of the runner does not get them.
 BUNDLE_ENV = BUNDLE_ROOT='$(BUNDLE_ROOT)' BUNDLE_SEED_FILE='$(BUNDLE_SEED_FILE)'

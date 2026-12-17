@@ -4,6 +4,10 @@ import { createTeamSettings, fixedSettings, maxRunsFlag } from "../src/config.ts
 import { teamHandoffShape } from "../src/handoff-shape.ts";
 import { handoffPrompt } from "../src/prompts.ts";
 import { deferred, settingsVersion as version } from "./fakes.ts";
+import { FIXTURE_BLOCKS, FIXTURE_TABLE } from "../../contract/src/handoff-fixture.ts";
+
+// The handoff config of the test fixture: a bundle version gives it.
+const CONFIG = { table: FIXTURE_TABLE, blocks: FIXTURE_BLOCKS };
 
 // The fake api of the settings: each read gives the next answer, and the last answer after that.
 function fakeApi(...answers: (SettingsVersion | Error)[]) {
@@ -164,7 +168,7 @@ describe("the settings of the team", () => {
       paths: ["src/a.ts", "e2e/a.spec.ts"],
     });
     const pick = teamHandoffShape({ jev, settings: settings.current, lineCounts, log: () => {} });
-    const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", title: "t", description: "d" };
+    const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", table: FIXTURE_TABLE, title: "t", description: "d" };
     // The default **/*.spec.* matches e2e/a.spec.ts.
     expect(await pick("run1", input)).toMatchObject({ review: "skim", reviewReason: "size", codeLines: 40, testLines: 120 });
     await settings.refresh();
@@ -182,7 +186,7 @@ describe("the settings of the team", () => {
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev@1", pOutput: 0.9, pLight: 0.9 })) };
     const lineCounts = async () => ({ files: [{ path: "src/a.ts", added: 60, removed: 0 }], paths: ["src/a.ts"] });
     const pick = teamHandoffShape({ jev, settings: settings.current, lineCounts, log: () => {} });
-    const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", title: "t", description: "d" };
+    const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", table: FIXTURE_TABLE, title: "t", description: "d" };
     expect(await pick("run1", input)).toMatchObject({ review: "light", reviewReason: "jev", reviewPaths: [] });
     await settings.refresh();
     expect(lines).toEqual(["settings: store v2, 1 value changed", "settings: full_review_paths: src/*.ts (store v2)"]);
@@ -193,7 +197,7 @@ describe("the settings of the team", () => {
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev@1", pOutput: 0.9, pLight: 0.9 })) };
     // Over the skimMaxLines of the settings, so the size rule does not apply.
     const lineCounts = async () => ({ files: [{ path: "docs/a.md", added: 60, removed: 0 }], paths: ["docs/a.md"] });
-    const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", title: "t", description: "d" };
+    const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", table: FIXTURE_TABLE, title: "t", description: "d" };
     const hold = fixedSettings("WT", { mergeHoldPaths: ["docs/**"], fullReviewPaths: [] });
     expect(await teamHandoffShape({ jev, settings: hold.current, lineCounts, log: () => {} })("run1", input)).toMatchObject({ review: "light", reviewReason: "jev", reviewPaths: [] });
     const review = fixedSettings("WT", { mergeHoldPaths: [], fullReviewPaths: ["docs/**"] });
@@ -231,7 +235,7 @@ describe("the settings of the team", () => {
     // Over the skimMaxLines of the settings, so the size rule does not apply.
     const lineCounts = async () => ({ files: [{ path: "a.ts", added: 60, removed: 0 }], paths: ["a.ts"] });
     const pick = teamHandoffShape({ jev, settings: settings.current, lineCounts, log: () => {} });
-    const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", title: "t", description: "d" };
+    const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", table: FIXTURE_TABLE, title: "t", description: "d" };
     expect(await pick("run1", input)).toMatchObject({ proof: "shots", review: "full", outputThreshold: 0.8, lightThreshold: 0.8 });
     await settings.refresh();
     expect(lines).toEqual(["settings: store v2, 2 values changed", "settings: output_proof_threshold: 0.6 (store v2)", "settings: light_review_threshold: 0.65 (store v2)"]);
@@ -246,7 +250,7 @@ describe("the settings of the team", () => {
     // Over 50 and at most 80.
     const lineCounts = async () => ({ files: [{ path: "a.ts", added: 70, removed: 10 }], paths: ["a.ts"] });
     const pick = teamHandoffShape({ jev, settings: settings.current, lineCounts, log: () => {} });
-    const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", title: "t", description: "d" };
+    const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", table: FIXTURE_TABLE, title: "t", description: "d" };
     expect(await pick("run1", input)).toMatchObject({ review: "full", reviewReason: "jev-unsure", skimMaxLines: 50, reviewPaths: [], codeLines: 80, testLines: 0 });
     await settings.refresh();
     expect(lines).toEqual(["settings: store v2, 1 value changed", "settings: skim_max_lines: 80 (store v2)"]);
@@ -261,18 +265,18 @@ describe("the settings of the team", () => {
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev@1", pOutput: 0.9, pLight: 0.9 })) };
     const lineCounts = async () => ({ files: [{ path: "a.ts", added: 70, removed: 10 }], paths: ["a.ts"] });
     const pick = teamHandoffShape({ jev, settings: settings.current, lineCounts, log: () => {} });
-    const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", title: "t", description: "d" };
+    const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", table: FIXTURE_TABLE, title: "t", description: "d" };
     const before = await pick("run1", input);
     expect(before).toMatchObject({ review: "light", maxRounds: 2 });
-    expect(handoffPrompt(42, { ...before, maxRounds: before.maxRounds! })).toContain("This run does at most 2 review rounds after the first review.");
+    expect(handoffPrompt(42, { ...before, maxRounds: before.maxRounds! }, CONFIG)).toContain("Fix for 2 rounds at most.");
     await settings.refresh();
     expect(lines).toEqual(["settings: store v2, 1 value changed", "settings: max_handoff_rounds: 4 (store v2)"]);
     const after = await pick("run2", input);
     expect(after).toMatchObject({ review: "light", maxRounds: 4 });
-    const prompt = handoffPrompt(42, { ...after, maxRounds: after.maxRounds! });
-    expect(prompt).toContain("at most 4 review rounds after the first review. Do the steps below in order.");
-    expect(prompt).toContain("This run does at most 4 review rounds after the first review.");
-    expect(prompt).not.toMatch(/\b2 (review )?rounds\b/);
+    const prompt = handoffPrompt(42, { ...after, maxRounds: after.maxRounds! }, CONFIG);
+    expect(prompt).toContain("Cap: 4.");
+    expect(prompt).toContain("Fix for 4 rounds at most.");
+    expect(prompt).not.toMatch(/\b2 rounds\b/);
     // The user override and the safe shape record the cap too.
     expect(await pick("run3", { ...input, fullHandoff: true })).toMatchObject({ proofReason: "user", maxRounds: 4 });
     expect(await teamHandoffShape({ jev: undefined, settings: settings.current, log: () => {} })("run4", input)).toMatchObject({ proofReason: "no-jev", maxRounds: 4 });

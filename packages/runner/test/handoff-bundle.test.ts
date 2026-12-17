@@ -1,14 +1,14 @@
-import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { type HandoffShape, REVIEW_PATHS_MAX, type ReviewRange } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_HANDOFF, defaultHandoffFiles, handoffSkills } from "../src/handoff/blocks.ts";
+import { handoffSkills } from "../src/handoff/blocks.ts";
 import { createHandoffConfigs } from "../src/handoff/configs.ts";
 import { pickShape } from "../src/handoff-shape.ts";
 import type { HandoffAnswer } from "../src/jev.ts";
-import { handoffPrompt } from "../src/prompts.ts";
+import { FIXTURE_SKILLS, FIXTURE_TABLE, fixtureHandoffFiles } from "../../contract/src/handoff-fixture.ts";
+import { HANDOFF_CONFIG } from "./fakes.ts";
 
-// The default files give the first message of main (sha256 fixture) and the shape of main's pickShape for each case.
+// The table of the test fixture gives the shape of main's pickShape for each case. handoff-blocks.test.ts checks the
+// first message of each shape.
 
 type ShapeThresholds = { output: number; light: number; skimMaxLines: number };
 type BranchLines = { code: number; test: number };
@@ -90,25 +90,14 @@ function mainPickShape({
 
 const RANGE = (files: string[] | null): ReviewRange => ({ from: "a".repeat(40), to: "b".repeat(40), commits: ["c".repeat(40), "d".repeat(40)], files });
 
-describe("the default handoff files (WT-949)", () => {
-  it("give the first message of main for each shape, with and without a range, for each round cap", () => {
-    const hashes = JSON.parse(readFileSync(new URL("./fixtures/handoff-prompts.sha256.json", import.meta.url), "utf8")) as Record<string, string>;
-    const range = { ...RANGE(["x.ts"]), commits: ["c".repeat(40), "d".repeat(40)] };
-    expect(Object.keys(hashes)).toHaveLength(24);
-    for (const [key, hash] of Object.entries(hashes)) {
-      const [review, proof, ranged, rounds] = key.split("-") as ["full" | "light" | "skim", "shots" | "output", string, string];
-      const prompt = handoffPrompt(42, { review, proof, maxRounds: Number(rounds), ...(ranged === "range" ? { range } : {}) });
-      expect(createHash("sha256").update(prompt).digest("hex"), key).toBe(hash);
-    }
+describe("the handoff files of a version (WT-949)", () => {
+  it("give the skills of the table for each review", () => {
+    expect(handoffSkills({ proof: "shots", review: "full" }, HANDOFF_CONFIG)).toEqual(["grill-pr", "proof-pr"]);
+    expect(handoffSkills({ proof: "shots", review: "light" }, HANDOFF_CONFIG)).toEqual(["grill-pr-review", "proof-pr"]);
+    expect(handoffSkills({ proof: "output", review: "skim" }, HANDOFF_CONFIG)).toEqual(["proof-pr"]);
   });
 
-  it("give the skills of main for each review", () => {
-    expect(handoffSkills({ proof: "shots", review: "full" })).toEqual(["grill-pr", "proof-pr"]);
-    expect(handoffSkills({ proof: "shots", review: "light" })).toEqual(["grill-pr-review", "proof-pr"]);
-    expect(handoffSkills({ proof: "output", review: "skim" })).toEqual(["proof-pr"]);
-  });
-
-  it("give the shape of main for each case of a pick", () => {
+  it("give the shape of main for each case of a pick with the table of the fixture", () => {
     const thresholds = { output: 0.8, light: 0.7, skimMaxLines: 50 };
     let cases = 0;
     for (const fullHandoff of [false, true])
@@ -119,7 +108,7 @@ describe("the default handoff files (WT-949)", () => {
               for (const range of [undefined, RANGE(null), RANGE([]), RANGE(["a.ts"])])
                 for (const mergeOnly of [false, true]) {
                   const facts = { fullHandoff, answer, maxRounds: 2, small, reviewPaths, ...(withThresholds ? { thresholds } : {}), lines: { code: 7, test: 3 }, ...(range ? { range } : {}), mergeOnly };
-                  expect(pickShape(facts), JSON.stringify(facts)).toEqual(mainPickShape(facts));
+                  expect(pickShape(facts, FIXTURE_TABLE), JSON.stringify(facts)).toEqual(mainPickShape(facts));
                   cases++;
                 }
     expect(cases).toBe(2 * 10 * 2 * 2 * 2 * 4 * 2);
@@ -127,55 +116,58 @@ describe("the default handoff files (WT-949)", () => {
 });
 
 describe("createHandoffConfigs", () => {
-  const skills = ["grill-pr", "grill-pr-review", "proof-pr"].map((name) => ({ path: `docs/skills/${name}/SKILL.md`, content: "# skill\n" }));
-  const files = (close: string) => [...defaultHandoffFiles().map((f) => (f.path === "handoff/close.md" ? { ...f, content: close } : f)), ...skills];
+  const files = (close: string) => [...fixtureHandoffFiles({ blocks: { close } }), ...FIXTURE_SKILLS];
   const version = (id: string, number: number, f: { path: string; content: string }[], bundle = "wt") => ({ id, number, bundle, files: f });
+  const configOf = (result: ReturnType<ReturnType<typeof createHandoffConfigs>["forVersion"]>) => ("config" in result ? result.config : result.error);
 
   it("gives the config of the handoff files of a version, and reads a version once", () => {
     const configs = createHandoffConfigs({ log: () => {} });
-    const v = version("v1", 1, files("## 6. Close it, PR #{{pr}}"));
-    const config = configs.forVersion(v);
-    expect(config.blocks.close).toBe("## 6. Close it, PR #{{pr}}");
+    const v = version("v1", 1, files("## E. Close it, PR #{{pr}}"));
+    const config = configOf(configs.forVersion(v));
+    expect(config).toMatchObject({ table: FIXTURE_TABLE, blocks: { close: "## E. Close it, PR #{{pr}}" } });
     v.files = [];
-    expect(configs.forVersion(v)).toBe(config);
+    expect(configOf(configs.forVersion(v))).toBe(config);
   });
 
-  it("gives the default files to a version with no handoff files, and logs it", () => {
+  it("gives an error that names the version, the bundle and /bundles/<name> to a version with no handoff files, and no built-in text", () => {
     const lines: string[] = [];
     const configs = createHandoffConfigs({ log: (line) => lines.push(line) });
-    expect(configs.forVersion(version("v1", 1, skills))).toBe(DEFAULT_HANDOFF);
-    expect(lines).toEqual(["bundle: version 1 of wt has no handoff files: the handoff runs get the default files of the runner"]);
+    expect(configs.forVersion(version("v1", 1, FIXTURE_SKILLS, "x"))).toEqual({
+      error: "No handoff files: version 1 of bundle x has no handoff files. A handoff run needs them: write them in /bundles/x.",
+    });
+    expect(lines).toEqual([]);
   });
 
   it("keeps the last good version for a version whose handoff files fail the checks, and logs the errors", () => {
     const lines: string[] = [];
     const configs = createHandoffConfigs({ log: (line) => lines.push(line) });
-    const bad = (id: string, number: number) => version(id, number, files("Close {{sha}}"));
-    expect(configs.forVersion(bad("v0", 1))).toBe(DEFAULT_HANDOFF);
-    const good = configs.forVersion(version("v2", 2, files("Close #{{pr}}")));
-    expect(configs.forVersion(bad("v3", 3))).toBe(good);
+    const good = configOf(configs.forVersion(version("v2", 2, files("Close #{{pr}}"))));
+    expect(configOf(configs.forVersion(version("v3", 3, files("Close {{sha}}"))))).toBe(good);
     expect(lines).toEqual([
-      "bundle: version 1 of wt: the handoff files fail the checks, so the handoff runs get the default handoff files of the runner: the block handoff/close.md has the unknown placeholder {{sha}}",
       "bundle: version 3 of wt: the handoff files fail the checks, so the handoff runs get the handoff files of version 2 of wt: the block handoff/close.md has the unknown placeholder {{sha}}",
     ]);
   });
 
-  it("a fresh runner gives the default files to a version that fails the checks", () => {
-    const lines: string[] = [];
-    const configs = createHandoffConfigs({ log: (line) => lines.push(line) });
-    expect(configs.forVersion(version("v9", 9, files("Close {{sha}}")))).toBe(DEFAULT_HANDOFF);
-    expect(lines).toEqual([
-      "bundle: version 9 of wt: the handoff files fail the checks, so the handoff runs get the default handoff files of the runner: the block handoff/close.md has the unknown placeholder {{sha}}",
-    ]);
+  it("gives an error to a version that fails the checks with no last good version, and the last good config after a good version", () => {
+    const configs = createHandoffConfigs({ log: () => {} });
+    const bad = version("v9", 9, files("Close {{sha}}"));
+    expect(configs.forVersion(bad)).toEqual({
+      error:
+        "No handoff files: the handoff files of version 9 of bundle wt fail the checks, and the runner has no good version of the bundle since its start: the block handoff/close.md has the unknown placeholder {{sha}}. A handoff run needs them: write them in /bundles/wt.",
+    });
+    // The cache keeps no error.
+    const good = configOf(configs.forVersion(version("v10", 10, files("Close #{{pr}}"))));
+    expect(configOf(configs.forVersion(bad))).toBe(good);
   });
 
   it("keeps the last good version of each bundle apart: a bad version gets the last good version of its own bundle", () => {
     const lines: string[] = [];
     const configs = createHandoffConfigs({ log: (line) => lines.push(line) });
     configs.forVersion(version("wt40", 40, files("Close wt #{{pr}}")));
-    const x3 = configs.forVersion(version("x3", 3, files("Close x #{{pr}}"), "x"));
-    expect(configs.forVersion(version("x4", 4, files("Close {{sha}}"), "x"))).toBe(x3);
-    expect(x3.blocks.close).toBe("Close x #{{pr}}");
+    const x3 = configOf(configs.forVersion(version("x3", 3, files("Close x #{{pr}}"), "x")));
+    expect(configOf(configs.forVersion(version("x4", 4, files("Close {{sha}}"), "x")))).toBe(x3);
+    expect(x3).toMatchObject({ blocks: { close: "Close x #{{pr}}" } });
+    expect(configs.forVersion(version("y1", 1, files("Close {{sha}}"), "y"))).toHaveProperty("error");
     expect(lines).toEqual([
       "bundle: version 4 of x: the handoff files fail the checks, so the handoff runs get the handoff files of version 3 of x: the block handoff/close.md has the unknown placeholder {{sha}}",
     ]);

@@ -20,10 +20,12 @@ import {
   type Script,
   memoryBundleFs,
   fakeProcesses,
+  HANDOFF_CONFIG,
 } from "./fakes.ts";
 
-// The first message of a handoff run that starts with no Jev: the blocks of the safe shape (ADR 0031).
-export const SAFE_PROMPT = handoffPrompt(9, { proof: "shots", review: "full", maxRounds: 2 });
+// The first message of a handoff run that starts with no Jev: the blocks of the safe shape (ADR 0031), from the handoff
+// files of the test fixture.
+export const SAFE_PROMPT = handoffPrompt(9, { proof: "shots", review: "full", maxRounds: 2 }, HANDOFF_CONFIG);
 
 // The error of a dev run that ends with no PR, and the tool calls of a plan and of a PR.
 export const NO_PR = "The agent ended without a PR.";

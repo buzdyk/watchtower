@@ -46,7 +46,7 @@ describe("issues", () => {
       status: "Done",
       parent: "NS-1",
       labels: ["api"],
-      prs: [{ url: "https://github.com/buzdyk/nestscout/pull/4", title: "NS-2: Add the route" }],
+      prs: [{ url: "https://github.com/buzdyk/watchtower/pull/4", title: "NS-2: Add the route" }],
       closedAt: "2026-10-02T00:00:00.000Z",
     });
     const duplicate = issueInput({ key: "WT-3", status: "Duplicate", closedAt: "2026-10-03T00:00:00.000Z" });

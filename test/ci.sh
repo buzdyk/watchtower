@@ -59,7 +59,7 @@ check "the prose-lint step reads the NUL-separated names with mapfile -d ''" \
   'grep -qF "mapfile -d '"''"' -t files" <<<"$prose_step"'
 check "the prose-lint step fetches the base before the diff" \
   'fetch=$(grep -nF "git fetch --no-tags origin \"\$BASE_SHA\"" <<<"$prose_step" | cut -d: -f1); diff=$(grep -nF " diff -z " <<<"$prose_step" | cut -d: -f1); [ -n "$fetch" ] && [ -n "$diff" ] && [ "$fetch" -lt "$diff" ]'
-# A shallow fetch makes the base a commit with no parents: the SEED_COMMIT test of bundles.test.ts then fails.
+# A shallow fetch makes the base a commit with no parents for each later git read of the job.
 check "the prose-lint step fetches the base with no --depth" '! grep -qE "git fetch .*--depth" <<<"$prose_step"'
 check "the prose-lint step has no process substitution around git diff" '! grep -qF "<(git" <<<"$prose_step"'
 

@@ -10,7 +10,6 @@ import {
   type ReviewRange,
   type TeamSettings,
 } from "@watchtower/contract";
-import { DEFAULT_HANDOFF } from "./handoff/blocks.ts";
 import { type BranchFile, type HandoffAnswer, type HandoffFile, type JevPort, lineTotals } from "./jev.ts";
 import { message } from "./errors.ts";
 import type { ExecFn } from "./worktree.ts";
@@ -126,8 +125,8 @@ export function smallBranch(files: HandoffFile[], maxLines: number): boolean {
   return lines <= maxLines;
 }
 
-// The shape of the facts by a shape table, the default table when none (ADR 0031).
-export function pickShape(facts: PickFacts, table: HandoffTable = DEFAULT_HANDOFF.table): HandoffShape {
+// The shape of the facts by the shape table of a bundle version (ADR 0031).
+export function pickShape(facts: PickFacts, table: HandoffTable): HandoffShape {
   return pickHandoffShape(table, facts);
 }
 
@@ -150,8 +149,8 @@ export type HandoffShapeInput = {
   // The range of a handoff run after a closed review round. With a range, the pick reads only the own changes of its commits, and
   // the shape records the files that it read.
   range?: RangeInput;
-  // The shape table of the bundle version of the run (ADR 0034). The default table when none.
-  table?: HandoffTable;
+  // The shape table of the bundle version of the run (ADR 0034).
+  table: HandoffTable;
 };
 
 // The pick of the shape at the start of a handoff run (ADR 0031). With no token and no range, the runner reads no
@@ -185,7 +184,7 @@ export function createHandoffShape({
   log: (message: string) => void;
 }) {
   return async (runId: string, { fullHandoff, worktree, base, title, description, range, table }: HandoffShapeInput, signal?: AbortSignal): Promise<HandoffShape> => {
-    const pickShape = (facts: PickFacts) => pickHandoffShape(table ?? DEFAULT_HANDOFF.table, facts);
+    const pickShape = (facts: PickFacts) => pickHandoffShape(table, facts);
     // The user override: no git read and no Jev call.
     if (fullHandoff) return pickShape({ fullHandoff, answer: null, maxRounds: maxRounds() });
     // No token and no range: the pick ends at rule 2, so the runner reads no branch files.

@@ -5,13 +5,18 @@ import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { CONTRACT_STOP, contractStop, createClaim, PROJECT_CONTRACT_STOP } from "../src/claim.ts";
 import { brief } from "../src/errors.ts";
 import type { RunnerIdentity } from "../src/identity.ts";
-import { BLOCKS, defaultHandoffFiles, fillBlock } from "../src/handoff/blocks.ts";
+import { createBundles } from "../src/bundle.ts";
+import { fillBlock } from "../src/handoff/blocks.ts";
 import { createHandoffConfigs } from "../src/handoff/configs.ts";
 import { createHandoffShape } from "../src/handoff-shape.ts";
 import type { JevPort } from "../src/jev.ts";
 import type { createOrder } from "../src/order.ts";
 import { createSlots } from "../src/slots.ts";
-import { fakeContext, claimReport, deferred, fakeGitHub, run, settled, STACK_TARGETS, wakeup, watchWithRuns } from "./fakes.ts";
+import { bundleVersion, fakeClient, fakeContext, claimReport, deferred, fakeGitHub, HANDOFF_CONFIG, memoryBundleFs, run, settled, STACK_TARGETS, wakeup, watchWithRuns } from "./fakes.ts";
+import { FIXTURE_BLOCKS, FIXTURE_SKILLS, FIXTURE_TABLE, fixtureHandoffFiles } from "../../contract/src/handoff-fixture.ts";
+
+// A block of the handoff files of the test fixture, with the round cap and PR #9 in place.
+const block = (name: string, rounds = 2) => fillBlock(FIXTURE_BLOCKS[name]!.replaceAll("{{roundCap}}", FIXTURE_BLOCKS["round-cap"]!), 9, rounds);
 
 const T0 = Date.parse("2026-10-28T10:00:00.000Z");
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -55,8 +60,8 @@ function claimOf({
   maxRuns = 2,
   watch = watchWithRuns() as WatchWithRuns,
   pick = (async () => SHAPE) as PickShape,
-  // The bundle version of each handoff claim, with its handoff config. Undefined: the default handoff files.
-  handoffBundle = undefined as (() => Promise<{ version: BundleVersion; config: HandoffConfig }>) | undefined,
+  // The bundle version of each handoff claim, with its handoff config: the handoff files of the test fixture by default.
+  handoffBundle = (async () => ({ version: bundleVersion(), config: HANDOFF_CONFIG })) as () => Promise<{ version: BundleVersion; config: HandoffConfig }>,
   drain = null as RunnerDrain | null,
   diskFull = false,
   heldBy = [] as string[],
@@ -129,7 +134,7 @@ function claimOf({
     watchPr: async () => ({ url: "https://github.com/buzdyk/watchtower/pull/9", base: "main", createdAt: iso(T0) }) as never,
     mergeBaseError: () => null,
     handoffShape,
-    ...(handoffBundle && { handoffBundle }),
+    handoffBundle,
     maxHandoffRounds: () => maxHandoffRounds,
     beat: () => () => {},
     startRun,
@@ -1092,7 +1097,7 @@ describe("createClaim", () => {
       const { client, startRun, handoffShape, lines } = await claimRun(claimed, watchWithRuns({ fullHandoff: true }), async () => USER_SHAPE);
       expect(handoffShape).toHaveBeenCalledWith(
         claimed.id,
-        { fullHandoff: true, worktree: "/repo/.worktrees/wt-12", base: "origin/main", title: "Store the runs", description: "Keep each run in SQLite." },
+        { fullHandoff: true, worktree: "/repo/.worktrees/wt-12", base: "origin/main", title: "Store the runs", description: "Keep each run in SQLite.", table: FIXTURE_TABLE },
         expect.any(AbortSignal),
       );
       expect(client.runs.update).toHaveBeenCalledWith(claimed.id, { handoffShape: USER_SHAPE, runner: RUNNER });
@@ -1111,9 +1116,9 @@ describe("createClaim", () => {
       expect(jev.handoff).not.toHaveBeenCalled();
       const [started, input] = out.startRun.mock.calls[0]! as unknown as [Run, { prompt: string }];
       expect(started.handoffShape).toEqual(USER_SHAPE);
-      expect(input.prompt).toContain("proof shots, review full");
-      expect(input.prompt).toContain(fillBlock(BLOCKS.fullReview, 9, 2));
-      expect(input.prompt).not.toContain(fillBlock(BLOCKS.lightReview, 9, 2));
+      expect(input.prompt).toContain("Proof: shots. Review: full.");
+      expect(input.prompt).toContain(block("full-review"));
+      expect(input.prompt).not.toContain(block("light-review"));
     });
 
     // The claimed run has no shape on a first start.
@@ -1132,11 +1137,11 @@ describe("createClaim", () => {
       const [started, input] = out.startRun.mock.calls[0]! as unknown as [Run, { prompt: string }];
       expect(started.handoffShape).toEqual(stored);
       expect(input.prompt).not.toContain("/handoff-pr 9");
-      expect(input.prompt).toContain("proof output, review light");
-      expect(input.prompt).toContain(fillBlock(BLOCKS.lightReview, 9, 2));
-      expect(input.prompt).toContain(fillBlock(BLOCKS.outputProof, 9, 2));
-      expect(input.prompt).not.toContain(fillBlock(BLOCKS.fullReview, 9, 2));
-      expect(input.prompt).not.toContain(fillBlock(BLOCKS.shotsProof, 9, 2));
+      expect(input.prompt).toContain("Proof: output. Review: light.");
+      expect(input.prompt).toContain(block("light-review"));
+      expect(input.prompt).toContain(block("output-proof"));
+      expect(input.prompt).not.toContain(block("full-review"));
+      expect(input.prompt).not.toContain(block("shots-proof"));
     });
 
     // The blocks and the shape table come from the bundle version of each claim (WT-949): a new version changes the next
@@ -1145,19 +1150,20 @@ describe("createClaim", () => {
       const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.5 })) } satisfies JevPort;
       const lineCounts = async () => ({ files: [{ path: "packages/runner/src/claim.ts", added: 3, removed: 1 }], paths: ["packages/runner/src/claim.ts"] });
       const pick = createHandoffShape({ jev, maxRounds: () => 2, testPaths: () => DEFAULT_TEAM_SETTINGS.testPaths, reviewPaths: () => [], thresholds: () => ({ output: 0.8, light: 0.8, skimMaxLines: 50 }), lineCounts, log: () => {} });
-      const skills = ["grill-pr", "grill-pr-review", "proof-pr"].map((name) => ({ path: `docs/skills/${name}/SKILL.md`, content: "# skill\n", executable: false }));
-      const defaults = defaultHandoffFiles();
-      const table = JSON.parse(defaults.find((f) => f.path === "handoff/shapes.json")!.content);
       // Version 2: a new close block. Version 3: the size rule also needs a sure light review.
-      const close = "## 6. Close\n\nClose the round of PR #{{pr}} and stop.";
-      const v2 = defaults.map((f) => (f.path === "handoff/close.md" ? { ...f, content: close } : f));
-      const sized = { ...table, rules: { ...table.rules, review: table.rules.review.map((r: { reason: string; when: string[] }) => (r.reason === "size" ? { ...r, when: [...r.when, "light"] } : r)) } };
-      const v3 = v2.map((f) => (f.path === "handoff/shapes.json" ? { ...f, content: JSON.stringify(sized) } : f));
-      const versions: BundleVersion[] = [v2, v3].map((files, i) => ({ id: `v${i + 2}`, bundle: "wt", number: i + 2, note: "", createdAt: iso(T0), files: [...files, ...skills] }));
+      const close = "## E. Close\n\nClose the round of PR #{{pr}} and stop.";
+      const sized = { ...FIXTURE_TABLE, rules: { ...FIXTURE_TABLE.rules, review: FIXTURE_TABLE.rules.review.map((r) => (r.reason === "size" ? { ...r, when: [...r.when, "light" as const] } : r)) } };
+      const v2 = fixtureHandoffFiles({ blocks: { close } });
+      const v3 = fixtureHandoffFiles({ table: sized, blocks: { close } });
+      const versions: BundleVersion[] = [v2, v3].map((files, i) => ({ id: `v${i + 2}`, bundle: "wt", number: i + 2, note: "", createdAt: iso(T0), files: [...files, ...FIXTURE_SKILLS] }));
       const configs = createHandoffConfigs({ log: () => {} });
       // The current version of the bundle of the team.
       let current = versions[0]!;
-      const handoffBundle = async () => ({ version: current, config: configs.forVersion(current) });
+      const handoffBundle = async () => {
+        const result = configs.forVersion(current);
+        if ("error" in result) throw new Error(result.error);
+        return { version: current, config: result.config };
+      };
       const claims: Run[] = [run({ id: "r1", kind: "handoff", handoffShape: null })];
       const out = claimOf({ claims, pick, handoffBundle });
       await out.claim.claim();
@@ -1175,8 +1181,8 @@ describe("createClaim", () => {
         ["r2", "full", "jev-unsure"],
       ]);
       expect(starts[0]![1].prompt).toContain("Close the round of PR #9 and stop.");
-      expect(starts[0]![1].prompt).not.toContain(fillBlock(BLOCKS.close, 9, 2));
-      expect(starts[1]![1].prompt).toContain(fillBlock(BLOCKS.fullReview, 9, 2));
+      expect(starts[0]![1].prompt).not.toContain(block("close"));
+      expect(starts[1]![1].prompt).toContain(block("full-review"));
       expect(starts.map(([, input]) => input.bundle?.id)).toEqual(["v2", "v3"]);
     });
 
@@ -1209,10 +1215,10 @@ describe("createClaim", () => {
       expect(stored).toMatchObject({ proof: "output", proofReason: "jev", review: "skim", reviewReason: "size", pOutput: 0.9, pLight: 0.5 });
       const [started, input] = out.startRun.mock.calls[0]! as unknown as [Run, { prompt: string }];
       expect(started.handoffShape).toEqual(stored);
-      expect(input.prompt).toContain("proof output, review skim");
-      expect(input.prompt).toContain(fillBlock(BLOCKS.skimReview, 9, 2));
-      expect(input.prompt).not.toContain(fillBlock(BLOCKS.lightReview, 9, 2));
-      expect(input.prompt).not.toContain(fillBlock(BLOCKS.fullReview, 9, 2));
+      expect(input.prompt).toContain("Proof: output. Review: skim.");
+      expect(input.prompt).toContain(block("skim-review"));
+      expect(input.prompt).not.toContain(block("light-review"));
+      expect(input.prompt).not.toContain(block("full-review"));
     });
 
     it("keeps the shape that a run stored: no second pick and no second write", async () => {
@@ -1220,7 +1226,7 @@ describe("createClaim", () => {
       const { client, startRun, handoffShape } = await claimRun(claimed);
       expect(handoffShape).not.toHaveBeenCalled();
       expect(client.runs.update).not.toHaveBeenCalledWith(claimed.id, expect.objectContaining({ handoffShape: expect.anything() }));
-      expect(startRun).toHaveBeenCalledWith(claimed, expect.objectContaining({ kind: "handoff", prompt: expect.stringContaining("proof output, review light") }), expect.any(Function));
+      expect(startRun).toHaveBeenCalledWith(claimed, expect.objectContaining({ kind: "handoff", prompt: expect.stringContaining("Proof: output. Review: light.") }), expect.any(Function));
     });
 
     // A stored shape with no round cap: the first message gets the cap of the current settings, and the stored shape
@@ -1234,12 +1240,9 @@ describe("createClaim", () => {
         const [started, input] = startRun.mock.calls[0]! as unknown as [Run, { prompt: string }];
         expect(started.handoffShape).toEqual({ ...SHAPE, maxRounds: null });
         const flat = input.prompt.replace(/\s+/g, " ");
-        expect(flat).toContain(`proof output, review light, at most ${cap} review rounds after the first review.`);
-        expect(flat).toContain(`This run does at most ${cap} review rounds after the first review.`);
-        expect(flat).toContain(`When the run has done ${cap} rounds, fix no more.`);
-        // With the cap of 0, this sentence of step 2 applies: step 2 fixes no blocker.
-        expect(flat).toContain("When the round cap of step 3 is 0, step 2 fixes no blocking finding");
-        expect(input.prompt).toContain(fillBlock(BLOCKS.lightReview, 9, cap));
+        expect(flat).toContain(`Proof: output. Review: light. Cap: ${cap}.`);
+        expect(flat).toContain(`Fix for ${cap} rounds at most.`);
+        expect(input.prompt).toContain(block("light-review", cap));
         expect(lines).toContain(`run ${claimed.id}: the stored handoff shape has no round cap, so the cap comes from max_handoff_rounds of the settings: at most ${cap} review rounds`);
       });
     }
@@ -1248,7 +1251,7 @@ describe("createClaim", () => {
       const claimed = run({ kind: "handoff", handoffShape: { ...SHAPE, maxRounds: 3 } });
       const { startRun, lines } = await claimRun(claimed, watchWithRuns(), undefined, 0);
       const [, input] = startRun.mock.calls[0]! as unknown as [Run, { prompt: string }];
-      expect(input.prompt).toContain("at most 3 review rounds after the first review.");
+      expect(input.prompt).toContain("Cap: 3.");
       expect(lines.some((line) => line.includes("has no round cap"))).toBe(false);
     });
 
@@ -1298,9 +1301,9 @@ describe("createClaim", () => {
         expect(client.runs.update.mock.invocationCallOrder[0]!).toBeLessThan(startRun.mock.invocationCallOrder[0]!);
         const [started, input] = startRun.mock.calls[0]! as unknown as [Run, { prompt: string }];
         expect(started.handoffShape).toEqual(USER_SHAPE);
-        expect(input.prompt).toContain("proof shots, review full");
-        expect(input.prompt).toContain(fillBlock(BLOCKS.fullReview, 9, 2));
-        expect(input.prompt).not.toContain(fillBlock(BLOCKS.lightReview, 9, 2));
+        expect(input.prompt).toContain("Proof: shots. Review: full.");
+        expect(input.prompt).toContain(block("full-review"));
+        expect(input.prompt).not.toContain(block("light-review"));
         expect(lines.filter((line) => line.includes("handoff"))).toEqual([
           `run ${claimed.id}: the stored handoff range ends at 7777777, and HEAD is 8888888, so the claim picks the shape again: ${picked}`,
         ]);
@@ -1416,6 +1419,31 @@ describe("createClaim", () => {
         runner: RUNNER,
       });
     });
+
+    // The runner has no handoff files of its own (ADR 0031, ADR 0034): a version with no handoff config fails the run at
+    // the claim, with no pick and no turn.
+    for (const [name, files, error] of [
+      ["no handoff files", FIXTURE_SKILLS, "No handoff files: version 4 of bundle wt has no handoff files. A handoff run needs them: write them in /bundles/wt."],
+      [
+        "handoff files that fail the checks, and no last good version",
+        [...fixtureHandoffFiles({ blocks: { close: "Close {{sha}}." } }), ...FIXTURE_SKILLS],
+        "No handoff files: the handoff files of version 4 of bundle wt fail the checks, and the runner has no good version of the bundle since its start: the block handoff/close.md has the unknown placeholder {{sha}}. A handoff run needs them: write them in /bundles/wt.",
+      ],
+    ] as const) {
+      it(`fails the run at the claim for a version with ${name}: the error names the version, the bundle and /bundles/wt`, async () => {
+        const { fake, client } = fakeClient();
+        fake.teams.bundle.mockResolvedValue(bundleVersion({ number: 4, files: [...files] }));
+        const bundles = createBundles({ client, team: "WT", root: "/bundles", fs: memoryBundleFs(), log: () => {} });
+        const claimed = run({ kind: "handoff", handoffShape: null });
+        const out = claimOf({ claims: [claimed], handoffBundle: bundles.handoff });
+        await out.claim.claim();
+        await Promise.all(out.slots.claimTasks());
+        await settled();
+        expect(out.handoffShape).not.toHaveBeenCalled();
+        expect(out.startRun).not.toHaveBeenCalled();
+        expect(out.client.runs.update).toHaveBeenCalledWith(claimed.id, { status: "failed", error, runner: RUNNER });
+      });
+    }
 
     it("starts no turn when the write of the shape answers that the turn is of another runner, and the error names the write", async () => {
       const claimed = run({ kind: "handoff" });

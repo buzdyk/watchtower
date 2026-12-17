@@ -807,17 +807,17 @@ describe("the Linear project of the team", () => {
   // An example: Nest Scout becomes the team DEV with linear_project Nest Scout, the issues of Linear on
   // 2026-11-28. DEV-1 to DEV-4 have no project.
   it("a DEV runner with the Nest Scout project stores DEV-5 to DEV-16, and not DEV-1 to DEV-4", async () => {
-    const nestScout = "nest-scout-id";
+    const devProject = "dev-project-id";
     const issues = Array.from({ length: 16 }, (_, i) => linearIssue({ key: `DEV-${i + 1}`, team: "DEV", updatedAt: at(String(10 + i)) }));
     const { state, linear } = fakeLinearIssues(issues);
-    for (let n = 5; n <= 16; n++) state.projects.set(`DEV-${n}`, nestScout);
+    for (let n = 5; n <= 16; n++) state.projects.set(`DEV-${n}`, devProject);
     const store = fakeStore();
-    await createSync({ team: "DEV", client: store.client, linear, project: () => `slug-${nestScout}` }).sync();
+    await createSync({ team: "DEV", client: store.client, linear, project: () => `slug-${devProject}` }).sync();
     expect([...store.rows.keys()].sort((a, b) => Number(a.slice(4)) - Number(b.slice(4)))).toEqual(
       Array.from({ length: 12 }, (_, i) => `DEV-${i + 5}`),
     );
     for (const key of ["DEV-1", "DEV-2", "DEV-3", "DEV-4"]) expect(store.rows.has(key)).toBe(false);
-    expect(store.synced).toHaveBeenCalledWith({ team: "DEV", project: nestScout });
+    expect(store.synced).toHaveBeenCalledWith({ team: "DEV", project: devProject });
   });
 
   it("throws when Linear has no such project in the team, and removes and writes nothing", async () => {
