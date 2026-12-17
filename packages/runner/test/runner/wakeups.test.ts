@@ -265,10 +265,13 @@ describe("wakeups", () => {
 
   // The runner starts no check run, also when a stored check run has a session.
   it.each([
-    { reason: "runner-restarted", status: "interrupted", ack: ["w1"] },
-    { reason: "question-answered", status: "waiting", ack: ["w1"] },
-    { reason: "chat-reply", status: "done", ack: ["w1", { delivered: false }] },
-  ] as const)("fails a check run with a session on a $reason wakeup, with no turn", async ({ reason, status, ack }) => {
+    { reason: "runner-restarted", status: "interrupted", ack: ["w1"], failed: true },
+    { reason: "question-answered", status: "waiting", ack: ["w1"], failed: true },
+    { reason: "chat-reply", status: "waiting", ack: ["w1", { delivered: false }], failed: true },
+    // A chat message changes neither the status nor the error of an ended check run.
+    { reason: "chat-reply", status: "done", ack: ["w1", { delivered: false }], failed: false },
+    { reason: "chat-reply", status: "failed", ack: ["w1", { delivered: false }], failed: false },
+  ] as const)("starts no turn for a $status check run with a session on a $reason wakeup", async ({ reason, status, ack, failed }) => {
     const { fake, runner, calls } = setup(ends);
     fake.runs.get.mockResolvedValue(stored({ kind: "check", issue: null, status }));
     fake.watches.messages.mockResolvedValue([message({ id: "m1" })]);
@@ -276,7 +279,7 @@ describe("wakeups", () => {
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    expect(fake.runs.update.mock.calls).toEqual([["run1", { status: "failed", error: NO_CHECK_RUN }]]);
+    expect(fake.runs.update.mock.calls).toEqual(failed ? [["run1", { status: "failed", error: NO_CHECK_RUN }]] : []);
     expect(fake.wakeups.ack).toHaveBeenCalledWith(...ack);
   });
 

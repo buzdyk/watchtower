@@ -254,7 +254,7 @@ export function createPoll(
       await client.wakeups.ack(wakeup.id);
       return "done";
     }
-    if (r.kind === "check") return await failCheckRun(client, r.id, wakeup, wakeups);
+    if (r.kind === "check") return await failCheckRun(client, r, wakeup, wakeups);
     if (!r.sdkSessionId) {
       // The run has no Agent SDK session ID. A chat message does not change its status or its error, and
       // the runner gives it back: it waits for a run with a session.
