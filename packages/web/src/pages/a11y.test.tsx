@@ -36,7 +36,7 @@ import {
   chatWithRuns,
 } from "../test/fixtures.ts";
 import { fakeClient, findNoOpenChats, renderApp } from "../test/render.tsx";
-import { STACK_REPORT_LIMIT_MS } from "./RunCard.tsx";
+import { STACK_REPORT_LIMIT_MS } from "./RunStack.tsx";
 import { METRICS_JEV, METRICS_PRS } from "../test/metricsFixture.ts";
 
 type Overrides = NonNullable<Parameters<typeof fakeClient>[0]>;

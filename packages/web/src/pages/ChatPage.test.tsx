@@ -1,6 +1,6 @@
 import { act, waitFor, within } from "@testing-library/react";
 import { ApiRequestError, type Chat, type Run } from "@watchtower/contract";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { activity, ask, chatListItem, chatWithRuns, extraction, feedEvent, message, question, run, search, suggestion } from "../test/fixtures.ts";
 import { changes, fakeClient, findNoOpenChats, renderApp, setupUser, view, type View } from "../test/render.tsx";
 
@@ -295,6 +295,27 @@ describe("Stop", () => {
     // A filled square in the color of the button, not an outline.
     expect(stop.querySelector("svg")).toHaveAttribute("fill", "currentColor");
     expect(stop.querySelector("svg")).toHaveAttribute("stroke-linejoin", "round");
+  });
+
+  it("shows no heartbeat icon in the agent status of the saved chat of an earlier mount, and shows it when the load ends", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    onTestFinished(() => void vi.useRealTimers());
+    const busy = run({ id: "r9", watchId: null, chatId: "c1", issue: null, kind: "chat", status: "running", lastHeartbeatAt: new Date().toISOString() });
+    const saved = chatWithRuns({ runs: [busy] });
+    const first = renderApp(fakeClient({ getChat: async () => saved }), "/wt/chats/c1");
+    expect(await within(first.container).findByRole("img", { name: /^Healthy, last heartbeat/ })).toBeInTheDocument();
+    first.unmount();
+    await act(() => vi.advanceTimersByTimeAsync(3 * 60_000));
+    let end!: (loaded: typeof saved) => void;
+    const v = view(fakeClient({ getChat: () => new Promise((resolve) => void (end = resolve)) }), "/wt/chats/c1");
+    const status = await v.findByRole("complementary", { name: "Agent status" });
+    expect(within(status).queryByRole("img")).toBeNull();
+    expect(status).not.toHaveTextContent("No heartbeat");
+    // The flag does not disable a button.
+    expect(within(status).getByRole("button", { name: "Stop" })).toBeEnabled();
+    await act(async () => end(saved));
+    expect(within(status).getByRole("img", { name: /^Unhealthy, last heartbeat/ })).toBeInTheDocument();
+    expect(status).toHaveTextContent("No heartbeat for more than 2 minutes.");
   });
 
   it("gives Confirm the focus when the group opens in the line, and Stop the focus when it closes", async ({ signal }) => {

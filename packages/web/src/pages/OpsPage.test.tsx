@@ -21,7 +21,7 @@ import { RunnersProvider } from "../runners.tsx";
 import { run, runnerState, stackRow, stackRun, stacks } from "../test/fixtures.ts";
 import { mockClipboard } from "../test/clipboard.ts";
 import { OpsPage, RELEASES_PAGE } from "./OpsPage.tsx";
-import { STACK_REPORT_LIMIT_MS } from "./RunCard.tsx";
+import { STACK_REPORT_LIMIT_MS } from "./RunStack.tsx";
 import { changes, fakeClient, InTeam, reload, renderApp, setupUser, view, type View } from "../test/render.tsx";
 import { formatRelative } from "../time.ts";
 import { CLOCK_MS, FALLBACK_LOAD_MS } from "../useLive.ts";

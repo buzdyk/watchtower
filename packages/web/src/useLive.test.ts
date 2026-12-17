@@ -416,6 +416,52 @@ describe("useLive with saved data", () => {
     expect(keyed(() => new Promise<string[]>(() => {}), "list").result.current.data).toEqual(["a", "b"]);
   });
 
+  it("saved is false on a first mount and with no key, and true on a later mount until a load gives data", async () => {
+    const first = keyed(() => Promise.resolve("old"), "done:WT:50");
+    expect(first.result.current.saved).toBe(false);
+    await act(async () => {});
+    expect(first.result.current).toMatchObject({ data: "old", saved: false });
+    first.unmount();
+    const none = keyed(() => Promise.resolve("old"));
+    await act(async () => {});
+    expect(none.result.current).toMatchObject({ data: "old", saved: false });
+
+    const next = deferred<string>();
+    const { result } = keyed(() => next.promise, "done:WT:50");
+    expect(result.current).toMatchObject({ data: "old", saved: true });
+    await act(async () => next.resolve("new"));
+    expect(result.current).toMatchObject({ data: "new", saved: false });
+  });
+
+  it("saved stays true after a failed load and after an update, until a load gives data", async () => {
+    await save("list", ["a"]);
+    const next = deferred<string[]>();
+    const load = vi.fn<() => Promise<string[]>>().mockRejectedValueOnce(new Error("down")).mockReturnValue(next.promise);
+    const { result } = keyed(load, "list");
+    await act(async () => {});
+    expect(result.current).toMatchObject({ data: ["a"], saved: true });
+    expect(result.current.error?.message).toBe("down");
+    act(() => result.current.update((list) => [...list, "b"]));
+    expect(result.current).toMatchObject({ data: ["a", "b"], saved: true });
+    await act(async () => source.change("runs"));
+    await act(async () => next.resolve(["c"]));
+    expect(result.current).toMatchObject({ data: ["c"], saved: false, error: undefined });
+  });
+
+  it("a change to a key with saved data sets saved, and a change to a key with no saved data does not", async () => {
+    await save("B", "saved B");
+    const b = deferred<string>();
+    const load = vi.fn().mockResolvedValueOnce("A").mockReturnValueOnce(b.promise).mockReturnValue(new Promise(() => {}));
+    const { result, rerender } = keyed(load, "A");
+    await act(async () => {});
+    rerender({ key: "B" });
+    expect(result.current).toMatchObject({ data: "saved B", saved: true });
+    await act(async () => b.resolve("B"));
+    expect(result.current).toMatchObject({ data: "B", saved: false });
+    rerender({ key: "C" });
+    expect(result.current).toMatchObject({ data: undefined, saved: false });
+  });
+
   it("drops a load that ends after the unmount, and the cache keeps what it had", async () => {
     await save("done:WT:50", "old");
     const late = deferred<string>();

@@ -2,7 +2,7 @@ import { act, cleanup, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, CANCELED_BY_USER, DONE_LIMIT, type DoneIssue, type DoneRow, TEST_WATCH_FIRST_RUN } from "@watchtower/contract";
 import { doneWatch, inProgressWatch, issue, run, stackRow, stackRun, stacks, watch } from "../test/fixtures.ts";
-import { STACK_REPORT_LIMIT_MS } from "./RunCard.tsx";
+import { STACK_REPORT_LIMIT_MS } from "./RunStack.tsx";
 import { formatDate, formatRelative } from "../time.ts";
 import { changes, fakeClient, findNoOpenChats, renderApp, setupUser, type View, view } from "../test/render.tsx";
 
@@ -209,6 +209,21 @@ describe("watches in progress", () => {
     expect(card).not.toHaveTextContent("dev");
     expect(card.querySelector(".badge-running")).toBeNull();
     expect(card).not.toHaveTextContent(/\d+ runs?\b(?! done)/);
+  });
+
+  // The run is healthy when the user leaves the page. The page knows nothing of the run for the time away.
+  it("shows no heartbeat icon on the saved watches of an earlier mount, and shows it when the load ends", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const watches = [inProgressWatch({ latestRun: run({ kind: "dev", status: "running", lastHeartbeatAt: new Date().toISOString() }) })];
+    const first = renderApp(fakeClient({ inProgress: async () => watches }), "/watches/dev");
+    expect(await within(first.container).findByRole("img", { name: /^Healthy, last heartbeat/ })).toBeInTheDocument();
+    first.unmount();
+    await act(() => vi.advanceTimersByTimeAsync(3 * 60_000));
+    let end!: (list: typeof watches) => void;
+    const v = view(fakeClient({ inProgress: () => new Promise((resolve) => void (end = resolve)) }), "/watches/dev");
+    expect(within(await v.findByRole("article")).queryByRole("img", { name: /last heartbeat/ })).toBeNull();
+    await act(async () => end(watches));
+    expect(within(v.getByRole("article")).getByRole("img", { name: /^Unhealthy, last heartbeat/ })).toBeInTheDocument();
   });
 
   it.each([

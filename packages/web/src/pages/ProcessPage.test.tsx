@@ -1,12 +1,12 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { act, cleanup, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CANCELED_BY_USER } from "@watchtower/contract";
 import { CLOCK_MS, FALLBACK_LOAD_MS } from "../useLive.ts";
 import { HEARTBEAT_LIMIT_MS } from "../stuck.ts";
 import { inProgressWatch, issue, run, runnerState, sighting } from "../test/fixtures.ts";
-import { fakeClient, setupUser, view, type View } from "../test/render.tsx";
+import { fakeClient, renderApp, setupUser, view, type View } from "../test/render.tsx";
 
 const page = (v: View) => v.getByRole("region", { name: "Process" });
 const model = (v: View) => within(page(v)).getByRole("region", { name: "Model" });
@@ -507,6 +507,28 @@ describe("process page", () => {
       expect(within(liveTable(v)).queryByText("Stale heartbeat")).toBeNull();
       // The heartbeat icon reads the clock too, so the table does not show it.
       expect(within(liveTable(v)).queryByRole("img", { name: /last heartbeat/ })).toBeNull();
+    });
+
+    // The run is healthy when the user leaves the page. The page knows nothing of the run for the time away.
+    it("gives no marks of time while the data is the saved data of an earlier mount, and gives them when the load ends", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const watches = [inProgressWatch({ latestRun: run({ status: "running", lastHeartbeatAt: ago(10_000), statusAt: ago(MIN) }) })];
+      const first = renderApp(fakeClient({ inProgress: async () => watches }), "/process");
+      expect(await within(first.container).findByRole("img", { name: /^Healthy, last heartbeat/ })).toBeInTheDocument();
+      first.unmount();
+      await act(() => vi.advanceTimersByTimeAsync(HEARTBEAT_LIMIT_MS + MIN));
+      let end!: (list: typeof watches) => void;
+      const v = view(fakeClient({ inProgress: () => new Promise((resolve) => void (end = resolve)) }), "/process");
+      const table = await within(page(v)).findByRole("table");
+      expect(within(table).queryByText("Stale heartbeat")).toBeNull();
+      expect(within(table).queryByRole("img", { name: /last heartbeat/ })).toBeNull();
+      // The row has no mark, so Only stuck does not count it.
+      fireEvent.click(within(liveWork(v)).getByRole("checkbox", { name: "Only stuck" }));
+      expect(within(liveWork(v)).getByText("Nothing is stuck.")).toBeInTheDocument();
+      // The load gives the same heartbeat: the run got none for more than the limit, and the page says so.
+      await act(async () => end(watches));
+      expect(within(liveTable(v)).getByText("Stale heartbeat")).toBeInTheDocument();
+      expect(within(liveTable(v)).getByRole("img", { name: /^Unhealthy, last heartbeat/ })).toBeInTheDocument();
     });
 
     it("shows the time since the merge for a merged PR, not the time since it opened", async () => {

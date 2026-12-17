@@ -16,11 +16,22 @@ export type Live<T> = {
   data: T | undefined;
   error: Error | undefined;
   loading: boolean;
+  // True while the data is the saved data of the key (liveCache.ts) and no load of this mount gave data for the key.
+  // A failed load and an update do not end it: the data is still from an earlier mount. False with no data and with
+  // no key. While it is true, a reader that compares a time of the data to the time now shows no result, as for the
+  // old data after a failed load: the data does not tell what came since it was saved.
+  saved: boolean;
   // Changes the local data. A load that started before the change is dropped, and a new load starts.
   update: (change: (data: T) => T) => void;
 };
 
 const saved = <T>(key: string | undefined): T | undefined => (key === undefined ? undefined : savedLive<T>(key));
+
+// The state of a mount with the key, or of a change to it: the saved data of the key, if the cache has it.
+function start<T>(key: string | undefined): { key?: string; data?: T; saved?: boolean } {
+  const data = saved<T>(key);
+  return { key, data, saved: data !== undefined };
+}
 
 // Loads once on mount. With topics, it loads again on each ready or loss of the stream of GET /events,
 // on each change of one of the topics, and after FALLBACK_LOAD_MS with no load. A load can take longer
@@ -36,8 +47,9 @@ export function useLive<T>(load: () => Promise<T>, topics?: readonly ChangeTopic
   // The effect runs again when the topics change, not when the array is a new one with the same topics.
   const topicsKey = topics?.join(",");
   // The state records the key of its data and its error. A load sets the state only for the key that it started with.
-  const [state, setState] = useState<{ key?: string; data?: T; error?: Error }>(() => ({ key, data: saved<T>(key) }));
-  if (state.key !== key) setState({ key, data: saved<T>(key) });
+  // saved: the data is the saved data of the key, and no load of this mount gave data for the key.
+  const [state, setState] = useState<{ key?: string; data?: T; error?: Error; saved?: boolean }>(() => start<T>(key));
+  if (state.key !== key) setState(start<T>(key));
   const loadRef = useRef(load);
   const version = useRef(0);
   const started = useRef(0);
@@ -84,7 +96,7 @@ export function useLive<T>(load: () => Promise<T>, topics?: readonly ChangeTopic
         if (!active || seq < dataSeq.current || seq < errorSeq.current) return;
         errorSeq.current = seq;
         const error = err instanceof Error ? err : new Error(String(err));
-        setState((prev) => (own(prev) ? { key, data: prev.data, error } : prev));
+        setState((prev) => (own(prev) ? { ...prev, error } : prev));
       }
     };
     void run();
@@ -134,6 +146,7 @@ export function useLive<T>(load: () => Promise<T>, topics?: readonly ChangeTopic
     data,
     error,
     loading: data === undefined && error === undefined,
+    saved: data !== undefined && state.saved === true,
     update,
   };
 }

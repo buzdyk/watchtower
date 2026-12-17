@@ -25,7 +25,7 @@ import { topicsOf } from "../topics.ts";
 import { Time } from "../components/Time.tsx";
 import { liveKey, useLive, useNow } from "../useLive.ts";
 import { HealthPanel } from "./HealthPanel.tsx";
-import { STACK_REPORT_LIMIT_MS } from "./RunCard.tsx";
+import { STACK_REPORT_LIMIT_MS } from "./RunStack.tsx";
 import { ownerPath, runPath, watchPath } from "../owner.ts";
 import { formatDuration } from "../time.ts";
 import { teamPath, useTeam } from "../team.tsx";

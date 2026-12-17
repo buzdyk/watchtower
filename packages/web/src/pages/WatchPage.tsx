@@ -211,9 +211,7 @@ function WatchChat({ watchId }: { watchId: string }) {
   };
   // A 409: the question has an answer from another place. The row shows it as answered. When the
   // get fails, the row stays disabled until the next load.
-  const gone = (q: Question) => {
-    client.questions.get(q.id).then(answered, () => {});
-  };
+  const gone = (q: Question) => void client.questions.get(q.id).then(answered, () => {});
   // Fix here writes a user message, so Mark done can wait for the agent. Back to unfiled can withdraw that
   // message, so Mark done can stop waiting. The watch tells if it waits, as after a sent message.
   const changed = (extraction: Extraction) => {
@@ -522,7 +520,7 @@ function WatchChat({ watchId }: { watchId: string }) {
               onSent={sent}
             />
           ))}
-        {state.data && <AgentWorking run={state.data.watch.runs.at(-1)} />}
+        {state.data && <AgentWorking run={state.data.watch.runs.at(-1)} stale={state.saved} />}
         {!exchanges.data && exchanges.error && (
           <p className="state state-error" role="alert">
             Could not load the marks: {exchanges.error.message}
@@ -553,6 +551,7 @@ function WatchChat({ watchId }: { watchId: string }) {
             rounds={rounds.data ?? []}
             onRound={(round) => rounds.update((list) => list.map((r) => (r.id === round.id ? round : r)))}
             onStopped={runStopped}
+            stale={state.saved}
           />
         )}
       </div>

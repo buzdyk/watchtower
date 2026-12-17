@@ -28,8 +28,8 @@ const plural = (count: number, one: string, more: string) => `${count} ${count =
 
 // The live work at the top of the Process page: one row for each watch that is not done, the stuck ones first. It
 // reads the data of the page and the clock of the page, so a mark and a time in a status change also when no load
-// ends. The rows have no actions: the Watches pages have them. stale: the last load failed, so the data is old. Then
-// the rows get no marks of time: the sort, the Only stuck filter, the count of the rows and the Marks cells all read the
+// ends. The rows have no actions: the Watches pages have them. stale: the data is old: the last load failed, or the
+// data is the saved data of an earlier mount (Live.saved). Then the rows get no marks of time: the sort, the Only stuck filter, the count of the rows and the Marks cells all read the
 // marks of liveRows, and the Newest run cells show no heartbeat icon.
 export function LiveWork({ watches, sightings, stale }: { watches: InProgressWatch[]; sightings: Sighting[]; stale: boolean }) {
   const pageTeam = useTeam();

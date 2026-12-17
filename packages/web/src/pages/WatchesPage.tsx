@@ -92,7 +92,7 @@ export function StagePage({ stage }: { stage: Stage }) {
                     checked={selected.has(w.id)}
                     onChange={(e) => toggle(w.id, e.target.checked)}
                   />
-                  <InProgressCard watch={w} />
+                  <InProgressCard watch={w} stale={open.saved} />
                 </li>
               ))}
             </ul>
@@ -242,7 +242,8 @@ export function DonePage() {
     try {
       const rows = await client.done.list({ limit: next, team });
       // The limit is in the key of the load, so the rows go to the cache of the new key: the list shows them at
-      // once. The change of key drops a load with the old limit that is still loading.
+      // once. The change of key drops a load with the old limit that is still loading. It also starts one more load
+      // of the same rows: this is the cost of rows with no load status.
       saveLive(doneKey(team, next), rows);
       setLimit(next);
     } catch (err) {
@@ -413,8 +414,9 @@ function RunCount({ watch, run }: { watch: InProgressWatch; run: Run }) {
   );
 }
 
-// One header line: what the watch is, how its runs go, and what it waits for from the user.
-function InProgressCard({ watch }: { watch: InProgressWatch }) {
+// One header line: what the watch is, how its runs go, and what it waits for from the user. stale: the data is old
+// (Live.saved), so the line shows no heartbeat icon: the icon compares the last heartbeat to the time now.
+function InProgressCard({ watch, stale }: { watch: InProgressWatch; stale: boolean }) {
   const run = watch.latestRun;
   const facts = inProgressFacts(watch);
   return (
@@ -429,7 +431,7 @@ function InProgressCard({ watch }: { watch: InProgressWatch }) {
           </span>
         )}
         {run && <RunCount watch={watch} run={run} />}
-        {run && <RunHeartbeat run={run} />}
+        {run && !stale && <RunHeartbeat run={run} />}
         <span>
           <span className="visually-hidden">Started </span>
           <Time at={watch.createdAt} />

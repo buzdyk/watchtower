@@ -13,11 +13,13 @@ type RunListProps = {
   rounds: ReplyRound[];
   onRound: (round: ReplyRound) => void;
   onStopped: (run: Run) => void;
+  // The data is old (Live.saved): see RunCard.
+  stale: boolean;
 };
 
 // The runs of the watch, newest first. Under an answer run, the newest reply round of the run. The api gives the stack
 // only on the newest run of a worktree, over all watches (Run.stack).
-export function RunList({ runs, testPr, prUrl, rounds, onRound, onStopped }: RunListProps) {
+export function RunList({ runs, testPr, prUrl, rounds, onRound, onStopped, stale }: RunListProps) {
   if (runs.length === 0) return <p className="state">No runs yet.</p>;
   const running = runs.some(isActive);
   return (
@@ -27,7 +29,7 @@ export function RunList({ runs, testPr, prUrl, rounds, onRound, onStopped }: Run
         const round = rounds.find((x) => x.runId === r.id);
         return (
           <li key={r.id} className="run-item">
-            <RunCard run={r} onStopped={onStopped} prUrl={prUrl} holdsBranch={holdsBranch(r, testPr)} />
+            <RunCard run={r} onStopped={onStopped} prUrl={prUrl} holdsBranch={holdsBranch(r, testPr)} stale={stale} />
             {round && <RepliesPanel round={round} running={running} onChange={onRound} />}
           </li>
         );

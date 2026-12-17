@@ -61,7 +61,7 @@ export function ProcessPage() {
         </p>
       )}
       <OpenPrs />
-      {state.data && <LiveWork watches={state.data.watches} sightings={state.data.sightings} stale={state.error !== undefined} />}
+      {state.data && <LiveWork watches={state.data.watches} sightings={state.data.sightings} stale={state.saved || state.error !== undefined} />}
       {items && (
         <section className="process-model" aria-labelledby="process-model">
           <h2 id="process-model">Model</h2>

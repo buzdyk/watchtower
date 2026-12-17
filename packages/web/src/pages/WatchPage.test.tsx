@@ -1,4 +1,4 @@
-import { act, cleanup, render, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useNavigate } from "react-router";
 import { ACTIVITY_LIST_LIMIT, ApiRequestError, type Exchange, type ExchangeLabel, type Run, RunKind, type ScopingDraft, TEST_WATCH_FIRST_RUN, type WatchWithRuns } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -366,6 +366,37 @@ describe("watch messages", () => {
     current = withRuns(run({ ...started, stack: report("exited") }));
     await act(async () => changes.change("run_stacks"));
     expect(await within(list).findByText(/^Stack down, reported/)).toBeInTheDocument();
+  });
+
+  // The run is healthy when the user leaves the page. The page knows nothing of the run for the time away.
+  it("shows no heartbeat state and no state of the stack on the saved watch of an earlier mount, and shows them when the load ends", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const at = new Date().toISOString();
+    const stack = { project: "wt-12", services: [{ name: "api", state: "running", health: null }], worktreeRunnerPid: null, error: null, reportedAt: at };
+    const saved = withRuns(run({ ...started, lastHeartbeatAt: at, claimedAt: at, stack }));
+    const first = renderApp(fakeClient({ getWatch: async () => saved }), "/wt/watches/w1");
+    expect(await within(first.container).findByRole("img", { name: /^Healthy, last heartbeat/ })).toBeInTheDocument();
+    first.unmount();
+    await act(() => vi.advanceTimersByTimeAsync(3 * 60_000));
+    let end!: (loaded: typeof saved) => void;
+    const v = view(fakeClient({ getWatch: () => new Promise((resolve) => void (end = resolve)) }), "/wt/watches/w1");
+    const status = await v.findByRole("complementary", { name: "Agent status" });
+    expect(within(status).queryByRole("img")).toBeNull();
+    expect(status).not.toHaveTextContent("No heartbeat");
+    // The time of the last heartbeat stays: it is true also for old data.
+    expect(status.querySelector(".working-heartbeat time")).toHaveAttribute("dateTime", at);
+    fireEvent.click(v.getByRole("tab", { name: "Runs" }));
+    const list = v.getByRole("list", { name: "Runs" });
+    expect(within(list).queryByRole("img", { name: /last heartbeat/ })).toBeNull();
+    expect(within(list).getByText(/^Last stack report/)).toBeInTheDocument();
+    expect(within(list).queryByText(/Stack unknown|Stack up/)).toBeNull();
+    // The load gives the same times: the run got no heartbeat and no stack report for more than the limits.
+    await act(async () => end(saved));
+    // The Runs tab shows, so the row of the agent status is hidden.
+    expect(within(status).getByRole("img", { name: /^Unhealthy, last heartbeat/, hidden: true })).toBeInTheDocument();
+    expect(status).toHaveTextContent("No heartbeat for more than 2 minutes.");
+    expect(within(list).getByRole("img", { name: /^Unhealthy, last heartbeat/ })).toBeInTheDocument();
+    expect(within(list).getByText(/^Stack unknown, last report/)).toBeInTheDocument();
   });
 
   // The api gives the stack only on the newest run of a worktree, over all watches (Run.stack). The page shows the
