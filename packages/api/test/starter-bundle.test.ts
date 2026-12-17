@@ -1,13 +1,11 @@
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { BUNDLE_FILE_MAX_BYTES, BUNDLE_LOADED_DIRS, BUNDLE_VERSION_MAX_BYTES, bundleSkills, checkHandoffFiles, HANDOFF_DIR, WriteBundleVersion } from "@watchtower/contract";
 import { readStarterBundle, STARTER_DIR } from "../src/starter-bundle.ts";
 
 // The top of the checkout of this test: the tree of the starter bundle is in git.
-const checkout = execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: import.meta.dirname }).toString().trim();
+const checkout = fileURLToPath(new URL("../../../", import.meta.url));
 const files = readStarterBundle(checkout);
 const paths = files.map((f) => f.path);
 const bytes = (text: string) => Buffer.byteLength(text, "utf8");
@@ -21,12 +19,9 @@ describe("readStarterBundle", () => {
   });
 
   it("names the path when the directory does not exist", () => {
-    const top = mkdtempSync(join(tmpdir(), "starter-bundle-"));
-    try {
-      expect(() => readStarterBundle(top)).toThrow(join(top, STARTER_DIR));
-    } finally {
-      rmSync(top, { recursive: true, force: true });
-    }
+    // A path of the checkout that does not exist.
+    const top = join(checkout, "packages/api/test/no-such-checkout");
+    expect(() => readStarterBundle(top)).toThrow(join(top, STARTER_DIR));
   });
 });
 
