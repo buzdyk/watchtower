@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChangesProvider } from "./changes.tsx";
 import { fakeChanges } from "./test/render.tsx";
+import { LIVE_CACHE_LIMIT, savedLive, saveLive } from "./liveCache.ts";
 import { CLOCK_MS, FALLBACK_LOAD_MS, useLive, useNow } from "./useLive.ts";
 
 let source = fakeChanges();
@@ -347,10 +348,13 @@ describe("useLive with saved data", () => {
   });
 
   it("saves nothing with no key", async () => {
+    // The cache is at its limit, so one more entry drops k0.
+    for (let n = 0; n < LIVE_CACHE_LIMIT; n++) saveLive(`k${n}`, n);
     const first = keyed(() => Promise.resolve("old"));
     await act(async () => {});
+    expect(first.result.current.data).toBe("old");
     first.unmount();
-    expect(keyed(() => new Promise<string>(() => {})).result.current.loading).toBe(true);
+    expect(savedLive("k0")).toBe(0);
   });
 
   it("a change of key drops the data of the old key and shows the saved data of the new key", async () => {
