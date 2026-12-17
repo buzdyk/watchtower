@@ -48,6 +48,11 @@ describe("the starter bundle", () => {
     expect(paths.filter((p) => !dirs.some((dir) => p.startsWith(dir)))).toEqual([]);
   });
 
+  // A handoff run that follows /handoff-pr has no shape, and the api refuses its outcome (HANDOFF_SHAPE_NOT_SET).
+  it("does not tell a run that follows /handoff-pr to record the outcome of a handoff", () => {
+    expect(files.find((f) => f.path === "docs/skills/handoff-pr/SKILL.md")!.content).not.toContain("record_handoff_outcome");
+  });
+
   it("parses as the files of a version, in the size limits", () => {
     const note = "The starter bundle";
     expect(WriteBundleVersion.safeParse({ base: null, note, files }).error?.issues ?? []).toEqual([]);

@@ -49,9 +49,8 @@ Run `/proof-pr <pr>`. When the proof shows a defect, repair it, add it to the ro
 ## 6. Close the round
 
 1. Make sure that the head of the PR is HEAD of the worktree.
-2. In a run of the runner, call `record_handoff_outcome` with the counts of the run.
-3. Close the round at the full sha of the head.
-4. Mark the PR ready for review.
-5. Report the findings and how each one ended, the link to the proof, and the extractions.
+2. Close the round at the full sha of the head.
+3. Mark the PR ready for review.
+4. Report the findings and how each one ended, the link to the proof, and the extractions.
 
 Do not merge the PR. A person merges it after the review.
