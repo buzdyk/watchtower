@@ -4,7 +4,7 @@ import { ACTIVITY_LIST_LIMIT, ApiRequestError, type Exchange, type ExchangeLabel
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.tsx";
 import { ClientProvider, type WebClient } from "../client.tsx";
-import { activity, ask, check, draft, draftDoc, extraction, finding, findingAnswer, findingVerdict, issue, message, question, review, run, runDocument, runnerState, search, usage, watch } from "../test/fixtures.ts";
+import { activity, ask, check, draft, draftDoc, extraction, finding, findingAnswer, findingVerdict, inProgressWatch, issue, message, question, review, run, runDocument, runnerState, search, usage, watch } from "../test/fixtures.ts";
 import { mockClipboard } from "../test/clipboard.ts";
 import { headingFaults, mockOverflow } from "../test/a11y.ts";
 import { changes, fakeClient, InTeam, reload, setupUser, type View, view } from "../test/render.tsx";
@@ -2132,6 +2132,40 @@ describe("watch header", () => {
     await waitFor(() => expect(usageLine(v)).not.toBeNull());
     expect(usageLine(v)!.closest("header")).not.toBeNull();
     expect(usageLine(v)).toHaveTextContent("Tokens of all runs: 1.2M input, 45.6K output, 3.4M cache≈ $4.10 at API prices");
+  });
+
+  // The watch w1 is on WT-12. The open watches of the team give the issue of the watch before the load of the watch ends.
+  const titled = issue({ key: "WT-12", title: "Store the agent messages" });
+  it.each([
+    ["the header of its issue for a watch of the open watches", "w1", "Store the agent messages"],
+    ["Watch for another watch", "w2", "Watch"],
+  ])("shows %s, while the load of the watch does not end", async (_, listed, name) => {
+    const client = fakeClient({
+      inProgress: async () => [inProgressWatch({ id: listed })],
+      issues: async () => [titled],
+      getIssue: () => new Promise<never>(() => {}),
+      getWatch: () => new Promise<never>(() => {}),
+    });
+    const v = view(client, "/wt/watches/w1");
+    await waitFor(() => expect(client.inProgress.list).toHaveBeenCalled());
+    const heading = await v.findByRole("heading", { level: 1, name });
+    expect(heading).toHaveAttribute("id", "page-title");
+  });
+
+  it("keeps the text of the heading of an open watch when the load of the watch ends", async () => {
+    const loaded = withRuns(started);
+    let end = (_: typeof loaded) => {};
+    const client = fakeClient({
+      inProgress: async () => [inProgressWatch()],
+      issues: async () => [titled],
+      getIssue: async () => titled,
+      getWatch: () => new Promise((resolve) => (end = resolve)),
+    });
+    const v = view(client, "/wt/watches/w1");
+    const before = (await v.findByRole("heading", { level: 1, name: "Store the agent messages" })).textContent;
+    await act(async () => end(loaded));
+    await v.findByRole("log", { name: "Messages", hidden: true });
+    expect(v.getByRole("heading", { level: 1 }).textContent).toBe(before);
   });
 
   it("shows the usage line on a watch with no issue", async () => {

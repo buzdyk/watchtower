@@ -13,8 +13,8 @@ afterEach(() => {
 const panel = (v: View, name: RegExp | string) => v.getByRole("tabpanel", { name });
 // The header of the page, not the one of the layout.
 const header = (v: View) => v.getByRole("heading", { level: 1 }).closest("header") as HTMLElement;
-// The header after the route loads the row of the issue.
-const findHeader = async (v: View) => (await v.findByRole("heading", { level: 1 })).closest("header") as HTMLElement;
+// The header after the route loads the row of the issue: the link to Linear shows only then.
+const findHeader = async (v: View) => (await v.findByRole("link", { name: "Open in Linear" })).closest("header") as HTMLElement;
 // The Linear status line by its visible text. The hidden label splits the text into more than one element.
 const status = (v: View) => v.queryByText((_, el) => el?.tagName === "P" && /^Linear status /.test(el.textContent ?? ""));
 // The text of each badge in the element that a sighted user sees: the text without the hidden labels.
@@ -93,6 +93,34 @@ describe("issue page header", () => {
     expect(status(v)).not.toBeInTheDocument();
     expect(within(header(v)).getByRole("link", { name: "Open in Linear" })).toBeInTheDocument();
     expect(v.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["the key and the title, when the issue titles have the issue", [issue({ key: "WT-86", title: "Issue page tabs" })], "WT-86 Issue page tabs"],
+    ["only the key, when the issue titles do not have the issue", [], "WT-86"],
+  ])("shows %s, while the load of the row does not end", async (_, issues, name) => {
+    const v = view(fakeClient({ issues: async () => issues, getIssue: () => new Promise<never>(() => {}) }), "/wt/issues/WT-86");
+    const heading = await v.findByRole("heading", { level: 1, name });
+    expect(heading).toHaveAttribute("id", "page-title");
+    expect(heading.closest("section")).toHaveAttribute("aria-labelledby", "page-title");
+  });
+
+  it("keeps the text of the heading when the load of the row ends", async () => {
+    const row = issue({ key: "WT-86", title: "Issue page tabs", status: "In Progress" });
+    let end = (_: typeof row) => {};
+    const client = fakeClient({ issues: async () => [row], getIssue: () => new Promise((resolve) => (end = resolve)) });
+    const v = view(client, "/wt/issues/WT-86");
+    const heading = await v.findByRole("heading", { level: 1, name: "WT-86 Issue page tabs" });
+    const before = heading.textContent;
+    expect(status(v)).not.toBeInTheDocument();
+    // The page starts no load of its lists before the row tells the team of the issue.
+    expect(client.watches.list).not.toHaveBeenCalledWith({ issue: "WT-86" });
+    await act(async () => end(row));
+    expect(status(v)).toBeInTheDocument();
+    await waitFor(() => expect(client.watches.list).toHaveBeenCalledWith({ issue: "WT-86" }));
+    // The same element: a heading that has the focus keeps it.
+    expect(v.getByRole("heading", { level: 1 })).toBe(heading);
+    expect(heading.textContent).toBe(before);
   });
 
   // PUT /issues/blockers changes only issue_blockers, and GET /issues/:key reads the blockers from it.

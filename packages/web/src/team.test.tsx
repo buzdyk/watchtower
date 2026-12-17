@@ -150,6 +150,19 @@ describe("an old URL of an item, with no team", () => {
     await expectAt(at, "/ns/chats/c1");
   });
 
+  it.each([
+    ["/watches/w1", "Watch"],
+    ["/chats/c1", "Chat"],
+    ["/issues/WT-86", "WT-86"],
+  ])("%s shows the title %s while the load of the item does not end", async (path, name) => {
+    const pending = () => new Promise<never>(() => {});
+    const { at } = renderAt(path, twoTeams({ getWatch: pending, getChat: pending, getIssue: pending }));
+    const heading = await within(screen.getByRole("main")).findByRole("heading", { level: 1, name });
+    expect(heading).toHaveAttribute("id", "page-title");
+    expect(heading.closest("section")).toHaveAttribute("aria-labelledby", "page-title");
+    expect(at.path).toBe(path);
+  });
+
   it("/watches/:id that no watch has goes on to the chat with the ID under its team", async () => {
     const gone = () => Promise.reject(new ApiRequestError(404, { error: "watch not found" }));
     const { at } = renderAt("/watches/c1", twoTeams({ getWatch: gone, getChat: async () => chatWithRuns({ id: "c1", team: "NS" }) }));
