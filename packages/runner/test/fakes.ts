@@ -815,7 +815,7 @@ export function fakeClient() {
         startedBy: null,
         startedVia: null,
         fullHandoff: false,
-          })),
+      })),
       // No done watch of the team has a PR with no merge and no close in the PR log.
       unsettledPrs: vi.fn(async (_input: TeamOption): Promise<UnsettledPr[]> => []),
       // The row of the PR in the PR log of the watch, with the state of the report.
@@ -842,7 +842,7 @@ export function fakeClient() {
             startedBy: null,
             startedVia: null,
             fullHandoff: false,
-                  },
+          },
           blocked: null,
         }),
       ),
@@ -861,7 +861,7 @@ export function fakeClient() {
         startedBy: null,
         startedVia: null,
         fullHandoff: false,
-          })),
+      })),
       // The user ends the watch.
       done: vi.fn(async (id: string) => ({ id, issue: "WT-12", createdAt: now, doneAt: now, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null, fullHandoff: false })),
       messages: vi.fn(async (_watchId: string): Promise<Message[]> => []),
