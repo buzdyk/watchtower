@@ -37,9 +37,10 @@ make host-check  # for each host model service (WHISPER_URL, LLM_URL): reachable
 make worktree NAME=<name>  # a worktree with its own branch and stack
 make skills   # write the skills and bindings of the WT bundle into this checkout: AGENTS.md
 make bundle-export  # write the current WT bundle to .bundles/wt.json, for the seed of a new stack: docs/stack.md
+make bundle-import  # write bundles/starter/ as a new version of the WT bundle. FORCE=1 replaces a version in use: docs/stack.md
 ```
 
-Open http://localhost:4800. On a new install, `make up` writes the starter bundle (`bundles/starter/`) as version 1 of the `WT` bundle. It holds only the skills of the runs. A person edits the bundle in the web app at `/bundles/wt`: a change to `bundles/starter/` reaches only a new store ([docs/stack.md](docs/stack.md)).
+Open http://localhost:4800. On a new install, `make up` writes the starter bundle (`bundles/starter/`) as version 1 of the `WT` bundle. It holds only the skills of the runs. A person edits the bundle in the web app at `/bundles/wt`. A change to `bundles/starter/` reaches a new store with the seed, and a bundle that has a version only with `make bundle-import` ([docs/stack.md](docs/stack.md)).
 
 For the details, see:
 

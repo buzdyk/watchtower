@@ -1,6 +1,6 @@
 # 0034. The store holds the instructions of the runs
 
-[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves the settings of `watchtower.yaml`, which this ADR leaves out, to the store. It makes the files of the write check of the Edit row default hold paths: `packages/api/src/routes/bundles.ts`, `packages/api/src/bundle-seed.ts`, `packages/runner/src/bundle.ts`, `packages/contract/src/client.ts`, `packages/runner/src/run-env.ts`, `packages/runner/test/bundles.test.ts`, the tool lists of the runs and of the ops session (`packages/runner/src/tools.ts` and `packages/runner/src/*-tools.ts`) and the MCP server build, `packages/runner/src/mcp-servers.ts`.
+[ADR 0036](0036-the-store-holds-the-runner-settings-of-each-team.md) moves the settings of `watchtower.yaml`, which this ADR leaves out, to the store. It makes the files of the write check of the Edit row default hold paths: `packages/api/src/routes/bundles.ts`, `packages/api/src/bundle-seed.ts`, `packages/api/src/bundle-import.ts`, `packages/runner/src/bundle.ts`, `packages/contract/src/client.ts`, `packages/runner/src/run-env.ts`, `packages/runner/test/bundles.test.ts`, the tool lists of the runs and of the ops session (`packages/runner/src/tools.ts` and `packages/runner/src/*-tools.ts`) and the MCP server build, `packages/runner/src/mcp-servers.ts`.
 
 Status: accepted
 Date: 2026-11-13
@@ -32,10 +32,10 @@ Its `AGENTS.md` still applies, and wins over the `AGENTS.md` of the team.
 | Load | The runner writes the bundle version to a directory for each run. It loads the directory through the `plugins` option of the Agent SDK. Each run, chat and check run loads it. |
 | Repo skills | A run of the runner uses the skills of its bundle, not the skills of the target repo. |
 | Record | Each run records the bundle version that it loaded. The watch page shows it. |
-| Edit | A person edits a bundle in the web app. The web app shows the diff of each version. A run cannot write a bundle. A run that finds a change to an instruction calls `record_extraction`. |
+| Edit | A person writes a version of a bundle in the web app, or with `make bundle-import` from a directory of the checkout. No run and no merge runs that command. The web app shows the diff of each version. A run cannot write a bundle. A run that finds a change to an instruction calls `record_extraction`. |
 | Process profile | The process profile of a team ([ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md), process profile) is its bundle. A `light` team gets a bundle with fewer steps. |
 | Seed | The first version of the `WT` bundle on a new stack is the export file of `make bundle-export` when it exists. With no export file, it is the starter bundle of the repo. After the seed, a person edits the bundle in `/bundles/wt`. The seed reads no git commit. |
-| Git | The instruction files are not in the watchtower repo. `.claude/skills/` and its links are not in it. The exception is `scripts/prose-lint` with `scripts/prose-lint.d/`: CI and the hook run it, so it stays in git, and the bundle has a copy. A second exception is the starter bundle, `bundles/starter/`: it is in git, only the seed reads it, and no run reads it. The sessions of a person in `/workspace` get the `WT` bundle with `make skills`, which writes it to the checkout as ignored files. |
+| Git | The instruction files are not in the watchtower repo. `.claude/skills/` and its links are not in it. The exception is `scripts/prose-lint` with `scripts/prose-lint.d/`: CI and the hook run it, so it stays in git, and the bundle has a copy. A second exception is the starter bundle, `bundles/starter/`: it is in git, only the seed and `make bundle-import` read it, and no run reads it. The sessions of a person in `/workspace` get the `WT` bundle with `make skills`, which writes it to the checkout as ignored files. |
 
 Rejected:
 

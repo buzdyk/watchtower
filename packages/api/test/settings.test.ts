@@ -101,7 +101,8 @@ const SEED: TeamSettings = {
 const settings: TeamSettings = { ...DEFAULT_TEAM_SETTINGS, mergeHoldPaths: ["docs/adrs/**"] };
 
 // The seed with the default hold paths: the hold paths that a WT save with autoMerge rules keeps. The seed has no
-// packages/runner/src/test-pr.ts (ADR 0027): a later default hold path does not change version 1.
+// packages/runner/src/test-pr.ts (ADR 0027) and no packages/api/src/bundle-import.ts: a later default hold path does
+// not change version 1.
 const RULES_SEED: TeamSettings = { ...SEED, mergeHoldPaths: [...DEFAULT_TEAM_SETTINGS.mergeHoldPaths] };
 
 type Call = Awaited<ReturnType<typeof setup>>["call"];
@@ -298,21 +299,26 @@ describe("team settings", () => {
     const { call } = await setup();
     const write = writer(call);
     // A list that keeps each path through a wider glob.
-    const wider = [...SEED.mergeHoldPaths.filter((p) => !p.startsWith("packages/runner/src/")), "packages/runner/src/**"];
+    const wider = [...RULES_SEED.mergeHoldPaths.filter((p) => !p.startsWith("packages/runner/src/")), "packages/runner/src/**"];
     expect((await write("WT", 1, { ...SEED, autoMerge: "rules", mergeHoldPaths: wider })).status).toBe(201);
     // The default list.
     expect((await write("WT", 2, { ...RULES_SEED, autoMerge: "rules" })).status).toBe(201);
   });
 
-  // The test PR file force-pushes and writes with the tokens of the runner, as the test tools do (ADR 0027).
-  it("the default hold paths hold the test PR file, and a WT write with autoMerge rules and the seed hold paths without it gets 400", async () => {
-    expect(DEFAULT_TEAM_SETTINGS.mergeHoldPaths).toContain("packages/runner/src/test-pr.ts");
+  // The test PR file force-pushes and writes with the tokens of the runner, as the test tools do (ADR 0027). The bundle
+  // import calls createBundleWriter, as the bundle seed does (ADR 0036, Hold paths). Version 1 is from before the two.
+  it("the default hold paths hold the test PR file and the bundle import, and a WT write with autoMerge rules and the seed hold paths without them gets 400", async () => {
+    const later = ["packages/runner/src/test-pr.ts", "packages/api/src/bundle-import.ts"];
+    for (const file of later) {
+      expect(DEFAULT_TEAM_SETTINGS.mergeHoldPaths).toContain(file);
+      expect(SEED.mergeHoldPaths).not.toContain(file);
+      expect(existsSync(`${REPO_ROOT}${file}`), file).toBe(true);
+    }
     expect(DEFAULT_TEAM_SETTINGS.fullReviewPaths).toContain("packages/runner/src/test-pr.ts");
-    expect(SEED.mergeHoldPaths).not.toContain("packages/runner/src/test-pr.ts");
     const { call } = await setup();
     const res = await writer(call)("WT", 1, { ...SEED, autoMerge: "rules" });
     expect(res.status).toBe(400);
-    expect(issues(res.body)).toEqual([expect.stringMatching(/^settings\.mergeHoldPaths: .* Add: packages\/runner\/src\/test-pr\.ts\.$/)]);
+    expect(issues(res.body)).toEqual([expect.stringMatching(/^settings\.mergeHoldPaths: .* Add: packages\/runner\/src\/test-pr\.ts, packages\/api\/src\/bundle-import\.ts\.$/)]);
     expect((await call("GET", "/teams/WT/settings/versions")).body).toHaveLength(1);
   });
 

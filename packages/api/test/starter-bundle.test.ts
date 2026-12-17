@@ -1,3 +1,5 @@
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -22,6 +24,23 @@ describe("readStarterBundle", () => {
     // A path of the checkout that does not exist.
     const top = join(checkout, "packages/api/test/no-such-checkout");
     expect(() => readStarterBundle(top)).toThrow(join(top, STARTER_DIR));
+  });
+});
+
+// Root reads each file, so the row needs another user.
+describe.skipIf(process.getuid?.() === 0)("readStarterBundle with a file that it cannot read", () => {
+  it("gives the error of the file with its path, not the error of a missing directory", () => {
+    const top = mkdtempSync(join(tmpdir(), "starter-bundle-"));
+    try {
+      const file = join(top, STARTER_DIR, "docs/a.md");
+      mkdirSync(join(top, STARTER_DIR, "docs"), { recursive: true });
+      writeFileSync(file, "a\n", { mode: 0o000 });
+      chmodSync(file, 0o000);
+      expect(() => readStarterBundle(top)).toThrow(`EACCES: permission denied, open '${file}'`);
+      expect(() => readStarterBundle(top)).not.toThrow("is not a directory");
+    } finally {
+      rmSync(top, { recursive: true, force: true });
+    }
   });
 });
 

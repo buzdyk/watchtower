@@ -257,6 +257,10 @@ describe("settings.ts", () => {
     const dropped = REQUIRED_HOLD_PATHS.filter((p) => p !== "packages/runner/src/gate.ts" && p !== "docs/adrs/**");
     expect(missingHoldPaths(dropped)).toEqual(["docs/adrs/**", "packages/runner/src/gate.ts"]);
     expect(missingHoldPaths([])).toEqual(REQUIRED_HOLD_PATHS);
+    // Each caller of createBundleWriter in the api is a default hold path (ADR 0036, Hold paths): the seed and the import.
+    const callers = ["packages/api/src/bundle-seed.ts", "packages/api/src/bundle-import.ts"];
+    expect(REQUIRED_HOLD_PATHS).toEqual(expect.arrayContaining(callers));
+    expect(missingHoldPaths(REQUIRED_HOLD_PATHS.filter((p) => !callers.includes(p)))).toEqual(callers);
     // A narrower glob does not keep an entry: one * does not reach a path under a subdir of docs/adrs. A wider glob does.
     const narrow = (glob: string) => missingHoldPaths([...REQUIRED_HOLD_PATHS.filter((p) => p !== "docs/adrs/**"), glob]);
     expect(narrow("docs/adrs/*")).toEqual(["docs/adrs/**"]);
