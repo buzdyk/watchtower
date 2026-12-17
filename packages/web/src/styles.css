@@ -762,8 +762,7 @@ a {
   color: var(--danger-fg);
 }
 
-/* The placeholder of a first load: as wide as its box and about half as high as a .state box. The 500 ms delay hides
-   it on a fast load. */
+/* The placeholder of a first load: as wide as its box and about half as high as a .state box. */
 .load-strip {
   position: relative;
   height: 2.25rem;
@@ -779,16 +778,7 @@ a {
   );
   background-size: 2rem 2rem;
   border-radius: var(--radius);
-  opacity: 0;
-  animation:
-    load-strip-in 0.4s ease-in 500ms forwards,
-    load-strip-move 1.6s linear 500ms infinite;
-}
-
-@keyframes load-strip-in {
-  to {
-    opacity: 1;
-  }
+  animation: load-strip-move 1.6s linear infinite;
 }
 
 /* One tile of the pattern to the side, so the loop has no step. */
@@ -800,7 +790,7 @@ a {
 
 @media (prefers-reduced-motion: reduce) {
   .load-strip {
-    animation: load-strip-in 0s 500ms forwards;
+    animation: none;
   }
 }
 
