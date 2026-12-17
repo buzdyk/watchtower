@@ -2892,6 +2892,27 @@ describe("a load of the watch that ends after a write of the page", () => {
     expect(mergeMain(v)).toBeDisabled();
   });
 
+  // The saved entries of an earlier mount show at once (useLive). The first load of the mount is the list that
+  // announces nothing, not the saved list.
+  it("announces no message for the difference between the saved entries and the first load of a later mount", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let messages = [message()];
+    const client = () => fakeClient({ getWatch: async () => withRuns(started), messages: async () => [...messages] });
+    const first = renderApp(client(), "/wt/watches/w1");
+    await within(first.container).findByRole("log", { name: "Messages" });
+    first.unmount();
+
+    messages = [message({ id: "m2", text: "Sent while the page was closed.", createdAt: "2026-10-20T10:05:00.000Z" }), ...messages];
+    const v = view(client(), "/wt/watches/w1");
+    await waitFor(() => expect(v.getByRole("log", { name: "Messages" })).toHaveTextContent("Sent while the page was closed."));
+    const status = v.getByRole("status", { name: "New messages" });
+    expect(status).toBeEmptyDOMElement();
+
+    messages = [message({ id: "m3", text: "Sent now.", createdAt: "2026-10-20T10:06:00.000Z" }), ...messages];
+    await reload();
+    await waitFor(() => expect(status).toHaveTextContent(/^Agent: Sent now\.$/));
+  });
+
   // The saved watch of the first mount has the number of its third load. The number of a load on the second mount is
   // higher, so the load after a sent message is not dropped as older than the saved watch.
   it("takes the load after a sent message on a second mount, while the load of the page does not end", async ({ signal }) => {

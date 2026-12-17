@@ -19,13 +19,17 @@ export type Live<T> = {
   // True while the data is the saved data of the key (liveCache.ts) and no load of this mount gave data for the key.
   // A failed load and an update do not end it: the data is still from an earlier mount. False with no data and with
   // no key. While it is true, a reader that compares a time of the data to the time now shows no result, as for the
-  // old data after a failed load: the data does not tell what came since it was saved.
+  // old data after a failed load: the data does not tell what came since it was saved. loaded() gives the data without it.
   saved: boolean;
   // Changes the local data. A load that started before the change is dropped, and a new load starts.
   update: (change: (data: T) => T) => void;
 };
 
 const saved = <T>(key: string | undefined): T | undefined => (key === undefined ? undefined : savedLive<T>(key));
+
+// The data of a load of this mount: undefined while the data is the saved data of an earlier mount. For a reader that
+// takes its first data as the start state, for example to tell which items a later load adds.
+export const loaded = <T>(live: Pick<Live<T>, "data" | "saved">): T | undefined => (live.saved ? undefined : live.data);
 
 // The state of a mount with the key, or of a change to it: the saved data of the key, if the cache has it.
 function start<T>(key: string | undefined): { key?: string; data?: T; saved?: boolean } {

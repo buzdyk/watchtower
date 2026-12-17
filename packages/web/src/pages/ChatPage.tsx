@@ -10,7 +10,7 @@ import { ownerPath } from "../owner.ts";
 import { Time } from "../components/Time.tsx";
 import { topicsOf } from "../topics.ts";
 import { useUnfiledExtractions, withChange } from "../unfiledExtractions.tsx";
-import { liveKey, useLive } from "../useLive.ts";
+import { liveKey, loaded, useLive } from "../useLive.ts";
 import { ActivityList } from "./Activity.tsx";
 import { ExtractionList, unfiledCount } from "./Extractions.tsx";
 import { AgentWorking, StartNow, StopRun } from "./RunCard.tsx";
@@ -199,7 +199,7 @@ function ChatView({ chatId }: { chatId: string }) {
           </>
         )}
       </header>
-      <ChatNews entries={state.data?.entries} />
+      <ChatNews entries={loaded(state)?.entries} />
       <div className="tabs" role="tablist" aria-label="Chat" onKeyDown={onKeyDown}>
         {tabs.map((t) => (
           <button

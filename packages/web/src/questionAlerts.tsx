@@ -3,6 +3,7 @@ import { useNavigate } from "react-router";
 import { useOpenQuestions } from "./openQuestions.tsx";
 import { ownerPath } from "./owner.ts";
 import { teamPath, useTeam } from "./team.tsx";
+import { loaded } from "./useLive.ts";
 
 export const APP_NAME = "Watch Tower";
 const QUESTIONS_PATH = "/inbox/questions";
@@ -44,7 +45,11 @@ function titleOf(count: number | undefined, failed: boolean): string {
 // title, and a browser notification for each new question of that team that waits. The questions of the first load do not notify: the user
 // sees them on the page. A question that the agent auto-resolved never waits, so it does not notify.
 export function useQuestionAlerts() {
-  const { data, error } = useOpenQuestions();
+  const live = useOpenQuestions();
+  const { data, error } = live;
+  // The questions of a load of this mount. The saved list of an earlier mount (useLive) gives the count of the title
+  // and no start state: no notification comes from the difference between the saved list and the first load.
+  const fresh = loaded(live);
   const navigate = useNavigate();
   const team = useTeam();
   const seen = useRef<{ team: string; ids: Set<string> } | null>(null);
@@ -58,16 +63,16 @@ export function useQuestionAlerts() {
   // A failed load keeps the data of the last load, so this effect does not run again and does not
   // notify for old questions.
   useEffect(() => {
-    if (!data) return;
+    if (!fresh) return;
     // The first load of a team, also after a switch of the team, does not notify.
     const first = seen.current?.team !== team;
     if (first) seen.current = { team, ids: new Set() };
     const ids = seen.current!.ids;
-    const fresh = data.filter((q) => !ids.has(q.id));
-    for (const q of fresh) ids.add(q.id);
+    const added = fresh.filter((q) => !ids.has(q.id));
+    for (const q of added) ids.add(q.id);
     const api = notifications();
     if (first || !api || api.permission !== "granted") return;
-    for (const q of fresh) {
+    for (const q of added) {
       let n: Notification;
       try {
         // With the tag, a second tab replaces the notification of this question and does not add one.
@@ -88,7 +93,7 @@ export function useQuestionAlerts() {
         n.close();
       };
     }
-  }, [data, navigate, team]);
+  }, [fresh, navigate, team]);
 }
 
 // Asks the browser for permission to notify. The button shows only while the user has not decided:

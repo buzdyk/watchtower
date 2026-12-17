@@ -33,7 +33,7 @@ import { CopyValue } from "../components/CopyButton.tsx";
 import { PrIconLink } from "../components/IconLinks.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { Time } from "../components/Time.tsx";
-import { liveKey, useLive } from "../useLive.ts";
+import { liveKey, loaded, useLive } from "../useLive.ts";
 import { topicsOf } from "../topics.ts";
 import { openCount, useOpenAsks, withAskChange } from "../openAsks.tsx";
 import { useUnfiledExtractions, withChange } from "../unfiledExtractions.tsx";
@@ -481,7 +481,7 @@ function WatchChat({ watchId }: { watchId: string }) {
           The hold loads the disks only after the watch loads, and not on a done watch. */}
       <div role="status">{state.data && !state.data.watch.doneAt && <DiskHold team={state.data.watch.team} />}</div>
       {/* On each tab, so a message from the agent is read also while the Runs tab shows. */}
-      <ChatNews entries={state.data?.entries} noWait={(q) => noWaitText(q, stopped, Boolean(state.data?.watch.doneAt))} />
+      <ChatNews entries={loaded(state)?.entries} noWait={(q) => noWaitText(q, stopped, Boolean(state.data?.watch.doneAt))} />
       {/* The verdict of the merge rule on the PR shows on each tab, as the PR does. */}
       {state.data && <MergeVerdict watch={state.data.watch} running={state.data.watch.runs.some(isActive)} />}
       {/* The Linear documents of the runs show on each tab, as the PR does. A watch that does not load shows only its own error. */}

@@ -11,7 +11,7 @@ import { useOpenSightings } from "../openSightings.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { PrIconLink, WatchIconLink } from "../components/IconLinks.tsx";
 import { PageBody, PageState } from "../components/PageBody.tsx";
-import { liveKey, useLive } from "../useLive.ts";
+import { liveKey, loaded, useLive } from "../useLive.ts";
 import { Time } from "../components/Time.tsx";
 import { topicsOf } from "../topics.ts";
 import { type Drafts, QuestionCard } from "./QuestionCard.tsx";
@@ -96,7 +96,7 @@ export function RoutingPage() {
       intro={
         <>
           <LastSync />
-          <NewCount list={state.data} one="sighting" many="sightings" />
+          <NewCount list={loaded(state)} one="sighting" many="sightings" />
         </>
       }
     >
@@ -192,7 +192,7 @@ export function QuestionsPage() {
       intro={
         <>
           <NotifyButton />
-          <NewCount list={shared.data} one="question" many="questions" words={["question that waits", "questions that wait"]} />
+          <NewCount list={loaded(shared)} one="question" many="questions" words={["question that waits", "questions that wait"]} />
           {/* The status is in the page before the hold, so a screen reader reads the line when the hold starts. An
               answer waits on the disks of the runner of the team of its watch (ADR 0033): each question of the page is of
               the team of the context. The hold loads the disks only while a question waits: with none, no answer waits. */}

@@ -2,7 +2,7 @@ import { act, waitFor, within } from "@testing-library/react";
 import { ApiRequestError, type Chat, type Run } from "@watchtower/contract";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { activity, ask, chatListItem, chatWithRuns, extraction, feedEvent, message, question, run, search, suggestion } from "../test/fixtures.ts";
-import { changes, fakeClient, findNoOpenChats, renderApp, setupUser, view, type View } from "../test/render.tsx";
+import { changes, fakeClient, findNoOpenChats, reload, renderApp, setupUser, view, type View } from "../test/render.tsx";
 
 // A chat is its own entity, not a watch (ADR 0038).
 
@@ -316,6 +316,29 @@ describe("Stop", () => {
     await act(async () => end(saved));
     expect(within(status).getByRole("img", { name: /^Unhealthy, last heartbeat/ })).toBeInTheDocument();
     expect(status).toHaveTextContent("No heartbeat for more than 2 minutes.");
+  });
+
+  // As on the watch page: the first load of the mount is the list that announces nothing, not the saved list.
+  it("announces no message for the difference between the saved entries and the first load of a later mount", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    onTestFinished(() => void vi.useRealTimers());
+    const said = (id: string, text: string, minute: number) =>
+      message({ id, watchId: null, chatId: "c1", author: "agent", runId: "r9", text, createdAt: `2026-10-20T10:0${minute}:00.000Z` });
+    let messages = [said("m1", "First.", 1)];
+    const client = () => fakeClient({ getChat: async () => chatWithRuns(), chatMessages: async () => [...messages] });
+    const first = renderApp(client(), "/wt/chats/c1");
+    await within(first.container).findByRole("log", { name: "Messages" });
+    first.unmount();
+
+    messages = [said("m2", "Sent while the page was closed.", 5), ...messages];
+    const v = view(client(), "/wt/chats/c1");
+    await waitFor(() => expect(v.getByRole("log", { name: "Messages" })).toHaveTextContent("Sent while the page was closed."));
+    const status = v.getByRole("status", { name: "New messages" });
+    expect(status).toBeEmptyDOMElement();
+
+    messages = [said("m3", "Sent now.", 6), ...messages];
+    await reload();
+    await waitFor(() => expect(status).toHaveTextContent(/^Agent: Sent now\.$/));
   });
 
   it("gives Confirm the focus when the group opens in the line, and Stop the focus when it closes", async ({ signal }) => {

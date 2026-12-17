@@ -38,7 +38,7 @@ import { pickerTeams, useRunnerTeams, useRunnerTeamsFailed } from "../runners.ts
 import { topicsOf } from "../topics.ts";
 import { useTeam } from "../team.tsx";
 import { useUnfiledExtractions, withChange } from "../unfiledExtractions.tsx";
-import { liveKey, useLive } from "../useLive.ts";
+import { liveKey, loaded, useLive } from "../useLive.ts";
 import { chatPath, ownerPath, watchPath } from "../owner.ts";
 
 export const unfiledCount = (list: Extraction[]) => list.filter((e) => e.status === "unfiled").length;
@@ -114,7 +114,7 @@ export function ExtractionsPage() {
       <h1 id="page-title" tabIndex={-1}>
         Extractions
       </h1>
-      <NewCount list={unfiled.data} one="extraction" many="extractions" status="unfiled" />
+      <NewCount list={loaded(unfiled)} one="extraction" many="extractions" status="unfiled" />
       <div className="tabs" role="tablist" aria-label="Extractions" onKeyDown={onKeyDown}>
         {TABS.map((t) => (
           <button

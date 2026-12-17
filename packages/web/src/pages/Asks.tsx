@@ -9,6 +9,7 @@ import { useOpenAsks, withAskChange } from "../openAsks.tsx";
 import { Time } from "../components/Time.tsx";
 import { chatPath, ownerPath } from "../owner.ts";
 import { teamPath, useTeam } from "../team.tsx";
+import { loaded } from "../useLive.ts";
 
 // The open asks of the team of the context, newest first: the actions that only the user can do. Done and Dismiss take
 // a row out of the list. Then the page title gets the focus, and the status element tells the new state.
@@ -30,7 +31,7 @@ export function AsksPage() {
           <p className="visually-hidden" role="status">
             {announcement}
           </p>
-          <NewCount list={state.data} one="ask" many="asks" />
+          <NewCount list={loaded(state)} one="ask" many="asks" />
         </>
       }
     >
