@@ -20,7 +20,6 @@ export function latestKindOf(watch: InProgressWatch): RunKind | null {
   return run.kind ?? (run.branch ? "dev" : "scoping");
 }
 
-// True when the watch is in the section.
 export function inStage(watch: InProgressWatch, stage: Stage): boolean {
   return stageOf(watch) === stage;
 }
