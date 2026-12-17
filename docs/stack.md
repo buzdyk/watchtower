@@ -19,7 +19,43 @@
 
 `make bundle-export` writes the current version, as the JSON of `GET /teams/WT/bundle`, to `BUNDLE_SEED_FILE` (default `.bundles/wt.json`). The seed of `make up` on a new stack reads it, so the new stack starts with that version. `make worktree` writes this file in a new worktree from the primary api: see [worktrees.md](worktrees.md).
 
-`make bundle-import` writes the files of a directory of the checkout as a new version of a bundle that has a name in the store. Run it when a change of `bundles/starter/` must reach a stack whose bundle has a version: the seed does not update that bundle. Only a person runs it. No run, no merge and no `make up` runs it. `BUNDLE` is the name of the bundle (default `wt`). `BUNDLE_DIR` is the directory, from the top of the checkout (default `bundles/starter`). The command is `pnpm --filter @watchtower/api bundle:import`, with `BUNDLE`, `BUNDLE_DIR`, `WATCHTOWER_API_URL` and `WATCHTOWER_TOKEN` in its env. The new version has exactly the files of the directory at their paths, with the executable bit of each file, plus `scripts/prose-lint` and `scripts/prose-lint.d/` of the checkout. A file of the directory wins over the file of the checkout at the same path. So a file that only the current version has, for example a skill that a person added in `/bundles/wt`, is not in the new version: look at the diff of the version in the web app after the import. The base of the new version is the current version, and its note names the directory and the commit of the checkout. The command prints `bundle: wt version <n> from bundles/starter/ at commit <hash>`. A bundle with no version gets version 1. When the files are equal to the files of the current version, it writes no version, prints `bundle: wt version <n> has the files of bundles/starter/, no new version`, and exits 0. It fails and writes no version in these cases: no bundle has the name (it creates no bundle), the directory does not exist or has no file, the api refuses the version (for example the checks of the handoff files), another write came after its read (run it again), or the token is a team token. After the import, the store is still the source of the runs: the next run loads the new version, and a later change of the directory reaches the store only with a new `make bundle-import`.
+`make bundle-import` writes the files of a directory of the checkout as a new version of a bundle that has a name in the store. Run it when a change of `bundles/starter/` must reach a stack whose bundle has a version: the seed does not update that bundle. Only a person runs it. No run, no merge and no `make up` runs it. It has these inputs:
+
+- `BUNDLE`: the name of the bundle (default `wt`).
+- `BUNDLE_DIR`: the directory, from the top of the checkout (default `bundles/starter`).
+- `FORCE`: only `FORCE=1` lets the import replace a version in use that has other files.
+- `WATCHTOWER_API_URL` and `WATCHTOWER_TOKEN`: the api and its token. `make` gives the api of the checkout.
+
+`make` runs `packages/api/src/bundle-import.ts` with `tsx`, and gives it the top of the checkout as `BUNDLE_ROOT`. `pnpm --filter @watchtower/api bundle:import` is the same command, with the same inputs in its env. Without `BUNDLE_ROOT`, the top is the top of the git checkout of the command.
+
+The new version has exactly the files of the directory at their paths, with the executable bit of each file, plus `scripts/prose-lint` and `scripts/prose-lint.d/` of the checkout. A file of the directory wins over the file of the checkout at the same path. So a file that only the current version has, for example a skill that a person added in `/bundles/wt`, is not in the new version. The base of the new version is the current version. Its note names the directory and the commit of the checkout.
+
+An import replaces the version in use: the next run loads the new version. The old version stays in the store, and the web app shows the diff of the new version. So the import does not replace a version by accident:
+
+- A bundle with no version gets version 1. It needs no `FORCE`.
+- When the files are equal to the files of the current version, the import writes no version and exits 0.
+- When the files differ from the files of the current version, the import writes nothing without `FORCE=1`. It prints the number of the current version and the number of files that the new version adds, changes and removes, then exits with a non-zero code. A file with only another executable bit is a changed file.
+- With `FORCE=1`, the import writes the new version.
+
+The command prints one of these lines. Each line names the api. When the files of the import have a change that is not in the commit, or the directory is outside the checkout, the line and the note add `, with changes that are not in the commit` after the hash.
+
+- A new version: `bundle: wt version <n> from bundles/starter/ at commit <hash>, on the api at <url>`.
+- Equal files: `bundle: wt version <n> on the api at <url> has the files of bundles/starter/, no new version`.
+- No `FORCE=1`: `bundle: wt version <n> on the api at <url> is the version in use. The files of bundles/starter/ differ from it: <a> added, <c> changed, <r> removed. The import wrote no version. To write a new version in its place, run the import again with FORCE=1`.
+
+The import fails with the reason and writes no version in these cases:
+
+- No bundle has the name. The import creates no bundle.
+- The directory does not exist or has no file.
+- The checkout has no `scripts/prose-lint` or no `scripts/prose-lint.d/`.
+- The command cannot read a file. The error names the file.
+- The top is not a git checkout.
+- The api does not answer.
+- The api refuses the version, for example on the checks of the handoff files. The command prints each issue of the api.
+- Another write came after the read of the import. Run it again.
+- The token is a team token.
+
+After the import, the store is still the source of the runs. A later change of the directory reaches the store only with a new `make bundle-import`.
 
 ## make prune
 
