@@ -321,7 +321,7 @@ describe("runs", () => {
   // WT-1220: a check run of an old store has no rule: the claim takes each queued one, and a change to running gives no
   // 409 for another active check run.
   it("claims queued check runs one after the other, and gives no 409 for another active check run", async () => {
-    const { client, db } = await setup();
+    const { client, db, call } = await setup();
     const first = await insertCheckRun(db, { status: "queued", watchDone: false });
     const second = await insertCheckRun(db, { status: "queued", watchDone: false });
     const claimed = [await client.runs.claim({ team: "WT" }), await client.runs.claim({ team: "WT" })];
@@ -329,7 +329,13 @@ describe("runs", () => {
     expect(new Set(claimed.map((r) => r!.id))).toEqual(new Set([first.runId, second.runId]));
     await client.runs.update(first.runId, { status: "waiting", runner: END_RUNNER });
     expect(await client.runs.update(first.runId, { status: "running" })).toMatchObject({ status: "running" });
-    expect("waitsForCheck" in (await client.runs.get(second.runId))).toBe(false);
+    // The raw bodies: the client strips a key that the contract does not know.
+    const raw = await call("GET", `/runs/${second.runId}`);
+    expect(raw.status).toBe(200);
+    expect("waitsForCheck" in raw.body).toBe(false);
+    const watch = await call("GET", `/watches/${second.watchId}`);
+    expect(watch.status).toBe(200);
+    expect("testPr" in watch.body).toBe(false);
   });
 
   // The hold check of the runner reads the queue, and the claim of another runner can take the run before
