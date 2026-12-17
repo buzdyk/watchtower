@@ -18,13 +18,14 @@ export TEST_REPORT_PACKAGES="$tmp/pkgs"
 
 # api: 12 files, file i takes i*100 ms. The run starts at 1000 ms and ends at 2200 ms, so the wall time is 1.20 s.
 # api also has 12 tests: test i takes i*100 ms, with a limit of 1000 ms, so tests 10 to 12 are at or past the limit.
-# Test 12 has a "|" in its name. contract: 1 file, and no tests (a report of an older format). runner: a file with 1.5 s of setup and no test time (the total is in its ms), then a file of 0.2 s.
+# Test 12 has Markdown special characters and a newline in its name. contract: 1 file, and no tests (a report of an
+# older format). runner: a file with 1.5 s of setup and no test time (the total is in its ms), then a file of 0.2 s.
 node -e '
   const write = (name, report) => require("fs").writeFileSync(`${process.argv[1]}/${name}.json`, JSON.stringify(report));
   const files = Array.from({ length: 12 }, (_, i) => ({ name: `/w/packages/api/src/f${i + 1}.test.ts`, ms: (i + 1) * 100 }));
   const tests = Array.from({ length: 12 }, (_, i) => ({
     file: `/w/packages/api/src/f${i + 1}.test.ts`,
-    name: `suite > t${i + 1}${i === 11 ? " a|b" : ""}`,
+    name: `suite > t${i + 1}${i === 11 ? " a|b <c> *d*\n  e" : ""}`,
     ms: (i + 1) * 100,
     timeoutMs: 1000,
   }));
@@ -49,8 +50,8 @@ check "the files of a package rank by the ms of the report (setup included), slo
   'grep -A 5 -xF "### runner: the 2 slowest test files" <<<"$out" | tail -n 2 | tr "\n" "/" | grep -qxF "| \`src/setup.test.ts\` | 1.50 s |/| \`src/quick.test.ts\` | 0.20 s |/"'
 check "the slowest tests of a package below its table of files, slowest first, with the time, the limit and the percent" \
   'grep -A 6 -xF "### runner: the 2 slowest tests" <<<"$out" | tail -n 4 | tr "\n" "/" | grep -qxF "| File | Test | Time | Limit | Time / limit |/| -- | -- | --: | --: | --: |/| \`src/quick.test.ts\` | no limit | 0.15 s | none | |/| \`src/quick.test.ts\` | quick | 0.05 s | 5.00 s | 1 % |/" && [ "$(grep -n "### runner:" <<<"$out" | cut -d: -f3 | tr "\n" "/")" = " the 2 slowest test files/ the 2 slowest tests/" ]'
-check "a test that passed its limit is in the table, with a percent of 100 or more; a | in a name has a backslash" \
-  'grep -qxF "| \`src/f12.test.ts\` | suite > t12 a\\|b | 1.20 s | 1.00 s | 120 % |" <<<"$out" && grep -qxF "| \`src/f10.test.ts\` | suite > t10 | 1.00 s | 1.00 s | 100 % |" <<<"$out"'
+check "a test that passed its limit is in the table, with a percent of 100 or more; a name is plain text on one line" \
+  'grep -qxF "| \`src/f12.test.ts\` | suite > t12 a\\|b \\<c> \\*d\\* e | 1.20 s | 1.00 s | 120 % |" <<<"$out" && grep -qxF "| \`src/f10.test.ts\` | suite > t10 | 1.00 s | 1.00 s | 100 % |" <<<"$out"'
 check "a report of an older format, with no tests: the file table and no test table" \
   'grep -qF "### contract: the 1 slowest test files" <<<"$out" && ! grep -qF "### contract: the 0 slowest tests" <<<"$out" && [ "$(grep -c "### contract:" <<<"$out")" = 1 ]'
 check "N sets the number of files and the number of tests" \

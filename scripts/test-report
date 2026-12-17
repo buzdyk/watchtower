@@ -96,7 +96,8 @@ for (const pkg of packages) {
     "| File | Test | Time | Limit | Time / limit |",
     "| -- | -- | --: | --: | --: |",
     ...tests.map((t) => {
-      const name = String(t.name).replaceAll("|", "\\|");
+      // The name is plain text in the table: a backslash before each Markdown special character, and no newline.
+      const name = String(t.name).replace(/[\\`*_[\]<|~]/g, "\\$&").replace(/\s*\n\s*/g, " ");
       // A limit of 0 is no limit in vitest.
       const limit = t.timeoutMs > 0 ? `${seconds(t.timeoutMs)} | ${Math.round((t.ms / t.timeoutMs) * 100)} %` : "none |";
       return `| \`${shortName(t.file, pkg)}\` | ${name} | ${seconds(t.ms)} | ${limit} |`;
