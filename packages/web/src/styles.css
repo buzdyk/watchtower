@@ -1767,6 +1767,18 @@ button.danger:disabled {
   margin-bottom: var(--space-2);
 }
 
+/* A strut with the height of the copy button, its icon and its padding: the baseline of the button is its bottom
+   edge, so it is the tallest item above the baseline. Without the strut a title line with no button is shorter, and
+   the heading moves down when the header of an item replaces it. The negative margin takes back the gap after the
+   strut. */
+.title-line::before {
+  flex: none;
+  width: 0;
+  height: calc(16px + 2 * var(--space-1));
+  margin-right: calc(-1 * var(--space-2));
+  content: "";
+}
+
 .title-line h1 {
   min-width: 0;
   margin-bottom: 0;

@@ -165,6 +165,16 @@ describe("an old URL of an item, with no team", () => {
     expect(at.path).toBe(path);
   });
 
+  // jsdom does not apply the style sheet, so the test reads the rule. The copy button is its icon of 16px and its
+  // padding: the strut gives a title line with no button the same height, so the heading does not move down when
+  // the header of the item follows the title of the redirect.
+  it("gives a title line with no copy button the height of the copy button", () => {
+    const css = readFileSync(resolve(import.meta.dirname, "styles.css"), "utf8");
+    expect(css).toMatch(/button\.copy-button \{[^}]*padding: var\(--space-1\);/);
+    expect(css).toMatch(/\.title-line::before \{[^}]*height: calc\(16px \+ 2 \* var\(--space-1\)\);/);
+    expect(css).toMatch(/\.title-line::before \{[^}]*content: "";/);
+  });
+
   it("/watches/:id that no watch has goes on to the chat with the ID under its team", async () => {
     const gone = () => Promise.reject(new ApiRequestError(404, { error: "watch not found" }));
     const { at } = renderAt("/watches/c1", twoTeams({ getWatch: gone, getChat: async () => chatWithRuns({ id: "c1", team: "NS" }) }));
