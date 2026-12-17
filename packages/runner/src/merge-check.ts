@@ -11,7 +11,7 @@ import {
   samePr,
   type Team,
 } from "@watchtower/contract";
-import { type GitHubPort, HeadMovedError, type PrMergeInput } from "./github.ts";
+import { type GitHubPort, HeadMovedError, MergePendingError, type PrMergeInput } from "./github.ts";
 import { ACTIVE } from "./order.ts";
 import { prOf } from "./pr-url.ts";
 import { type CurrentPrRepo, type RunnerRepos, staleReason, type TargetPass, targetPrRepo } from "./repos.ts";
@@ -141,6 +141,8 @@ export function createMergeCheck({
     } catch (err) {
       // A push after the read: the next check reads the new head.
       if (err instanceof HeadMovedError) return `merge verdict ${name}: no merge: ${err.message}`;
+      // The async merge of a PR of a stack is still pending: no hold. The next check sends the merge again.
+      if (err instanceof MergePendingError) return `merge verdict ${name}: no merge yet: ${err.message}`;
       // The error is logged before the write of the hold: a failed write does not lose it.
       const reason = `the merge failed: ${err instanceof Error ? err.message : String(err)}`;
       failedMerges.set(w.id, { headSha: pr.headSha, reason });

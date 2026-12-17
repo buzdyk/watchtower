@@ -79,14 +79,116 @@ check "the api gives the review rounds newest first" \
 
 # The merge: each merge names the covered head, so that a push after the read of the cover makes GitHub refuse it.
 # The overseer merges only when the watch has no active run (canMerge(ByOverseer) of specs/quint/pr.qnt).
-merges=$(grep -oE 'gh pr merge [^`]*' "$skill/SKILL.md")
+# Each merge goes through merge.sh (WT-1177): GitHub refuses gh pr merge for a PR of a GitHub stack.
+merges=$(grep -oE '`[^`]*merge\.sh [^`]*`' "$skill/SKILL.md")
 check "SKILL.md has merge commands" '[ -n "$merges" ]'
-check "each merge command of SKILL.md carries --match-head-commit <coversSha>" \
-  '! echo "$merges" | grep -vF -- "--match-head-commit <coversSha>" | grep -q .'
+check "each merge command of SKILL.md goes through merge.sh with <coversSha>" \
+  '! echo "$merges" | grep -vxF "\`.claude/skills/oversee/merge.sh N <coversSha>\`" | grep -q .'
+check "SKILL.md has no bare gh pr merge" '! grep -qE "gh pr merge" "$skill/SKILL.md"'
+check "SKILL.md says that a PR above an open PR of its stack waits for it" \
+  'tr "\n" " " <"$skill/SKILL.md" | grep -qF "a PR above an open PR of its stack waits for it"'
 check "the merge row merges only when the watch has no active run" \
   'grep -E "^\| A handoff run ends done \|" "$skill/SKILL.md" | grep -qE "the watch has no active run, then merge it"'
 check "the merge rule merges only when the watch has no active run, and reads the cover again when the head moved" \
   'tr "\n" " " <"$skill/SKILL.md" | grep -qF "only when the watch has no active run" && tr "\n" " " <"$skill/SKILL.md" | grep -qF "the head moved, a push came after the read: read the cover of the head again"'
+
+# merge.sh against a fake gh with the recorded responses. The fake writes its arguments to $FAKE/log. It answers a
+# call with the file of the call in $FAKE, through jq when the call has --jq, as gh does. A file <name>.fail is the
+# stderr of a call that fails: gh then prints the body with no jq, and exits with 1. A fake sleep makes no wait.
+mkdir -p "$tmp/bin"
+cat >"$tmp/bin/gh" <<'EOF'
+#!/bin/bash
+echo "$*" >>"$FAKE/log"
+reply() {
+  if [ -f "$FAKE/$1.fail" ]; then
+    [ -f "$FAKE/$1" ] && cat "$FAKE/$1"
+    cat "$FAKE/$1.fail" >&2
+    exit 1
+  fi
+  [ -f "$FAKE/$1" ] || { echo "the fake gh has no reply for: $ARGS" >&2; exit 1; }
+  if [ -n "$JQ" ]; then /usr/bin/env jq -r "$JQ" "$FAKE/$1"; else cat "$FAKE/$1"; fi
+  exit 0
+}
+ARGS=$*
+JQ=
+prev=
+for arg in "$@"; do [ "$prev" = --jq ] && JQ=$arg; prev=$arg; done
+case "$*" in
+  "pr merge "*) reply merge ;;
+  *"-X PUT"*) reply put ;;
+  *"/merge-async/"*)
+    polls=$(($(cat "$FAKE/polls" 2>/dev/null || echo 0) + 1))
+    echo "$polls" >"$FAKE/polls"
+    [ -f "$FAKE/poll.$polls" ] && reply "poll.$polls"
+    reply poll ;;
+  *"/stacks/"*) reply stacks ;;
+  *"/pulls/"*) reply pull ;;
+esac
+reply none
+EOF
+printf '#!/bin/bash\necho "sleep $*" >>"$FAKE/log"\n' >"$tmp/bin/sleep"
+chmod +x "$tmp/bin/gh" "$tmp/bin/sleep"
+
+sha=cccccccccccccccccccccccccccccccccccccccc
+other=dddddddddddddddddddddddddddddddddddddddd
+uuid=0b9c2a2e-5a4f-4c57-9d0e-3d1f4a1c7e11
+# The stack of buzdyk/asgn-01-pixelforge#9, as GitHub gave it: position 2 of the stack 11, above #8.
+stacked='"stack":{"base":{"ref":"main","sha":null},"id":4384901,"number":11,"position":2,"size":2}'
+# The responses of the async merge, from the REST docs of GitHub.
+pending='{"status":"pending","details":{"message":"Merge request is pending.","uuid":"'$uuid'","merge_method":"merge","merge_action":"direct_merge","expected_head_sha":"'$sha'"}}'
+merged='{"status":"merged","details":{"message":"Pull Request successfully merged","sha":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"}}'
+failed='{"status":"failed","details":{"message":"Repository rule violations found: 2 of 2 required status checks are expected."}}'
+put="api -X PUT repos/{owner}/{repo}/pulls/9/merge-async -f merge_method=merge -f merge_action=direct_merge -f sha=$sha"
+
+# scene HEAD BELOW: a new $FAKE with PR 9 of the stack at the head HEAD, and merged_at of PR 8 below (JSON).
+scene() {
+  export FAKE="$tmp/fake"
+  rm -rf "$FAKE"; mkdir -p "$FAKE"
+  echo '{"number":9,"head":{"sha":"'"$1"'"},'"$stacked"'}' >"$FAKE/pull"
+  echo '{"number":11,"pull_requests":[{"number":8,"state":"closed","merged_at":'"$2"'},{"number":9,"state":"open","merged_at":null}]}' >"$FAKE/stacks"
+}
+# merge_sh: runs merge.sh 9 $sha with the fakes. $code is its exit code, and $FAKE/err its stderr.
+merge_sh() { PATH="$tmp/bin:$PATH" "$skill/merge.sh" 9 "$sha" >"$FAKE/out" 2>"$FAKE/err"; code=$?; }
+calls() { grep -c -- "$1" "$FAKE/log"; }
+
+scene "$sha" null; echo '{"number":9,"head":{"sha":"'$sha'"}}' >"$FAKE/pull"; : >"$FAKE/merge"; merge_sh
+check "merge.sh merges a PR in no stack with gh pr merge at <coversSha>, and calls no async merge" \
+  '[ "$code" -eq 0 ] && grep -qxF "pr merge 9 --merge --match-head-commit $sha" "$FAKE/log" && [ "$(calls merge-async)" -eq 0 ]'
+scene "$sha" null; echo '{"number":9,"head":{"sha":"'$sha'"}}' >"$FAKE/pull"; echo "GraphQL: Head branch was modified. (mergePullRequest)" >"$FAKE/merge.fail"; merge_sh
+check "merge.sh gives exit 1 with the reason of gh when gh pr merge fails" '[ "$code" -eq 1 ] && grep -qF "Head branch was modified" "$FAKE/err"'
+
+scene "$sha" '"2026-12-01T08:16:00Z"'; echo "$pending" >"$FAKE/put"; echo "$pending" >"$FAKE/poll.1"; echo "$merged" >"$FAKE/poll"; merge_sh
+check "merge.sh merges a PR of a stack through the async merge with <coversSha>, and reads the result until it is not pending" \
+  '[ "$code" -eq 0 ] && grep -qxF "$put" "$FAKE/log" && [ "$(calls "merge-async/$uuid")" -eq 2 ] && [ "$(calls "^sleep 2$")" -eq 2 ] && [ "$(calls "pr merge")" -eq 0 ]'
+scene "$sha" '"2026-12-01T08:16:00Z"'; echo "$pending" >"$FAKE/put"; echo "gh: Conflict (HTTP 409)" >"$FAKE/put.fail"; echo "$merged" >"$FAKE/poll"; merge_sh
+check "merge.sh reads the pending merge of a 409" '[ "$code" -eq 0 ] && [ "$(calls "merge-async/$uuid")" -eq 1 ]'
+scene "$sha" '"2026-12-01T08:16:00Z"'; echo "$merged" >"$FAKE/put"; merge_sh
+check "merge.sh gives exit 0 for a PUT that gives merged" '[ "$code" -eq 0 ] && [ "$(calls "merge-async/")" -eq 0 ]'
+
+scene "$sha" null; merge_sh
+check "merge.sh refuses a PR above a PR of its stack that is not merged, and sends no PUT" \
+  '[ "$code" -eq 1 ] && grep -qF "PR #9 is in a stack above PR #8, which is not merged: the async merge also merges each open PR below" "$FAKE/err" && [ "$(calls PUT)" -eq 0 ] && [ "$(calls "pr merge")" -eq 0 ]'
+scene "$sha" null; echo "gh: Bad Gateway (HTTP 502)" >"$FAKE/pull.fail"; merge_sh
+check "merge.sh refuses with no merge call when the read of the stack fails" \
+  '[ "$code" -eq 1 ] && grep -qF "cannot read the stack of PR #9: gh: Bad Gateway (HTTP 502)" "$FAKE/err" && [ "$(calls "PUT\|pr merge")" -eq 0 ]'
+scene "$sha" null; echo '{"number":9,"stack":{"id":4384901}}' >"$FAKE/pull"; merge_sh
+check "merge.sh refuses with no merge call when the shape of the stack is not known" \
+  '[ "$code" -eq 1 ] && grep -qF "this shape is not known" "$FAKE/err" && [ "$(calls "PUT\|pr merge")" -eq 0 ]'
+
+scene "$sha" '"2026-12-01T08:16:00Z"'; echo "$pending" >"$FAKE/put"; echo "$failed" >"$FAKE/poll"; merge_sh
+check "merge.sh gives the reason of GitHub for a failed async merge at the same head" \
+  '[ "$code" -eq 1 ] && grep -qF "the async merge of PR #9 failed: Repository rule violations found: 2 of 2 required status checks are expected." "$FAKE/err"'
+scene "$other" '"2026-12-01T08:16:00Z"'; echo "$failed" >"$FAKE/put"; echo "gh: Bad Request (HTTP 400)" >"$FAKE/put.fail"; merge_sh
+check "merge.sh says that the head moved when the async merge fails and the head is not <coversSha>" \
+  '[ "$code" -eq 1 ] && grep -qF "the head moved: the head of PR #9 is $other, not $sha" "$FAKE/err"'
+scene "$sha" '"2026-12-01T08:16:00Z"'; echo "$pending" >"$FAKE/put"; echo '{"status":"enqueued","details":{"message":"Pull Request added to the merge queue"}}' >"$FAKE/poll"; merge_sh
+check "merge.sh refuses a PR that the async merge put in a merge queue" \
+  '[ "$code" -eq 1 ] && grep -qF "the async merge put the PR in a merge queue" "$FAKE/err"'
+scene "$sha" '"2026-12-01T08:16:00Z"'; echo "$pending" >"$FAKE/put"; echo "$pending" >"$FAKE/poll"; merge_sh
+check "merge.sh stops with still pending at the time limit" \
+  '[ "$code" -eq 1 ] && grep -qF "the async merge $uuid of PR #9 is still pending after 60 s" "$FAKE/err" && [ "$(calls "merge-async/$uuid")" -eq 30 ]'
+check "the runner sends the same async merge as merge.sh, and gives the same reason for a PR below that is not merged" \
+  'grep -qF "\"-f\", \"merge_method=merge\", \"-f\", \"merge_action=direct_merge\", \"-f\", \`sha=\${headSha}\`" packages/runner/src/merge-async.ts && grep -qF "which is not merged: the async merge also merges each open PR below" packages/runner/src/merge-async.ts'
 
 # A hand back (ADR 0039): the overseer reads Run.handedBack from GET /watches/:id. Each row that starts a handoff
 # excludes a PR with a hand back, and the handoff-ended row does not merge it.

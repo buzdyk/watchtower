@@ -1,7 +1,7 @@
 import type { AutoMerge, InProgressWatch, Review } from "@watchtower/contract";
 import { fixedSettings } from "../src/config.ts";
 import { describe, expect, it } from "vitest";
-import { HeadMovedError } from "../src/github.ts";
+import { createGitHub, HeadMovedError, MergePendingError } from "../src/github.ts";
 import { createRunner, type RunnerDeps } from "../src/runner.ts";
 import { fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, fixedRepos, HEAD_SHA, review, run, type Script, storeSettings, watchWithRuns, memoryBundleFs, fakeProcesses } from "./fakes.ts";
 
@@ -499,6 +499,58 @@ describe("the merge check", () => {
     await runner.checkMergeVerdicts();
     expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "merge", reasons: [], headSha: moved });
     expect(github.mergePr).toHaveBeenLastCalledWith({ cwd: "/repo", url: prUrl, headSha: moved });
+  });
+
+  // A PR of a GitHub stack (WT-1177), with the real mergePr on a fake gh: the stack of the PR, the PRs of the stack, the
+  // PUT of the async merge and the head of the PR.
+  it.each([
+    [
+      "a refused async merge, with the reason of GitHub",
+      '[{"number":8,"merged_at":"2026-12-01T08:16:00Z"},{"number":9,"merged_at":null}]',
+      "the merge failed: the async merge of PR #9 failed: Repository rule violations found: 2 of 2 required status checks are expected.",
+      1,
+    ],
+    [
+      "an open PR below in the stack, with no PUT",
+      '[{"number":8,"merged_at":null},{"number":9,"merged_at":null}]',
+      "the merge failed: PR #9 is in a stack above PR #8, which is not merged: the async merge also merges each open PR below",
+      0,
+    ],
+  ])("stores a hold for a PR of a stack: %s", async (_name, stack, reason, puts) => {
+    const { fake, github, runner, lines } = setup([watchRow()]);
+    const sent: string[] = [];
+    const real = createGitHub({
+      env: {},
+      delay: async () => {},
+      exec: async (_file, args) => {
+        sent.push(args.join(" "));
+        if (args.includes("PUT")) {
+          const stdout = '{"status":"failed","details":{"message":"Repository rule violations found: 2 of 2 required status checks are expected."}}';
+          throw Object.assign(new Error("exit 1"), { stdout, stderr: "gh: Bad Request (HTTP 400)" });
+        }
+        const out = args.at(-1) === ".stack" ? '{"number":11,"position":2,"size":2}' : args.at(-1) === ".head.sha" ? HEAD_SHA : stack;
+        return { stdout: out, stderr: "" };
+      },
+    });
+    github.mergePr.mockImplementationOnce((input) => real.mergePr(input));
+    await runner.checkMergeVerdicts();
+    expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "hold", reasons: [reason], headSha: HEAD_SHA });
+    expect(lines).toContain(`merge verdict WT-12: hold at ccccccc: ${reason}`);
+    expect(sent.filter((c) => c.includes("PUT"))).toHaveLength(puts);
+    expect(sent.some((c) => c.startsWith("pr merge"))).toBe(false);
+  });
+
+  it("stores no hold for an async merge that is still pending, and sends the merge again on the next check", async () => {
+    const { fake, github, runner, lines, later } = setup([watchRow()]);
+    github.mergePr.mockRejectedValueOnce(new MergePendingError("the async merge u1 of PR #9 is still pending after 60 s"));
+    await runner.checkMergeVerdicts();
+    expect(fake.watches.mergeVerdict).toHaveBeenCalledTimes(1);
+    expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "merge", reasons: [], headSha: HEAD_SHA });
+    expect(lines.filter((l) => l.includes("no merge yet"))).toEqual(["merge verdict WT-12: no merge yet: the async merge u1 of PR #9 is still pending after 60 s"]);
+    fake.inProgress.list.mockResolvedValue([watchRow({ mergeVerdict: { decision: "merge", reasons: [], headSha: HEAD_SHA, at } })]);
+    later();
+    await runner.checkMergeVerdicts();
+    expect(github.mergePr).toHaveBeenCalledTimes(2);
   });
 
   it("logs the merge error and writes the hold on the next check when the write of the hold fails", async () => {

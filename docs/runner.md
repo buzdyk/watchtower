@@ -364,6 +364,27 @@ The runner also reads the newest review round of the PR, the reviewer run of tha
 - A failed read from GitHub or the API logs one line and keeps the stored verdict. A check that the token cannot read (403) is a failed read: it never counts as no checks.
 - With `auto_merge: never`, the check stores the verdict, and nothing merges.
 
+The merge has two paths (`packages/runner/src/merge-async.ts`). Before the merge, the runner reads `stack` of `GET repos/{repo}/pulls/{n}`.
+
+- A PR with no `stack` is in no GitHub stack. It merges through `gh pr merge <url> --merge --match-head-commit <sha>`.
+- A PR with a `stack` is in a GitHub stack. GitHub refuses `gh pr merge` and the REST `PUT .../merge` for it, so it merges through the asynchronous merge REST API: `PUT repos/{repo}/pulls/{n}/merge-async` with `merge_method=merge`, `merge_action=direct_merge` and `sha=<head>`.
+
+The async merge of a PR of a stack also merges each open PR below it. A PR below must merge by its own verdict. So the runner first reads the PRs of the stack (`pull_requests` of `GET repos/{repo}/stacks/{number}`, from the bottom of the stack to its top), and sends the `PUT` only when each PR below is merged (`merged_at` is not null). "Refused" in the table is the hold of a failed merge, with the reason.
+
+| Case | Result |
+| --- | --- |
+| The read of `stack` or of the stack fails, or its shape is not known | Refused. No merge call. |
+| A PR below in the stack is not merged (open or closed) | Refused, with no `PUT`: "PR #N is in a stack above PR #M, which is not merged: the async merge also merges each open PR below". |
+| `PUT` gives 202, or 409 with `details.uuid` of the pending merge of an earlier `PUT` | The runner reads `GET repos/{repo}/pulls/{n}/merge-async/{uuid}` each 2 s until the status is not `pending`, for 60 s at most. |
+| `PUT` gives 200 with `merged`, or the read gives `merged` | Merged. |
+| The read gives `failed`, or `PUT` gives another status, and the head of the PR is still `<sha>` | Refused, with `details.message` of GitHub in the reason. |
+| The same, and the head of the PR is not `<sha>` | No hold, as for a moved head of `gh pr merge`: the next check reads the new head. |
+| The pending merge of a 409 is for another head (`details.expected_head_sha`) | One of the two rows above, by the head of the PR. |
+| The read gives `enqueued` | Refused: "the async merge put the PR in a merge queue". The runner sends no merge to a merge queue. |
+| The status is still `pending` after 60 s, or the read of the result fails | No hold and one log line. The next check sends the `PUT` again, and a 409 gives the uuid of the pending merge. |
+
+The merge check waits for the result of an async merge, so the checks of the other watches of the pass start after it. The overseer merges through `.claude/skills/oversee/merge.sh <N> <coversSha>`, which follows the same table: exit 0 is merged, and each other result is exit 1 with the reason on stderr.
+
 The token of the runner needs read access to Actions and Commit statuses, and write access to Pull requests and Contents for the merge. The merge check reads the runs of GitHub Actions and the commit statuses of the head of the PR with REST. A fine-grained token has no Checks permission, so the check does not read the check runs of `statusCheckRollup`.
 
 ## The publish check
