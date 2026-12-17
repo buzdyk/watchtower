@@ -34,8 +34,8 @@ Its `AGENTS.md` still applies, and wins over the `AGENTS.md` of the team.
 | Record | Each run records the bundle version that it loaded. The watch page shows it. |
 | Edit | A person edits a bundle in the web app. The web app shows the diff of each version. A run cannot write a bundle. A run that finds a change to an instruction calls `record_extraction`. |
 | Process profile | The process profile of a team ([ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md), process profile) is its bundle. A `light` team gets a bundle with fewer steps. |
-| Seed | The first version of the `WT` bundle on a new stack is the export file of `make bundle-export` when it exists. Else the seed creates the bundle with no version, and a person writes it in `/bundles/wt`. The seed reads no git commit. |
-| Git | The instruction files are not in the watchtower repo. `.claude/skills/` and its links are not in it. The exception is `scripts/prose-lint` with `scripts/prose-lint.d/`: CI and the hook run it, so it stays in git, and the bundle has a copy. The sessions of a person in `/workspace` get the `WT` bundle with `make skills`, which writes it to the checkout as ignored files. |
+| Seed | The first version of the `WT` bundle on a new stack is the export file of `make bundle-export` when it exists. With no export file, it is the starter bundle of the repo. After the seed, a person edits the bundle in `/bundles/wt`. The seed reads no git commit. |
+| Git | The instruction files are not in the watchtower repo. `.claude/skills/` and its links are not in it. The exception is `scripts/prose-lint` with `scripts/prose-lint.d/`: CI and the hook run it, so it stays in git, and the bundle has a copy. A second exception is the starter bundle, `bundles/starter/`: it is in git, only the seed reads it, and no run reads it. The sessions of a person in `/workspace` get the `WT` bundle with `make skills`, which writes it to the checkout as ignored files. |
 
 Rejected:
 

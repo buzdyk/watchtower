@@ -39,7 +39,9 @@ make skills   # write the skills and bindings of the WT bundle into this checkou
 make bundle-export  # write the current WT bundle to .bundles/wt.json, for the seed of a new stack: docs/stack.md
 ```
 
-Open http://localhost:4800. For the details, see:
+Open http://localhost:4800. On a new install, `make up` writes the starter bundle (`bundles/starter/`) as version 1 of the `WT` bundle. It holds only the skills of the runs. A person edits the bundle in the web app at `/bundles/wt`: a change to `bundles/starter/` reaches only a new store ([docs/stack.md](docs/stack.md)).
+
+For the details, see:
 
 - [docs/stack.md](docs/stack.md): the database, compose only, `pnpm dev:api` and `pnpm dev:web`, the API token.
 - [docs/worktrees.md](docs/worktrees.md): worktrees, their stacks, and a run of the runner.
