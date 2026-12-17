@@ -22,7 +22,7 @@ Watch Tower has no release checks.
 
 - No run records a check. `record_check` does not exist.
 - No release and no route starts a check run. The run kind `check` stays only as a historic
-  value of the done check runs. No new run has it.
+  value of the check runs that ended. No new run has it.
 - No test PR exists.
 - A check that an agent can do only after the release goes in the proof of the PR, as a step that
   the user does. It does not go in an ask.
